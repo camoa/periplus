@@ -3,6 +3,45 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-11-29
+
+### Added
+
+- `periplus validate` and `periplus map` refuse a tree node type or a field name that the grammar does not define, with exit 26. The message names the rule or the file, the key, the name and the grammar. Before, such a rule silently never fired. The keys checked in a rule file are `match.declaration`, `match.reference`, `match.holder`, `match.name_child`, `match.body_child`, `has_child`, `applies_to`, `name_matches`, `within` and `not_within`. In `pack.yaml` they are `grammar.constant_access`, `grammar.constant_declaration` and the `identity` keys that name a node type or a field. In an imports entry they are `ast`, `group_ast`, `clause` and `facts`. A supertype, such as `expression` in some grammars, is refused where a node's own type is read, since no node has it as its type. A key that reads a child by field, else by node type, such as a `name_child` list, accepts a field name. `body_child` accepts a field name too.
+- A data edge end that reads one key, `from: {key: ...}`, takes `not_matches` globs beside `matches` in its `where`, as the list form does. A value the globs leave out gives no edge and lists no skipped row.
+- `drupal_basic`: each call family written with `->` gets its nullsafe `?->` twin. This covers the entity handler methods, entity calls through the container, `$entity_type_manager`, `getDefinition()`, a config factory's `get()` and `getEditable()`, `setRedirect()`, `getLanguageConfigOverride()` and a call on an object known by its declared type. Each gives the same edge or run-time mark as its `->` form.
+- `drupal_basic`: a name held in a variable on a typed entity type manager, container, config factory or queue factory is marked `resolution: runtime`. The object is known by a typed parameter, a typed or promoted property, a `@var` docblock or a property assigned from a typed parameter.
+- `drupal_basic`: a call whose name argument is a variable is marked `resolution: runtime` wherever it is written. This covers a method, a function of a module-family file, a function of a plain `.php` or `.engine` file, code outside any function, and a method of an anonymous class. Outside any function and in an anonymous class, the mark has no edge and its id starts with the file's path, from a new path value, `file_path`. The covered calls include `\Drupal::service()`, `\Drupal::config()`, `\Drupal::entityQuery()`, `\Drupal::cache()`, the container's `get()`, `getStorage()` in each of its forms, `getViewBuilder()` and the other handler methods, `getDefinition()`, `getLanguageConfigOverride()`, `$this->config()`, `setRedirect()`, `$this->redirect()`, `Link::createFromRoute()` and `new Url()`.
+- `drupal_basic`: `new Url($route)` gets exactly one mark per call in every place, a method of a class outside `src` included.
+- `drupal_basic`: `post_update.php` and `deploy.php` are claimed endings of the PHP and Drupal PHP text types. The hook rules read these files and no other plain `.php` file.
+- `drupal_js_basic`: every `drupalSettings` read is a `reads_setting` edge from the nearest behavior, named function, member function or class method around it, else from the script. A read in a named function or a class method written in a behavior's function is also the behavior's edge. So a read in a function, an object method, a jQuery plugin, a named class outside a behavior or at a script's top level is an edge.
+- `drupal_js_basic`: `drupalSettings['key']`, `drupalSettings?.key`, `window.drupalSettings.key` and the first three keys of `const { a, b } = drupalSettings` are read. A read by a key held in a variable, `drupalSettings[k]`, is a new node type, `drupal.runtime_js_setting`, named `<script path>|drupalSettings[k]` and marked `resolution: runtime`, with no edge.
+- `drupal_js_basic`: each method of a named class is a `js.member_function` node, with a new `class_holds_method` edge from the class. A new `behavior_holds_function` edge joins a behavior to each named function written in its function. A new internal node type, `drupal.js_object`, holds the functions and classes written in a method of an object that is not a behavior.
+
+### Changed
+
+- Bundled rutter versions: `drupal_basic@0.5.0` and `drupal_js_basic@0.2.0`. The other bundled rutters keep their versions. Run `periplus update` in a project to move its pins.
+- A data edge that makes some ends now lists `edge <kind>: no value for key <path>` for a value it lost for a cause other than its own filter. Before, it listed the row only when it made no end at all. A fire lists one row per edge, however many values the edge lost.
+- A null value, an empty list and an empty mapping at a data edge's end count as a key left out: no end and no row. A list or mapping that holds a value, where text is read, still lists its row.
+- `periplus validate` reports each dependency problem of the pinned rutters once, as `periplus map` does: a missing dependency, a name two directories carry, a manifest that cannot be read, and a dependency cycle. A pinned rutter resolves its dependencies by the project's pins, as in `periplus map`.
+- The manifest schema types and closes the `identity` block. An unknown key or a wrong shape there is a schema error. Before, it was ignored or misread, and a text where a list goes was read one character at a time.
+- `drupal_basic`: a call marked `resolution: runtime` no longer also lists a skipped row.
+- Removed rules, which an `accepted_unknowns` entry may name: in `drupal_basic`, `config_edited_from_factory_unmarked`, `config_read_from_factory_unmarked`, `route_call_from_set_redirect_unmarked`, `route_call_from_url_unmarked` and `storage_call_unmarked`. The run-time marks take their place.
+- `drupal_basic`: the call, config and route rules no longer read the bodies of `*.api.php` files, which document hooks and never run. These files give no edge, mark or row from those rules.
+- `drupal_basic`: hook functions are read only from files whose name gives an extension. A test's stand-in for a global function no longer leaves skipped rows.
+- `drupal_basic`: one `injects_service` edge over `arguments.*` reads a service's plain, list and mapping arguments. A list or mapping argument no longer lists a skipped row. An empty arguments list leaves no row.
+- `drupal_basic`: a route permission or role value with both a comma and a plus, such as `'a,b+c'`, no longer lists a false skipped row. The `accepts_permission` and `accepts_role` edges are unchanged.
+- `drupal_basic`: the id of a `new \Drupal\Core\Url($n)` mark written with the full name is now the name as written.
+- `drupal_js_basic`: `reads_setting` may start at a function or a script. Before, it started at a behavior or a class.
+- `drupal_js_basic`: a settings read outside a behavior no longer lists a skipped row. A named function or class written in a method of an object that is not a behavior gives no row.
+- `docs/rule-composition.md` and its example use `place: edge`, so the `handled_by` edge sits at the line of the routes file that names the handler.
+
+### Fixed
+
+- `periplus validate` of a rutter whose dependency nothing carries no longer ends in a traceback. It reports the problem `periplus map` gives.
+- Example code in an `*.api.php` file no longer gives a false `uses_service` edge or other call edge.
+- A method of a named class in a Drupal script is now a declared node. Before, an edge to it ended at a node made only as referenced.
+
 ## [0.11.0] - 2026-11-27
 
 ### Added

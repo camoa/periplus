@@ -166,7 +166,7 @@ def mapped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Ma
     root = tmp_path_factory.mktemp("drupal_calls")
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.4.0\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.5.0\n"
     )
     for name, text in FILES.items():
         path = root / MODULE / name
@@ -373,19 +373,24 @@ def test_a_declared_name_ends_at_a_mapped_node_and_an_undeclared_one_at_a_refere
     assert nodes[HELPER_LOOKUP]["type"] == "php.function"
 
 
-def test_a_variable_argument_gives_a_skipped_row_and_no_edge(
+def test_a_variable_argument_gives_a_run_time_mark_and_no_skipped_row(
     mapped: tuple[dict[str, Any], MapReport],
 ) -> None:
     document, report = mapped
     rules = ("service_call", "entity_query_call", "storage_call", "container_get_call")
-    skipped = sorted((rule, line) for _, line, rule, _ in report.skipped if rule in rules)
-    assert skipped == sorted(
-        [
-            ("service_call", _line(CONTROLLER, "$other = \\Drupal::service($name);")),
-            ("container_get_call", _line(FORM, "$any = $container->get($name);")),
-            ("container_get_call", _line(FORM, '$dq_any = $container->get("$name");')),
-        ]
-    )
+    # A call the run-time twin marks lists no row beside its mark.
+    assert [(rule, line) for _, line, rule, _ in report.skipped if rule in rules] == []
+    runtime_lines = {
+        place["line"]
+        for n in document["nodes"]
+        if n.get("attributes", {}).get("resolution") == "runtime"
+        for place in n["locations"]
+    }
+    assert {
+        _line(CONTROLLER, "$other = \\Drupal::service($name);"),
+        _line(FORM, "$any = $container->get($name);"),
+        _line(FORM, '$dq_any = $container->get("$name");'),
+    } <= runtime_lines
     # The run-time twin marks the variable getStorage call, so storage_call leaves no row.
     storage = f"php.call_site::{NS}Controller\\ThingController::entities::"
     marked = {

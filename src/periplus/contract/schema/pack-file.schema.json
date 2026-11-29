@@ -558,7 +558,7 @@
     "match": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Exactly one kind, plus qualifiers on it, plus a where list of conditions.",
+      "description": "Exactly one kind, plus qualifiers on it, plus a where list of conditions. Each key that names a tree node type or a field is checked against the grammar of the rule's file type before any file is read, and a name the grammar does not define refuses the rule. A node type: declaration, reference, holder, has_child, applies_to, within, not_within, and a name_matches child with nth. A field: a declaration rule's name_child written as a string. Either: a name_child list, a reference rule's name_child, a name_matches child without nth, and body_child. A supertype, such as an expression type some grammars declare, is the type of no node and is refused where a node type is read.",
       "properties": {
         "file": {
           "type": "string",
@@ -817,7 +817,7 @@
         },
         "not_matches": {
           "type": "string",
-          "description": "On a list-form edge end: a glob that a key of the each part must not match. Several conditions may be given; an end whose key matches any gives no edge and no node."
+          "description": "On a list-form edge end: a glob that a key of the each part must not match. On an end that reads a key: a glob that each value must not match. Several conditions may be given; a key or value that matches any gives no edge, no node and no skipped row."
         },
         "attribute_argument": {
           "type": "object"

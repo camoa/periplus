@@ -40,7 +40,7 @@ references/find-a-feature.md: what the work holds, a worked example, and how to 
 ## The tools
 
 `periplus --help` prints this list; `periplus find --help` prints one command's options. Every
-option, output and exit code is in [Navigation](https://github.com/camoa/periplus/blob/v0.11.0/docs/navigation.md).
+option, output and exit code is in [Navigation](https://github.com/camoa/periplus/blob/v0.12.0/docs/navigation.md).
 
 <!-- periplus-help -->
 ```text

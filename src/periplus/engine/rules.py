@@ -2310,9 +2310,10 @@ def _found(
     file's path values, which an edge template may name. A fire that makes no edge though a key
     path of one of its edges reached a value, and lists no edge, is listed in ``skipped``, unless
     each such edge's ``where``, ``pattern`` or ``listed_at`` removed every value it reached. An edge
-    whose key path reached a value and gave no end is listed when it has no ``where``, ``pattern``
-    or ``listed_at``, which choose between edges, or when it lost a value as ``_ends`` says; a key
-    path that reaches nothing states no edge.
+    whose key path reached a value is listed when it lost a value as ``_ends`` says, though its
+    other values made ends, or when it gave no end and has no ``where``, ``pattern`` or
+    ``listed_at``, which choose between edges; a key path that reaches nothing, or only values that
+    state nothing, states no edge.
     """
     line = entry[1]
     types = rule_set.types
@@ -2336,13 +2337,20 @@ def _found(
         lost: list[bool] = []
         ends = _ends(spec, data, entry, paths, lost)
         sources = [path for mode, path in spec.parts if mode not in ("entry", "file")] or [spec.key]
-        reached = any(resolve_path(data, path) for path in sources)
+        keyed = {path for mode, path in spec.parts if mode == "each"}
+        # A value that states nothing is as a key path that reaches nothing; an each part's key
+        # states its value.
+        reached = any(
+            not _empty(hit.value, spec.each) or (path in keyed and hit.key is not None)
+            for path in sources
+            for hit in resolve_path(data, path)
+        )
         filtered = spec.matches or spec.pattern or spec.listed_at or spec.not_matches
         # A value the edge's own filter removed is not one the rule failed to build. A filtered
         # edge with an end makes its edge: a type with no id namespace is refused at load.
         stated = stated or (reached and (not filtered or bool(lost)))
         removed = removed or bool(reached and filtered and not ends and not lost)
-        if reached and not ends and (not filtered or lost):
+        if reached and (lost or (not ends and not filtered)):
             row = f"edge {spec.kind}: no value for key {', '.join(sources)}"
             skipped.append((file, line, rule.name, row))
         for end, at, held in ends:
@@ -2776,6 +2784,15 @@ def _attribute(data: dict[str, Entry], name: str, path: str) -> tuple[str, Any, 
     return (name, plain(hits[0].value), hits[0].line) if hits else None
 
 
+def _empty(value: Any, each: bool = False) -> bool:
+    """Whether the value states nothing: null, an empty list or mapping, or, read with ``each``,
+    one whose every item states nothing."""
+    if isinstance(value, (list, dict)) and each:
+        items = value if isinstance(value, list) else value.values()
+        return all(_empty(item.value) for item in items)
+    return value is None or value in ([], {})
+
+
 def _text(value: Any) -> str | None:
     if value is None or isinstance(value, (dict, list)):
         return None
@@ -2795,7 +2812,8 @@ def _ends(
 ) -> list[_End]:
     """Each end value the edge names, with the line of the key or item that states it and the
     edge's attributes there. A template may also name the file's path values. ``lost`` gains an
-    item for each value left out for a cause other than the edge's own filter."""
+    item for each value left out for a cause other than the edge's own filter; a value that states
+    nothing, as ``_empty`` says, is left out without one."""
     lost = [] if lost is None else lost
     if spec.parts:
         return _composed(spec, data, entry, paths, lost)
@@ -2806,11 +2824,15 @@ def _ends(
         if spec.each and isinstance(hit.value, dict):
             items = list(hit.value.values())
         for item in [Hit(i.value, i.line, None) for i in items] if items else [hit]:
+            if _empty(item.value):
+                continue
             raw = _text(item.value)
             if raw is None:
                 lost.append(True)
                 continue
-            if spec.matches is not None and not fnmatchcase(raw, spec.matches):
+            if (spec.matches is not None and not fnmatchcase(raw, spec.matches)) or any(
+                fnmatchcase(raw, glob) for glob in spec.not_matches
+            ):
                 continue
             name = spec.key.rsplit(".", 1)[-1]
             if spec.pattern is None:
@@ -2914,7 +2936,7 @@ def _composed(
         if each is not None:
             key = hit.key if hit.key is not None else _text(hit.value)
             if key is None:
-                lost.append(True)
+                lost.extend([] if _empty(hit.value) else [True])
                 continue
             values["key"] = str(key)
             if (spec.matches is not None and not fnmatchcase(values["key"], spec.matches)) or any(

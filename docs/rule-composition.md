@@ -88,9 +88,13 @@ rules:
 
 ```text
 inv.route::DELETE /invoices/:id  inv.route  mapped  config/app.routes:4
+      | DELETE /invoices/:id       removeInvoice
 inv.route::GET /invoices/:id  inv.route  mapped  config/app.routes:2
+      | GET    /invoices/:id       showInvoice
 inv.route::POST /invoices  inv.route  mapped  config/app.routes:1
+      | POST   /invoices           createInvoice
 inv.route::POST /invoices/:id/send  inv.route  mapped  config/app.routes:3
+      | POST   /invoices/:id/send  sendInvoice
 ```
 
 ## Rule 2: the name each route gives its handler
@@ -145,6 +149,7 @@ rules:
     follow:
     - node: 'inv.handler_name::{fn}'
     - incoming_edge: names_handler
+    - place: edge
   emits:
   - edge: {kind: handled_by, from: matched_node, to: this_node}
   confidence: inferred
@@ -152,13 +157,13 @@ rules:
 
 The link rests on a name that matches, not on an import, so the rule says `inferred`. The map
 report lists the rule under Map rule passes, in pass 1. `periplus show
-'inv.route::POST /invoices/:id/send'` lists the new edge, with the file and line of the function:
+'inv.route::POST /invoices/:id/send'` lists the new edge, with the file and line of the route:
 
 ```text
 Outgoing (2):
   handled_by:
-    js.function::src/invoices.js:sendInvoice  js.function  mapped  src/invoices.js:9  x1  inferred  invoice_routes:route_handler
-      | function sendInvoice(req) {
+    js.function::src/invoices.js:sendInvoice  js.function  mapped  config/app.routes:3  x1  inferred  invoice_routes:route_handler  [route handler]
+      | POST   /invoices/:id/send  sendInvoice
 ```
 
 No script declares `removeInvoice`, so the rule fired three times, not four. The `DELETE` route
@@ -201,8 +206,11 @@ Map rule passes:
 
 ```text
 js.function::src/invoices.js:createInvoice  js.function  mapped  src/invoices.js:1  [route handler]
+      | function createInvoice(req) {
 js.function::src/invoices.js:sendInvoice  js.function  mapped  src/invoices.js:9  [route handler]
+      | function sendInvoice(req) {
 js.function::src/invoices.js:showInvoice  js.function  mapped  src/invoices.js:5  [route handler]
+      | function showInvoice(req) {
 ```
 
 ## The whole chain
@@ -214,8 +222,8 @@ hop comes from `invoice_routes`, the second from `js_basic`:
 $ periplus path 'inv.route::POST /invoices/:id/send' 'js.function::src/invoices.js:deliver'
 1 shortest chain
   chain 1:
-    inv.route::POST /invoices/:id/send --handled_by--> js.function::src/invoices.js:sendInvoice  [route handler]  src/invoices.js:9
-      | function sendInvoice(req) {
+    inv.route::POST /invoices/:id/send --handled_by--> js.function::src/invoices.js:sendInvoice  [route handler]  config/app.routes:3
+      | POST   /invoices/:id/send  sendInvoice
     js.function::src/invoices.js:sendInvoice  [route handler] --js_calls--> js.function::src/invoices.js:deliver  src/invoices.js:11
       | return deliver(invoice);
 ```

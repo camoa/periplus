@@ -40,7 +40,7 @@ def _drupal_site(root: Path) -> None:
     plant(
         root,
         {
-            **settings("drupal_basic@0.4.0"),
+            **settings("drupal_basic@0.5.0"),
             f"{MODULE}/my_module.services.yml": SERVICES,
             f"{src}/Helper.php": _php(NS, _class("Helper", _method("run"))),
             f"{src}/Tool.php": _php(NS, _class("Tool", _method("go") + "\n" + _method("work"))),

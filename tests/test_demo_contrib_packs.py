@@ -27,7 +27,7 @@ MODULE_INFO = {
 def _map(root: Path, pack: str, files: dict[str, str | bytes]) -> tuple[Any, dict[str, Any]]:
     plant(root, {**MODULE_INFO, **files})
     (bundled,) = (Path(periplus.__file__).parent / "packs").glob(f"{pack}@*")
-    pin(root, "drupal_basic@0.4.0", bundled.name)
+    pin(root, "drupal_basic@0.5.0", bundled.name)
     report, document = map_project(root)
     assert report.problems == () and report.not_executed == (), report
     return report, document

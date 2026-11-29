@@ -716,6 +716,135 @@ def test_a_value_lost_to_another_cause_than_the_filter_lists_its_row(
     assert document["edges"] == []
 
 
+@pytest.mark.parametrize(
+    ("end", "keys"),
+    [
+        ("{from: {key: items}, each: true}", "items"),
+        (f"{LIST_END}}}", "items.*"),
+        ("{from: {key: items}, each: true, where: [{matches: '[bx]*'}]}", "items"),
+    ],
+)
+def test_a_value_lost_beside_sibling_values_that_made_ends_lists_its_row(
+    tmp_path: Path, end: str, keys: str
+) -> None:
+    """b makes its end and the mapping item beside it has no text: the edge lists its row though it
+    made an edge, filtered or not. The item c the glob removes lists none."""
+    report, document = _cfgs(tmp_path, end, "a: {items: [b, {src: x1}, c]}\nb: {}\nc: {}\n")
+    assert report.skipped == (("src/a.cfg", 1, "deps", f"edge wants: no value for key {keys}"),)
+    ends = [e["to"] for e in document["edges"]]
+    assert "cfgs.entry::b" in ends, document["edges"]
+
+
+def test_values_the_filter_removes_beside_sibling_ends_list_no_row(tmp_path: Path) -> None:
+    end = "{from: {key: items}, each: true, where: [{matches: 'b*'}]}"
+    report, document = _cfgs(tmp_path, end, "a: {items: [b, c]}\nb: {}\nc: {}\n")
+    assert report.skipped == ()
+    assert [e["to"] for e in document["edges"]] == ["cfgs.entry::b"]
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        "{from: {key: items}, each: true}",
+        "{from: {key: items}, each: true, where: [{matches: '[bc]*'}]}",
+        f"{LIST_END}}}",
+        "{from: {key: items.*}}",
+    ],
+)
+def test_a_null_item_among_siblings_is_nothing(tmp_path: Path, end: str) -> None:
+    """The null items between b and c make no end and list no row, filtered or not."""
+    report, document = _cfgs(tmp_path, end, "a: {items: [b, ~, null, c]}\nb: {}\nc: {}\n")
+    assert report.skipped == () and report.made_nothing == (), report
+    assert [e["to"] for e in document["edges"]] == ["cfgs.entry::b", "cfgs.entry::c"]
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        "{from: {key: items}, each: true}",
+        f"{LIST_END}}}",
+        "{from: {key: items.*}}",
+    ],
+)
+def test_a_mapping_item_beside_a_null_item_still_lists_its_row(tmp_path: Path, end: str) -> None:
+    report, _ = _cfgs(tmp_path, end, "a: {items: [b, ~, {src: x1}]}\nb: {}\n")
+    keys = "items.*" if "*" in end else "items"
+    assert report.skipped == (("src/a.cfg", 1, "deps", f"edge wants: no value for key {keys}"),)
+
+
+def test_a_key_read_by_the_list_form_is_a_value_though_its_own_value_is_null(
+    tmp_path: Path,
+) -> None:
+    """The list form reads b, the key; its null value does not hide the template's loss."""
+    end = f"{LIST_END[:-1]}.{{nope}}'}}"
+    report, _ = _cfgs(tmp_path, end, "a: {items: {b: ~}}\n")
+    assert report.skipped == (("src/a.cfg", 1, "deps", "edge wants: no value for key items.*"),)
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        "{from: {key: wants}}",
+        "{from: {key: wants}, pattern: '^(?<n>.+)$', template: '{n}'}",
+        "{from: {key: wants}, where: [{matches: 'b*'}]}",
+        "{from: {key: items.*}}",
+        f"{LIST_END}, where: [{{matches: 'b*'}}]}}",
+    ],
+)
+@pytest.mark.parametrize("null", ["~", "null", ""])
+def test_a_key_whose_whole_value_is_null_is_a_key_that_is_missing(
+    tmp_path: Path, end: str, null: str
+) -> None:
+    """Rows, made nothing and the map of a null value are those of the key left out."""
+    from periplus.map import render_json
+
+    given, given_map = _cfgs(tmp_path / "null", end, f"a:\n  wants: {null}\n  items: {null}\n")
+    absent, absent_map = _cfgs(tmp_path / "absent", end, "a:\n  other: 1\n")
+    assert given.skipped == absent.skipped == ()
+    assert given.made_nothing == absent.made_nothing
+    assert json.loads(render_json(given))["made_nothing"] == []
+    assert given_map["edges"] == absent_map["edges"] == []
+
+
+EACH_ENDS = [
+    "{from: {key: items}, each: true}",
+    "{from: {key: items}, each: true, where: [{matches: 'b*'}]}",
+    "{from: {key: items.*}}",
+    f"{LIST_END}}}",
+    f"{LIST_END}, where: [{{matches: 'b*'}}]}}",
+]
+TEXT_ENDS = [
+    "{from: {key: wants}}",
+    "{from: {key: wants}, pattern: '^(?<n>.+)$', template: '{n}'}",
+]
+
+
+@pytest.mark.parametrize(
+    ("end", "empty"),
+    [(end, empty) for end in EACH_ENDS for empty in ("[]", "{}", "[~]")]
+    # The list form reads the key x of {x: ~}; the key form reads its null value.
+    + [(end, "{x: ~}") for end in EACH_ENDS if "[{each:" not in end]
+    + [(end, empty) for end in TEXT_ENDS for empty in ("[]", "{}")],
+)
+def test_an_empty_list_or_mapping_is_a_key_that_is_missing(
+    tmp_path: Path, end: str, empty: str
+) -> None:
+    """Read with each or where text is read, an empty list or mapping states no value."""
+    given, given_map = _cfgs(tmp_path / "empty", end, f"a:\n  wants: {empty}\n  items: {empty}\n")
+    absent, absent_map = _cfgs(tmp_path / "absent", end, "a:\n  other: 1\n")
+    assert given.skipped == absent.skipped == ()
+    assert given.made_nothing == absent.made_nothing == ()
+    assert given_map["edges"] == absent_map["edges"] == []
+
+
+@pytest.mark.parametrize("full", ["[b]", "{x: b}"])
+def test_a_list_or_mapping_with_values_where_text_is_read_lists_its_row(
+    tmp_path: Path, full: str
+) -> None:
+    report, _ = _cfgs(tmp_path, "{from: {key: wants}}", f"a: {{wants: {full}}}\n")
+    assert report.skipped == (("src/a.cfg", 1, "deps", "edge wants: no value for key wants"),)
+
+
 def test_an_edge_that_loses_a_value_lists_its_row_beside_an_edge_that_emits(tmp_path: Path) -> None:
     """needs makes its edge; wants keeps xa by its pattern and its template then has no value, so
     wants lists its own row though the fire made an edge."""

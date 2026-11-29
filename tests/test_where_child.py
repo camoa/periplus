@@ -145,7 +145,7 @@ ABSENT = """\
     reference: scoped_call_expression
     name_child: name
     filetype: php
-    where: [{name_matches: {child: nothing_here, pattern: '.*'}}]
+    where: [{name_matches: {child: body, pattern: '.*'}}]
   emits:
   - edge:
       kind: shows
@@ -229,7 +229,7 @@ def test_a_match_failing_a_condition_leaves_no_row_and_is_no_fire(tmp_path: Path
 
 
 def test_a_condition_naming_a_child_the_match_lacks_fails(tmp_path: Path) -> None:
-    """No static call has a child nothing_here: the rule makes nothing, leaves no row, raises no
+    """No static call has a child body: the rule makes nothing, leaves no row, raises no
     problem and fires zero times."""
     report, document = _map(tmp_path, RULES + ABSENT)
     assert _fires(report)["absent"] == 0, report.executed

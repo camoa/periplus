@@ -11,7 +11,7 @@ A deterministic, framework-aware semantic code graph, for people and AI agents.
 [![Latest tag](https://img.shields.io/github/v/tag/camoa/periplus)](https://github.com/camoa/periplus/tags)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)](pyproject.toml)
 
-Status: **beta**, version 0.11.0.
+Status: **beta**, version 0.12.0.
 
 </div>
 
@@ -171,7 +171,7 @@ periplus --version
 To install a tagged version from the repository:
 
 ```
-uv tool install git+https://github.com/camoa/periplus@v0.11.0
+uv tool install git+https://github.com/camoa/periplus@v0.12.0
 ```
 
 To install from a local copy of this repository:
@@ -249,7 +249,7 @@ version:
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.4.0
+  - drupal_basic@0.5.0
 folders:
   config: ./config/default
 ```
@@ -257,7 +257,7 @@ folders:
 The `folders` line moves the config folder from `drupal_basic`'s default, `./config/sync`. Leave
 it out when your site uses the default.
 
-In a Drupal project, `periplus init` pins `drupal_basic@0.4.0` when `composer.json` names
+In a Drupal project, `periplus init` pins `drupal_basic@0.5.0` when `composer.json` names
 `drupal/core` or `web/core/lib/Drupal.php` exists. It also pins it for a module, theme or install
 profile with its `*.info.yml` file at the root, which is mapped from the folder that holds it, as
 [Questions and answers](docs/faq.md#how-do-i-map-a-drupal-module-that-is-its-own-repository)

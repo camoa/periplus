@@ -84,6 +84,15 @@ EXECUTED_KEYS = frozenset(
         "manifest.values",
         *(f"manifest.boundary{k}" for k in ("", ".*.type", ".*.ancestry", ".*.names")),
         *(f"manifest.identity.call_{k}" for k in ("arguments", "argument", "argument_name")),
+        *(f"manifest.identity.{k}" for k in ("written_names", "comment", "attribute", "resolve")),
+        *(f"manifest.identity.qualified_name{k}" for k in ("", ".parts", ".separator")),
+        *(f"manifest.identity.namespace{k}" for k in ("", ".declaration", ".name_child")),
+        "manifest.identity.namespace.path_value",
+        *(
+            f"manifest.identity.attribute.{k}"
+            for k in ("node", "list", "arguments", "argument", "argument_name", "literals")
+        ),
+        "manifest.identity.attribute.literal_content",
         *(f"manifest.identity.call_literal{k}" for k in ("s", "_content", "_delimiters")),
         *(f"manifest.detect{k}" for k in ("", ".any_of", ".any_of.*.path", ".any_of.*.contains")),
         *(
@@ -614,7 +623,8 @@ class EdgeSpec:
     full_id: bool = False
     #: The key path of a list in the same file that must hold the end's value; ``None`` for none.
     listed_at: str | None = None
-    #: Globs a list-form end's each key must not match; the end's ``matches`` glob it must.
+    #: Globs a list-form end's each key, or a key end's each value, must not match; the end's
+    #: ``matches`` glob it must.
     not_matches: tuple[str, ...] = ()
     #: The type the composed end has when no rule finds it; ``""`` for the kind's types there.
     #: A data or text rule's composed end is the from end when ``start`` is ``""``.
@@ -812,6 +822,7 @@ def load_rules(
     conflicts.extend(
         _collisions(rules, sources, files, packs, values, origins or {}, declared, known)
     )
+    conflicts.extend(_unknown_grammar_kinds(packs, imports))
     grammars: dict[str, Grammar] = {}
     for index, rule in enumerate(rules):
         tree = rule.declaration or rule.attribute or rule.annotation or rule.reference
@@ -822,6 +833,8 @@ def load_rules(
                 rules[index] = replace(rule, supported=False, reason=str(reason))
         if rules[index].supported and rule.declaration:
             conflicts.extend(_unknown_fields(rule, sources[index], grammars[rule.filetype]))
+        if rules[index].supported and tree and (unknown_kinds := _unknown_kinds(rule, grammars)):
+            rules[index] = replace(rule, supported=False, reason=unknown_kinds)
         if rules[index].supported and rule.attribute and not grammars[rule.filetype].attribute:
             missing = f"the grammar for {rule.filetype} declares no identity.attribute block"
             rules[index] = replace(rule, supported=False, reason=missing)
@@ -1352,6 +1365,144 @@ def _unknown_fields(rule: Rule, source: str, grammar: Grammar) -> list[Problem]:
     ]
 
 
+_TYPE, _EITHER, _FIELD = "node type", "field or node type", "field"
+
+
+def _undefined(language_name: str, keys: Iterable[tuple[str, Iterable[str], str]]) -> list[str]:
+    """For each key, given with the names it holds and what it reads them as, ``node type``,
+    ``field`` or ``field or node type``, the sentences naming those the grammar ``language_name``
+    defines as no such thing. A supertype counts as no node type, since no node has it as its own
+    type. Empty when the grammar cannot be imported: the grammar check reports that."""
+    try:
+        language = _parser(language_name).language
+    except Exception:  # noqa: BLE001 - any failure of a grammar's import, reported elsewhere
+        return []
+    if language is None:
+        return []
+    found = []
+    for key, names, what in keys:
+        unknown: set[str] = set()
+        supertypes: set[str] = set()
+        for name in names:
+            named = language.id_for_node_kind(name, True)
+            # node_kind_is_supertype answers true for most kinds in tree-sitter 0.26.0; this list
+            # holds the supertypes only.
+            supertype = named in language.supertypes
+            if what != _FIELD and (
+                language.id_for_node_kind(name, False) is not None
+                or (named is not None and not supertype)
+            ):
+                continue
+            if what != _TYPE and language.field_id_for_name(name) is not None:
+                continue
+            (supertypes if supertype and what != _FIELD else unknown).add(name)
+        head = f"{key} names {{}}, no {what} of the {language_name} grammar"
+        if unknown:
+            found.append(head.format(", ".join(sorted(unknown))))
+        if supertypes:
+            sentence = head.format(", ".join(sorted(supertypes)))
+            found.append(f"{sentence}: a supertype, the type of no node")
+    return found
+
+
+def _unknown_kinds(rule: Rule, grammars: Mapping[str, Grammar]) -> str:
+    """Why the rule cannot run when a key of it names a tree node type or a field the grammar of
+    its file type does not define, or, where a child is read by field else by node type, neither;
+    ``""`` when none does."""
+    children = [*rule.name_path, *([rule.name_child, rule.member_child] if rule.reference else [])]
+    # A string name_child of a declaration rule is read as a field only.
+    field = [rule.name_child] if rule.declaration and rule.name_child else []
+    plain = [child for child, _, nth in rule.name_matches if not nth and child != rule.name_child]
+    keys = [
+        ("match.declaration", [rule.declaration] if rule.declaration else [], _TYPE),
+        ("match.reference", [rule.reference] if rule.reference else [], _TYPE),
+        ("match.holder", [rule.holder] if rule.holder else [], _TYPE),
+        ("match.name_child", [child for child in children if child], _EITHER),
+        ("match.name_child", field, _FIELD),
+        # A field here names no node type, so the holder's body ends no walk: used on purpose.
+        ("match.body_child", [rule.body_child] if rule.body_child else [], _EITHER),
+        ("has_child", rule.has_child, _TYPE),
+        ("applies_to", [rule.applies_to] if rule.applies_to else [], _TYPE),
+        ("name_matches", [child for child, _, nth in rule.name_matches if nth], _TYPE),
+        ("name_matches", plain, _EITHER),
+        ("within", set().union(*rule.within), _TYPE),
+        ("not_within", rule.not_within, _TYPE),
+    ]
+    return "; ".join(_undefined(grammars[rule.filetype].language, keys))
+
+
+def _unknown_grammar_kinds(
+    packs: Sequence[LoadedPack], imports: Mapping[str, list[tuple[str, Mapping[str, Any]]]]
+) -> list[Problem]:
+    """A problem for each key of a pack's grammar and identity blocks, and of the imports entries
+    of its files, that names a tree node type or a field the grammar the pack pins does not
+    define."""
+    problems: list[Problem] = []
+    for pack in packs:
+        document = pack.manifest.document
+        grammar, identity = document.get("grammar"), document.get("identity")
+        if not isinstance(grammar, Mapping):
+            continue
+        identity = identity if isinstance(identity, Mapping) else {}
+        access, declared = grammar.get("constant_access"), grammar.get("constant_declaration")
+        attribute = identity.get("attribute")
+        blocks = [
+            ("grammar.constant_access", access, ("node", "scope", "name")),
+            ("grammar.constant_declaration", declared, ("node", "name", "value")),
+            ("identity.namespace", identity.get("namespace"), ("declaration",)),
+            ("identity.attribute", attribute, ("node", "list", "argument", "literals")),
+            ("identity.attribute", attribute, ("literal_content",)),
+            ("identity", identity, ("written_names", "comment", "call_argument", "call_literals")),
+            ("identity", identity, ("call_literal_content", "call_literal_delimiters")),
+        ]
+        keys = [
+            (f"{prefix}.{key}", _names(block, key), _TYPE)
+            for prefix, block, found in blocks
+            for key in found
+        ]
+        # A call's arguments are its child in that field, else of that node type.
+        keys.append(("identity.call_arguments", _names(identity, "call_arguments"), _EITHER))
+        fields = [
+            ("identity.namespace", identity.get("namespace"), "name_child"),
+            ("identity.attribute", attribute, "arguments"),
+            ("identity.attribute", attribute, "argument_name"),
+            ("identity", identity, "call_argument_name"),
+        ]
+        keys += [(f"{prefix}.{key}", _names(block, key), _FIELD) for prefix, block, key in fields]
+        language = str(grammar["language"])
+        problems.extend(
+            Problem(
+                ExitCode.RULE_NOT_EXECUTABLE,
+                f"{pack.name.pack}/{MANIFEST_FILENAME}: {reason}",
+                {"pack": pack.name.pack, "file": MANIFEST_FILENAME},
+            )
+            for reason in _undefined(language, keys)
+        )
+        for source, entry in imports.get(pack.name.pack, []):
+            kinds = ("ast", "group_ast", "clause")
+            found = [(f"imports.{k}", _names(entry, k), _TYPE) for k in kinds]
+            found.append(("imports.facts", _names(entry, "facts"), _FIELD))
+            problems.extend(
+                Problem(
+                    ExitCode.RULE_NOT_EXECUTABLE,
+                    f"{source}: {reason}",
+                    {"pack": pack.name.pack, "file": source.split("/", 1)[1]},
+                )
+                for reason in _undefined(language, found)
+            )
+    return problems
+
+
+def _names(block: object, key: str) -> list[str]:
+    """The text, or the texts of the list or of the mapping's values, at ``key`` of a mapping;
+    empty for anything else."""
+    value = block.get(key) if isinstance(block, Mapping) else None
+    value = list(value.values()) if isinstance(value, Mapping) else value
+    if isinstance(value, str):
+        return [value]
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
 def _collisions(
     rules: Sequence[Rule],
     sources: Sequence[str],
@@ -1513,7 +1664,7 @@ def _grammar(
 ) -> Grammar:
     """The grammar of the pack that declares the file type read as a tree, and pins one.
 
-    Its ``identity`` block, an open object in the manifest schema, gives the full-name parts and
+    Its ``identity`` block gives the full-name parts and
     separator, the namespace declaration and its name field, and the written-name node types. The
     class constant keys come from the ``grammar`` block of the first pack that reads the file type
     and declares them; the manifest schema refuses one without the other.
@@ -3409,26 +3560,10 @@ def _read_forward_end(edge: object) -> EdgeSpec:
     if isinstance(source, list):
         parts = tuple(_read_part(part) for part in source) or (("file", ""),)
         where = end.get("where", [{"listed_at": None}])
-        conditions = where if isinstance(where, list) else [None]
-        listed: object = None
-        seen = False
-        matches: str | None = None
-        not_matches: list[str] = []
         refused = "an edge end takes a key, or a list source with a template and at most one each, "
         refused += "or from: [] with a template alone, and where conditions "
         refused += "listed_at, matches (a glob on each key) and not_matches (a glob on each key)"
-        for condition in conditions:
-            if not isinstance(condition, dict) or len(condition) != 1:
-                raise _Unsupported(refused)
-            ((name, value),) = condition.items()
-            if name == "listed_at" and not seen:
-                listed, seen = value, True
-            elif name == "matches" and matches is None and isinstance(value, str):
-                matches = value
-            elif name == "not_matches" and isinstance(value, str):
-                not_matches.append(value)
-            else:
-                raise _Unsupported(refused)
+        listed, seen, matches, not_matches = _edge_where(where, refused)
         eaches = sum(mode == "each" for mode, _ in parts)
         if (
             eaches > 1
@@ -3450,20 +3585,48 @@ def _read_forward_end(edge: object) -> EdgeSpec:
             not_matches=tuple(not_matches),
             to_type=to_type,
         )
-    where = end.get("where")
-    matches = None
-    if where is not None:
-        found = where[0].get("matches") if isinstance(where, list) and len(where) == 1 else None
-        if not isinstance(found, str) or set(where[0]) != {"matches"}:
-            raise _Unsupported("an edge where is not one matches glob")
-        matches = found
+    refused = "an edge end that reads a key takes where conditions matches (a glob on each value, "
+    refused += "once) and not_matches (a glob on each value)"
+    _, seen, matches, not_matches = _edge_where(end.get("where", []), refused)
+    if seen:
+        raise _Unsupported(refused)
     pattern = _regex(end["pattern"]) if "pattern" in end else None
     if not isinstance(end.get("each", False), bool):
         raise _Unsupported("an edge each is not true or false")
     path = TEXT if source == "text" else _key_path(source)
     return EdgeSpec(
-        edge["kind"], path, end.get("each", False), matches, pattern, template, (), to_type=to_type
+        edge["kind"],
+        path,
+        end.get("each", False),
+        matches,
+        pattern,
+        template,
+        (),
+        not_matches=tuple(not_matches),
+        to_type=to_type,
     )
+
+
+def _edge_where(where: object, refused: str) -> tuple[object, bool, str | None, list[str]]:
+    """An edge end's ``where``: its ``listed_at`` value and whether one is written, its one
+    ``matches`` glob or ``None``, and its ``not_matches`` globs; ``refused`` names the forms."""
+    listed: object = None
+    seen = False
+    matches: str | None = None
+    not_matches: list[str] = []
+    for condition in where if isinstance(where, list) else [None]:
+        if not isinstance(condition, dict) or len(condition) != 1:
+            raise _Unsupported(refused)
+        ((name, value),) = condition.items()
+        if name == "listed_at" and not seen:
+            listed, seen = value, True
+        elif name == "matches" and matches is None and isinstance(value, str):
+            matches = value
+        elif name == "not_matches" and isinstance(value, str):
+            not_matches.append(value)
+        else:
+            raise _Unsupported(refused)
+    return listed, seen, matches, not_matches
 
 
 def _read_part(part: object) -> tuple[str, str]:

@@ -136,7 +136,7 @@ A written name that no file declares, such as the method of a `\Drupal::` shortc
 its end through a table the rutter carries. `tables` is a top-level key of `pack.yaml`: a map from
 a table's name to a map of written name to node name. The Drupal pack declares several; two of them:
 
-```yaml drupal_basic@0.4.0/pack.yaml
+```yaml drupal_basic@0.5.0/pack.yaml
 # Name tables that call/call.yaml looks a written name up in.
 tables:
   # Each static method of core's Drupal class, as of Drupal 11.4, that gets one fixed service from
@@ -157,7 +157,7 @@ the nearer pack's wins whole, so a key that only the farther one holds is not fo
 a table that none of them declares refuses the map with exit 26, naming the `tables` key.
 `periplus validate` checks this too and gives the same message.
 
-```yaml drupal_basic@0.4.0/call/call.yaml
+```yaml drupal_basic@0.5.0/call/call.yaml
 # \Drupal::logger('my_module'), \Drupal::currentUser() and the other shortcuts, to the service the
 # table shortcut_services gives for the method's name. Inferred: the table, not the file, names the
 # service. The methods other rules read, and getContainer, are left to them; setContainer and
@@ -347,7 +347,7 @@ The project's classes extend and implement classes the map never reads, such as 
 `ancestry` and its `names`. The Drupal pack declares two groups, `core_classes` and
 `core_interfaces`:
 
-```yaml drupal_basic@0.4.0/pack.yaml
+```yaml drupal_basic@0.5.0/pack.yaml
 # The core and Symfony classes and interfaces that the custom code builds on and the map never
 # reads. Each one an inherits or implements edge reaches becomes a boundary node this pack draws,
 # with no location. A custom class that descends from a name with a type takes that type: those
@@ -667,6 +667,13 @@ key that is dropped gives no edge and no node. `listed_at` and `matches` may eac
 Any other condition, a repeat of those two, a glob that is not a string, or a glob on a list with
 no `each` part refuses the edge, and the rule is not run.
 
+An end that reads one key, `from: {key: ...}`, takes the same `matches` and `not_matches`, as
+globs on each value it reads. `where: [{matches: '*+*'}, {not_matches: '*,*'}]` keeps a value
+that holds a plus and no comma, so the `pattern` meets only values it can fill. A value they
+leave out gives no edge and lists no skipped row. The globs test text: a value that is a
+mapping or a list where text is read still lists its row, whatever the globs say. `matches` may
+appear once; `listed_at`, any other condition or a glob that is not a string refuses the edge.
+
 ## An edge from the file: enclosing_file
 
 A declaration rule's edge may start or end at the file that holds the match, `from: enclosing_file`,
@@ -678,7 +685,7 @@ twins in one file and share the match through a YAML anchor: `match: &m {...}`, 
 rule made a node for the file, the edge is skipped and `skipped` says
 `no value for enclosing_file`. This is `drupal_js_basic` linking a script to its behavior:
 
-```yaml drupal_js_basic@0.1.0/behavior/behavior.yaml
+```yaml drupal_js_basic@0.2.0/behavior/behavior.yaml
 - rule: behavior_from_assignment_in_file
   reads: file
   in: [js_source]
@@ -851,7 +858,7 @@ that class's assignment of it, to the assigned parameter of the assigning method
 Every step names a whole id with `node:` or follows an edge. The `try` step then finds the class
 that declares the method, as in the rule above. The `calls` edge runs from the method around the
 call to `<declarer>::<method>`, at the call site's line, inferred.
-`drupal_basic@0.4.0/service` holds the same walk for a property assigned `\Drupal::service('<id>')`, in single or double quotes: it follows
+`drupal_basic@0.5.0/service` holds the same walk for a property assigned `\Drupal::service('<id>')`, in single or double quotes: it follows
 `service_class` from that service to its class. Its `service_chain_calls.yaml` and
 `service_local_calls.yaml` take the same walk for a call on the service written in one expression
 and on a method's local variable assigned the service.
@@ -865,7 +872,7 @@ parent class through a property only a child assigns gives no edge: no rule walk
 to the child's assignment. A property typed by a union of two or more class names gives no edge
 either, and neither does a property set in `create()` from `$container->get('<id>')`. Such a call keeps its
 call site node, with no `calls` edge. In a Drupal class,
-`drupal_basic@0.4.0/call/service_through_create.yaml` gives that call a `calls_service` edge to
+`drupal_basic@0.5.0/call/service_through_create.yaml` gives that call a `calls_service` edge to
 the service `create()` names, at the call's line.
 
 ## Keys the schemas accept and the engine does not run

@@ -1,0 +1,570 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call config_call.yaml or config_form_edit.yaml reads a configuration name from, where a
+# variable stands in the name: the name is known only when the code runs, as getEditable($name)
+# inside a foreach over listAll(). Each such call is kept as a php.call_site node marked resolution
+# runtime, with has_call_site and call_site_in edges to the method or function around it, and no
+# edge to a configuration object. The twins follow call/runtime_argument.yaml: \Drupal::config(),
+# get() and getEditable() on a config factory as config_call.yaml knows one, and $this->config(),
+# in a method, in a function, outside any function and in a method of an anonymous class; and
+# getLanguageConfigOverride($langcode, $name) on a language manager, an object written ending in
+# languageManager or language_manager, whose second argument holds a variable; the factory and
+# language manager calls also written with ?->. $this->config()
+# outside a class runs only in a closure bound to an object or in a file included from a method;
+# it is marked wherever it is written, as $this->redirect() is.
+# A method's id ends in (runtime), so it stays apart from the call site php_basic gives the same
+# callee. A variable assigned a text a few lines above is not followed.
+#
+# Limits: a variable after a comma inside a nested call in the argument gives no node; a call in an
+# *.api.php file, which documents and never runs, is not read.
+
+rules:
+# \Drupal::config($name), in a method.
+- rule: runtime_config_read_by_drupal
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: &function_endings [php, engine, module, install, theme, inc, profile, post_update.php, deploy.php]
+    where: &drupal_where
+    - name_matches: {child: scope, pattern: '\\?Drupal'}
+    - name_matches: {child: name, pattern: config}
+    - name_matches: {child: arguments, pattern: &first_variable '(?s)\(\s*[^,$]*\$.*'}
+  id: &scoped_id
+    from: [enclosing_type, enclosing_method, scope, name]
+    template: "{enclosing_type}::{enclosing_method}::{scope}::{name}"
+  emits: &runtime_node
+  - node: {type: php.call_site}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+
+- rule: runtime_config_read_by_drupal_in
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *function_endings
+    where: *drupal_where
+  id: *scoped_id
+  emits: &runtime_edges
+  - edge: {kind: has_call_site, from: enclosing_method, to: this_node}
+  - edge: {kind: call_site_in, from: this_node, to: enclosing_method}
+  confidence: declared
+
+# get($name) and getEditable($name) on a config factory, in a method.
+- rule: runtime_config_from_factory
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: &factory_where
+    - name_matches: {child: object, pattern: &factory_object '(?s).*(?:configFactory|config_factory)(?:\(\))?|(?:\$container|\$this->container|\\?Drupal::getContainer\(\))->get\([''"]config\.factory[''"]\)|\\?Drupal::service\([''"]config\.factory[''"]\)'}
+    - name_matches: {child: name, pattern: 'get|getEditable'}
+    - name_matches: {child: arguments, pattern: *first_variable}
+  id: &member_runtime_id
+    from: [enclosing_type, enclosing_method, declared_name, name]
+    template: "{enclosing_type}::{enclosing_method}::{declared_name}->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_from_factory_in
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: *factory_where
+  id: *member_runtime_id
+  emits: *runtime_edges
+  confidence: declared
+
+# $this->config($name), in a method.
+- rule: runtime_config_own_method
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: &own_where
+    - name_matches: {child: object, pattern: '\$this'}
+    - name_matches: {child: name, pattern: config}
+    - name_matches: {child: arguments, pattern: *first_variable}
+  id: *member_runtime_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_own_method_in
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: *own_where
+  id: *member_runtime_id
+  emits: *runtime_edges
+  confidence: declared
+
+# The same in a function, as call/runtime_argument_in_function.yaml.
+- rule: runtime_config_read_by_drupal_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *drupal_where
+  id: &function_scoped_id
+    from: [enclosing_type, scope, name]
+    template: "{enclosing_type}::{scope}::{name}"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_read_by_drupal_in_function_in
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *drupal_where
+  id: *function_scoped_id
+  emits: &function_runtime_edges
+  - edge: {kind: has_call_site, from: enclosing_class, to: this_node}
+  - edge: {kind: call_site_in, from: this_node, to: enclosing_class}
+  confidence: declared
+
+- rule: runtime_config_from_factory_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *factory_where
+  id: &function_member_id
+    from: [enclosing_type, declared_name, name]
+    template: "{enclosing_type}::{declared_name}->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_from_factory_in_function_in
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *factory_where
+  id: *function_member_id
+  emits: *function_runtime_edges
+  confidence: declared
+
+- rule: runtime_config_own_method_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *own_where
+  id: *function_member_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_own_method_in_function_in
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *own_where
+  id: *function_member_id
+  emits: *function_runtime_edges
+  confidence: declared
+
+# getLanguageConfigOverride($langcode, 'mymod.item.' . $id) on a language manager: the name is the
+# second argument.
+- rule: runtime_config_language_override
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: &override_where
+    - name_matches: {child: object, pattern: '(?s).*(?:languageManager|language_manager)(?:\(\))?|(?:\$container|\$this->container|\\?Drupal::getContainer\(\))->get\([''"]language_manager[''"]\)|\\?Drupal::service\([''"]language_manager[''"]\)'}
+    - name_matches: {child: name, pattern: getLanguageConfigOverride}
+    - name_matches: {child: arguments, pattern: '(?s)\((?:[^,()''"]|''[^'']*''|"[^"]*"|\([^()]*\))*,(?:[^,''"]|''[^'']*''|"[^"]*")*\$.*'}
+  id: *member_runtime_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_language_override_in
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: *override_where
+  id: *member_runtime_id
+  emits: *runtime_edges
+  confidence: declared
+
+- rule: runtime_config_language_override_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *override_where
+  id: *function_member_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_language_override_in_function_in
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *override_where
+  id: *function_member_id
+  emits: *function_runtime_edges
+  confidence: declared
+
+# The same outside any function, and in a method of an anonymous class, as
+# call/runtime_argument_outside_function.yaml: a node with no edge, its id from the file's path.
+- rule: runtime_config_read_by_drupal_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *function_endings
+    where:
+    - &drupal_scope {name_matches: {child: scope, pattern: '\\?Drupal'}}
+    - &drupal_config_name {name_matches: {child: name, pattern: config}}
+    - &variable_first {name_matches: {child: arguments, pattern: *first_variable}}
+    - &outside_function {not_within: [method_declaration, function_definition]}
+  id:
+    from: [file_path, scope, name]
+    template: "{file_path}::{scope}::{name}"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_read_by_drupal_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *function_endings
+    where: [*drupal_scope, *drupal_config_name, *variable_first, &in_anonymous_class {within: [anonymous_class]}]
+  id:
+    from: [file_path, scope, name]
+    template: "{file_path}::class@anonymous::{scope}::{name}"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_from_factory_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where:
+    - &factory_receiver {name_matches: {child: object, pattern: *factory_object}}
+    - &factory_method {name_matches: {child: name, pattern: 'get|getEditable'}}
+    - *variable_first
+    - *outside_function
+  id: &file_member_id
+    from: [file_path, declared_name, name]
+    template: "{file_path}::{declared_name}->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_from_factory_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: [*factory_receiver, *factory_method, *variable_first, *in_anonymous_class]
+  id: &anonymous_member_id
+    from: [file_path, declared_name, name]
+    template: "{file_path}::class@anonymous::{declared_name}->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_language_override_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where:
+    - &override_object {name_matches: {child: object, pattern: '(?s).*(?:languageManager|language_manager)(?:\(\))?|(?:\$container|\$this->container|\\?Drupal::getContainer\(\))->get\([''"]language_manager[''"]\)|\\?Drupal::service\([''"]language_manager[''"]\)'}}
+    - &override_name {name_matches: {child: name, pattern: getLanguageConfigOverride}}
+    - &variable_second {name_matches: {child: arguments, pattern: '(?s)\((?:[^,()''"]|''[^'']*''|"[^"]*"|\([^()]*\))*,(?:[^,''"]|''[^'']*''|"[^"]*")*\$.*'}}
+    - *outside_function
+  id: *file_member_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_language_override_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: [*override_object, *override_name, *variable_second, *in_anonymous_class]
+  id: *anonymous_member_id
+  emits: *runtime_node
+  confidence: declared
+
+
+- rule: runtime_config_own_method_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where:
+    - &this_object {name_matches: {child: object, pattern: '\$this'}}
+    - &own_config_name {name_matches: {child: name, pattern: config}}
+    - *variable_first
+    - *outside_function
+  id: *file_member_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_own_method_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: [*this_object, *own_config_name, *variable_first, *in_anonymous_class]
+  id: *anonymous_member_id
+  emits: *runtime_node
+  confidence: declared
+
+# The ?-> forms: get($name) and getEditable($name) on a config factory, and
+# getLanguageConfigOverride($langcode, $name) on a language manager, in each place above. The id
+# writes ?-> so it does not merge with a -> call to the same callee.
+- rule: runtime_config_from_factory_nullsafe
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: *factory_where
+  id: &method_nullsafe_id
+    from: [enclosing_type, enclosing_method, declared_name, name]
+    template: "{enclosing_type}::{enclosing_method}::{declared_name}?->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_from_factory_nullsafe_in
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: *factory_where
+  id: *method_nullsafe_id
+  emits: *runtime_edges
+  confidence: declared
+
+- rule: runtime_config_from_factory_nullsafe_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *factory_where
+  id: &function_nullsafe_id
+    from: [enclosing_type, declared_name, name]
+    template: "{enclosing_type}::{declared_name}?->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_from_factory_nullsafe_in_function_in
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *factory_where
+  id: *function_nullsafe_id
+  emits: *function_runtime_edges
+  confidence: declared
+
+- rule: runtime_config_language_override_nullsafe
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: *override_where
+  id: *method_nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_language_override_nullsafe_in
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: *override_where
+  id: *method_nullsafe_id
+  emits: *runtime_edges
+  confidence: declared
+
+- rule: runtime_config_language_override_nullsafe_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *override_where
+  id: *function_nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_language_override_nullsafe_in_function_in
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    holder: function_definition
+    where: *override_where
+  id: *function_nullsafe_id
+  emits: *function_runtime_edges
+  confidence: declared
+
+- rule: runtime_config_from_factory_nullsafe_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: [*factory_receiver, *factory_method, *variable_first, *outside_function]
+  id: &file_nullsafe_id
+    from: [file_path, declared_name, name]
+    template: "{file_path}::{declared_name}?->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_from_factory_nullsafe_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: [*factory_receiver, *factory_method, *variable_first, *in_anonymous_class]
+  id: &anonymous_nullsafe_id
+    from: [file_path, declared_name, name]
+    template: "{file_path}::class@anonymous::{declared_name}?->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_language_override_nullsafe_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: [*override_object, *override_name, *variable_second, *outside_function]
+  id: *file_nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_config_language_override_nullsafe_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *function_endings
+    where: [*override_object, *override_name, *variable_second, *in_anonymous_class]
+  id: *anonymous_nullsafe_id
+  emits: *runtime_node
+  confidence: declared

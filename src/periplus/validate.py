@@ -31,11 +31,15 @@ project's settings values when a settings file resolves, so a problem ``map`` wo
 pack for is reported here with the same code and message. Inside a project that pins the pack, or
 a pack that depends on it, and whose pinned packs all resolve their dependencies, it checks every
 pinned pack, as ``map`` does, and resolves folders against them; otherwise it checks the pack and
-the packs it depends on. Inside such a project a value the pack declares that the settings do not
-give is refused as ``map`` refuses it; elsewhere no value is asked for. A pack that fails its
-schema is refused by ``map`` before its rules are checked, so its schema errors are listed once,
-the text form says that, and the other packs' problems are still reported. Folders resolve only
-against packs that pass their schema, and only when the named pack passes its own.
+the packs it depends on. A pinned pack resolves its dependencies by the project's pins, as in map.
+Each problem of map's walk of the pinned packs is reported once, since map refuses the project for
+it: a dependency nothing carries, a name two directories carry, an unreadable manifest, or a
+cycle. A pack whose own dependencies do not all resolve has its schema checked but not its rules,
+as in map. Inside such a project a value the pack declares that the
+settings do not give is refused as ``map`` refuses it; elsewhere no value is asked for. A pack
+that fails its schema is refused by ``map`` before its rules are checked, so its schema errors are
+listed once, the text form says that, and the other packs' problems are still reported. Folders
+resolve only against packs that pass their schema, and only when the named pack passes its own.
 """
 
 from __future__ import annotations
@@ -50,7 +54,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError, best_match
 from ruamel.yaml.error import YAMLError
 
-from periplus.engine.select import folder_problems
+from periplus.engine.select import folder_problems, reachable
 from periplus.errors import ExitCode, Problem
 from periplus.manifest import MANIFEST_FILENAME, LoadedPack, resolve_pack_order
 from periplus.mapshared import _section
@@ -185,25 +189,32 @@ def validate(
     pins = (
         resolution.settings.packs.value if resolution.settings and resolution.settings.packs else ()
     )
-    pack, path, version, order = _locate(requested, resolution.candidates, pins, problems)
+    pinned, unresolved = resolve_pack_order(resolution.packs, resolution.candidates)
+    pack, path, version, order = _locate(requested, resolution.candidates, pins, pinned, problems)
     if pack is None:
         return _report(requested, None, (), (), problems)
     unreadable: list[Problem] = []
     checked, errors = _check_directory(pack, unreadable)
     problems.extend(unreadable)
     # Imported here: `periplus.engine.check` imports this module.
-    from periplus.engine.check import _folder_conflicts, _schema_problems, reachable
+    from periplus.engine.check import _folder_conflicts, _schema_problems
     from periplus.engine.check import checked as engine_checked
 
     in_project = any(
         s.kind == "project" and s.status == "used" for s in resolution.settings_sources
     )
     values, origins = settings_values(resolution.settings)
-    pinned, unresolved = resolve_pack_order(resolution.packs, resolution.candidates)
     # One directory, one parse: a pinned pack `order` already loaded is that object.
     loaded = {pack.path: pack for pack in order}
     pinned = tuple(loaded.get(pack.path, pack) for pack in pinned)
     named = any(pack.path == path for pack in pinned)
+    # Map refuses the project for a problem of its pinned walk, so the run reports it, and once:
+    # a cycle the named pack's own walk entered at another pack is listed as map writes it.
+    problems[:] = [p for p in problems if not any(_same_cycle(p, q) for q in unresolved)]
+    problems.extend(p for p in unresolved if p not in problems)
+    # Map checks no rule of a pack whose dependencies do not all resolve.
+    if not reachable(pack, order) <= {p.name.pack for p in order}:
+        return _report(requested, path, checked, errors, problems, version)
     # Map checks every pinned pack when they all resolve, and this run checks what map checks.
     scope = pinned if in_project and named and not unresolved else order
     rule_set, refused = engine_checked(scope, values, origins, require_values=in_project and named)
@@ -250,6 +261,7 @@ def _locate(
     requested: str,
     candidates: Sequence[PackCandidate],
     pins: Sequence[str],
+    walk: Sequence[LoadedPack],
     problems: list[Problem],
 ) -> tuple[LoadedPack | None, str | None, str | None, tuple[LoadedPack, ...]]:
     """One pack name, or ``name@version``, resolved to the directory that carries it, or to nothing,
@@ -305,6 +317,15 @@ def _locate(
             return None, None, None, ()
         entries = pinned
 
+    # A pack the project pins resolves its dependencies by the project's pins, as in map: ``walk``
+    # is map's walk of the pinned packs, whose problems the caller reports.
+    entry = entries[0] if len(entries) == 1 and entries[0] in pins else None
+    chosen = next((p for p in walk if f"{p.name.pack}@{p.name.version}" == entry), None)
+    if chosen is not None:
+        within = reachable(chosen, walk)
+        order = tuple(p for p in walk if p.name.pack in within)
+        return chosen, chosen.path, chosen.name.version, order
+
     matches, pin_problems = match_pins(entries, candidates)
     order, walk_problems = resolve_pack_order(matches, candidates)
     problems.extend(pin_problems)
@@ -314,6 +335,14 @@ def _locate(
     if loaded is None:
         return None, None, None, ()
     return loaded, loaded.path, loaded.name.version, order
+
+
+def _same_cycle(one: Problem, other: Problem) -> bool:
+    """Whether two problems name one dependency cycle, whichever pack each walk entered it at."""
+    if one.code != ExitCode.DEPENDS_CYCLE or other.code != ExitCode.DEPENDS_CYCLE:
+        return False
+    first, second = (p.detail["cycle"].split(" -> ")[:-1] for p in (one, other))
+    return any(first[i:] + first[:i] == second for i in range(len(first)))
 
 
 def _ambiguous(name: str, copies: Sequence[PackCandidate]) -> Problem:

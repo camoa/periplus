@@ -51,7 +51,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["provider", "provider_version", "language", "grammar_version"],
-      "description": "Only a pack that owns a language declares this. A domain pack gets its grammars by depending on packs that own them, because a domain pack owning a language means every domain pack touching that language redeclares it and they drift.",
+      "description": "Only a pack that owns a language declares this. A domain pack gets its grammars by depending on packs that own them, because a domain pack owning a language means every domain pack touching that language redeclares it and they drift. Each key of this block and of identity that names a tree node type or a field, and the ast, group_ast, clause and facts of each imports entry in the pack's files, is checked against this grammar before any file is read: a name it does not define is refused, and so is a supertype where a node type is read. The fields: identity.namespace.name_child, identity.attribute.arguments and .argument_name, identity.call_argument_name, and the values of an imports entry's facts; identity.call_arguments is a field or a node type.",
       "properties": {
         "provider":         {"enum": ["tree-sitter"]},
         "provider_version": {"$ref": "#/$defs/exactVersion"},
@@ -213,9 +213,54 @@
 
     "identity": {
       "type": "object",
-      "additionalProperties": true,
-      "description": "How this language composes a qualified name, folds case, and what it must never normalise. Shape not yet derived from enough packs to close.",
+      "additionalProperties": false,
+      "description": "How this language composes a qualified name and reads names, attributes and call arguments in its tree. Closed: a key the engine does not read is refused.",
       "properties": {
+        "qualified_name": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The parts of a full name, in order, each a value such as namespace or declared_name, and the text that joins them.",
+          "properties": {
+            "parts": {"type": "array", "items": {"type": "string", "minLength": 1}},
+            "separator": {"type": "string"}
+          }
+        },
+        "namespace": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Where a file's namespace comes from: the tree node type that declares it and the field that holds its name, or a path value of the file.",
+          "properties": {
+            "declaration": {"type": "string"},
+            "name_child": {"type": "string"},
+            "path_value": {"type": "string"}
+          }
+        },
+        "written_names": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "The tree node types of a name as written in the code, which a reference resolves."},
+        "resolve": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {"type": "string"},
+              {"type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": {"type": "string"}}
+            ]
+          },
+          "description": "The resolution steps a written name goes through, in order: a step that takes no text, or a mapping of one step to its text."
+        },
+        "comment": {"type": "string", "description": "The tree node type of a comment, where a docblock and an annotation are read."},
+        "attribute": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How an attribute is read: its tree node type, its list, its arguments field, one argument's node type and name field, and its text literals.",
+          "properties": {
+            "node": {"type": "string"},
+            "list": {"type": "string"},
+            "arguments": {"type": "string"},
+            "argument": {"type": "string"},
+            "argument_name": {"type": "string"},
+            "literals": {"type": "array", "items": {"type": "string", "minLength": 1}},
+            "literal_content": {"type": "string"}
+          }
+        },
         "call_arguments": {"type": "string", "description": "The tree field of a call that holds its arguments, read by an id or a reference end from {argument: N}; on a call node without that field, its first named child of that node type. Default: arguments."},
         "call_argument": {"type": "string", "description": "The tree node type that holds one argument of a call; its value is its last named child. Without it, each named child of the arguments field is one argument, a comment or other extra node left out."},
         "call_argument_name": {"type": "string", "description": "The field of an argument that holds its name. A named argument is found by its name, not its position, and its value is its last named child."},

@@ -19,9 +19,9 @@ own rutter `myproject`, planted under [Where a rule belongs](#where-a-rule-belon
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.4.0
+  - drupal_basic@0.5.0
   - js_basic@0.0.2
-  - drupal_js_basic@0.1.0
+  - drupal_js_basic@0.2.0
   - myproject@0.0.1
 ```
 
@@ -145,8 +145,8 @@ Files that did not parse cleanly:
   none
 
 Packs:
-  drupal_basic 0.4.0
-  drupal_js_basic 0.1.0
+  drupal_basic 0.5.0
+  drupal_js_basic 0.2.0
   js_basic 0.0.2
   myproject 0.0.1
   php_basic 0.3.0
@@ -436,9 +436,9 @@ second project, `joined-only`, beside the planted one, holds one script with onl
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.4.0
+  - drupal_basic@0.5.0
   - js_basic@0.0.2
-  - drupal_js_basic@0.1.0
+  - drupal_js_basic@0.2.0
 ```
 
 <!-- nav-file: joined-only/web/modules/custom/join/js/join.js -->
@@ -496,8 +496,8 @@ Files that did not parse cleanly:
   none
 
 Packs:
-  drupal_basic 0.4.0
-  drupal_js_basic 0.1.0
+  drupal_basic 0.5.0
+  drupal_js_basic 0.2.0
   js_basic 0.0.2
   php_basic 0.3.0
   twig_basic 0.1.0
@@ -585,8 +585,8 @@ Files that did not parse cleanly:
   none
 
 Packs:
-  drupal_basic 0.4.0
-  drupal_js_basic 0.1.0
+  drupal_basic 0.5.0
+  drupal_js_basic 0.2.0
   js_basic 0.0.2
   myproject 0.0.1
   php_basic 0.3.0

@@ -326,9 +326,10 @@ type the edge kind allows.
 Two `where` conditions of a tree declaration or reference rule read the tree nodes from the match's
 parent up to its nearest holder, that holder included; the match's own type is not among them.
 `within: [<node type>, ...]` passes a match only when one of those nodes has one of the types;
-`not_within: [<node type>, ...]` passes it only when none has. The type names are not checked
-against the grammar when the rutter loads, so a misspelt type in `within` never holds, and one in
-`not_within` never leaves a match out.
+`not_within: [<node type>, ...]` passes it only when none has. Each type name is checked against
+the grammar of the rule's file type when the rutter loads: a name the grammar does not define,
+such as a misspelt one, refuses the rule with exit 26, and the message names the rule, the key and
+the name.
 With no holder, the nodes run up to the file's root, or to a node that holds a body no rule fires
 on. A holder above the nearest one is never read. Two rules then split one shape, a call in a
 method's own body and a call in a closure inside it:
@@ -547,7 +548,7 @@ src/periplus/packs, and `tests/test_demo_c_drupal.py` maps a class constant argu
 constant, `getStorage(MyType::ENTITY_TYPE)`, declared once as text. Two keys of the manifest's
 `grammar` block let the argument read it:
 
-```yaml drupal_basic@0.4.0/pack.yaml
+```yaml drupal_basic@0.5.0/pack.yaml
 # A call argument written MyType::ENTITY_TYPE, self::X or static::X stands for the text that
 # constant is declared with, when a mapped file declares it as one text literal. A constant read
 # as parent::X, of core, of contrib, or declared by an expression gives the row "argument N is a

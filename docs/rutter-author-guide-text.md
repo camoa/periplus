@@ -220,7 +220,7 @@ A capture that is also a settings value stays refused, as for any template.
 A data rule can turn each key under a list into the path of another file. A path value on the
 file's type gives the folder the file sits in, and the edge's `to` joins it with each key:
 
-```yaml drupal_js_basic@0.1.0/pack.yaml
+```yaml drupal_js_basic@0.2.0/pack.yaml
     yml:
       endings: [yml]
       reader: data
@@ -283,20 +283,25 @@ literal, or the written name a reference rule's step cannot resolve.
 
 An end whose source is absent states no edge, and leaves no row: a capture that took no part,
 named directly or by a template no other capture of which took part, a template naming a value nothing gave, a declaration with no written name, an attribute argument
-not written, or a data rule's key path that reaches nothing. Packs pick between two rules or two
+not written, or a data rule's key path that reaches nothing or only null. Packs pick between two rules or two
 edges that way, as `drupal_basic` does for a permission with and without a plus sign. An optional
 key a file leaves out is silent by design: the file does not state that relation. An id that
 names an absent value makes nothing and leaves no row, on a data rule as on a text rule.
 
 A data rule's `where`, `pattern` and `listed_at` pick between edges, so a value they leave out
-leaves no row. A data edge leaves its row when it makes no end at all and lost a value its filter
-did not leave out: a value that is not text, such as a mapping or a list, a template left without
-a value, or, in the list form, a fixed key the entry lacks. A number, true or false is text. This
-holds for a single key, a key path with a star and the list form with `each` alike. A key path
-that reaches nothing, as an item under a star that lacks the key, gives no value and no row. An
-edge that makes an end from some values lists no row for the ones it lost. A `listed_at` path the
-entry does not hold lists nothing, so it leaves every end out, as a filter does. A data rule leaves `fired and emitted nothing` only when a key path of its edges
-reached a value and it made no edge and left no edge's row. A rule whose filters left out every
+leaves no row. A data edge leaves its row when it lost a value its filter did not leave out: a
+value that is not text, such as a mapping or a list, a template left without a value, or, in the
+list form, a fixed key the entry lacks. A number, true or false is text. This holds for a single
+key, a key path with a star and the list form with `each` alike, and also when the edge made ends
+from its other values. A fire lists one row per edge, at the fire's line, however many values
+the edge lost. A key path that reaches nothing, as an item under a star that lacks the key, gives
+no value and no row. A null value, written `~`, `null` or left empty, is nothing in the same way:
+a key whose value is null is a key left out, and a null item among others is an item left out.
+An empty list or mapping states nothing too, and so does one read with `each` whose every item
+is null; a list or mapping that holds a value, where text is read, still lists its row.
+A `listed_at` path the entry does not hold lists nothing, so it leaves every end out, as a filter
+does. A data rule leaves `fired and emitted nothing` only when a key path of its edges reached a
+value and it made no edge and left no edge's row. A rule whose filters left out every
 value it reached, in the whole map, is listed once under Rules that fired and made nothing. A
 binding rule never leaves either row, since it makes no node or edge.
 

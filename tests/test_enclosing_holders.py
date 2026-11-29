@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from test_demo_b_support import clean_map, edge_set, plant, settings
+from test_demo_b_support import clean_map, edge_set, map_site, plant, settings
 
 PACK = """\
 pack: probe
@@ -464,6 +464,33 @@ def test_without_the_condition_the_reference_outside_any_method_lists_its_row(
     assert report.skipped == (
         ("src/Crate.php", 2, "makes_outside_labels", "no enclosing declaration is mapped"),
     )
+
+
+def test_a_tree_node_type_the_grammar_lacks_is_refused_before_a_file_is_read(
+    tmp_path: Path,
+) -> None:
+    """within and not_within name tree node types the grammar of the rule's file type must
+    define: a misspelt one is refused at load with the rule, the key and the name, and the rest
+    of the rule set is unchanged."""
+    rules = REFERENCES.replace("[attribute_list]", "[atribute_list, attribute_list]").replace(
+        "[anonymous_function]", "[anonymus_function]"
+    )
+    plant(
+        tmp_path,
+        {
+            ".periplus/settings.yml": "periplus_version: 0\npacks: [own@0.0.1]\n",
+            ".periplus/packs/own@0.0.1/pack.yaml": PACK.replace("pack: probe", "pack: own"),
+            ".periplus/packs/own@0.0.1/rules/own.yaml": rules,
+            "src/Crate.php": REFERENCES_SOURCE,
+        },
+    )
+    report, _ = map_site(tmp_path)
+    assert [p.message for p in report.problems] == [
+        "own/rules/own.yaml: the rule makes_in_closures cannot be executed: within names "
+        "anonymus_function, no node type of the php grammar",
+        "own/rules/own.yaml: the rule makes_outside_labels cannot be executed: not_within names "
+        "atribute_list, no node type of the php grammar",
+    ]
 
 
 def test_the_map_is_the_same_bytes_from_two_folders(tmp_path: Path) -> None:

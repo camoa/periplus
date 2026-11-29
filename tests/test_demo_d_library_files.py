@@ -10,7 +10,7 @@ from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
 
 FOLDER = "web/modules/custom/mymodule"
-JS_PACKS = "  - drupal_basic@0.4.0\n  - js_basic@0.0.2\n  - drupal_js_basic@0.1.0\n"
+JS_PACKS = "  - drupal_basic@0.5.0\n  - js_basic@0.0.2\n  - drupal_js_basic@0.2.0\n"
 
 LOCAL_PACK = """\
 pack: localjs
@@ -232,7 +232,7 @@ def test_a_project_local_pack_writes_the_same_file_links_as_the_bundled_rutters(
 
     _, bundled = _map(tmp_path, "bundled.json")
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.4.0\n  - js_basic@0.0.2\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.5.0\n  - js_basic@0.0.2\n"
         "  - localjs@0.0.1\n"
     )
     _, local = _map(tmp_path, "local.json")

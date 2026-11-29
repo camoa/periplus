@@ -14,6 +14,7 @@ rules:
     follow:
     - node: 'inv.handler_name::{fn}'
     - incoming_edge: names_handler
+    - place: edge
   emits:
   - edge: {kind: handled_by, from: matched_node, to: this_node}
   confidence: inferred

@@ -340,9 +340,105 @@ def test_validate_resolves_folders_by_its_own_order_when_a_pinned_dependency_is_
         encoding="utf-8",
     )
 
+    map_status, mapped = _call(["map"], cwd=project.root, config=project.config)
     status, payload = _call(["validate", "typescript"], cwd=project.root, config=project.config)
 
-    assert (status, payload["errors"], payload["problems"]) == (0, [], [])
+    # The neighbour's missing dependency is map's refusal, so validate gives it too.
+    assert map_status == 12
+    assert (status, payload["errors"], _problems(payload)) == (12, [], _problems(mapped))
+
+
+def _neighbour(where: Project, pinned: str) -> None:
+    """Pin ``pinned`` and a neighbour that depends on a pack nothing carries."""
+    neighbour = where.packs / "neighbourfix@0.0.1"
+    neighbour.mkdir()
+    (neighbour / "pack.yaml").write_text(
+        '$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"\n'
+        "pack: neighbourfix\nversion: 0.0.1\ndepends: [nosuchfix]\n",
+        encoding="utf-8",
+    )
+    (where.root / ".periplus" / "settings.yml").write_text(
+        f"periplus_version: 0\npacks:\n  - {pinned}\n  - neighbourfix@0.0.1\n", encoding="utf-8"
+    )
+
+
+@pytest.mark.criterion(id="c2")
+def test_validate_lists_the_named_packs_own_problem_beside_a_neighbours_missing_dependency_c2(
+    project: Project,  # noqa: F811
+) -> None:
+    pack = _fixture(project.packs, "sectionfix")
+    (pack / TEXT_RULE_FILE).write_text(TEXT_RULE, encoding="utf-8")
+    _edit(
+        pack, TEXT_RULE_FILE, "reads_sections: [block_comment]", "reads_sections: [no_such_section]"
+    )
+    _neighbour(project, "sectionfix@0.0.1")
+
+    _, mapped = _call(["map"], cwd=project.root, config=project.config)
+    status, payload = _call(["validate", "sectionfix"], cwd=project.root, config=project.config)
+
+    problems = _problems(payload)
+    assert [p for p in problems if p[0] != RULE_NOT_EXECUTABLE] == _problems(mapped)
+    assert RULE_NOT_EXECUTABLE in {code for code, _ in problems}
+    assert status == 12
+
+
+@pytest.mark.criterion(id="c2")
+@pytest.mark.parametrize(
+    ("name", "pins"), [("afix", ("afix", "bfix")), ("bfix", ("afix", "bfix")), ("bfix", ("afix",))]
+)
+def test_validate_lists_a_dependency_cycle_once_as_map_does_c2(
+    project: Project,  # noqa: F811
+    name: str,
+    pins: tuple[str, ...],
+) -> None:
+    _manifest(project.packs, "afix", "depends: [bfix]\n")
+    _manifest(project.packs, "bfix", "depends: [afix]\n")
+    _pin_all(project, *pins)
+
+    map_status, expected, status, actual = _both(project, name)
+
+    assert (map_status, len(expected)) == (ExitCode.DEPENDS_CYCLE, 1)
+    assert (status, actual) == (map_status, expected)
+
+
+@pytest.mark.criterion(id="c2")
+def test_validate_resolves_a_pinned_packs_dependency_by_the_projects_pin_c2(
+    project: Project,  # noqa: F811
+) -> None:
+    """php_basic is on the path in two versions and the project pins one, so map uses it."""
+    pack = _fixture(project.packs, "sectionfix")
+    (pack / TEXT_RULE_FILE).write_text(TEXT_RULE, encoding="utf-8")
+    _edit(
+        pack, TEXT_RULE_FILE, "reads_sections: [block_comment]", "reads_sections: [no_such_section]"
+    )
+    (project.packs / "php_basic@9.9.9").mkdir()
+    (project.packs / "php_basic@9.9.9" / "pack.yaml").write_text(
+        '$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"\n'
+        "pack: php_basic\nversion: 9.9.9\ndepends: []\n",
+        encoding="utf-8",
+    )
+    (project.root / ".periplus" / "settings.yml").write_text(
+        "periplus_version: 0\npacks:\n  - sectionfix@0.0.1\n"
+        f"  - php_basic@{_pinned_version('php_basic')}\n",
+        encoding="utf-8",
+    )
+
+    map_status, expected, status, actual = _both(project, "sectionfix")
+
+    assert map_status == RULE_NOT_EXECUTABLE
+    assert (status, actual) == (map_status, expected)
+
+
+@pytest.mark.criterion(id="c2")
+def test_validate_of_a_pack_whose_dependency_is_missing_gives_the_map_problem_c2(
+    project: Project,  # noqa: F811
+) -> None:
+    _neighbour(project, f"typescript@{_pinned_version('typescript')}")
+
+    map_status, expected, status, actual = _both(project, "neighbourfix")
+
+    assert map_status == 12
+    assert (status, actual) == (map_status, expected)
 
 
 def _pinned_version(name: str) -> str:

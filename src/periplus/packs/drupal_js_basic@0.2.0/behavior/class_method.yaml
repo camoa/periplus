@@ -1,0 +1,38 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method of a named class, class Panel { open() {} } or static make() {}: a js.member_function
+# named in its script, <script path>:Panel.open, as js_basic names a function written in an object
+# literal. The class is the holder class_in_behavior.yaml names, so this pack's settings reads in
+# a method start at the method, and, for a class written in a behavior's function, the map rule in
+# class_in_behavior.yaml gives the behavior the same edge. A private method, #open() {}, and a
+# method of an unnamed class make no node.
+
+edge_kinds:
+- kind: class_holds_method
+  cause: none
+  description: "the named class declares that method"
+  from: drupal.js_class
+  to: js.member_function
+
+rules:
+- rule: js_class_method
+  reads: file
+  in: [js_source]
+  match: &method {declaration: method_definition, name_child: name, filetype: javascript, where: [{name_matches: '[A-Za-z_$][\w$]*'}, {within: [class_body]}]}
+  id: &method_id {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: js.member_function}}]
+  confidence: declared
+- rule: js_class_method_in_file
+  reads: file
+  in: [js_source]
+  match: *method
+  id: *method_id
+  emits: [{edge: {kind: script_declares_function, from: enclosing_file, to: this_node}}]
+  confidence: declared
+- rule: js_class_holds_method
+  reads: file
+  in: [js_source]
+  match: *method
+  id: *method_id
+  emits: [{edge: {kind: class_holds_method, from: enclosing_class, to: this_node}}]
+  confidence: declared

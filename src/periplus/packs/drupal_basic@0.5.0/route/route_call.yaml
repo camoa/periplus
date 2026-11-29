@@ -1,0 +1,316 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A route named in a PHP call, joined to that route. A method or a function that builds a link from
+# a route name gives a links_to_route edge to the route: Url::fromRoute('x'),
+# Link::createFromRoute('t', 'x') and $this->redirect('x'). The first two are declared: a static
+# call on a named class says what it is. $this->redirect is inferred: the object's name, not its
+# type, says the class redirects to routes, as a controller or a form does. A route no mapped
+# routing file declares ends at a referenced node.
+#
+# Limits:
+# - A call links from the method or function around it, in a class, a trait or an enum.
+# - A route name that is not a text literal gives no edge. One built at run time from a variable is
+#   kept by call/runtime_argument.yaml, call/runtime_argument_in_function.yaml or
+#   call/runtime_argument_outside_function.yaml as a php.call_site marked resolution runtime, with
+#   no skipped row; a constant goes under skipped.
+# - $this->redirect is matched on $this only; ->setRedirect on any object.
+# - An entity's ->toUrl('rel') names a link template of an entity whose type the code holds only
+#   at run time, and Url::fromRouteMatch() a route the request gives: neither gives an edge.
+# - new Url($route) is kept as a php.call_site marked resolution runtime by the last rules below,
+#   as call/runtime_argument.yaml keeps Url::fromRoute($route).
+# - Url and Link are matched by their short name or written in full, with or without a leading
+#   backslash. ->setRedirect is also read written ?->setRedirect.
+# - A call in an *.api.php file, which documents hooks and never runs, is not read.
+
+rules:
+# Url::fromRoute('my.route').
+- rule: route_call_from_url
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: [scope, name]
+    filetype: php
+    ending: &php_endings [php, engine, module, install, theme, inc, profile, post_update.php, deploy.php]
+    where:
+    - name_matches: {child: scope, pattern: '(?:\\?Drupal\\Core\\)?Url'}
+    - name_matches: {child: name, pattern: fromRoute}
+    - name_matches: {child: arguments, pattern: &literal_first '(?s)\((?!\s*[^,$]*\$).*'}
+  emits:
+  - edge:
+      kind: links_to_route
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [drupal.route]}
+  confidence: declared
+
+# Link::createFromRoute('Text', 'my.route'): the route name is the second argument.
+- rule: route_call_from_link
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: [scope, name]
+    filetype: php
+    ending: *php_endings
+    where:
+    - &link_scope {name_matches: {child: scope, pattern: '(?:\\?Drupal\\Core\\)?Link'}}
+    - &link_name {name_matches: {child: name, pattern: createFromRoute}}
+    - name_matches: {child: arguments, pattern: '(?s)\((?!(?:[^,()]|\([^()]*\))*,\s*[^,$]*\$).*'}
+  emits: &link_edge
+  - edge:
+      kind: links_to_route
+      from: enclosing_declaration
+      to: {from: {argument: 1}, types: [drupal.route]}
+  confidence: declared
+
+# $this->redirect('my.route') in a controller or a form.
+- rule: route_call_from_redirect
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - &this_object {name_matches: {child: object, pattern: '\$this'}}
+    - &redirect_name {name_matches: {child: name, pattern: redirect}}
+    - name_matches: {child: arguments, pattern: *literal_first}
+  emits: &redirect_edge
+  - edge:
+      kind: links_to_route
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [drupal.route]}
+  confidence: inferred
+
+# new Url('my.route') in a method of a class under src, read as text, since a new has no call
+# arguments the tree rules read; a leading backslash or the full name Drupal\Core\Url also counts.
+- rule: route_call_from_new_url
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: drupal_php_text
+    text: '\bnew\s+(?:\\?Drupal\\Core\\)?Url\s*\(\s*[''"](?<route>[\w.-]+)[''"]'
+  values:
+    method: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{route}'}
+  line: {capture: route}
+  emits:
+  - edge: {kind: links_to_route, from: {template: '{psr4_class}::{method}', types: [php.method]}, to: this_node}
+  confidence: declared
+
+# The same in a function of a module, install, inc, theme or profile file.
+- rule: route_call_from_new_url_in_function
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: drupal_php_text
+    ending: [module, install, inc, theme, profile]
+    text: '\bnew\s+(?:\\?Drupal\\Core\\)?Url\s*\(\s*[''"](?<route>[\w.-]+)[''"]'
+  values:
+    function: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{route}'}
+  line: {capture: route}
+  emits:
+  - edge: {kind: links_to_route, from: {template: '{function}', types: [php.function]}, to: this_node}
+  confidence: declared
+
+# $form_state->setRedirect('my.route') in a form, or on any other object. The second condition
+# passes over a first argument that holds a variable, which call/entity_definition_call.yaml's
+# runtime_set_redirect_call, in a method, and its twins in call/runtime_argument_in_function.yaml
+# and call/runtime_argument_outside_function.yaml mark resolution runtime.
+- rule: route_call_from_set_redirect
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - name_matches: {child: name, pattern: setRedirect}
+    - name_matches: {child: arguments, pattern: *literal_first}
+  emits: &set_redirect_edge
+  - edge:
+      kind: links_to_route
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [drupal.route]}
+  confidence: inferred
+
+# $form_state?->setRedirect('my.route'), as route_call_from_set_redirect.
+- rule: route_call_from_set_redirect_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - name_matches: {child: name, pattern: setRedirect}
+    - name_matches: {child: arguments, pattern: *literal_first}
+  emits: *set_redirect_edge
+  confidence: inferred
+
+# new Url($route): the route is built at run time, a php.call_site marked resolution runtime, read
+# from the tree, as Url or with its full name as written. In a method, <class>::<method>::new
+# Url(runtime), and in a function, <function>::new Url(runtime), each with its edges to and from
+# the method or function. Outside any function and in a method of an anonymous class, a node with
+# no edge whose id starts with the file's path, as call/runtime_argument_outside_function.yaml.
+- rule: runtime_route_call_from_new_url
+  reads: file
+  in: [source]
+  match: &new_url_in_method
+    declaration: object_creation_expression
+    name_child: [name]
+    filetype: php
+    ending: *php_endings
+    where:
+    - &url_class {name_matches: {child: name, pattern: Url}}
+    - &new_variable_first {name_matches: {child: arguments, pattern: '(?s)\(\s*[^,$]*\$.*'}}
+  id: &new_url_method_id
+    from: [enclosing_type, enclosing_method, declared_name]
+    template: "{enclosing_type}::{enclosing_method}::new {declared_name}(runtime)"
+  emits: &new_url_runtime_node
+  - node: {type: php.call_site}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+
+- rule: runtime_route_call_from_new_url_in
+  reads: file
+  in: [source]
+  match: *new_url_in_method
+  id: *new_url_method_id
+  emits: &new_url_method_edges
+  - edge: {kind: has_call_site, from: enclosing_method, to: this_node}
+  - edge: {kind: call_site_in, from: this_node, to: enclosing_method}
+  confidence: declared
+
+- rule: runtime_route_call_from_new_full_url
+  reads: file
+  in: [source]
+  match: &new_full_url_in_method
+    declaration: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    ending: *php_endings
+    where:
+    - &full_url_class {name_matches: {child: qualified_name, pattern: '\\?Drupal\\Core\\Url'}}
+    - *new_variable_first
+  id: *new_url_method_id
+  emits: *new_url_runtime_node
+  confidence: declared
+
+- rule: runtime_route_call_from_new_full_url_in
+  reads: file
+  in: [source]
+  match: *new_full_url_in_method
+  id: *new_url_method_id
+  emits: *new_url_method_edges
+  confidence: declared
+
+- rule: runtime_route_call_from_new_url_in_function
+  reads: file
+  in: [source]
+  match: &new_url_in_function
+    declaration: object_creation_expression
+    name_child: [name]
+    filetype: php
+    ending: *php_endings
+    holder: function_definition
+    where: [*url_class, *new_variable_first]
+  id: &new_url_function_id
+    from: [enclosing_type, declared_name]
+    template: "{enclosing_type}::new {declared_name}(runtime)"
+  emits: *new_url_runtime_node
+  confidence: declared
+
+- rule: runtime_route_call_from_new_url_in_function_in
+  reads: file
+  in: [source]
+  match: *new_url_in_function
+  id: *new_url_function_id
+  emits: &new_url_function_edges
+  - edge: {kind: has_call_site, from: enclosing_class, to: this_node}
+  - edge: {kind: call_site_in, from: this_node, to: enclosing_class}
+  confidence: declared
+
+- rule: runtime_route_call_from_new_full_url_in_function
+  reads: file
+  in: [source]
+  match: &new_full_url_in_function
+    declaration: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    ending: *php_endings
+    holder: function_definition
+    where: [*full_url_class, *new_variable_first]
+  id: *new_url_function_id
+  emits: *new_url_runtime_node
+  confidence: declared
+
+- rule: runtime_route_call_from_new_full_url_in_function_in
+  reads: file
+  in: [source]
+  match: *new_full_url_in_function
+  id: *new_url_function_id
+  emits: *new_url_function_edges
+  confidence: declared
+
+- rule: runtime_route_call_from_new_url_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: object_creation_expression
+    name_child: [name]
+    filetype: php
+    ending: *php_endings
+    where: [*url_class, *new_variable_first, &in_anonymous_class {within: [anonymous_class]}]
+  id: &new_url_anonymous_id
+    from: [file_path, declared_name]
+    template: "{file_path}::class@anonymous::new {declared_name}(runtime)"
+  emits: *new_url_runtime_node
+  confidence: declared
+
+- rule: runtime_route_call_from_new_full_url_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    ending: *php_endings
+    where: [*full_url_class, *new_variable_first, *in_anonymous_class]
+  id: *new_url_anonymous_id
+  emits: *new_url_runtime_node
+  confidence: declared
+
+- rule: runtime_route_call_from_new_url_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: object_creation_expression
+    name_child: [name]
+    filetype: php
+    ending: *php_endings
+    where: [*url_class, *new_variable_first, &outside_function {not_within: [method_declaration, function_definition]}]
+  id: &new_url_file_id
+    from: [file_path, declared_name]
+    template: "{file_path}::new {declared_name}(runtime)"
+  emits: *new_url_runtime_node
+  confidence: declared
+
+- rule: runtime_route_call_from_new_full_url_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    ending: *php_endings
+    where: [*full_url_class, *new_variable_first, *outside_function]
+  id: *new_url_file_id
+  emits: *new_url_runtime_node
+  confidence: declared

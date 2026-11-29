@@ -86,7 +86,7 @@ TS
 cat >"$site/.periplus/settings.yml" <<'YML'
 periplus_version: 0
 packs:
-  - drupal_basic@0.4.0
+  - drupal_basic@0.5.0
   - php_basic@0.3.0
   - advancedqueue_basic@0.0.1
   - typescript@0.2.0

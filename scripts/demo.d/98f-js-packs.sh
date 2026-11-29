@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The bundled JavaScript packs, js_basic and drupal_js_basic, pinned beside drupal_basic@0.4.0.
+# The bundled JavaScript packs, js_basic and drupal_js_basic, pinned beside drupal_basic@0.5.0.
 # A module holds a libraries file, a script with two named functions and four behaviors, a
 # controller and a template. The functions are js.function nodes named by script path and name.
 # Each behavior is a node; the one whose attach calls the other's attach has an attaches_behavior
@@ -70,7 +70,7 @@ final class WidgetController {
 EOF
 printf "<div>{{ attach_library('mymodule/widget') }}</div>\n" \
     >"$module/templates/mymodule-widget.html.twig"
-printf 'periplus_version: 0\npacks:\n  - drupal_basic@0.4.0\n  - drupal_js_basic@0.1.0\n' \
+printf 'periplus_version: 0\npacks:\n  - drupal_basic@0.5.0\n  - drupal_js_basic@0.2.0\n' \
     >"$site/.periplus/settings.yml"
 
 (cd "$site" && "$PERIPLUS" map --output "$work/one.json" --format json >"$work/one-report.json")

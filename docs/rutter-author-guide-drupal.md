@@ -103,7 +103,7 @@ contrib. `custom_module` is `./web/modules/custom`; `module_root` is each folder
 below it. Each plugin kind reads its own folder below a module's `src`: `block_plugin_classes` is
 `{module_root}/src/Plugin/Block/**`. A class outside that folder is not a plugin.
 
-```yaml drupal_basic@0.4.0/pack.yaml
+```yaml drupal_basic@0.5.0/pack.yaml
 # php_basic's source, narrowed to the custom modules and themes at any depth.
 source:
 - "{custom_module}/**"
@@ -115,7 +115,7 @@ source:
 An attribute rule matches a PHP attribute by its class name, on a class. `must_be` refuses a
 constant id, which goes under `skipped`.
 
-```yaml drupal_basic@0.4.0/block_plugin/block_plugin_attribute.yaml
+```yaml drupal_basic@0.5.0/block_plugin/block_plugin_attribute.yaml
 - rule: block_plugin_from_attribute
   reads: file
   in:
@@ -136,7 +136,7 @@ differs from the attribute rule in its match and id: it takes the id from the `i
 records `admin_label` on the node. Probe `annotation_key` before reading a docblock key as text on
 the guess that the grammar cannot reach it.
 
-```yaml drupal_basic@0.4.0/block_plugin/block_plugin_annotation.yaml
+```yaml drupal_basic@0.5.0/block_plugin/block_plugin_annotation.yaml
 match:
   annotation: Block
   filetype: php
@@ -155,7 +155,7 @@ the key itself, the service's name. YAML read as text to reshape a value, or to 
 and second item, misreads this: `route_definition.yaml` reshapes a key's value with `pattern` and
 `template`, and `each` walks every item.
 
-```yaml drupal_basic@0.4.0/service/service_definition.yaml
+```yaml drupal_basic@0.5.0/service/service_definition.yaml
 - rule: service_alias_from_services_file
   reads: file
   in:
@@ -184,7 +184,7 @@ narrows a rule to the files of one ending, or of any in a list, written without 
 `ending`, every file the type claims passes. The rule for a theme's include files reads `.inc` and
 `.theme` files. The theme's own `.theme` file has no `theme_name`, so there it leaves one skipped row:
 
-```yaml drupal_basic@0.4.0/hook/hook_theme_include.yaml
+```yaml drupal_basic@0.5.0/hook/hook_theme_include.yaml
 - rule: hook_from_theme_include
   reads: file
   in:
@@ -237,7 +237,7 @@ meet at one node. A third party gets the same links from a project-local pack
 
 ## Configuration owners, theme hooks, stylesheets, forms, entity hooks and paths
 
-Each relation below is an edge kind `drupal_basic@0.4.0` or `drupal_js_basic@0.1.0` declares.
+Each relation below is an edge kind `drupal_basic@0.5.0` or `drupal_js_basic@0.2.0` declares.
 The pack's `pack.yaml` lists what each one misses and where it is wrong. The list is partial:
 `drupal_basic` also maps plugin types and their managers (`plugin_of_type`,
 `manages_plugin_type`), entity handlers (`has_access_handler` and its siblings), constraint

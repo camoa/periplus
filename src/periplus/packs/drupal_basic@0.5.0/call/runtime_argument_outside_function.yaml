@@ -1,0 +1,690 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The twins of call/runtime_argument.yaml and call/runtime_argument_in_function.yaml for a call
+# that no mapped method or function holds: outside any function of a PHP file, and in a method of
+# an anonymous class. Each is kept as a php.call_site marked resolution runtime, with no edge: the
+# map holds no node for the file or for the anonymous class's method. Its id starts with the
+# file's path, and a call in an anonymous class adds class@anonymous after it. Each twin matches as
+# the method twin it mirrors.
+#
+# Limits:
+# - Two such calls to one callee in one file share one node with two locations, and so do two in
+#   the anonymous classes of one file.
+# - A call in an *.api.php file, which documents and never runs, is not read.
+
+rules:
+# Url::fromRoute($route).
+- rule: runtime_route_call_from_url_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: &php_endings [php, engine, module, install, theme, inc, profile, post_update.php, deploy.php]
+    where:
+    - &url_scope {name_matches: {child: scope, pattern: '(?:\\?Drupal\\Core\\)?Url'}}
+    - &url_name {name_matches: {child: name, pattern: fromRoute}}
+    - &variable_first {name_matches: {child: arguments, pattern: '(?s)\(\s*[^,$]*\$.*'}}
+    - &outside_function {not_within: [method_declaration, function_definition]}
+  id: &scoped_id
+    from: [file_path, scope, name]
+    template: "{file_path}::{scope}::{name}"
+  emits: &runtime_node
+  - node: {type: php.call_site}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+
+- rule: runtime_route_call_from_url_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - *url_scope
+    - *url_name
+    - *variable_first
+    - &in_anonymous_class {within: [anonymous_class]}
+  id: &anonymous_scoped_id
+    from: [file_path, scope, name]
+    template: "{file_path}::class@anonymous::{scope}::{name}"
+  emits: *runtime_node
+  confidence: declared
+
+# Link::createFromRoute($text, $route): the second argument.
+- rule: runtime_route_call_from_link_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - &link_scope {name_matches: {child: scope, pattern: '(?:\\?Drupal\\Core\\)?Link'}}
+    - &link_name {name_matches: {child: name, pattern: createFromRoute}}
+    - &variable_second {name_matches: {child: arguments, pattern: '(?s)\((?:[^,()]|\([^()]*\))*,\s*[^,$]*\$.*'}}
+    - *outside_function
+  id: *scoped_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_route_call_from_link_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - *link_scope
+    - *link_name
+    - *variable_second
+    - *in_anonymous_class
+  id: *anonymous_scoped_id
+  emits: *runtime_node
+  confidence: declared
+
+# $this->redirect($route).
+- rule: runtime_route_call_from_redirect_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - &this_object {name_matches: {child: object, pattern: '\$this'}}
+    - &redirect_name {name_matches: {child: name, pattern: redirect}}
+    - *variable_first
+    - *outside_function
+  id: &member_id
+    from: [file_path, declared_name, name]
+    template: "{file_path}::{declared_name}->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_route_call_from_redirect_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *this_object
+    - *redirect_name
+    - *variable_first
+    - *in_anonymous_class
+  id: &anonymous_member_id
+    from: [file_path, declared_name, name]
+    template: "{file_path}::class@anonymous::{declared_name}->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+# \Drupal::service($id) and \Drupal::cache($bin).
+- rule: runtime_service_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - &drupal_scope {name_matches: {child: scope, pattern: '\\?Drupal'}}
+    - &service_name {name_matches: {child: name, pattern: 'service|cache'}}
+    - *variable_first
+    - *outside_function
+  id: *scoped_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_service_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - *drupal_scope
+    - *service_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_scoped_id
+  emits: *runtime_node
+  confidence: declared
+
+# $container->get($id).
+- rule: runtime_container_get_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - &container_object {name_matches: {child: object, pattern: '\$container|\$this->(?:container|getContainer\(\))|(?:\\?Drupal|static|self)::getContainer\(\)'}}
+    - &get_name {name_matches: {child: name, pattern: get}}
+    - *variable_first
+    - *outside_function
+  id: *member_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_container_get_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *container_object
+    - *get_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_member_id
+  emits: *runtime_node
+  confidence: declared
+
+# $container?->get($id).
+- rule: runtime_container_nullsafe_get_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *container_object
+    - *get_name
+    - *variable_first
+    - *outside_function
+  id: &nullsafe_id
+    from: [file_path, declared_name, name]
+    template: "{file_path}::{declared_name}?->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_container_nullsafe_get_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *container_object
+    - *get_name
+    - *variable_first
+    - *in_anonymous_class
+  id: &anonymous_nullsafe_id
+    from: [file_path, declared_name, name]
+    template: "{file_path}::class@anonymous::{declared_name}?->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+# \Drupal::entityQuery($type) and \Drupal::entityQueryAggregate($type).
+- rule: runtime_entity_query_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - *drupal_scope
+    - &entity_query_name {name_matches: {child: name, pattern: 'entityQuery(?:Aggregate)?'}}
+    - *variable_first
+    - *outside_function
+  id: *scoped_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_entity_query_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - *drupal_scope
+    - *entity_query_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_scoped_id
+  emits: *runtime_node
+  confidence: declared
+
+# \Drupal::entityTypeManager()->getStorage($type).
+- rule: runtime_storage_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - &manager_object {name_matches: {child: object, pattern: '(?s).*entityTypeManager(?:\(\))?'}}
+    - &storage_name {name_matches: {child: name, pattern: getStorage}}
+    - *variable_first
+    - *outside_function
+  id: *member_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_storage_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *manager_object
+    - *storage_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_member_id
+  emits: *runtime_node
+  confidence: declared
+
+# \Drupal::entityTypeManager()?->getStorage($type).
+- rule: runtime_storage_nullsafe_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *manager_object
+    - *storage_name
+    - *variable_first
+    - *outside_function
+  id: *nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_storage_nullsafe_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *manager_object
+    - *storage_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+# getDefinition($type), hasDefinition and getHandler, on the objects
+# call/entity_definition_call.yaml reads.
+- rule: runtime_entity_definition_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - &definition_object {name_matches: {child: object, pattern: '(?s).*entityTypeManager(?:\(\))?|\$entity_type_manager|(?:\$container|\$this->container|\\?Drupal::getContainer\(\))->get\([''"]entity_type\.manager[''"]\)|\\?Drupal::service\([''"]entity_type\.manager[''"]\)'}}
+    - &definition_name {name_matches: {child: name, pattern: 'getDefinition|hasDefinition|getHandler'}}
+    - *variable_first
+    - *outside_function
+  id: *member_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_entity_definition_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *definition_object
+    - *definition_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_member_id
+  emits: *runtime_node
+  confidence: declared
+
+# ->setRedirect($route).
+- rule: runtime_set_redirect_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - &set_redirect_name {name_matches: {child: name, pattern: setRedirect}}
+    - *variable_first
+    - *outside_function
+  id: *member_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_set_redirect_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *set_redirect_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_member_id
+  emits: *runtime_node
+  confidence: declared
+
+# $this->entityTypeManager->getViewBuilder($type) and the other handler methods.
+- rule: runtime_entity_handler_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *manager_object
+    - &handler_name {name_matches: {child: name, pattern: 'getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler'}}
+    - *variable_first
+    - *outside_function
+  id: *member_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_entity_handler_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *manager_object
+    - *handler_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_member_id
+  emits: *runtime_node
+  confidence: declared
+
+# \Drupal::service('entity_type.manager')->getStorage($type) and the handler methods.
+- rule: runtime_container_entity_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - &container_manager_object {name_matches: {child: object, pattern: '(?:\$container|\$this->container|\\?Drupal::getContainer\(\))->get\([''"]entity_type\.manager[''"]\)|\\?Drupal::service\([''"]entity_type\.manager[''"]\)'}}
+    - &storage_or_handler_name {name_matches: {child: name, pattern: 'getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler'}}
+    - *variable_first
+    - *outside_function
+  id: *member_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_container_entity_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *container_manager_object
+    - *storage_or_handler_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_member_id
+  emits: *runtime_node
+  confidence: declared
+
+# $entity_type_manager->getStorage($type) and the handler methods.
+- rule: runtime_local_manager_entity_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - &local_manager_object {name_matches: {child: object, pattern: '\$entity_type_manager'}}
+    - *storage_or_handler_name
+    - *variable_first
+    - *outside_function
+  id: *member_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_local_manager_entity_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *local_manager_object
+    - *storage_or_handler_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_member_id
+  emits: *runtime_node
+  confidence: declared
+
+# $this->entityTypeManager?->getViewBuilder($type) and the other handler methods.
+- rule: runtime_entity_handler_nullsafe_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *manager_object
+    - *handler_name
+    - *variable_first
+    - *outside_function
+  id: *nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_entity_handler_nullsafe_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *manager_object
+    - *handler_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+# \Drupal::service('entity_type.manager')?->getStorage($type) and the handler methods.
+- rule: runtime_container_entity_nullsafe_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *container_manager_object
+    - *storage_or_handler_name
+    - *variable_first
+    - *outside_function
+  id: *nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_container_entity_nullsafe_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *container_manager_object
+    - *storage_or_handler_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+# $entity_type_manager?->getStorage($type) and the handler methods.
+- rule: runtime_local_manager_entity_nullsafe_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *local_manager_object
+    - *storage_or_handler_name
+    - *variable_first
+    - *outside_function
+  id: *nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_local_manager_entity_nullsafe_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *local_manager_object
+    - *storage_or_handler_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+# ?->getDefinition($type), hasDefinition and getHandler.
+- rule: runtime_entity_definition_nullsafe_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *definition_object
+    - *definition_name
+    - *variable_first
+    - *outside_function
+  id: *nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_entity_definition_nullsafe_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *definition_object
+    - *definition_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+# ?->setRedirect($route).
+- rule: runtime_set_redirect_nullsafe_call_outside_function
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *set_redirect_name
+    - *variable_first
+    - *outside_function
+  id: *nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_set_redirect_nullsafe_call_in_anonymous_class
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: object
+    filetype: php
+    ending: *php_endings
+    where:
+    - *set_redirect_name
+    - *variable_first
+    - *in_anonymous_class
+  id: *anonymous_nullsafe_id
+  emits: *runtime_node
+  confidence: declared

@@ -1,0 +1,79 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+rules:
+# drupalSettings.key, also written window.drupalSettings.key or drupalSettings?.key: a read of the
+# setting key. The edge starts at the nearest mapped behavior, function, member function or class
+# method around the read, else at the script. A function passed as an argument, such as a once()
+# or $.each() callback, and an object literal have no node, so a read in one starts at what holds
+# them.
+- rule: setting_read_in_behavior
+  reads: file
+  in: [js_source]
+  match:
+    reference: member_expression
+    name_child: object
+    filetype: javascript
+    where: [{name_matches: '(?:window\.)?drupalSettings'}, {name_matches: {child: property, pattern: '(?<js_setting>[A-Za-z_$][\w$]*)'}}]
+  emits: [{edge: {kind: reads_setting, from: enclosing_declaration, to: {template: '{js_setting}', type: drupal.js_setting}}}]
+  confidence: declared
+# drupalSettings['key'] and drupalSettings["key"]: the same read, from the same place.
+- rule: setting_read_in_brackets
+  reads: file
+  in: [js_source]
+  match:
+    reference: subscript_expression
+    name_child: object
+    filetype: javascript
+    where: [{name_matches: '(?:window\.)?drupalSettings'}, {name_matches: {child: index, pattern: '[''"](?<js_setting>[\w.-]+)[''"]'}}]
+  emits: [{edge: {kind: reads_setting, from: enclosing_declaration, to: {template: '{js_setting}', type: drupal.js_setting}}}]
+  confidence: declared
+# const { a, b: x, c = 1 } = drupalSettings: each of the first three keys is a read, one rule for
+# each place in the list. A key after a nested pattern, { a: { b }, c }, and a fourth key make
+# nothing.
+- rule: setting_destructured_first
+  reads: file
+  in: [js_source]
+  match:
+    reference: variable_declarator
+    name_child: value
+    filetype: javascript
+    where: [&destructured {name_matches: '(?:window\.)?drupalSettings'}, {name_matches: {child: name, pattern: '(?s)\{\s*(?<js_setting>[A-Za-z_$][\w$]*)\b.*'}}]
+  emits: [&destructured_read {edge: {kind: reads_setting, from: enclosing_declaration, to: {template: '{js_setting}', type: drupal.js_setting}}}]
+  confidence: declared
+- rule: setting_destructured_second
+  reads: file
+  in: [js_source]
+  match:
+    reference: variable_declarator
+    name_child: value
+    filetype: javascript
+    where: [*destructured, {name_matches: {child: name, pattern: '(?s)\{\s*[A-Za-z_$][\w$]*[^,{}]*,\s*(?<js_setting>[A-Za-z_$][\w$]*)\b.*'}}]
+  emits: [*destructured_read]
+  confidence: declared
+- rule: setting_destructured_third
+  reads: file
+  in: [js_source]
+  match:
+    reference: variable_declarator
+    name_child: value
+    filetype: javascript
+    where: [*destructured, {name_matches: {child: name, pattern: '(?s)\{\s*[A-Za-z_$][\w$]*[^,{}]*,\s*[A-Za-z_$][\w$]*[^,{}]*,\s*(?<js_setting>[A-Za-z_$][\w$]*)\b.*'}}]
+  emits: [*destructured_read]
+  confidence: declared
+# drupalSettings[k], a key held in a variable or built by an expression: the key is decided at run
+# time. A drupal.runtime_js_setting marked resolution runtime, named by the script and the read as
+# written, <script path>|drupalSettings[k], with no edge: a reference end cannot name the script,
+# and a declaration rule's edge cannot start at the function around the read.
+- rule: setting_read_by_variable
+  reads: file
+  in: [js_source]
+  match:
+    declaration: subscript_expression
+    name_child: object
+    filetype: javascript
+    where: [{name_matches: '(?:window\.)?drupalSettings'}, {name_matches: {child: index, pattern: '[^''"](?s:.*)'}}]
+  id: {from: [script, declared_name, index], template: '{script}|{declared_name}[{index}]'}
+  emits:
+  - node: {type: drupal.runtime_js_setting}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared

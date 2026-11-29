@@ -327,10 +327,23 @@ $ periplus map --output map.json --format json >report.json
 `periplus map` runs before it reads a source file. Inside a project it uses the project's
 settings values and folders. When the project pins the rutter, or a rutter that depends on it,
 and every pinned rutter's dependencies resolve, it runs them on every pinned rutter, as `map`
-does; otherwise on the rutter and the rutters it depends on. A rutter with a schema error is
-refused for it before its rules are checked, by `map` as by `validate`, so fix the schema errors
+does; otherwise on the rutter and the rutters it depends on. A pinned rutter finds its
+dependencies by the project's pins, as in `map`. Each problem `map` finds in the pinned
+rutters' dependencies is reported once, as `map` refuses the project for it: a dependency not on
+the pack search path, a name two directories carry, a manifest that cannot be read, or a
+dependency cycle. A rutter whose own dependencies are not all found gets no rule checks. A
+rutter with a schema error is refused for it before its rules are checked, by `map` as by `validate`, so fix the schema errors
 first and run `validate` again; the problems of the other rutters are still reported, and the
-exit status is not 0. With `--format json`, each schema error holds `file`, `pointer`,
+exit status is not 0. Each key that names a tree node type or a field, in a rule file or in
+`pack.yaml`, is checked against the grammar that reads it: a name the grammar does not define,
+such as a misspelt one, is refused with exit 26, and the message names the rule or the file, the
+key, the name and the grammar. A key read as a field, such as a declaration rule's `name_child`
+written as a string, refuses a name that is no field. A key that reads a child by field, else by
+node type, such as a `name_child` list, refuses a name that is neither. A supertype, such as
+`expression` in some grammars, is the type of no node, so a key that compares a node's type
+refuses it. `body_child` names the node type of the holder's body. A field name is accepted
+there too, and it makes a holder whose body ends no walk to an enclosing holder; some bundled
+rules use that. With `--format json`, each schema error holds `file`, `pointer`,
 `keyword`, `message`, `context` and `hint`. The `hint` is empty except for a fault in the
 `boundary` block, where it gives the shape to write, as
 `write boundary: {<group>: {type: <node type>, ancestry: [<edge kind>], names: {<name>: <node type or ~>}}}`;
