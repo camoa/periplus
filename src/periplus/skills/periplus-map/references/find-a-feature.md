@@ -76,8 +76,8 @@ thing among the ids brings in all it sets off.
 
 Walk off from the entrances, what they set off, and save as you go with `--out`. The walk off
 rarely reaches tests; the walk by from a shared thing reaches every test and caller of it. A
-saved slice keeps supporting code such as tests, though the printed slice hides it. No option
-drops it from the file: `periplus files` shows how much there is; say so in the answer, and
+saved slice keeps supporting code such as tests, though the printed slice hides it; `--support`
+prints it. No option drops it from the file: `periplus files` shows how much there is; say so in the answer, and
 leave it out with `periplus extract` and `periplus minus` when it does not belong.
 
 A slice from words takes at most 12 starts, walks 2 hops by default, and with `--out` refuses

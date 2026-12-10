@@ -17,7 +17,11 @@ Run `periplus --version`. If the command is missing, tell the user how to instal
 To get a newer Periplus, the order is: `periplus upgrade` first, which upgrades the tool and
 refreshes the installed skills, then `periplus update` in each project, which moves that
 project's pins to the new rutter versions. Then build the map again. Do not upgrade without
-asking.
+asking. `periplus upgrade --check` says whether a newer release exists and changes nothing.
+
+`periplus skills install` copies the skills that ship with Periplus into the Claude skills folder of your home folder,
+replacing older copies. A teammate runs it once after installing Periplus; `periplus upgrade`
+refreshes them after that.
 
 ## 2. Run init
 
@@ -42,8 +46,8 @@ stack in a subfolder, such as a front end in `frontend/`, is not detected. When 
 init says so. So look at the project yourself: the manifests at the root and in subfolders, and
 the file endings that hold most of the code.
 
-[Bundled rutters](https://github.com/camoa/periplus/blob/v0.12.0/docs/rutters.md) says what each
-rutter maps, what it depends on and what settings it needs. For each stack you find:
+[bundled-rutters](references/bundled-rutters.md) lists each bundled rutter, what it maps, what
+it depends on, and which rutters load together in one project. For each stack you find:
 
 - **Pinned.** Nothing to do.
 - **Pinned, not wanted.** The list under `packs` is the project's to change. When the user does
@@ -54,12 +58,15 @@ rutter maps, what it depends on and what settings it needs. For each stack you f
 
 ```yaml
 packs:
-  - js_basic@0.0.2
+  - js_basic@0.0.3
 ```
+
+  Two stacks that a rutter joins need that rutter alone: for a Drupal back end with a Next.js
+  front end, pin `drupal_next`; it loads the other seven. bundled-rutters gives other pairs.
 
 - **Present, and no rutter covers it.** Say so plainly, and name the files the map will not
   hold. A Python project is one: no bundled rutter reads Python. The
-  [example rutters](https://github.com/camoa/periplus/blob/v0.12.0/examples/second-stack/packs),
+  [example rutters](https://github.com/camoa/periplus/blob/v0.13.0/examples/second-stack/packs),
   one of them for Python, can be copied into `.periplus/packs`. A new rutter is the periplus-rutter skill's work. Never
   pin a rutter the project gives no evidence for.
 
@@ -68,7 +75,9 @@ end of the file.
 
 ## 4. Set what only the project knows
 
-The settings file names every key, with a comment on each. A first setup needs these:
+The settings file names every key, with a comment on each. [settings](references/settings.md)
+says when to set each one, such as `first_party`, `extensions`, `supporting` and `re_include`,
+and how to keep a second settings file for a second map. A first setup needs these:
 
 - `folders`: where the code is, when it is not where a rutter's default says. The names and
   defaults are under `folders` in the rutter's `pack.yaml`; `periplus status` prints its path.
@@ -77,9 +86,10 @@ The settings file names every key, with a comment on each. A first setup needs t
 - `exclude`: what is not the project's code: generated output, vendored copies, build folders.
   `php_basic` already leaves out `vendor` and `node_modules`, and `js_basic` and `typescript`
   leave out `node_modules`. A generated file that is read anyway can show as a skipped match.
-- `values`: text a rutter cannot find for itself. `go_basic` needs the module path as `module`.
+- `values`: text a rutter cannot find for itself. `go_basic` needs the module path as `go_module`.
   `typescript`, which `react` and `nextjs` load, needs `typescript_alias_root`, the folder the
-  `@/` import alias points at.
+  `@/` import alias points at, from the project root: `frontend/src` for `"@/*": ["./src/*"]` in
+  `frontend/tsconfig.json`. A wrong value still maps; settings says how to spot it.
 
 Ask the user when the code alone cannot say, such as whether a folder of copied code is theirs.
 
@@ -99,7 +109,14 @@ For Drupal, two more cases:
 
 ## 5. Build the map
 
-Run `periplus map`. It reads every selected file, so it can take minutes on a large project. It is
+Run the map and keep its report, thousands of lines, in a file under `.periplus/`. A file
+elsewhere in the project is read as code.
+
+```
+periplus map > .periplus/map-report.txt
+```
+
+It reads every selected file, so it can take minutes on a large project. It is
 the one command here that runs only because setup was asked for. Run it again only to fix a
 setup fault it reports, or when the user asks.
 
@@ -109,10 +126,18 @@ When it stops, the Problems section names the cause, and no map is written:
 - exit 26 naming a settings value: add that value under `values`.
 - exit 33: no pinned rutter found a file. The section Packs that selected no file names each
   folder it looked in. Set the right ones under `folders`.
+- exit 5: a pin names a rutter version that is not installed, as after `periplus upgrade`. Run
+  `periplus update`.
+- exit 36: one rutter pattern ran too long on one file. Tell the user the rule it names; to
+  finish this map, raise `pattern_time_limit` in the settings.
+
+[exit-codes](references/exit-codes.md) lists every code `init`, `status`, `update`, `map` and
+`upgrade` can stop with, such as 18 for a folder value, and what to do for each.
 
 ## 6. Tell the user what they have
 
-The report lists every rule of every loaded rutter, so it is long. Read these parts:
+The report lists every rule of every loaded rutter. Read one part whole at a time, as
+`sed -n '/^Problems:/,/^$/p' .periplus/map-report.txt`. Read these parts:
 Problems, Packs that selected no file, Files, Files no rule read, Files that did not parse
 cleanly, and Matches skipped. Then run `periplus types` for the counts by type. Tell the user,
 in plain words:
@@ -123,8 +148,8 @@ in plain words:
 - any pinned rutter that found nothing, any skipped match and any file that did not parse;
 - that a map holds what its rutters look for, so a link no rule reads is not in it.
 
-[Reading the map report](https://github.com/camoa/periplus/blob/v0.12.0/docs/map-report-guide.md)
-explains each part, and [Judging a map](https://github.com/camoa/periplus/blob/v0.12.0/docs/mapping-quality.md)
+[Reading the map report](https://github.com/camoa/periplus/blob/v0.13.0/docs/map-report-guide.md)
+explains each part, and [Judging a map](https://github.com/camoa/periplus/blob/v0.13.0/docs/mapping-quality.md)
 says how far to trust it.
 
 ## 7. Say what to commit and what comes next

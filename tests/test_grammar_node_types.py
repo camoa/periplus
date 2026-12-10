@@ -62,6 +62,15 @@ identity:
   call_literal_content: [string_content]
   call_literal_delimiters: [comment, text_interpolation]
   comment: comment
+  annotation:
+    line_prefix: '[ \\t]*(?:/\\*+|\\*)?[ \\t]*'
+    sigil: '@'
+    arguments: '()'
+    groups: '{}'
+    quote: '"'
+    key_value: '='
+    entry_separator: ','
+    margin: " \\t\\r\\n*"
 """
 
 IMPORTS = """\
@@ -510,8 +519,8 @@ IDENTITY_ATTRIBUTE = MANIFEST[MANIFEST.index("  attribute:\n") : MANIFEST.index(
             "written_names: [name, qualified_name, namespace_name]",
             "written_names: [name, null, {a: 1}]",
             [
-                "acme/pack.yaml $.identity.written_names[1]: None is not of type 'string'",
-                "acme/pack.yaml $.identity.written_names[2]: {'a': 1} is not of type 'string'",
+                "acme/pack.yaml $.identity.written_names[1]: null is not of type 'string'",
+                'acme/pack.yaml $.identity.written_names[2]: {"a": 1} is not of type \'string\'',
             ],
         ),
         (
@@ -596,3 +605,59 @@ def test_a_key_the_identity_block_does_not_read_is_a_schema_error(
     report, _ = map_site(tmp_path)
     messages = [p.message for p in report.problems]
     assert any(m.startswith(f"acme/pack.yaml $.{block}:") and "comentt" in m for m in messages)
+
+
+def _wrong_type(key: str, kind: str) -> str:
+    return (
+        f"acme/pack.yaml: {key} names the field left, which {kind} does not have in the php grammar"
+    )
+
+
+@pytest.mark.parametrize(
+    ("where", "real", "wrong", "message"),
+    [
+        (
+            "manifest",
+            "name_child: name}",
+            "name_child: left}",
+            _wrong_type("identity.namespace.name_child", "namespace_definition"),
+        ),
+        (
+            "manifest",
+            "arguments: parameters",
+            "arguments: left",
+            _wrong_type("identity.attribute.arguments", "attribute"),
+        ),
+        (
+            "manifest",
+            "argument_name: name\n    literals",
+            "argument_name: left\n    literals",
+            _wrong_type("identity.attribute.argument_name", "argument"),
+        ),
+        (
+            "manifest",
+            "call_argument_name: name",
+            "call_argument_name: left",
+            _wrong_type("identity.call_argument_name", "argument"),
+        ),
+        (
+            "rules",
+            "id: {from: [enclosing_type, declared_name], "
+            "template: '{enclosing_type}::{declared_name}'}"
+            "\n  emits: [{node: {type: acme.method}}]\n  confidence: declared\n- rule: makes",
+            "id: {from: [enclosing_type, left], template: '{enclosing_type}::{left}'}"
+            "\n  emits: [{node: {type: acme.method}}]\n  confidence: declared\n- rule: makes",
+            "acme/rules/acme.yaml: the rule find_method has the id template "
+            "{enclosing_type}::{left}, which names left, a field method_declaration does not "
+            "have in the php grammar",
+        ),
+    ],
+)
+def test_a_field_the_node_type_it_is_read_on_never_has_is_refused(
+    tmp_path: Path, where: str, real: str, wrong: str, message: str
+) -> None:
+    """A field the grammar defines, read on a node type that never has it, is the one problem,
+    naming the key, the field and the node type."""
+    _plant(tmp_path, (where, real, wrong))
+    report, _ = map_site(tmp_path)
+    assert [p.message for p in report.problems] == [message]

@@ -18,6 +18,7 @@ PYPROJECT = PROJECT_ROOT / "pyproject.toml"
 # The contract, which is data the way the packs are data: four JSON Schemas that define what a
 # pack is and two prose specs an author builds against. `tests/test_contract.py` imports this set.
 EXPECTED_CONTRACT_FILES = {
+    "periplus/contract/schema/descriptions.schema.json",
     "periplus/contract/schema/map.schema.json",
     "periplus/contract/schema/navigation.schema.json",
     "periplus/contract/schema/pack-file.schema.json",

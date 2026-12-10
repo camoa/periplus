@@ -40,7 +40,7 @@ def _drupal_site(root: Path) -> None:
     plant(
         root,
         {
-            **settings("drupal_basic@0.5.0"),
+            **settings("drupal_basic@0.6.0"),
             f"{MODULE}/my_module.services.yml": SERVICES,
             f"{src}/Helper.php": _php(NS, _class("Helper", _method("run"))),
             f"{src}/Tool.php": _php(NS, _class("Tool", _method("go") + "\n" + _method("work"))),
@@ -234,7 +234,7 @@ def test_a_property_typed_as_a_union_of_one_class_gives_a_call_and_of_two_gives_
     plant(
         tmp_path,
         {
-            **settings("php_basic@0.3.0"),
+            **settings("php_basic@0.4.0"),
             "src/Service/Helper.php": _php("App\\Service", _class("Helper", methods)),
             "src/Service/Other.php": _php(
                 "App\\Service", _class("Other", "    public function c() {}\n")

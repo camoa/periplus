@@ -1,0 +1,27 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+node_types:
+- name: drupal.js_setting
+  description: "A drupalSettings key, the first key after drupalSettings, that PHP attaches to a page and a behavior reads"
+  id_namespace: drupal.js_setting
+- name: drupal.runtime_js_setting
+  description: "A drupalSettings key a script reads or writes by a variable or an expression, drupalSettings[k], decided only when the code runs; named <script path>|drupalSettings[<index as written>]"
+  parent: drupal.js_setting
+  id_namespace: drupal.runtime_js_setting
+
+edge_kinds:
+- kind: provides_setting
+  cause: from
+  description: "the PHP class, trait, enum or function attaches that drupalSettings key to the page through #attached"
+  from: [php.class, php.trait, php.enum, php.function]
+  to: drupal.js_setting
+- kind: reads_setting
+  cause: from
+  description: "the behavior, function or script reads that drupalSettings key, from the nearest of them around the read"
+  from: [js.function, js.file]
+  to: drupal.js_setting
+- kind: writes_setting
+  cause: from
+  description: "the behavior, function or script sets that drupalSettings key, drupalSettings.key = x, += x or ++, from the nearest of them around the write"
+  from: [js.function, js.file]
+  to: drupal.js_setting

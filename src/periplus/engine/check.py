@@ -29,7 +29,7 @@ from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.manifest import MANIFEST_FILENAME, LoadedPack
 from periplus.validate import _check_directory, pack_files
 
-__all__ = ["check_packs", "checked", "reachable"]
+__all__ = ["blind_withholds", "check_packs", "checked", "reachable"]
 
 
 def checked(
@@ -55,6 +55,39 @@ def checked(
         return None, [*schema, error.problem()]
     omitted = _omitted_values(sound, values or {}, rule_set) if require_values else []
     return rule_set, [*schema, *rule_set.conflicts, *check_packs(sound, rule_set), *omitted]
+
+
+def blind_withholds(rule_set: RuleSet) -> list[Problem]:
+    """A problem for each withhold rule whose ``follow``, or an ``unless`` chain, walks an edge
+    kind that only map rules make. A withhold rule runs once, before every map rule, over the map
+    the file rules made, so such a step never reaches an edge. ``map`` runs the rule all the same;
+    ``validate`` names it."""
+    rules = [rule for rule in rule_set.rules if rule.supported]
+    by_files = {spec.kind for rule in rules if not rule.matches_type for spec in rule.edges}
+    by_map: dict[str, set[str]] = {}
+    for rule in rules:
+        for spec in rule.edges if rule.matches_type else ():
+            by_map.setdefault(spec.kind, set()).add(f"{rule.pack}/{rule.name}")
+    problems = []
+    for rule in rules:
+        if not rule.withholds:
+            continue
+        chains = (rule.follow, *rule.unless, *rule.unless_matched)
+        kinds = {
+            value
+            for chain in chains
+            for name, value in chain
+            if name in ("edge", "incoming_edge") and value in by_map and value not in by_files
+        }
+        for kind in sorted(kinds):
+            message = (
+                f"{rule.pack}/{rule.name} follows {kind} edges, which only map rules make "
+                f"({', '.join(sorted(by_map[kind]))}); a withhold rule runs before every map "
+                "rule, so it never reaches one"
+            )
+            detail = {"pack": rule.pack, "rule": rule.name, "kind": kind}
+            problems.append(Problem(ExitCode.RULE_NOT_EXECUTABLE, message, detail))
+    return problems
 
 
 def _omitted_values(
@@ -511,11 +544,13 @@ def _strings(value: object) -> list[str]:
 
 
 def _steps(chain: object) -> list[Mapping[str, Any]]:
-    """Each step of a chain of follow steps, and each step inside its ``try`` steps at any
-    depth."""
+    """Each step of a chain of follow steps, and each step inside its ``try`` and ``not`` steps at
+    any depth."""
     listed = chain if isinstance(chain, list) else []
     steps = [step for step in listed if isinstance(step, Mapping)]
-    return [s for step in steps for s in (step, *_steps(step.get("try")))]
+    return [
+        s for step in steps for s in (step, *_steps(step.get("try")), *_steps(step.get("not")))
+    ]
 
 
 def _emits(rule: Mapping[str, Any], key: str) -> list[Any]:
@@ -855,7 +890,7 @@ def _into_collisions(rule_set: RuleSet, rule_files: Mapping[tuple[str, str], str
 
 def _folder_conflicts(packs: Sequence[LoadedPack]) -> list[Problem]:
     """Each folder name two loaded packs give different values, settings or no settings, where
-    neither pack depends on the other."""
+    neither pack depends on the other and no pack below both gives the folder a value."""
     values, settled = folder_values(packs)
     return [
         Problem(
@@ -942,7 +977,9 @@ def _type_conflicts(packs: Sequence[LoadedPack]) -> list[Problem]:
                 f"{', '.join(sorted(names))} in "
                 + ", ".join(f"{p}/{MANIFEST_FILENAME}" for p in sorted(owners))
                 for names, owners in sorted(seen.items(), key=lambda item: sorted(item[0]))
-            ),
+            )
+            # The first entry is the type the first pack in load order declared: a dependency's.
+            + f"; keep one type: a rule reads these files as filetype: {min(next(iter(seen)))}",
             {"claim": claim, "reader": reader},
         )
         for (claim, reader), seen in sorted(claims.items())

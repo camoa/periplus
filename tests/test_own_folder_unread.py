@@ -131,3 +131,42 @@ def test_the_map_is_fresh_right_after_it_is_built_and_its_rutter_is_recorded(
         map_path=None,
     )
     assert (report.state, report.files) == ("fresh", ((), (), ()))
+
+
+def test_a_git_folder_at_any_depth_is_neither_read_nor_listed_unread(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    plant(
+        root,
+        {
+            ".git/HEAD": "ref: refs/heads/main\n",
+            ".git/info/exclude.json": '{"git": 1}\n',
+            "lib/.git/config": "[core]\n",
+            "src/notes.txt": "kept\n",
+        },
+    )
+    report = _map(root)
+    assert report.opened == ("README.md", "src/a.json", "src/b.php")
+    assert report.unread == ("src/notes.txt",)
+
+
+def test_only_a_path_segment_named_exactly_git_is_skipped(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    plant(
+        root,
+        {
+            ".github/workflows/x.yml": "on: push\n",
+            ".github/settings.json": '{"github": 1}\n',
+            ".gitignore": "map.json\n",
+            "lib/.gitkeep": "",
+            "lib/.git.json": '{"dotgit": 1}\n',
+        },
+    )
+    report = _map(root)
+    assert report.opened == (
+        ".github/settings.json",
+        "README.md",
+        "lib/.git.json",
+        "src/a.json",
+        "src/b.php",
+    )
+    assert report.unread == (".github/workflows/x.yml", ".gitignore", "lib/.gitkeep")

@@ -43,7 +43,7 @@ The project pins the bundled `js_basic` rutter and its own rutter, `invoice_rout
 ```yaml .periplus/settings.yml
 periplus_version: 0
 packs:
-  - js_basic@0.0.2
+  - js_basic@0.0.3
   - invoice_routes@0.1.0
 ```
 
@@ -172,8 +172,9 @@ does not guess a target.
 
 ## Rule 4: the function learns its route
 
-`rules/route_on_handler.yaml` reads the edge rule 3 made, so it fires one pass later. It writes
-the route on each handler, under a declared attribute with a mark.
+`rules/route_on_handler.yaml` reads the edge rule 3 made. It emits only an attribute, so it runs
+in one last pass, after a pass of the other map rules adds nothing. It writes the route on each
+handler, under a declared attribute with a mark.
 
 ```yaml .periplus/packs/invoice_routes@0.1.0/rules/route_on_handler.yaml
 attributes:
@@ -198,8 +199,8 @@ rules:
 ```text
 Map rule passes:
   pass 1: invoice_routes route_handler fired 3
-  pass 2: invoice_routes route_on_handler fired 3
-  pass 3: none
+  pass 2: none
+  pass 3: invoice_routes route_on_handler fired 3
 ```
 
 `periplus find --mark 'route handler'` lists the three handlers:
@@ -252,7 +253,7 @@ and the function that documents it in an `api.php` file. All of them end at one 
 implements this hook" has one answer, whichever way each module wrote it.
 
 When a framework adds a way of writing, you add one rule file. No other rule changes, and
-`periplus diff` on the two maps shows what the new rule added.
+`periplus diff --by-rule` on the two maps shows what the new rule added.
 
 ## What a map rule can and cannot read
 
@@ -269,5 +270,7 @@ From [Map rules](rutter-author-guide-map-rules.md):
 - What a fire makes sits at each location of the node it matched, or, after a `place: edge`
   step, at each location of the edge that step walked.
 - No `follow` step reads a node attribute. `edge_attribute` reads only values file rules wrote.
-- An `unless` or `unless_matched` chain sees the map as it stood when the pass began, so an edge a
-  later pass makes does not take back what the rule already made.
+- An `unless` or `unless_matched` chain, and the side walk of a `not` step, sees the map as it
+  stood when the pass began, so an edge a later pass makes does not take back what the rule
+  already made. A rule that emits only attributes runs in one last pass, so its chains see every
+  edge the passes made.

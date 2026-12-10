@@ -121,4 +121,5 @@ as stale after the pins are reordered, though a new build gives the same map.
 - Projects above about one million things.
 - Stacks other than PHP with `php_basic`. Other rutters do other work on each file.
 - Real code. Generated code is more even than a real project.
-- Where the time goes inside a build. `--slow-after` times rules on files only.
+- Where the time goes inside a build. `--slow-after` times rules on files, the parse of a file,
+  and each map rule in each pass, on `the map`.

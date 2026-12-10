@@ -1,0 +1,95 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The module or theme a file belongs to: the nearest folder above it that holds an info file. Each
+# info file gives a drupal.extension_folder node, named by the folder's path from the project
+# folder, with an edge to its module or theme. A rule that wants a thing's owner writes a
+# drupal.member_claim node, named <folder of the file>|<kind>|<the thing's id>, and the map rules below
+# join the claim to the extension folder: the file's own folder when it holds an info file, else
+# the folder above it, and so on at any depth. A nearer extension folder blocks a farther one,
+# so a file below a submodule, or below a test module with its own info file, belongs to that
+# submodule or test module, and a file in a tests folder with no info file to the module above it.
+# The rules that read the claims, one per kind of thing, sit beside the rules for that thing. All
+# of these types and kinds are internal and stay out of the written map.
+
+node_types:
+- name: drupal.extension_folder
+  description: "Internal: a folder that holds a module's or theme's info.yml file, named by its path, used to find which extension owns a file"
+  id_namespace: drupal.extension_folder
+  internal: true
+- name: drupal.member_claim
+  description: "Internal: a record that a thing found in a file sits in that file's folder, joined in the map to the nearest extension folder above it"
+  id_namespace: drupal.member_claim
+  internal: true
+
+edge_kinds:
+- kind: folder_of_module
+  cause: none
+  description: "Internal: the extension folder holds that module's info.yml file"
+  from: drupal.extension_folder
+  to: drupal.module
+- kind: folder_of_theme
+  cause: none
+  description: "Internal: the extension folder holds that theme's info.yml file"
+  from: drupal.extension_folder
+  to: drupal.theme
+- kind: claim_in_folder
+  cause: none
+  description: "Internal: the claimed thing's file sits under that extension folder, the nearest one above it that holds an info.yml file"
+  from: drupal.member_claim
+  to: drupal.extension_folder
+
+rules:
+- rule: module_folder
+  reads: file
+  in: [module_root]
+  match:
+    file: '*.info'
+    filetype: yml
+    where: [{key: {name: type, equals: module}}]
+  id: {template: '{file_dir}'}
+  emits: [{node: {type: drupal.extension_folder}}]
+  confidence: declared
+
+- rule: module_folder_of_module
+  reads: file
+  in: [module_root]
+  match:
+    file: '*.info'
+    filetype: yml
+    where: [{key: {name: type, equals: module}}]
+  id: {template: '{file_dir}'}
+  emits: [{edge: {kind: folder_of_module, from: this_node, to: {from: [], template: '{info_name}'}}}]
+  confidence: declared
+
+- rule: theme_folder
+  reads: file
+  in: [theme_root]
+  match:
+    file: '*.info'
+    filetype: yml
+    where: [{key: {name: type, equals: theme}}]
+  id: {template: '{file_dir}'}
+  emits: [{node: {type: drupal.extension_folder}}]
+  confidence: declared
+
+- rule: theme_folder_of_theme
+  reads: file
+  in: [theme_root]
+  match:
+    file: '*.info'
+    filetype: yml
+    where: [{key: {name: type, equals: theme}}]
+  id: {template: '{file_dir}'}
+  emits: [{edge: {kind: folder_of_theme, from: this_node, to: {from: [], template: '{info_name}'}}}]
+  confidence: declared
+
+# The nearest folder at or above the file's folder that holds an info file, at any depth: a
+# nearer one blocks a farther one.
+- rule: claim_folder
+  reads: map
+  match:
+    node_type: drupal.member_claim
+    where: [{id_matches: '^[^:]+::(?<dir>[^|]+)\|'}]
+    follow: [{prefixes: {of: '{dir}', on: '/', as: folder, node: 'drupal.extension_folder::{folder}'}}]
+  emits: [{edge: {kind: claim_in_folder, from: this_node, to: matched_node}}]
+  confidence: declared

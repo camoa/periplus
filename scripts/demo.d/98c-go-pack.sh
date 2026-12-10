@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The bundled Go pack. The project root is a Go module's root, with three packages:
 # example.com/app at the root, example.com/app/util, and example.com/app/internal/deep two down.
-# Its settings pin go_basic@0.0.3 and give values.module. The map exits 0 with no problems and
+# Its settings pin go_basic@0.0.4 and give values.go_module. The map exits 0 with no problems and
 # nothing not executed, and holds exactly the function, the method on a pointer receiver under its
 # receiver type, the struct and the interface, each under its package's import path. A plain call
-# f() in a function or a method is a calls edge to the function of that name in the same package.
+# f() in a function or a method is a go_calls edge to the function of that name in the same package.
 # util.Help(), through the plain import "example.com/app/util", and dg.Dig(), through the aliased
 # import dg "example.com/app/internal/deep", end on those packages' function nodes. A call into a
 # package outside the fixture ends on an unresolved function named by import path and function:
@@ -88,7 +88,7 @@ mkdir -p "$site/testdata" "$site/vendor/github.com/x/y"
 printf 'package main\n\nfunc TestMain() {}\n' >"$site/main_test.go"
 printf 'package fixture\n\nfunc Fixture() {}\n' >"$site/testdata/f.go"
 printf 'package y\n\nfunc Vendored() {}\n' >"$site/vendor/github.com/x/y/z.go"
-printf 'periplus_version: 0\npacks:\n  - go_basic@0.0.3\nvalues:\n  module: example.com/app\n' \
+printf 'periplus_version: 0\npacks:\n  - go_basic@0.0.4\nvalues:\n  go_module: example.com/app\n' \
     >"$site/.periplus/settings.yml"
 
 (cd "$site" && "$PERIPLUS" map --output "$work/one.json" --format json >"$work/one-report.json")
@@ -147,23 +147,23 @@ edges = sorted(
     for e in document["edges"]
 )
 assert edges == sorted([
-    ("calls", main_fn, "go.function::example.com/app.helper", [("main.go", line("helper()"))]),
-    ("calls", main_fn, "go.function::example.com/app/util.Help", [("main.go", line("util.Help()"))]),
-    ("calls", main_fn, "go.function::example.com/app/internal/deep.Dig",
+    ("go_calls", main_fn, "go.function::example.com/app.helper", [("main.go", line("helper()"))]),
+    ("go_calls", main_fn, "go.function::example.com/app/util.Help", [("main.go", line("util.Help()"))]),
+    ("go_calls", main_fn, "go.function::example.com/app/internal/deep.Dig",
      [("main.go", line("dg.Dig()"))]),
-    ("calls", main_fn, "go.function::fmt.Println", [("main.go", line('fmt.Println("x")'))]),
-    ("calls", main_fn, "go.function::example.com/app/api/v1.F", [("main.go", line("v1.F()"))]),
-    ("calls", "go.function::example.com/app.paint", "go.function::example.com/app.fmt",
+    ("go_calls", main_fn, "go.function::fmt.Println", [("main.go", line('fmt.Println("x")'))]),
+    ("go_calls", main_fn, "go.function::example.com/app/api/v1.F", [("main.go", line("v1.F()"))]),
+    ("go_calls", "go.function::example.com/app.paint", "go.function::example.com/app.fmt",
      [("main.go", line("func paint(fmt func()) { fmt() }"))]),
-    ("calls", main_fn, "go.function::github.com/spf13/cobra/v2.Execute",
+    ("go_calls", main_fn, "go.function::github.com/spf13/cobra/v2.Execute",
      [("main.go", line("cobra.Execute()"))]),
-    ("calls", main_fn, "go.function::gopkg.in/yaml.v3.Marshal",
+    ("go_calls", main_fn, "go.function::gopkg.in/yaml.v3.Marshal",
      [("main.go", line("yaml.Marshal(nil)"))]),
-    ("calls", main_fn, "go.function::strings.NewReader",
+    ("go_calls", main_fn, "go.function::strings.NewReader",
      [("main.go", line('strings.NewReader("x").Len()'))]),
-    ("calls", "go.function::example.com/app/util.Help", "go.function::example.com/app/util.inner",
+    ("go_calls", "go.function::example.com/app/util.Help", "go.function::example.com/app/util.inner",
      [("util/util.go", 3)]),
-    ("calls", "go.method::example.com/app.Server.Serve", "go.function::example.com/app.helper",
+    ("go_calls", "go.method::example.com/app.Server.Serve", "go.function::example.com/app.helper",
      [("main.go", line("func (s *Server) Serve() { helper() }"))]),
 ]), edges
 

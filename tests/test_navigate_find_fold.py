@@ -76,7 +76,7 @@ def test_the_first_line_counts_the_matches_by_group_and_then_by_type(tmp_path: P
 
     assert lines[:4] == [
         "periplus find: 9 things (4 main, 3 parts, 1 in supporting code, "
-        "1 not mapped or with no location), 0 edges",
+        "1 not mapped or with no location), 0 matching edges",
         "main by type: t.method 3, t.class 1",
         "not main by type: t.call 2, t.class 1, t.function 1, t.param 1",
         "",

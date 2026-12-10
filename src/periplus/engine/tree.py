@@ -21,6 +21,7 @@ from periplus.errors import ExitCode, Problem
 from periplus.manifest import MANIFEST_FILENAME, LoadedPack
 
 __all__ = [
+    "AnnotationSyntax",
     "Grammar",
     "ImportRule",
     "STEPS",
@@ -116,6 +117,29 @@ class ImportRule:
 
 
 @dataclass(frozen=True, slots=True)
+class AnnotationSyntax:
+    """How a pack writes an annotation in a comment, compiled from its ``identity.annotation``.
+
+    ``start`` finds an annotation at the start of a comment line, with its name in group
+    ``name_group``. ``quoted`` reads a quoted text whole and ``nested`` a nested annotation whose
+    body is one quoted text, each giving that text in group 1. ``arguments`` and ``groups`` are
+    each an opening and a closing mark; ``quote``, ``key_value`` and ``entry_separator`` are one
+    mark each; ``margin`` holds the characters stripped around a key or a value.
+    """
+
+    start: re.Pattern[str]
+    name_group: int
+    quoted: re.Pattern[str]
+    nested: re.Pattern[str]
+    arguments: str
+    groups: str
+    quote: str
+    key_value: str
+    entry_separator: str
+    margin: str
+
+
+@dataclass(frozen=True, slots=True)
 class Grammar:
     """What the pack that owns a file type says about its tree and its names.
 
@@ -130,6 +154,9 @@ class Grammar:
     and ``argument_name`` the field of a named argument's name. ``literals`` are the node types of
     a text literal and ``literal_content`` the node type of its text. Each is empty when the pack
     declares no attribute. ``comment`` is the node type of a comment, empty when none is declared.
+    ``annotation`` is how an annotation is written, ``None`` when none is declared, and
+    ``comment_run`` the pattern each comment of a docblock written as a run of comments fits,
+    ``None`` when a docblock is one comment.
     ``call_arguments`` is the field of a call's arguments, or the node type of the child holding
     them on a call without that field. ``call_argument`` is the node type of
     one, and each named child that is not an extra is one when it is empty; ``call_argument_name``
@@ -141,6 +168,7 @@ class Grammar:
     its first named child, the scope, may have, and ``constant_name`` those of its last, the name.
     ``constant_enclosing`` holds the scope texts that stand for the enclosing class; any other
     scope that is not a written name stands for no class, and the argument for no text.
+    ``constant_names_scope`` holds the constant names whose access stands for its scope's name.
     ``constant_declaration`` is the node type of one class constant declaration, and
     ``constant_declared_name`` and ``constant_value`` the types of its first and last named child.
     """
@@ -172,9 +200,12 @@ class Grammar:
     constant_scope: frozenset[str] = frozenset()
     constant_name: frozenset[str] = frozenset()
     constant_enclosing: frozenset[str] = frozenset()
+    constant_names_scope: frozenset[str] = frozenset()
     constant_declaration: str = ""
     constant_declared_name: frozenset[str] = frozenset()
     constant_value: frozenset[str] = frozenset()
+    annotation: AnnotationSyntax | None = None
+    comment_run: re.Pattern[str] | None = None
 
     def join(self, values: Mapping[str, str]) -> str | None:
         """The full name: each part's value that is not empty, joined by the separator; ``None``

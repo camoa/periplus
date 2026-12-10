@@ -552,7 +552,8 @@ def test_a_step_whose_with_text_names_a_value_the_file_lacks_lists_no_row(
 @pytest.mark.parametrize(
     ("with_", "prefix", "expected"),
     [
-        ("{app_prefix}\\1$0\\g<0>-", "s", "site.thing::s\\1$0\\g<0>-cart"),
+        # A group reference written in with text is refused; one a value holds is filled as text.
+        ("{app_prefix}\\x$-", "s", "site.thing::s\\x$-cart"),
         ("{app_prefix}-", "$1\\g<0>\\2", "site.thing::$1\\g<0>\\2-cart"),
         # A backslash in with text is literal, an odd one before a brace too: the value is not
         # filled in, and the backslash stays.
@@ -578,3 +579,73 @@ def test_a_path_value_normalize_with_text_naming_no_settings_value_is_refused(
     assert status == PACK_RULES_UNREADABLE
     assert [p["code"] for p in mapped["problems"]] == [PACK_RULES_UNREADABLE]
     assert "nowhere" in mapped["problems"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    ("with_", "reference"),
+    [
+        ("$1-", "$1"),
+        ("${a}-", "${a}"),
+        ("\\g<a>-", "\\g<a>"),
+        ("\\g<1>-", "\\g<1>"),
+        ("\\1-", "\\1"),
+        ("$0-", "$0"),
+    ],
+)
+def test_a_group_reference_in_the_with_text_is_refused_by_validate_and_map(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], with_: str, reference: str
+) -> None:
+    _plant(tmp_path, "^(?<a>x)\\.", "shop", "x.cart.Basket", with_=with_)
+
+    map_status, mapped = _call(["map", "--output", str(tmp_path / "out.json")], capsys)
+    status, validated = _call(["validate", "site"], capsys)
+
+    problems = [(p["code"], p["message"]) for p in mapped["problems"]]
+    assert map_status == status == RULE_NOT_EXECUTABLE
+    assert [code for code, _ in problems] == [RULE_NOT_EXECUTABLE]
+    assert f"the group reference {reference}" in problems[0][1], problems
+    assert "{name}" in problems[0][1], problems
+
+
+@pytest.mark.parametrize(
+    ("with_", "expected"), [("\\\\", "\\\\cart.Basket"), ("$-", "$-cart.Basket")]
+)
+def test_a_backslash_or_a_dollar_sign_alone_in_the_with_text_stays_literal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], with_: str, expected: str
+) -> None:
+    _plant(tmp_path, "^x\\.", "shop", "x.cart.Basket", with_=with_)
+
+    assert _ids(tmp_path, capsys) == [f"site.thing::{expected}"]
+
+
+def test_a_group_reference_in_a_path_value_with_text_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path_normalize = ", normalize: [{replace: '^(a)', with: '$1'}]"
+    _plant(tmp_path, "x", "my", "shop.cart.Basket", path_normalize=path_normalize)
+
+    status, mapped = _call(["map", "--output", str(tmp_path / "out.json")], capsys)
+
+    assert status == PACK_RULES_UNREADABLE
+    assert "the group reference $1" in mapped["problems"][0]["message"], mapped["problems"]
+
+
+@pytest.mark.parametrize(
+    ("replace", "with_", "expected"),
+    [
+        # A $ before a filled value, a price, an escaped $ and a number above the group count.
+        ("^(?<a>x)\\.", "${app_prefix}-", "$shop-cart.Basket"),
+        ("^(?<a>x)\\.", "$5.00-", "$5.00-cart.Basket"),
+        ("^(?<a>x)\\.", "$$1-", "$$1-cart.Basket"),
+        ("^(?<a>x)\\.", "\\g<b>-", "\\g<b>-cart.Basket"),
+        # No group 1 in the pattern, so \1 is text.
+        ("^x\\.", "C:\\1dir-", "C:\\1dir-cart.Basket"),
+        ("^x\\.", "$1-", "$1-cart.Basket"),
+    ],
+)
+def test_with_text_naming_no_group_of_its_pattern_stays_literal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], replace: str, with_: str, expected: str
+) -> None:
+    _plant(tmp_path, replace, "shop", "x.cart.Basket", with_=with_)
+
+    assert _ids(tmp_path, capsys) == [f"site.thing::{expected}"]

@@ -36,7 +36,7 @@ terms:
 
 # What the code on main printed for these two searches over the same tree, before terms.
 BEFORE_LOGIN = """\
-periplus find: 9 things (4 main, 3 parts, 1 in supporting code, 1 not mapped or with no location), 0 edges
+periplus find: 9 things (4 main, 3 parts, 1 in supporting code, 1 not mapped or with no location), 0 matching edges
 main by type: t.method 3, t.class 1
 not main by type: t.call 2, t.class 1, t.function 1, t.param 1
 
@@ -54,7 +54,7 @@ fn::login_check  t.function  unresolved  no location
 cls::LoginTest  t.class  mapped  tests/LoginTest.php:1  [supporting code]
 """  # noqa: E501
 BEFORE_ACCOUNT = """\
-periplus find: 1 thing (1 main), 0 edges
+periplus find: 1 thing (1 main), 0 matching edges
 main by type: t.method 1
 
 meth::Login::submit  t.method  mapped  shop/Login.php:5  [description]

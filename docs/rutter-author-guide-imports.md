@@ -62,10 +62,12 @@ fires on `Reg::get()` alone. A match without that child fails the condition, wit
 
 A reference end `from: {argument: 0}` takes the text literal of the call's first argument. The
 grammar's steps do not run on it, and the end's own steps do. A variable, missing or empty argument
-makes nothing and goes under `skipped`, on an end and on an id alike. `laravel_basic` reads a view
-name so:
+makes nothing and goes under `skipped`, on an end and on an id alike. With `qualified: true`
+beside it, the end takes the class an argument such as `Name::class` names, resolved through the
+imports ([A class a call's argument names](rutter-author-guide-abilities.md#a-class-a-calls-argument-names)).
+`laravel_basic` reads a view name so:
 
-```yaml laravel_basic@0.0.5/rules/views.yaml
+```yaml laravel_basic@0.0.6/rules/views.yaml
 - rule: view_call
   reads: file
   in: [source]
@@ -85,9 +87,11 @@ name so:
 Keys under `identity` say how the grammar writes a call's arguments. They are read apart from the
 `attribute` block:
 
-- `call_arguments` names the field that holds the arguments, `arguments` by default. On a node
-  without that field, the arguments are its first named child of that node type. In PHP,
-  `new Filter('price')` holds them so, and `{argument: 0}` reads `price` from it.
+- `call_arguments` names the field that holds the arguments. It has no default: a rule that
+  reads `{argument: N}` where no rutter of the file type declares it is not executed, as
+  `the grammar for php declares no identity.call_arguments`. On a node without that field, the
+  arguments are its first named child of that node type. In PHP, `new Filter('price')` holds them
+  so, and `{argument: 0}` reads `price` from it.
 - `call_argument` names the node type that wraps one argument, whose value is its last named child.
   Without it, each named child of the field is one argument by position, and a comment is none.
 - `call_argument_name` names the field of a named argument's name. That argument is found by name.
@@ -97,7 +101,7 @@ Keys under `identity` say how the grammar writes a call's arguments. They are re
 
 `php_basic` wraps each argument and names it:
 
-```yaml php_basic@0.3.0/pack.yaml
+```yaml php_basic@0.4.0/pack.yaml
 # A call's arguments: their field, one argument and the field of its name, and the text
 # literals with the node of their text. view('a') holds 'a' at position 0.
 call_arguments: arguments
@@ -109,7 +113,7 @@ call_literal_content: [string_content]
 
 `go_basic` has no wrapper, and two literals, each with its own node of text:
 
-```yaml go_basic@0.0.3/pack.yaml
+```yaml go_basic@0.0.4/pack.yaml
 # A call's arguments are the named children of its arguments field, by position. Its text
 # literals are an interpreted and a raw string, each with its own node of text.
 call_arguments: arguments
@@ -122,7 +126,7 @@ On PHP, a named argument such as `show(x: 'c')` is not read at its position, and
 declares them in `call_literal_delimiters`; no bundled pack does yet.
 
 A declaration rule's id may come from an argument too, with an optional `normalize` and no other
-key. `tests/test_argument_ends.py` plants this rule, which gives one node per
+key. In the Periplus repository, [`tests/test_argument_ends.py`](../tests/test_argument_ends.py) plants this rule, which gives one node per
 `Route::get` or `Route::post` call, named by its URI:
 
 ```

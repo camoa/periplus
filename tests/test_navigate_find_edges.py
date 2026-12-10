@@ -24,7 +24,7 @@ def test_an_edge_is_found_by_its_description(tmp_path: Path) -> None:
 
     assert _edges(report) == [("calls", SUBMIT, RECORD, "description")]
     lines = find.render_text(report).splitlines()
-    assert lines[0] == "periplus find: 0 things, 1 edge"
+    assert lines[0] == "periplus find: 0 things, 1 matching edge"
     assert lines[lines.index("edges:") + 1 :] == [
         "  calls  submit -> record  shop/Login.php:9  [description]",
         "      | $this->audit->record($name);",
@@ -145,3 +145,10 @@ def test_stamp_stale_and_undescribed_skip_edge_entries(tmp_path: Path) -> None:
     written = (tmp_path / "descriptions.yaml").read_text(encoding="utf-8")
     assert written.endswith(DESCRIBED[DESCRIBED.index("edges:") :])
     assert fingerprint.stale(tmp_path, {}, path).problems == ()
+
+
+def test_a_type_alone_counts_matching_edges_not_the_edges_things_have(tmp_path: Path) -> None:
+    report = find.run(tmp_path, {}, "", ("t.method",), 0, site(tmp_path))
+
+    assert report.matches.items != ()
+    assert find.render_text(report).splitlines()[0].endswith(", 0 matching edges")

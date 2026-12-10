@@ -223,8 +223,8 @@ def test_place_edge_makes_its_records_in_place_order(
     made: list = []
     real = map_module.run_map_rules
 
-    def spy(*args):
-        result = real(*args)
+    def spy(*args, **kwargs):
+        result = real(*args, **kwargs)
         made.extend(result[1])
         return result
 
@@ -251,10 +251,14 @@ def test_place_with_another_value_is_refused(tmp_path: Path) -> None:
         p.message.endswith("follow[1].place: 'node' is not one of ['edge']")
         for p in report.problems
     ), report.problems
-    # The schema does not read inside a try; the engine refuses it there.
+    # Inside a try the engine holds the step to the same schema.
     match = "    node_type: own.use\n    follow: [{try: [{edge: guarded}, {place: node}]}]"
     report, _ = _map(tmp_path, match)
-    assert _refused(report, "the follow step place takes the value edge"), report.problems
+    assert _refused(
+        report,
+        "a step inside try is not a follow step the pack schema allows: "
+        "place: 'node' is not one of ['edge']",
+    ), report.problems
 
 
 PLACE_CHAIN = "[{edge: guarded}, {place: edge}]"

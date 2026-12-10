@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_demo_a_support import plant
@@ -19,7 +20,7 @@ import periplus.map as map_module
 import periplus.settings as settings_module
 import periplus.validate as validate_module
 from periplus.engine.emit import EdgeIllegal, build_document
-from periplus.engine.packload import EdgeKind, TypeInfo, unexecuted
+from periplus.engine.packload import BoundaryEntry, EdgeKind, TypeInfo, unexecuted
 from periplus.engine.rules import FoundEdge, FoundNode
 from periplus.engine.tree import ParsedFile
 from periplus.map import run
@@ -30,7 +31,7 @@ TYPES = {
     "t.a": TypeInfo("t.a", "t.a", None, "p"),
     "t.b": TypeInfo("t.b", "t.b", None, "p"),
 }
-KINDS = {"k": EdgeKind("k", ("t.a",), ("t.a",))}
+KINDS = {"k": EdgeKind("k", ("t.a",), ("t.a",), pack="q")}
 
 
 def _node(node_id: str, kind: str) -> FoundNode:
@@ -46,6 +47,93 @@ def test_an_edge_from_a_found_node_of_a_type_its_kind_refuses_raises() -> None:
     edge = FoundEdge("k", "t.b::x", "t.a::y", "f", 2, "p", "r", "declared")
     with pytest.raises(EdgeIllegal, match="needs t.b::x to be one of t.a, and it is t.b"):
         _build([_node("t.b::x", "t.b"), _node("t.a::y", "t.a")], [edge])
+
+
+def test_an_illegal_edge_names_every_rule_that_made_it_and_each_place() -> None:
+    edges = [
+        FoundEdge("k", "t.b::x", "t.a::y", "f2", 9, "p", "r2", "declared"),
+        FoundEdge("k", "t.b::x", "t.a::y", "f1", 7, "p", "r1", "declared"),
+        FoundEdge("k", "t.b::x", "t.a::y", "f1", 4, "p", "r1", "declared"),
+    ]
+    with pytest.raises(EdgeIllegal) as raised:
+        _build([_node("t.b::x", "t.b"), _node("t.a::y", "t.a")], edges)
+    [problem] = raised.value.problems
+    assert "; made by p/r1 at f1:4, p/r2 at f2:9; " in problem.message, problem.message
+    assert problem.detail["made_by"] == [
+        {"pack": "p", "rule": "r1", "file": "f1", "line": 4},
+        {"pack": "p", "rule": "r1", "file": "f1", "line": 7},
+        {"pack": "p", "rule": "r2", "file": "f2", "line": 9},
+    ]
+    hint = problem.detail["hint"]
+    assert "the kind k declares in q at its from end" in hint, hint
+    assert "k" in hint and "t.b" in hint and problem.message.endswith(f"; {hint}"), problem
+
+
+def test_each_illegal_end_is_its_own_problem_naming_its_end() -> None:
+    edges = [
+        FoundEdge("k", "t.a::x", "t.b::y", "f", 1, "p", "r", "declared"),
+        FoundEdge("k", "t.b::y", "t.b::z", "f", 2, "p", "r", "declared"),
+    ]
+    nodes = [_node("t.a::x", "t.a"), _node("t.b::y", "t.b"), _node("t.b::z", "t.b")]
+    with pytest.raises(EdgeIllegal) as raised:
+        _build(nodes, edges)
+    assert [(p.detail["from"], p.detail["to"], p.detail["end"]) for p in raised.value.problems] == [
+        ("t.a::x", "t.b::y", "to"),
+        ("t.b::y", "t.b::z", "from"),
+        ("t.b::y", "t.b::z", "to"),
+    ]
+    assert "at its to end" in raised.value.problems[0].detail["hint"]
+
+
+def test_a_refused_boundary_name_and_a_refused_found_end_are_reported_together() -> None:
+    listed = {"t.a::z": [BoundaryEntry("p", "g", "t.b", None, ())]}
+    edges = [
+        FoundEdge("k", "t.a::x", "t.a::z", "f", 1, "p", "r", "declared"),
+        FoundEdge("k", "t.b::y", "t.a::x", "f", 2, "p", "r", "declared"),
+    ]
+    with pytest.raises(EdgeIllegal) as raised:
+        build_document(
+            [_node("t.a::x", "t.a"), _node("t.b::y", "t.b")],
+            edges,
+            TYPES,
+            KINDS,
+            [],
+            "0",
+            "s",
+            boundary=listed,
+        )
+    assert [
+        (p.detail["from"], p.detail["end"], p.detail.get("group")) for p in raised.value.problems
+    ] == [
+        ("t.a::x", "to", "g"),
+        ("t.b::y", "from", None),
+    ]
+
+
+def test_one_more_is_singular() -> None:
+    nodes = [_node("t.a::y", "t.a"), *(_node(f"t.b::x{i:02}", "t.b") for i in range(11))]
+    edges = [
+        FoundEdge("k", f"t.b::x{i:02}", "t.a::y", "f", i + 1, "p", "r", "declared")
+        for i in range(11)
+    ]
+    with pytest.raises(EdgeIllegal) as raised:
+        _build(nodes, edges)
+    assert raised.value.problems[-1].message.endswith("; 1 more is not listed")
+
+
+def test_every_illegal_edge_is_reported_in_order_up_to_ten() -> None:
+    nodes = [_node("t.a::y", "t.a"), *(_node(f"t.b::x{i:02}", "t.b") for i in range(12))]
+    edges = [
+        FoundEdge("k", f"t.b::x{i:02}", "t.a::y", "f", i + 1, "p", "r", "declared")
+        for i in reversed(range(12))
+    ]
+    with pytest.raises(EdgeIllegal) as raised:
+        _build(nodes, edges)
+    problems = raised.value.problems
+    assert [p.detail["from"] for p in problems] == [f"t.b::x{i:02}" for i in range(10)]
+    assert problems[-1].detail["more"] == 2, problems[-1]
+    assert problems[-1].message.endswith("; 2 more are not listed"), problems[-1].message
+    assert not any("more" in p.detail for p in problems[:-1])
 
 
 def test_an_end_no_rule_found_is_not_checked_and_becomes_referenced() -> None:
@@ -171,8 +259,8 @@ def _run(root: Path, monkeypatch: pytest.MonkeyPatch):
     seen: list = []
     real = map_module.run_map_rules
 
-    def spy(*args):
-        result = real(*args)
+    def spy(*args, **kwargs):
+        result = real(*args, **kwargs)
         seen.append(result)
         return result
 
@@ -190,7 +278,7 @@ def _run(root: Path, monkeypatch: pytest.MonkeyPatch):
 def test_a_rule_on_a_parent_type_visits_child_types_in_id_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _, (_, made_edges, _, _, _), _ = _run(tmp_path, monkeypatch)
+    _, (_, made_edges, _, _, _, _, _), _ = _run(tmp_path, monkeypatch)
     sources = [edge.source for edge in made_edges if edge.rule == "seen_base"]
     assert sources == ["own.alpha::q", "own.base::m", "own.kid::a", "own.kid::z"]
 
@@ -198,7 +286,7 @@ def test_a_rule_on_a_parent_type_visits_child_types_in_id_order(
 def test_a_node_a_map_rule_made_is_read_only_in_a_later_pass_and_only_when_known(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    report, (made_nodes, made_edges, fires, passes, _), _ = _run(tmp_path, monkeypatch)
+    report, (made_nodes, made_edges, fires, passes, _, _, _), _ = _run(tmp_path, monkeypatch)
     assert [node.id for node in made_nodes] == ["own.tag::a", "own.tag::z"]
     assert [(e.rule, e.source) for e in made_edges] == [
         ("seen_base", "own.alpha::q"),
@@ -377,7 +465,7 @@ def test_a_reference_rule_s_enclosing_declaration_rules_are_found_once_per_run(
     plant(
         tmp_path,
         {
-            ".periplus/settings.yml": "periplus_version: 0\npacks: [php_basic@0.3.0]\n",
+            ".periplus/settings.yml": "periplus_version: 0\npacks: [php_basic@0.4.0]\n",
             "One.php": THING,
             "Two.php": THING.replace("Thing", "Other"),
         },
@@ -494,7 +582,7 @@ def test_a_tree_node_s_children_are_scanned_once_for_each_set_of_body_types(
     plant(
         tmp_path,
         {
-            ".periplus/settings.yml": "periplus_version: 0\npacks: [php_basic@0.3.0]\n",
+            ".periplus/settings.yml": "periplus_version: 0\npacks: [php_basic@0.4.0]\n",
             "Many.php": MEMBERS,
         },
     )
@@ -533,7 +621,7 @@ def test_a_rule_s_packs_are_worked_out_once_whatever_the_number_of_files(
     def counted(files: int) -> int:
         root = tmp_path / str(files)
         sources = {f"S{n}.php": THING.replace("Thing", f"Thing{n}") for n in range(files)}
-        plant(root, {".periplus/settings.yml": "periplus_version: 0\npacks: [php_basic@0.3.0]\n"})
+        plant(root, {".periplus/settings.yml": "periplus_version: 0\npacks: [php_basic@0.4.0]\n"})
         plant(root, sources)
         calls: list[str] = []
 
@@ -559,7 +647,7 @@ def test_each_yaml_file_of_a_run_is_parsed_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The settings, each pack's manifest and each of its rule files: one parse each."""
-    plant(tmp_path, {".periplus/settings.yml": "periplus_version: 0\npacks: [php_basic@0.3.0]\n"})
+    plant(tmp_path, {".periplus/settings.yml": "periplus_version: 0\npacks: [php_basic@0.4.0]\n"})
     plant(tmp_path, {"One.php": THING})
     parsed: list[str] = []
 
@@ -579,3 +667,32 @@ def test_each_yaml_file_of_a_run_is_parsed_once(
     assert report.problems == (), report.problems
     assert any(name.endswith("pack.yaml") for name in parsed), parsed
     assert len(parsed) == len(set(parsed)), sorted(parsed)
+
+
+def test_the_finished_map_asks_each_type_once_for_the_ids_a_rule_matches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The check after the passes asks whether a type is matched once per type, not once per id."""
+    real = rules_module._allows
+    calls: list[str] = []
+
+    def counted(rule_set, name, allowed):
+        calls.append(name)
+        return real(rule_set, name, allowed)
+
+    monkeypatch.setattr(rules_module, "_allows", counted)
+    rule_set = SimpleNamespace(types=TYPES)
+    rule = SimpleNamespace(matches_type="t.a")
+
+    def matched(count: int) -> list[str]:
+        nodes = [_node(f"t.a::{n}", "t.a") for n in range(count)] + [_node("t.b::x", "t.b")]
+        finished = rules_module._Finished(nodes, [], [], [], {n.id for n in nodes}, False)
+        calls.clear()
+        ids = finished.matched(rule, rule_set)
+        assert finished.matched(rule, rule_set) == ids
+        return ids
+
+    assert matched(1) == ["t.a::0"]
+    one = len(calls)
+    assert matched(50) == sorted(f"t.a::{n}" for n in range(50))
+    assert len(calls) == one

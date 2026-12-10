@@ -84,7 +84,8 @@ The steps run in that order: from, pattern, template, normalize. On a tree decla
 fit makes nothing: no node, no edge, no skipped row, and no fire. A `{name}` in the pattern, or
 in a normalize step's `replace` pattern or `with` text, is a path value or a settings value,
 filled in as literal text; a brace after an odd number of backslashes stays literal. The rest of
-the `with` text is literal, a backslash included. A pattern is not refused at load for what a value
+the `with` text is literal, a backslash included. A reference in `with` to a group its `replace`
+pattern has, as `$1`, `${a}`, `\1` or `\g<a>`, is refused at load, and other text stays literal: exit 26 for a rule, exit 19 for a path value. A pattern is not refused at load for what a value
 may hold: one that does not compile once filled in does not run where it would have, and lists a
 skipped row there.
 
@@ -124,8 +125,44 @@ right after a step that walks an edge, sits it at each location of that edge ins
 a file rule found on one line keeps that line. It sits in `follow` only, and a rule that
 withholds takes none.
 
+A `not: [<steps>]` follow step runs its steps as a side walk from the current node. When the side
+walk reaches a node, the current node is refused and an `ancestors` step before it moves on to
+its next candidate; when every candidate is refused, the walk reaches nothing. The side walk's
+captures stay inside it, and a `place` step inside it, or an empty list, refuses the rule.
+
+A `prefixes: {of, on, as, node}` follow step cuts the value `of` gives at the literal text `on`
+and tries its prefixes longest first, the whole value first. It moves to the first node that the
+`node` template names with that prefix under `as` and that a rule found, and stops there: a
+nearer node blocks a farther one even when the steps after it reach nothing. A nearer node that a
+map rule made, which a map rule cannot read, stops it as a `node` step stops: no edge, a skipped
+row, and no farther prefix. When that node is made only from the rule's own edge, the rule gives
+nothing there, and a skipped row says that its nearest match depends on its own edge. So one rule reaches
+the nearest marked folder above a file at any depth, where a `node` step names one depth:
+
+```yaml
+follow: [{prefixes: {of: '{path}', on: '/', as: area, node: 'kit.area::{area}'}}]
+```
+
+An empty value has no prefix, and an empty prefix, as a leading `on` gives, is never tried; an
+empty `of` refuses the rule. The prefix stays a capture for the steps after it. An `as` name a
+step before it already captures, and a `node` template that does not name it, refuse the rule.
+
+Three optional keys widen it. `every: true` runs the steps after it from the node of each prefix
+a rule found, and goes on past a nearer prefix the steps after it leave, or one a map rule made;
+in an `unless` chain or a `not` it asks whether any prefix passes them. `join: <text>` writes the prefix's parts joined by that text in place of `on`, so a path cut
+at a backslash may name a node written with slashes. `rest: {as, each_part}` puts the parts a
+prefix leaves off under a new name, each written as `each_part` and joined like the prefix, empty
+for the whole value: the prefix `a` of `a.b.c` with `each_part: '*'` leaves `*.*`.
+
+A step of any kind inside `try` or `not` is held to the same shape the schema gives a step in
+`follow`, at any depth, and one of another shape refuses the rule with the schema's reason.
+
 A map rule may write declared attributes beside its edges. They land on a node another rule
-found, at that node's own place, so no location is stamped twice.
+found, at that node's own place, so no location is stamped twice. Two values of one attribute on
+one node are stored as `{differs: [{file, line, value}, ...]}`, each value with its place. This
+holds for two rules, and for one rule whose walk reaches two nodes at one place. A map rule that emits only
+attributes runs in the one last pass, so an `unless` chain on an edge another map rule makes sees
+that edge whatever pass made it.
 
 Beside the one node it emits, a map rule writes only `resolution: runtime`, the mark a file rule
 writes beside its node, and the map stores the two alike. A map rule that writes `resolution` with
@@ -243,8 +280,16 @@ the owner, or another adding pack, gives a different value. The grown table list
 and then the added keys sorted. An end read `{argument: N}` also takes a class constant
 declared as text, when the grammar block declares `constant_access` and `constant_declaration`,
 the node types of a constant read and of a declaration; one without the other is refused.
+An end or id read `{argument: N, qualified: true}` takes the full name a constant read stands
+for when `constant_access.names_scope` lists the constant's name: its scope resolved through the
+file's imports and namespace, or the enclosing class for a scope `enclosing` lists. Any other
+argument makes nothing and lists a row under skipped: `argument N is a <node type>, not a constant
+naming its scope` for one that is no constant, and for a constant the cause: a scope of a type
+`scope` does not list, a scope neither written nor listed in `enclosing`, a scope that resolves
+to no full name, or a name `names_scope` does not list, compared exactly; a rule that reads it where the grammar declares no `names_scope` is not executed.
 An end or id read `{argument: N}` finds the arguments in the field `identity.call_arguments`
-names, else in the matched node's first named child of that node type.
+names, else in the matched node's first named child of that node type; a rule that reads one
+where the grammar declares no `call_arguments` is not executed.
 
 An end of one type mints its id in that type's id namespace, and an end that names no type in the
 kind's.
@@ -287,6 +332,37 @@ more star, as `parts.*.*`, stands for any group's key. Its templates name `key`,
 and an edge's `to: {from: {annotation_key: <key>}}` is the id that key's value names. A path or a
 template outside those limits is refused at load.
 
+A text rule's `split: {group, on}` cuts the group's value at each match of `on`. With `item`, as
+`split: {group: parts, on: '\s*,\s*', item: '''@(?<tool>\w+)''|''[^'']*''|\w+'}`, the value is
+read from its start instead: an item where `item` matches, `on` right after it, the next item,
+until either does not match. So `kit drill('fast, slow', '@bit')` gives two items, the second with
+`tool` bound to `bit`. `item` holds at most one named group; an item whose group is empty or took
+no part makes nothing and still counts in `index`. A reading that stops where text other than
+spaces remains is one row under `skipped` per rule and list, at the line of the stop, as `the
+items before item 1 are read; item 1 is not read, or is read only in part`. An `item` that matches
+empty text, or that never takes a character, is refused, and so is `item` on a docblock source.
+
+Some names belong to the engine. On a tree rule, a group of a docblock or `match.each` pattern,
+a capture of an id pattern and a source of the id may not be named `line`, a name the engine
+fills, or a path value or settings value of the rule's file type, which it would hide from the
+templates. Where a rule fires once per item, with `each: true`, `match.each` or `split`, no
+capture, value, source or group may be named `index`. A value may not be named `file_stem`, nor,
+on a data rule, `key`. Each is refused at load, and the message names the name, as `the group of
+match.each's pattern is named index, which the engine or another source of the rule gives`.
+
+`line` is the line the fire sits at, as text: the line the record's location shows. Any template
+of a text, data or tree rule may name `{line}`. On a text rule it is the match's line, or the line its `line` capture starts on, so
+under `split` with `line` naming the split group it is the item's own line. On a data rule it is
+the line of the entry's key, and line 1 for a whole file. On a tree rule it is the line of the
+declaration's name, of an annotation's name or entry, of a reference, or of a docblock or
+`match.each` match. A map rule has no line of its own, since a fire makes a record at each
+location of the node it matched: its template naming `line` is refused at load. A value or a path
+value named `line` is refused; a text rule's capture named `line` wins over it, as one named
+`file_stem` does. An id that holds a line changes whenever a line is added or removed above it,
+so `periplus diff` shows that node removed and added, and the edges that end on it move with it.
+Use it only for records with no stable key, one per line; a key from the record's own text is
+better. The map stays deterministic: the same files give the same ids.
+
 A declaration rule's `name_child` list is a path of one step or more, each step a field or else
 the first named child of that node type; `[name]` reaches a name that has no field. A reference
 rule's list is one field or two, the name and a member. An empty step, or an empty string
@@ -302,8 +378,22 @@ makes nothing and is not a fire.
 `within: [<node type>, ...]` and `not_within: [<node type>, ...]`, on a tree declaration or
 reference rule, test the tree nodes from the match's parent up to its nearest holder, that holder
 included: `within` passes a match when one of them has one of the types, and `not_within` when none
-has. A match they leave out makes nothing, is not listed and is not a fire. The type names are not
-checked against the grammar at load.
+has. A match they leave out makes nothing, is not listed and is not a fire. An entry may be
+`{type: <node type>, field: <field>}`, met only when the climb reaches a node of that type from its
+child in that field, the match itself or a node above it; with `direct: true`, only when the match
+is that child. Such an entry may add `with: {field: <field>, kind: <node type>, text: <pattern>}`,
+with `kind`, `text` or both: it is met only when that node also has a child in the `with` field of
+that kind, named or anonymous, whose whole text matches the pattern. So
+`{type: unary_expression, field: argument, with: {field: operator, kind: delete}}` tells `delete
+x` from `typeof x`. A `text` may name a capture of the rule's `name_matches` patterns as
+`{name}`, a name that starts with a letter: it is filled per match with the text the capture took,
+escaped and as one group, and the entry is not met when the capture took no text or empty text. `{2}` and `{1,3}` stay quantifiers.
+A name no such pattern captures refuses the rule at load. The type names are checked against the grammar at load as node types, and each
+field as a field the grammar allows on that entry's type; a `with` field on the entry's type, and
+its kind as a node type the grammar can put in that field. The climb stops at the nearest holder
+only, so it crosses any other node, such as a closure no rule fires on. `direct` skips no node: a
+wrapper the grammar puts between the match and the field, such as a parenthesized expression, is
+not that field's child.
 
 `in_table: <table>` holds when a name is a key of the table, and `not_in_table: <table>` when it is
 not; the values are not read. The name is the first `name_child` field's text on a tree declaration
@@ -352,6 +442,15 @@ cheap and correct, and it is not the foundation.
 
 **The consequence is the floor.** `packs/twig` has no grammar block, two files, and it maps
 templates. Adding a stack needs patterns, not a tree-sitter grammar.
+
+**Patterns.** A pattern is a Python `re` regular expression: it may use named groups written
+`(?<name>...)`, look-ahead, look-behind of fixed width and back-references, and a look-behind of
+varying width is refused. A pattern whose alternatives overlap under a repeat, as `(?:\w+\s?)+$`,
+can take exponential time on a line that almost matches. `periplus map` names a rule that runs
+long on standard error, and stops with exit 36 when one match of one pattern runs past
+`pattern_time_limit` seconds of processor time, 60 by default: the message names the rutter, the
+rule, the pattern's key and the file, and no map is written. The limit only stops a run; it never
+changes a map that is written. Where Python has no `setitimer`, as on Windows, nothing stops a match.
 
 ---
 
@@ -426,7 +525,22 @@ and a rule shape it cannot execute is named rather than skipped.
 
 A filter is not silence. A data rule's `where`, `pattern` or `listed_at` that leaves a value out
 chose to, so that value lists no row. A data rule whose filters left out every value it reached,
-in the whole map, is named once in the report, under `made_nothing`.
+in the whole map, is named once in the report, under `made_nothing`. A file rule whose
+`match.file` pattern can select none of the files its folders hold of its type and ending is named
+under `no_file`, with the reason: a name is matched as its stem, without its folder and its claimed
+ending, so a pattern that holds a `/`, or that fits only a whole name, selects nothing. Each map
+rule's answer on the finished map is compared with what it made: a fact it made that it would not
+make there, or would make there and did not, is named under `read_early`, with the map rule whose
+facts made the difference when the search finds it. `validate` names a withhold rule that follows
+an edge kind only map rules make, since it runs before them. A map rule that fired zero times
+while its walks named nodes a withhold rule took out is named under `withheld_walks`, except for
+nodes a withhold rule its `yields_to` names, as `<pack>/<rule>` of its pack or a pack it depends
+on, took out; a name that is no such withhold rule refuses the rule. An unresolved or referenced
+id that equals a mapped id of its type once the marks at either end of its name are dropped, such
+as a leading backslash, is named under `near_misses`, with its state and the rule that made it.
+A text rule's id capture, or a capture its id template names, that matched empty text lists the
+skipped row `id: no value for ...`, and so does a data rule's empty key in its id; an absent
+capture and an empty value list none.
 
 **And the map does the same.** A rule that looked and failed emits a node recording what it
 searched for and what it found — not a warning, and never an edge to a name it could not
@@ -442,9 +556,11 @@ resolve.
 - **Cardinality.** Nothing says a class extends one class and implements many. A second
   `inherits` edge would sit in a map looking fine. It belongs on the edge kind, per pack —
   Go has no `inherits` at all and a Go struct embeds many.
-- **Descriptions.** Each node carries `source_hash`; the artifact keyed by node id has no
-  schema.
-- **Addressing inside a data file.** `each: "services.*"` is one underspecified line, and two
-  packs need it.
+- **Descriptions.** Each node carries `source_hash`. The artifact keyed by node id has a
+  schema, `schema/descriptions.schema.json`, which `periplus spec` prints with the other
+  schemas.
+- **Addressing inside a data file.** A data rule's `each` takes a key path with a star per
+  level, as `regions.*` or `handlers.*.*`, and the rutter guides describe it. This contract does
+  not define the path yet.
 - **Resolution.** The PHP pack declares a whole section — `scope`, `match`,
   `never_match_by`, `on_zero_definitions` — and nothing specifies how an engine uses it.

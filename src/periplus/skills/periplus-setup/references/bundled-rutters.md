@@ -1,0 +1,69 @@
+# Bundled rutters, and which load together
+
+`periplus status` lists every rutter on disk under Candidates, with the version to pin. A pinned
+rutter loads the rutters it depends on, so pin only the one you want. Depth: **deep** maps a
+whole stack in detail, **start** maps the main things only, **add-on** is one module or one link
+between stacks. [Bundled rutters](https://github.com/camoa/periplus/blob/v0.13.0/docs/rutters.md)
+says in full what each maps.
+
+## Languages and file types
+
+| Rutter | Depth | Maps | Depends on |
+|---|---|---|---|
+| `php_basic` | deep | PHP classes, functions, methods, inheritance, properties, parameters and calls | none |
+| `js_basic` | start | JavaScript scripts, named functions and their calls, in `.js` files | none |
+| `go_basic` | start | Go functions, methods, structs, interfaces and calls; needs the value `go_module` | none |
+| `typescript` | start | TypeScript modules, imports and functions; needs the value `typescript_alias_root` | none |
+| `react` | start | React components and hooks, what a component renders and the hooks it uses | `typescript` |
+| `nextjs` | start | Next.js App Router pages, layouts, route handlers, middleware, and the routes code fetches or links to | `react` |
+| `yaml_basic`, `twig_basic` | – | Claim `.yml`, `.yaml` and `.twig` files for the rutters that depend on them | none |
+
+## Drupal and Laravel
+
+| Rutter | Depth | Maps | Depends on |
+|---|---|---|---|
+| `drupal_basic` | deep | A Drupal site: configuration, modules, themes, services, routes, hooks, plugins, templates, forms, entity types and more | `php_basic`, `yaml_basic`, `twig_basic` |
+| `drupal_js_basic` | add-on | Drupal behaviors, `drupalSettings`, libraries and the paths scripts request | `js_basic`, `drupal_basic` |
+| `drupal_more` | add-on | Base fields, reference targets, entity handlers, Advanced Queue jobs and permission checks | `drupal_basic`, `advancedqueue_basic` |
+| `drupal_next` | add-on | A Next.js front end joined to Drupal: each front-end call to a Drupal endpoint, and the route that serves it | `drupal_basic`, `php_basic`, `typescript`, `react`, `nextjs` |
+| `laravel_basic` | start | Laravel routes, controllers, models, migrations, Blade views and configuration | `php_basic` |
+
+Pin one of these beside `drupal_basic` when the site uses the contributed module:
+`advancedqueue_basic`, `ai_basic`, `config_pages_basic`, `crop_basic`, `ctools_basic`,
+`drush_basic`, `eca_basic`, `eck_basic`, `migrate_plus_basic`, `paragraphs_basic`,
+`profile_basic`, `salesforce_basic`, `salesforce_eca_basic`, `twig_tweak_basic`,
+`webform_basic`.
+
+## Which load together
+
+For a common pair, pin one rutter. `periplus map` lists under Packs every rutter that loaded:
+
+| The project has | Pin | Packs lists |
+|---|---|---|
+| a Drupal back end and a Next.js front end | `drupal_next` | `drupal_basic`, `drupal_next`, `nextjs`, `php_basic`, `react`, `twig_basic`, `typescript`, `yaml_basic` |
+| a Drupal site with its own scripts | `drupal_js_basic` | `drupal_basic`, `drupal_js_basic`, `js_basic`, `php_basic`, `twig_basic`, `yaml_basic` |
+| a Next.js app alone | `nextjs` | `nextjs`, `react`, `typescript` |
+
+- Every bundled rutter loads in one project with all the others. So `laravel_basic` and
+  `drupal_basic` load together, `drupal_next` joins a Next.js front end to a Drupal site in one
+  map, and `go_basic` maps a Go module beside PHP or TypeScript code.
+- A project that pins both `laravel_basic` and `drupal_basic` sets `source` under `folders`, or
+  `php_basic` reads Drupal core and contributed code too: `laravel_basic` reads every folder,
+  and the two values add up. List both stacks' PHP, as
+  `source: [web/modules/custom/**, web/themes/custom/**, app/**, bootstrap/**, config/**, database/**, routes/**, packages/**]`.
+  A Laravel application in a subfolder, such as `api`, lists `api/**` and moves `routes`,
+  `views_root`, `config_files`, `migration_files`, `controllers` and `models` below `api`.
+- `drupal_next` needs `typescript_alias_root` under `values`, the folder the front end's `@/`
+  import alias points at, from the project root, as `frontend/src`; without it the map stops at
+  exit 26. [settings](settings.md#typescript_alias_root) says how to spot a wrong value. Its front end is read where
+  `typescript` and `nextjs` look; `periplus init` does not detect a front end in a subfolder,
+  so pin `drupal_next` by hand.
+- `drupal_next` joins a call whose Drupal path is written in it: `drupal.fetch('/path')`, or
+  `fetch` of a template that starts with the Drupal base URL, from `process.env.NEXT_PUBLIC_DRUPAL_BASE_URL`
+  or a variable the same file assigns from it. A call inside a named inner function is reached
+  from the outer one when it calls it or hands it over, as `onClick={load}`. A plain
+  `fetch('/api/...')` goes to the Next.js server, so it joins a Next.js route handler, never a
+  Drupal route; the handler is `referenced` when no route file serves the path.
+
+A rutter of the project's own, in `.periplus/packs`, can clash the same way. Run
+`periplus validate NAME` on it, then `periplus map`.

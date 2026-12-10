@@ -25,6 +25,7 @@ __all__ = [
     "FolderUnresolved",
     "Listings",
     "Selection",
+    "added_folders",
     "base_folders",
     "extended",
     "files_in",
@@ -36,6 +37,7 @@ __all__ = [
     "resolve_folders",
     "resolve_value",
     "select_files",
+    "unknown_folder_settings",
 ]
 
 _REFERENCE = re.compile(r"\{([^{}]*)\}")
@@ -154,6 +156,20 @@ def folder_problems(
     return ()
 
 
+def unknown_folder_settings(
+    packs: Sequence[LoadedPack], overrides: Mapping[str, str | Sequence[str]]
+) -> tuple[Problem, ...]:
+    """A refusal for the first settings folder that no loaded pack declares, or ``()``."""
+    declared, _ = folder_values(packs)
+    for name in sorted(set(overrides) - set(declared)):
+        message = (
+            f"folder {name} under folders in the settings is not declared by any loaded rutter; "
+            f"they declare: {', '.join(sorted(declared)) or 'none'}"
+        )
+        return (Problem(ExitCode.FOLDER_UNRESOLVED, message, {"folder": name}),)
+    return ()
+
+
 def reachable(pack: LoadedPack, packs: Sequence[LoadedPack]) -> set[str]:
     """The pack's own name and the names of every pack it depends on, directly or not."""
     manifests = {p.name.pack: p.manifest.document for p in packs}
@@ -176,9 +192,38 @@ def folder_values(
     A pack's values for one folder are kept sorted, so two packs giving one set agree.
 
     A pack that depends, directly or not, on every pack giving the folder another value wins, so
-    packs that give one value agree. The value used is ``None`` when no pack wins: two packs that
-    give different values, neither depending on the other, conflict.
+    packs that give one value agree. When no pack wins, the givers no other giver depends on add
+    their values up, sorted and each item once, if they all depend on one pack that gives the
+    folder a value. The value used is ``None`` otherwise: two packs that give different values,
+    neither depending on the other and with no such pack below both, conflict.
     """
+    values, settled, _ = _folder_values(packs)
+    return values, settled
+
+
+def added_folders(
+    packs: Sequence[LoadedPack], overrides: Mapping[str, str | Sequence[str]]
+) -> tuple[tuple[str, tuple[tuple[str, tuple[str, ...]], ...], tuple[str, ...]], ...]:
+    """Each folder whose value adds up the values of packs that do not depend on each other, as
+    ``folder_values`` settles it, and that the settings do not set: the folder, each such pack
+    with its value, and the value used, sorted."""
+    _, settled, added = _folder_values(packs)
+    return tuple(
+        (name, given, settled[name] or ())
+        for name, given in sorted(added.items())
+        if name not in overrides
+    )
+
+
+def _folder_values(
+    packs: Sequence[LoadedPack],
+) -> tuple[
+    dict[str, dict[tuple[str, ...], set[str]]],
+    dict[str, tuple[str, ...] | None],
+    dict[str, tuple[tuple[str, tuple[str, ...]], ...]],
+]:
+    """``folder_values``, and each folder whose values were added up, with each pack added and
+    its value."""
     reach = {pack.name.pack: reachable(pack, packs) for pack in packs}
     values: dict[str, dict[tuple[str, ...], set[str]]] = {}
     for pack in packs:
@@ -187,6 +232,7 @@ def folder_values(
             given = tuple(sorted({value} if isinstance(value, str) else set(value)))
             values.setdefault(name, {}).setdefault(given, set()).add(pack.name.pack)
     settled: dict[str, tuple[str, ...] | None] = {}
+    added: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {}
     for name, seen in values.items():
         givers = {pack for owners in seen.values() for pack in owners}
         winners = {
@@ -194,8 +240,19 @@ def folder_values(
             for value, owners in seen.items()
             if any(givers - owners <= reach[owner] for owner in owners)
         }
-        settled[name] = winners.pop() if len(winners) == 1 else None
-    return values, settled
+        top = {g for g in givers if not any(g in reach[o] for o in givers - {g})}
+        if len(winners) == 1:
+            settled[name] = winners.pop()
+        elif any(all(g in reach[t] for t in top) for g in givers - top):
+            settled[name] = tuple(
+                sorted({item for value, owners in seen.items() if owners & top for item in value})
+            )
+            added[name] = tuple(
+                sorted((pack, value) for value, owners in seen.items() for pack in owners & top)
+            )
+        else:
+            settled[name] = None
+    return values, settled, added
 
 
 def optional_folders(packs: Sequence[LoadedPack]) -> frozenset[str]:
@@ -551,10 +608,16 @@ def _any(patterns: Sequence[re.Pattern[str]], path: str) -> bool:
 
 
 def _own(path: str) -> bool:
-    """Whether the path is the project's own ``.periplus`` folder or under it. No rule reads a
-    file there, whatever the folders or the settings say: the map written there would otherwise
-    be read by the next run. The project's own rutters there are read by the pack loader."""
-    return path == PROJECT_MARKER or path.startswith(f"{PROJECT_MARKER}/")
+    """Whether the path is the project's own ``.periplus`` folder or under it, or a ``.git``
+    folder at any depth or under it. No rule reads a file there, whatever the folders or the
+    settings say: the map written there would otherwise be read by the next run, and version
+    control's own files are not the project's code. The project's own rutters there are read by
+    the pack loader."""
+    return (
+        path == PROJECT_MARKER
+        or path.startswith(f"{PROJECT_MARKER}/")
+        or ".git" in path.split("/")
+    )
 
 
 def _followed_mode(link: Path) -> int:

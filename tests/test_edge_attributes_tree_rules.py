@@ -45,6 +45,15 @@ identity:
     literals: [string, encapsed_string]
     literal_content: string_content
   comment: comment
+  annotation:
+    line_prefix: '[ \\t]*(?:/\\*+|\\*)?[ \\t]*'
+    sigil: '@'
+    arguments: '()'
+    groups: '{}'
+    quote: '"'
+    key_value: '='
+    entry_separator: ','
+    margin: " \\t\\r\\n*"
 """
 
 TYPES = """\
@@ -318,12 +327,13 @@ def test_an_edge_attribute_another_rutter_declares_is_refused_for_each_tree_rule
         (
             DECLARATION.replace("'{declared_name}'}", "'{namespace}'}"),
             "an edge attribute of a declaration rule is a template naming only the sources of "
-            "its id",
+            "its id and line",
         ),
         (
             REFERENCE.replace("{enclosing_method}", "{nothing}"),
             "an edge attribute of a reference rule is a template naming only enclosing_type, "
-            "enclosing_method and the named groups of its name_matches conditions",
+            "enclosing_method, line, the named groups of its name_matches conditions, and with "
+            "match.each its pattern's group and index",
         ),
         (
             ATTRIBUTE.replace("{attribute_argument: weight}", "{annotation_key: weight}"),

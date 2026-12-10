@@ -109,6 +109,7 @@ def test_the_command_publishes_every_shipped_document_whole_and_unaltered() -> N
     emitted = render_text(report)
 
     assert [document.path for document in report.documents] == [
+        "schema/descriptions.schema.json",
         "schema/map.schema.json",
         "schema/navigation.schema.json",
         "schema/pack-file.schema.json",
@@ -298,7 +299,7 @@ def test_the_contract_comes_out_in_path_order_whatever_order_the_package_lists_i
     assert [document.path for document in forwards] == sorted(
         document.path for document in forwards
     )
-    assert len(forwards) == 7, "the fixture is not the shipped contract"
+    assert len(forwards) == 8, "the fixture is not the shipped contract"
 
 
 def test_a_pack_name_no_directory_carries_exits_fifteen_and_names_what_is_there(
@@ -348,6 +349,7 @@ def test_the_json_form_carries_the_documents_and_keeps_unread_apart_from_empty(
     assert independent["inherited"] == {"node_types": [], "edge_kinds": []}
     assert dependent["inherited"] is None
     assert {document["path"] for document in independent["documents"]} == {
+        "schema/descriptions.schema.json",
         "schema/map.schema.json",
         "schema/navigation.schema.json",
         "schema/pack-file.schema.json",

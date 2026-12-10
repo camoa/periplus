@@ -1,0 +1,35 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# Every method of a methods list written on one line, as methods: [GET, POST], however many it
+# holds. The list may wrap over several lines inside its brackets. split cuts the list at each run
+# of text that is not a letter, and at a comment from # to the end of its line, so each item is one
+# word. Drupal upper-cases every method, so method gives the word in upper case: get and Get both
+# make |GET. endpoint_method_listed reads a list written one item per line.
+
+rules:
+- rule: endpoint_method_flow_node
+  reads: file
+  in: [module_root]
+  match: &m0
+    file: '*.routing'
+    filetype: drupal_yml_text
+    text: (?m)^(?<route>[\w.]+):\n(?:[ \t][^\n]*\n)*?[ \t]+path:[ \t]*['"]?(?<path>/[^'"\n]*)['"]?\n(?:[ \t][^\n]*\n)*?[ \t]+methods:\s*\[(?<m>[^\]]*)\]
+    split: {group: m, on: '(?:[^A-Za-z#]|#[^\n]*)+'}
+  values: &v0
+    target: {template: '{path}', normalize: [{replace: '\{[^}]+\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    method: {template: '{m}', case: upper}
+  id: {template: 'drupal{target}|{method}'}
+  line: {capture: m}
+  emits:
+  - node: {type: drupal_next.endpoint_method}
+  confidence: declared
+- rule: endpoint_method_flow
+  reads: file
+  in: [module_root]
+  match: *m0
+  values: *v0
+  id: {template: 'drupal{target}|{method}'}
+  line: {capture: m}
+  emits:
+  - edge: {kind: endpoint_method_served_by, from: this_node, to: {template: '{route}'}}
+  confidence: declared

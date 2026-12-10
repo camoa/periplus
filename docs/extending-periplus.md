@@ -17,10 +17,47 @@ without an engine change is the measure. A rule can:
   without a copy of the rule.
 - Mark a call or a place whose target is decided at run time, rather than guess one.
 - Cite the line that shows each fact, also when a join walks an edge found on another line.
+- Fire once per item, with `{index}`: per match in a docblock (`each: true`), per child of a tree
+  node (`match.each: {child, of, pattern}`), per item of a list in one value (`split`), and per
+  item of a list whose items may hold the separator (`split` with `item`).
+- Read every top-level annotation of a docblock, whatever its name (`annotation: '*'`), and the
+  value written first without a key (`annotation_key: '0'`).
+- Read a docblock that stands past a line comment or above the namespace statement
+  (`match.docblock_across`).
+- Read the annotations and doc comments of any language: their marks, and a doc comment written
+  as several line comments, are the rutter's data (`identity.annotation`, `identity.comment_run`).
+- Refuse a candidate in a climb and go on to the next ancestor (`not: [<steps>]`).
+- Reach the nearest folder or dotted name above a value, or each of them, at any depth (`prefixes`).
+- Pass over a match inside one field of a node, such as the left side of an assignment
+  (`not_within: [{type, field}]`).
+- Tell apart two operators of one node type, such as `delete x` and `typeof x`, by another child
+  of that node (`{type, field, with: {field, kind, text}}`).
+- Read the class a call names by a constant, as `Name::class` (`{argument: N, qualified: true}`).
+- Mark each node where an expected edge was not found, with a mark a reader sees and searches.
+- Keep both values when one place gives two, under `differs`, each with its line.
+- Name a data rule's own values, the file's stem or the entry's key at an edge end.
+- Give a record with no key of its own an id from its line (`{line}`).
+- Pass a match only inside some code (`within`), and test the second child of one type
+  (`name_matches` with `nth`).
+- Try a lookup that may fail and still leave a mark (`try`), and skip a fire where another node
+  exists (`unless`, `unless_matched`).
+- Take back what a naming convention found when a stronger rule disagrees (`withhold`), and let a
+  map rule lose to it on purpose (`yields_to`).
+- Say which end of a link sets off the other, so every walk runs the right way (`cause`), and
+  which end is the concrete form of the other (`realizes`).
+- Keep a helper node out of the map and join it to its real target (`internal: true`), and end a
+  call at code outside the project (`boundary`).
+- Make a declaration the start of the calls another rutter's reference rules find inside it
+  (`encloses_for`), and name a project that is one unit at its root (`root_name`).
+- Add up the folder values that two sibling rutters give one folder.
+- Join two stacks, such as a front end and its back end, through one node both sides name
+  ([Joining two stacks](joining-two-stacks.md)).
 
 A rutter adds to another rutter's types, tables and rules without copying them: it names the
-types of a rutter it depends on, adds table rows with `add_table_rows`, and adds its own rule
-files. [Writing a rutter](rutter-author-guide.md) leads to the section for each ability.
+types of a rutter it depends on, adds table rows with `add_table_rows`, adds the grammar keys the
+other rutter leaves out, and adds its own rule files. It adds; it does not change a value the
+other rutter sets ([Adding grammar keys to a rutter you extend](rutter-author-guide.md#adding-grammar-keys-to-a-rutter-you-extend)).
+[Writing a rutter](rutter-author-guide.md) leads to the section for each ability.
 
 When rules cannot express a pattern, the engine gains a general ability that every rutter can
 use, never knowledge of one stack. This release shows the effect. When the engine gained the table
@@ -100,7 +137,10 @@ Problems:
 ```
 
 It may use the folders, file types and node types of `js_basic`. When the convention lives in a
-file the bundled rutter does not read, the rutter declares its own folder and file type.
+file the bundled rutter does not read, the rutter declares its own folder and file type. When a
+rule needs a grammar key the bundled rutter lacks, such as the comment's node type, the rutter
+declares it in its own manifest; a copy of the bundled rutter is never needed
+([Adding grammar keys to a rutter you extend](rutter-author-guide.md#adding-grammar-keys-to-a-rutter-you-extend)).
 [Rule composition](rule-composition.md) shows one: a routes file joined to the JavaScript
 functions it names.
 

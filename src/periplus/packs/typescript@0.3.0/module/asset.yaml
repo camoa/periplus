@@ -1,0 +1,42 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A file that is not TypeScript and that a module imports, such as a stylesheet, an image or a
+# JSON file: import classes from "./styles.module.css". The import ends on a node for the file,
+# named by its path with its ending, as the import rules name what they import. Only a file on disk
+# that a module imports gets one, so a project's other assets make no node. An import of such a file
+# that is not on disk stays a referenced module.
+
+node_types:
+- name: typescript.asset
+  description: "A file a module imports that is not TypeScript, such as a stylesheet, an image or a JSON file, named by its path with its ending"
+  parent: typescript.module
+  id_namespace: typescript.module
+- name: typescript.asset_file
+  description: "Internal: a file of an ending a module may import that is not TypeScript, named by its path, so an import of it can end on a node"
+  id_namespace: typescript.asset_file
+  internal: true
+
+rules:
+- rule: asset_file
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript_asset}
+  id: {template: '{asset}'}
+  emits: [{node: {type: typescript.asset_file}}]
+  confidence: declared
+- rule: asset_file_css
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: css_text}
+  id: {template: '{asset}'}
+  emits: [{node: {type: typescript.asset_file}}]
+  confidence: declared
+- rule: asset_imported
+  reads: map
+  match:
+    node_type: typescript.asset_file
+    where: [{id_matches: '^typescript\.asset_file::(?<asset_path>.+)$'}]
+    follow: [{node: 'typescript.module::{asset_path}'}]
+  id: {template: '{asset_path}'}
+  emits: [{node: {type: typescript.asset}}]
+  confidence: declared

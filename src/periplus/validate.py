@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
@@ -197,7 +197,7 @@ def validate(
     checked, errors = _check_directory(pack, unreadable)
     problems.extend(unreadable)
     # Imported here: `periplus.engine.check` imports this module.
-    from periplus.engine.check import _folder_conflicts, _schema_problems
+    from periplus.engine.check import _folder_conflicts, _schema_problems, blind_withholds
     from periplus.engine.check import checked as engine_checked
 
     in_project = any(
@@ -226,6 +226,7 @@ def validate(
         and not (p.code == ExitCode.SCHEMA_INVALID and p.detail.get("pack") == pack.name.pack)
     )
     if rule_set is not None and not errors and not unreadable:
+        problems.extend(blind_withholds(rule_set))
         _, failed = _schema_problems(scope)
         sound = [p for p in scope if not reachable(p, scope) & failed]
         # Map refuses a folder conflict before it resolves any folder.
@@ -394,13 +395,13 @@ def _check_directory(
             # first is how an empty file, a comment-only file and one holding `--- null` were
             # dropped from a run with no record: unchecked, unreported, and the command exiting 0.
             # A null document is a schema error the shipped schema already expresses, so it goes to
-            # the validator like any other and comes back as `None is not of type 'object'`.
+            # the validator like any other and comes back as `null is not of type 'object'`.
             if not readable:
                 continue
             checked.append(relative)
             validator = manifest if relative.rsplit("/", 1)[-1] == MANIFEST_FILENAME else pack_file
             errors.extend(_error(relative, found) for found in validator.iter_errors(document))
-        pack.checked.append((tuple(sorted(checked)), tuple(sorted(errors, key=_sort_key))))
+        pack.checked.append((tuple(sorted(checked)), tuple(sorted(_once(errors), key=_sort_key))))
     problems.extend(problem for *_, unread in pack_files(pack) for problem in unread)
     return pack.checked[0]
 
@@ -587,8 +588,8 @@ def _error(file: str, error: ValidationError) -> SchemaError:
         # the errors `jsonschema` raises about a schema rather than about an instance. `str` is
         # what makes the sort key a string in both cases rather than raising on the second.
         keyword=str(error.validator),
-        message=error.message,
-        context=tuple(sorted((_error(file, sub) for sub in error.context), key=_sort_key)),
+        message=_shown(error),
+        context=tuple(sorted(_once(_error(file, sub) for sub in error.context), key=_sort_key)),
         best=_best(error),
         hint=_hint(error.json_path),
     )
@@ -606,7 +607,31 @@ def _best(error: ValidationError) -> str:
     """The pointer and message of the sub-error ``best_match`` picks, ``""`` when it picks the
     error itself."""
     best = best_match([error])
-    return "" if best is None or best is error else f"{best.json_path}: {best.message}"
+    return "" if best is None or best is error else f"{best.json_path}: {_shown(best)}"
+
+
+def _shown(error: ValidationError) -> str:
+    """The error's message with the value it opens on written as short JSON text, as a pack author
+    writes it, in place of Python's form; a text value keeps the quotes the message gives it, as
+    the names the message lists beside it do."""
+    said, value = error.message, error.instance
+    if isinstance(value, str) or not said.startswith(repr(value)):
+        return said
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return (text if len(text) <= 80 else text[:77] + "...") + said[len(repr(value)) :]
+
+
+def _once(errors: Iterable[SchemaError]) -> list[SchemaError]:
+    """The errors with one per file, pointer, message and keyword; two schema branches can report
+    one problem at one place, and their sub-errors are merged the same way."""
+    merged: dict[tuple[str, str, str, str], SchemaError] = {}
+    for error in errors:
+        first = merged.get(_sort_key(error))
+        if first is not None:
+            both = _once((*first.context, *error.context))
+            error = replace(first, context=tuple(sorted(both, key=_sort_key)))
+        merged[_sort_key(error)] = error
+    return list(merged.values())
 
 
 def _sort_key(error: SchemaError) -> tuple[str, str, str, str]:

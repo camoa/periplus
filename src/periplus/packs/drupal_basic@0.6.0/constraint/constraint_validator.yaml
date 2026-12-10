@@ -1,0 +1,116 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A constraint plugin and the class that validates it. A constraint class whose validatedBy()
+# returns Name::class, or the class's full name as a text in single quotes, names it, declared;
+# else Symfony's default, the constraint class's own name followed by Validator in the same
+# namespace, inferred, when the map holds that class and the constraint class writes no
+# validatedBy(). The return is read as an internal drupal.class_ref node, one per method and class
+# it names, and a map rule picks the one in the constraint class's validatedBy().
+#
+# Limits:
+# - validatedBy() is read only when it returns Name::class or a text in single quotes with single
+#   backslashes; a text in double quotes, a concatenation or a call gives no declared edge, and,
+#   since validatedBy() is written, no inferred edge either.
+# - validatedBy() is read on the constraint class itself, not on a parent: a constraint whose
+#   parent writes validatedBy() still gets the inferred edge when <class>Validator is mapped.
+
+node_types:
+- name: drupal.class_ref
+  description: "a class named in code, as Name::class or a full class name in a string, by a return statement or an entity type's handlers"
+  id_namespace: drupal.class_ref
+  internal: true
+# A class that writes validatedBy(), by the class its file's path names.
+- name: drupal.validated_by_written
+  description: "a class whose file writes a validatedBy() method, found by text and named by the file's path"
+  id_namespace: drupal.validated_by_written
+  internal: true
+
+edge_kinds:
+# The internal end takes the inferred edge of a constraint class that writes validatedBy(), so
+# the written map leaves that edge out.
+- kind: validated_by
+  cause: from
+  description: "the constraint is checked by that validator class: the class its validatedBy() returns, or by naming convention its own class name plus Validator"
+  from: drupal.constraint_plugin
+  to: [php.class, php.interface, php.trait, php.enum, drupal.validated_by_written]
+- kind: returns_class
+  cause: none
+  description: "the function or method returns that class name, as Name::class or a full class name in a string"
+  from: [php.function, php.method]
+  to: drupal.class_ref
+
+rules:
+# return Name::class; resolved through the file's imports and namespace. self, static and parent
+# are left out.
+- rule: return_class_constant
+  reads: file
+  in: [source]
+  match:
+    reference: return_statement
+    name_child: class_constant_access_expression
+    filetype: php
+    where:
+    - name_matches: {child: class_constant_access_expression, pattern: '(?!(?:self|static|parent)::)(?<returned>\\?[A-Za-z_][\w\\]*)::class'}
+  emits:
+  - edge:
+      kind: returns_class
+      from: enclosing_declaration
+      to: {template: '{returned}', resolve: [full_if_prefixed: "\\", bound_first_segment, prefix_with: namespace], types: [drupal.class_ref]}
+  confidence: declared
+
+# return '\Drupal\mymod\MyValidator'; a class's full name as text, which PHP does not resolve.
+- rule: return_class_text
+  reads: file
+  in: [source]
+  match:
+    reference: return_statement
+    name_child: string
+    filetype: php
+    where:
+    - name_matches: {child: string, pattern: '''\\?(?<returned_text>[A-Za-z_]\w*(?:\\\w+)+)'''}
+  emits:
+  - edge:
+      kind: returns_class
+      from: enclosing_declaration
+      to: {template: '{returned_text}', types: [drupal.class_ref]}
+  confidence: declared
+
+- rule: validated_by_written
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '\bfunction\s+validatedBy\s*\('}
+  id: {template: '{psr4_class}'}
+  emits: [{node: {type: drupal.validated_by_written}}]
+  confidence: declared
+
+- rule: constraint_validated_by_method
+  reads: map
+  match:
+    node_type: drupal.constraint_plugin
+    follow:
+    - edge: plugin_class
+    - id_matches: '^php\.type::(?<constraint>.+)$'
+    - node: 'php.method::{constraint}::validatedBy'
+    - edge: returns_class
+    - id_matches: '^drupal\.class_ref::(?<validator>.+)$'
+  emits: [{edge: {kind: validated_by, from: this_node, to: {template: '{validator}', types: [php.class]}}}]
+  confidence: declared
+
+- rule: constraint_validated_by_name
+  reads: map
+  match:
+    node_type: drupal.constraint_plugin
+    follow:
+    - edge: plugin_class
+    - id_matches: '^php\.type::(?<constraint>.+)$'
+    - node: 'php.type::{constraint}Validator'
+    - id_matches: '^(?<validator>.+)$'
+    # A class that writes validatedBy() rebinds validator to its internal marker, so the edge ends
+    # there and is left out of the map; with none, the try reaches nothing and validator keeps the
+    # class <constraint>Validator.
+    - try:
+      - node: 'drupal.validated_by_written::{constraint}'
+      - id_matches: '^(?<validator>.+)$'
+    - node: '{validator}'
+  emits: [{edge: {kind: validated_by, from: this_node, to: matched_node}}]
+  confidence: inferred

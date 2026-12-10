@@ -49,6 +49,10 @@ SETTINGS_KEYS = (
     "first_party",
     "exclude",
     "re_include",
+    "supporting",
+    "supporting_from_packs",
+    "pattern_time_limit",
+    "values",
     "accepted_unknowns",
 )
 

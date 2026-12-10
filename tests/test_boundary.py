@@ -307,6 +307,32 @@ def test_a_name_in_a_group_whose_type_shares_no_chain_with_its_edge_is_refused(
         assert word in message, message
 
 
+def test_each_listed_name_a_refused_edge_reaches_is_reported_with_its_rule(
+    tmp_path: Path,
+) -> None:
+    report = _run(
+        tmp_path,
+        boundary=CONTRACT_BOUNDARY.format(type="own.class") + '      "Fw\\\\Other": ~\n',
+        types=CONTRACT_TYPES,
+        rules=CONTRACT_RULES,
+        source=(
+            "<?php\n\nnamespace App;\n\nclass Mine implements \\Fw\\Contract {}\n\n"
+            "class Yours implements \\Fw\\Other {}\n"
+        ),
+    )
+    assert [p.code for p in report.problems] == [ExitCode.EDGE_ILLEGAL] * 2, report.problems
+    assert [p.detail["to"] for p in report.problems] == [
+        "own.type::Fw\\Contract",
+        "own.type::Fw\\Other",
+    ]
+    first = report.problems[0]
+    assert first.detail["made_by"] == [
+        {"pack": "own", "rule": "implements", "file": "src/a.php", "line": 5}
+    ]
+    assert "; made by own/implements at src/a.php:5; " in first.message, first.message
+    assert "the kind implements declares in own at its to end" in first.detail["hint"], first
+
+
 def test_a_name_in_an_ancestor_group_takes_the_type_its_edge_needs(tmp_path: Path) -> None:
     """An interface filed among class-likes, reached by implements, reads as an interface."""
     report = _contract(tmp_path, "own.class_like")

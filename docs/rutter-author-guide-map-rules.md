@@ -68,6 +68,20 @@ and an optional `follow`, a list of steps from that node:
   node, and if they reach nothing the later steps run with the captures it had, so a lookup that
   may fail (a method on an ancestor the map does not hold) leaves the end to `on_miss`. When
   they reach a node, an `id_matches` inside rebinds the captures it names.
+- `not: [<steps>]` holds steps of these kinds and runs them as a side walk from the current node.
+  When the side walk reaches a node, the current node is refused: the walk gives nothing here,
+  and an `ancestors` step before it moves on to the next candidate, as when any later step finds
+  nothing. Otherwise the steps after it run from the same node. Its captures stay inside it
+  ([Refuse a candidate and climb on](#refuse-a-candidate-and-climb-on)).
+- `prefixes: {of: <template>, on: <separator>, as: <name>, node: <template>}` cuts the value `of`
+  gives at each `on`, and tries its prefixes longest first: the whole value, then the value
+  without its last part, down to its first part. It moves to the first node the `node` template
+  names, with that prefix under the `as` name, that a rule found. That prefix only: a nearer node
+  blocks a farther one even when the steps after it reach nothing. With `every: true` it runs
+  the steps after it from each prefix a rule found. `join` writes the prefix with another text
+  than `on`, and `rest: {as, each_part}` names the parts a prefix leaves off, each written as one
+  text. One rule then finds the nearest folder above a file at any depth
+  ([The nearest match at any depth](#the-nearest-match-at-any-depth)).
 
 An optional `unless` holds one or more chains of the same steps, each run from the matched node
 with the captures of `where`. When any chain reaches a node, the rule makes nothing for that node,
@@ -100,8 +114,16 @@ match:
   unless_matched: [[{node: 'my_module.stop::{class}'}]]
 ```
 
-An `unless` or `unless_matched` chain reads the map as it stood when the pass began, so an edge a
-later pass makes does not take back what the rule already made.
+An `unless` or `unless_matched` chain, and the side walk of a `not` step, reads the map as it
+stood when the pass began, so an edge a later pass makes does not take back what the rule already
+made. A rule that emits only attributes
+runs in one last pass, so its chains see every edge the passes made
+([Say where an expected edge was not found](#say-where-an-expected-edge-was-not-found)).
+After the last pass, the engine runs every map rule once more over the finished map, changing
+nothing. A fact a rule made that it would not make there, such as an `unless` that read the map
+before another rule made the edge it refuses on, or a `try` that took its fallback too early, is
+listed in the map report with the rule that made the difference
+([`read_early`](map-report-guide.md#read_early)).
 
 It emits edges whose ends are `this_node`, the node it matched, `matched_node`, the node its
 `follow` reached, or one template end filled from the captures, with `type` or `types` and
@@ -110,7 +132,10 @@ says; or one node, whose `id` is a template. A template end of one type mints
 its id in that type's id namespace, and in the kind's only when it names no type. What a fire makes sits at each
 location of the node it matched, whatever its ends name, so a rule that matches a call-site node
 places its edge at the call; a `place: edge` step places it at the edge that step walked. Every kind and type it names is
-declared by its rutter or one it depends on. A map rule reads only the nodes the rules found and
+declared by its rutter or one it depends on. A `follow` that reaches no node makes no edge to
+`matched_node` and leaves no mark, as for a call whose method no class on the chain declares; to
+show the miss on the node, add a rule that emits only an attribute, with `unless` on the edge
+([Say where an expected edge was not found](#say-where-an-expected-edge-was-not-found)). A map rule reads only the nodes the rules found and
 the edges the file rules made, and edges map rules made between those; an end a map rule composed
 is never read, so the passes end. A node a map rule makes is read only when a file rule found the
 same id; when a later map rule would start from it or reach it by a `node` step, the map report
@@ -271,6 +296,325 @@ withholds leave the rule not executed, as in:
 the rule route_handled_by cannot be executed: the follow step place comes right after an edge step
 ```
 
+## Refuse a candidate and climb on
+
+An `ancestors` step tries the current node, then its nearest ancestors, and stops at the first
+that gives a result. Some candidates must not count: a member declared without a body, whose
+code lives further up, or a member a subclass may not reach. A `not` step refuses such a
+candidate, and the climb goes on as if the member were not there. In a file type `kit`, file
+rules make a `kit.part` for each line that declares a part, an internal `kit.blank` for each
+`blank part` line and an internal `kit.sealed` for each `sealed part` line:
+
+<!-- example not: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - kit@0.0.1
+```
+
+<!-- example not: .periplus/packs/kit@0.0.1/pack.yaml -->
+```yaml
+pack: kit
+version: 0.0.1
+depends: []
+folders:
+  yard: ./yard
+files:
+  types:
+    kit: {endings: [kit], reader: text}
+```
+
+<!-- example not: yard/shop.kit -->
+```text
+class Base
+part Base go
+sealed part Base keep
+class Mid extends Base
+blank part Mid go
+class Leaf extends Mid
+ask Leaf go
+ask Leaf keep
+ask Base keep
+```
+
+<!-- example not: .periplus/packs/kit@0.0.1/rules/kit.yaml -->
+```yaml
+node_types:
+- {name: kit.class, id_namespace: kit.class}
+- {name: kit.part, id_namespace: kit.part}
+- {name: kit.blank, id_namespace: kit.blank, internal: true}
+- {name: kit.sealed, id_namespace: kit.sealed, internal: true}
+- {name: kit.ask, id_namespace: kit.ask}
+edge_kinds:
+- {kind: inherits, from: kit.class, to: kit.class}
+- {kind: finds, from: kit.ask, to: kit.part}
+rules:
+- rule: class
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: kit, text: '(?m)^class (?<name>\w+)'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: kit.class}}]
+  confidence: declared
+- rule: class_extends
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: kit, text: '(?m)^class (?<name>\w+) extends (?<parent>\w+)'}
+  id: {from: {capture: name}}
+  emits: [{edge: {kind: inherits, from: this_node, to: {from: {capture: parent}}}}]
+  confidence: declared
+- rule: part
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: kit, text: '(?m)^(?:blank |sealed )?part (?<owner>\w+) (?<name>\w+)'}
+  id: {template: '{owner}.{name}'}
+  emits: [{node: {type: kit.part}}]
+  confidence: declared
+- rule: blank
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: kit, text: '(?m)^blank part (?<owner>\w+) (?<name>\w+)'}
+  id: {template: '{owner}.{name}'}
+  emits: [{node: {type: kit.blank}}]
+  confidence: declared
+- rule: sealed
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: kit, text: '(?m)^sealed part (?<owner>\w+) (?<name>\w+)'}
+  id: {template: '{owner}.{name}'}
+  emits: [{node: {type: kit.sealed}}]
+  confidence: declared
+- rule: ask
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: kit, text: '(?m)^ask (?<owner>\w+) (?<name>\w+)'}
+  id: {template: '{owner}.{name}'}
+  emits: [{node: {type: kit.ask}}]
+  confidence: declared
+- rule: ask_finds_part
+  reads: map
+  match:
+    node_type: kit.ask
+    where: [{id_matches: '^kit\.ask::(?<owner>\w+)\.(?<name>\w+)$'}]
+    follow:
+    - node: 'kit.class::{owner}'
+    - ancestors: [inherits]
+    - id_matches: '^kit\.class::(?<declarer>\w+)$'
+    - not: [{node: 'kit.blank::{declarer}.{name}'}]
+    - not: [{not: [{id_matches: '^kit\.class::{owner}$'}]}, {node: 'kit.sealed::{declarer}.{name}'}]
+    - node: 'kit.part::{declarer}.{name}'
+  emits: [{edge: {kind: finds, from: this_node, to: matched_node}}]
+  confidence: inferred
+```
+
+`ask Leaf go` climbs to `Mid`, whose `go` is blank, so the first `not` refuses `Mid`, and the
+`finds` edge ends at `kit.part::Base.go`. The second `not` refuses a sealed part only on a class
+the walk climbed to: its inner `not` succeeds on any class but the one asked. So `ask Base keep`
+ends at `kit.part::Base.keep`, and `ask Leaf keep` makes nothing. `periplus validate kit` reports
+no problem, and the map holds those two `finds` edges, at lines 7 and 9. When every candidate is
+refused, the walk reaches nothing, and an end with `on_miss` gets its mark as for any lookup that
+fails.
+
+A `not` sits anywhere a step sits: in `follow`, in an `unless` or `unless_matched` chain, inside
+a `try` and inside another `not`. A `try` that holds only a `not` undoes it, since a `try` that
+reaches nothing lets the later steps run; put the climb and the `not` in the same `try`. The side
+walk runs with the captures before it, and what it captures stays inside it. These leave the
+rule not executed: a value that is not a list of steps, or an empty one, a `place` step inside
+it, and a later step that names a capture only the side walk makes:
+
+```
+the rule ask_finds_part cannot be executed: not is not a list of follow steps
+the rule ask_finds_part cannot be executed: the follow step place sits outside not
+the rule ask_finds_part cannot be executed: the follow step node kit.part::{inner} names inner, which no id_matches captures before it
+```
+
+The side walk reads the map as it stood when the pass began, as an `unless` chain does. Test a
+node a file rule made, such as an internal marker; a side walk on an edge another map rule makes
+can refuse too late, after an earlier pass has made the record.
+
+## The nearest match at any depth
+
+A thing often belongs to the nearest folder above it that holds some marker, or to the longest
+dotted name that is declared. A `node` step names one depth, so one rule per depth would stop at
+the deepest one written. A `prefixes` step tries every depth, nearest first. In a file type `kit`,
+an `area <path>` line declares an area and an `item <path> <name>` line puts an item at a path. A
+`pattern` line declares a dotted pattern with `*` parts, a `name` line a dotted name, and a
+`class` line a class named by its path written with backslashes:
+
+<!-- example prefixes: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - kit@0.0.1
+```
+
+<!-- example prefixes: .periplus/packs/kit@0.0.1/pack.yaml -->
+```yaml
+pack: kit
+version: 0.0.1
+depends: []
+folders:
+  yard: ./yard
+files:
+  types:
+    kit: {endings: [kit], reader: text}
+```
+
+<!-- example prefixes: yard/shop.kit -->
+```text
+area shop
+area shop/back
+item shop/back/shelf/top bolt
+item shop/front nail
+item shop/back/a/b/c/d/e/f/g/h/i/j bin
+item yard/gate latch
+pattern shop.*
+pattern shop.back.*
+pattern shop.*.*
+name shop.back.top
+class shop\back\Bolt
+```
+
+<!-- example prefixes: .periplus/packs/kit@0.0.1/rules/kit.yaml -->
+```yaml
+node_types:
+- {name: kit.area, id_namespace: kit.area}
+- {name: kit.item, id_namespace: kit.item}
+- {name: kit.pattern, id_namespace: kit.pattern}
+- {name: kit.name, id_namespace: kit.name}
+- {name: kit.class, id_namespace: kit.class}
+edge_kinds:
+- {kind: in_area, from: kit.item, to: kit.area}
+- {kind: under_area, from: kit.item, to: kit.area}
+- {kind: fits, from: kit.name, to: kit.pattern}
+- {kind: class_in_area, from: kit.class, to: kit.area}
+rules:
+- rule: area
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: kit, text: '(?m)^area (?<path>\S+)$'}
+  id: {from: {capture: path}}
+  emits: [{node: {type: kit.area}}]
+  confidence: declared
+- rule: item
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: kit, text: '(?m)^item (?<path>\S+) (?<name>\w+)$'}
+  id: {template: '{path}|{name}'}
+  emits: [{node: {type: kit.item}}]
+  confidence: declared
+- rule: item_in_area
+  reads: map
+  match:
+    node_type: kit.item
+    where: [{id_matches: '^kit\.item::(?<path>[^|]+)\|'}]
+    follow: [{prefixes: {of: '{path}', on: '/', as: area, node: 'kit.area::{area}'}}]
+  emits: [{edge: {kind: in_area, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: item_under_area
+  reads: map
+  match:
+    node_type: kit.item
+    where: [{id_matches: '^kit\.item::(?<path>[^|]+)\|'}]
+    follow: [{prefixes: {of: '{path}', on: '/', as: area, every: true, node: 'kit.area::{area}'}}]
+  emits: [{edge: {kind: under_area, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: pattern
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: kit, text: '(?m)^pattern (?<text>\S+)$'}
+  id: {from: {capture: text}}
+  emits: [{node: {type: kit.pattern}}]
+  confidence: declared
+- rule: name
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: kit, text: '(?m)^name (?<text>\S+)$'}
+  id: {from: {capture: text}}
+  emits: [{node: {type: kit.name}}]
+  confidence: declared
+- rule: name_fits_pattern
+  reads: map
+  match:
+    node_type: kit.name
+    where: [{id_matches: '^kit\.name::(?<text>.+)$'}]
+    follow:
+    - prefixes:
+        of: '{text}'
+        on: .
+        as: kept
+        every: true
+        rest: {as: stars, each_part: '*'}
+        node: 'kit.pattern::{kept}.{stars}'
+  emits: [{edge: {kind: fits, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: class
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: kit, text: '(?m)^class (?<path>\S+)$'}
+  id: {from: {capture: path}}
+  emits: [{node: {type: kit.class}}]
+  confidence: declared
+- rule: class_in_area
+  reads: map
+  match:
+    node_type: kit.class
+    where: [{id_matches: '^kit\.class::(?<space>.+)\\\w+$'}]
+    follow: [{prefixes: {of: '{space}', on: '\', join: /, as: area, node: 'kit.area::{area}'}}]
+  emits: [{edge: {kind: class_in_area, from: this_node, to: matched_node}}]
+  confidence: declared
+```
+
+`bolt` and `bin` end in `kit.area::shop/back`, the nearest area above them, however deep they
+sit, and `nail` in `kit.area::shop`. `latch` has no area above it, so the rule makes nothing for
+it. `periplus validate kit` reports no problem, and the map holds those three `in_area` edges, at
+lines 3, 4 and 5.
+
+With `every: true` the steps after it run from the node of each prefix a rule found, not only
+the nearest: `item_under_area` gives `bolt` and `bin` an `under_area` edge to
+both `shop/back` and `shop`, and `nail` one to `shop`. A farther prefix still counts when the
+steps after a nearer one reach nothing. In an `unless` chain or a `not`, `every` asks whether any
+prefix passes the steps after it; without it, only the nearest prefix is asked.
+
+`rest: {as: <name>, each_part: <text>}` puts the parts a prefix leaves off under a new name, each
+written as that text. `name_fits_pattern` cuts `shop.back.top` at `.`: the prefix `shop.back`
+leaves one part, so `{stars}` is `*` and the node is `kit.pattern::shop.back.*`; the prefix `shop`
+leaves two, so it is `kit.pattern::shop.*.*`. The whole value leaves none, so `{stars}` is empty.
+The name fits those two patterns, and not `shop.*`, which matches a name of two parts.
+
+`join: <text>` writes the prefix with another text than the one it is cut at. `class_in_area`
+cuts the class's path `shop\back` at the backslash and writes `shop/back`, so the class ends in
+`kit.area::shop/back`. Without `join`, the prefix keeps the `on` text, and `rest` joins its parts
+with the same text as the prefix.
+
+The map holds the `in_area` edges at lines 3, 4 and 5, the `under_area` edges at the same lines,
+the two `fits` edges at line 10 and the `class_in_area` edge at line 11.
+
+`on` is literal text, not a pattern, and may be longer than one character: `on: '.'` tries the
+dotted names `a.b.c`, `a.b` and `a`. An empty value has no prefix, and an empty prefix is never
+tried: `/shop/back` cut at `/` tries `/shop/back` and `/shop`, not the empty text before the first
+`/`. The prefix stays a capture for the steps after the step, so `{node: 'kit.owner::{area}'}`
+after it reads the same prefix. Without `every`, a step after it that reaches nothing makes the
+walk give nothing: the step does not go on to a farther prefix.
+
+A map rule reads only nodes whose ids the file rules found. When the nearest prefix names a node
+that a map rule made, the walk stops there as a `node` step does: no edge, a skipped row that names
+the rule that made the node, and no farther prefix. With `every`, only that prefix gives nothing.
+When a map rule makes that node only from this rule's own edge, the rule gives nothing there, and
+the report shows a skipped row: `its nearest match <id> is a node a map rule makes only when this
+rule's own edge exists, so the rule gives nothing here`.
+
+`as` and the `rest` name are new names: one a step before it already captures leaves the rule not
+executed, as does a `node` template that does not name `as`, or a name in `of` or `node` that
+nothing captures before it. Any step inside `try` or `not` of another shape than the schema gives
+a step in `follow` is refused as well, with the schema's reason:
+
+```
+the rule item_in_area cannot be executed: the node template of the follow step prefixes does not name {area}
+the rule item_in_area cannot be executed: the follow step prefixes {path} gives the capture path, which a step before it already captures
+the rule item_in_area cannot be executed: a step inside try is not a follow step the pack schema allows: prefixes: 'on' is a required property
+```
+
 ## A table in place of one rule per row
 
 When the same join differs only by a name, such as which type a kind of use reaches, write one
@@ -353,9 +697,96 @@ value and one provenance row whose `sets` names only the attribute. A write on a
 found, or on a node whose type is not at or below a type the declaration's `on` lists, writes
 nothing; the map report lists it under Matches skipped, so a referenced end never turns into a
 mapped node. Two rules that give one value write it once, each with its row; two that give
-different values write `differs`, even at the same place, and the report lists the node under
+different values write `differs`, even at the same place, as does one rule that gives two values
+at one place, and the report lists the node under
 Attributes that differ between files. No `follow` step reads a node attribute, and
-`edge_attribute` reads only the values file rules wrote, so the passes still end.
+`edge_attribute` reads only the values file rules wrote, so the passes still end. Because nothing
+waits on an attribute, a rule that emits only attributes runs in one last pass, after a pass of
+the other map rules adds nothing, beside the rules that mark a place decided at run time. A rule
+that emits attributes beside its edges runs in the passes, as its edges may feed another rule.
+
+One rule gives two values at one place when its walk reaches two nodes. Here a unit painted
+twice has two colors, both found at the unit's line:
+
+<!-- example differs: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - box@0.0.1
+```
+
+<!-- example differs: .periplus/packs/box@0.0.1/pack.yaml -->
+```yaml
+pack: box
+version: 0.0.1
+depends: []
+folders:
+  yard: ./yard
+files:
+  types:
+    box: {endings: [box], reader: text}
+```
+
+<!-- example differs: .periplus/packs/box@0.0.1/rules/box.yaml -->
+```yaml
+node_types:
+- {name: box.unit, id_namespace: box.unit}
+- {name: box.color, id_namespace: box.color}
+edge_kinds:
+- {kind: painted, from: box.unit, to: box.color}
+attributes:
+- {name: color, on: [box.unit], description: The color the unit is painted.}
+rules:
+- rule: unit
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: box, text: '(?m)^unit (?<name>\w+)'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: box.unit}}]
+  confidence: declared
+- rule: color
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: box, text: '(?m)^color (?<name>\w+)'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: box.color}}]
+  confidence: declared
+- rule: painted
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: box, text: '(?m)^paint (?<unit>\w+) (?<color>\w+)'}
+  id: {from: {capture: unit}}
+  emits: [{edge: {kind: painted, from: this_node, to: {from: {capture: color}}}}]
+  confidence: declared
+- rule: unit_color
+  reads: map
+  match:
+    node_type: box.unit
+    follow: [{edge: painted}, {id_matches: '^box\.color::(?<color>\w+)$'}]
+  emits: [{attribute: {name: color, template: '{color}'}}]
+  confidence: inferred
+```
+
+<!-- example differs: yard/units.box -->
+```text
+unit crate
+unit drum
+color red
+color blue
+paint crate red
+paint drum red
+paint drum blue
+```
+
+`periplus validate box` reports no problem. `box.unit::crate` gets `color: red`. `box.unit::drum`
+gets both values, each with the place that gave it:
+
+```json
+"color": {"differs": [{"file": "yard/units.box", "line": 2, "value": "blue"}, {"file": "yard/units.box", "line": 2, "value": "red"}]}
+```
+
+The map report lists `box.unit::drum color` under Attributes that differ between files. The
+rule does not pick one value: a reader sees both and the place of each.
 
 An edge a map rule emits may carry its own `attributes`, filled from the same captures; a map rule
 writes only a declared one, as
@@ -421,6 +852,114 @@ the rule ask_no_part cannot be executed: a map rule writes the attribute resolut
 Use the mark where a join shows that the code itself names no target. Do not use it for a
 target that a rule could find but the map lacks: that is an end with `on_miss: unresolved`.
 
+## Say where an expected edge was not found
+
+Some edges every node of a type should have: each widget has a kind. Where the join found none, a
+reader of `periplus show` sees nothing, and nothing tells "not found" from "not looked for". A map
+rule that emits only an attribute, with an `unless` chain on the expected edge, writes the miss
+on the node:
+
+<!-- example expected-edge: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - inv@0.0.1
+```
+
+<!-- example expected-edge: .periplus/packs/inv@0.0.1/pack.yaml -->
+```yaml
+pack: inv
+version: 0.0.1
+depends: []
+folders:
+  stock: ./stock
+files:
+  types:
+    inv: {endings: [inv], reader: text}
+```
+
+<!-- example expected-edge: stock/parts.inv -->
+```text
+kind gear
+widget cog.gear
+widget nut.bolt
+```
+
+<!-- example expected-edge: .periplus/packs/inv@0.0.1/rules/widgets.yaml -->
+```yaml
+node_types:
+- {name: inv.widget, id_namespace: inv.widget}
+- {name: inv.kind, id_namespace: inv.kind}
+edge_kinds:
+- {kind: widget_of_kind, from: inv.widget, to: inv.kind}
+attributes:
+- name: kind_lookup
+  on: [inv.widget]
+  description: No kind was found for the widget.
+  mark: kind not found
+rules:
+- rule: widget
+  reads: file
+  in: [stock]
+  match: {file: '*', filetype: inv, text: '(?m)^widget (?<name>\w+\.\w+)'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: inv.widget}}]
+  confidence: declared
+- rule: kind
+  reads: file
+  in: [stock]
+  match: {file: '*', filetype: inv, text: '(?m)^kind (?<name>\w+)'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: inv.kind}}]
+  confidence: declared
+- rule: widget_of_kind
+  reads: map
+  match:
+    node_type: inv.widget
+    where: [{id_matches: '^inv\.widget::\w+\.(?<kind>\w+)$'}]
+    follow: [{node: 'inv.kind::{kind}'}]
+  emits: [{edge: {kind: widget_of_kind, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: kind_missing
+  reads: map
+  match:
+    node_type: inv.widget
+    unless: [[{edge: widget_of_kind}]]
+  emits: [{attribute: {name: kind_lookup, template: not found}}]
+  confidence: inferred
+```
+
+`kind_missing` needs no key of its own. A rule that emits only attributes runs in one last pass,
+after a pass of the other map rules adds nothing, and its `unless` chain reads the map as it stood
+then. A `widget_of_kind` edge made in any pass, by `widget_of_kind` or by another rule that joins
+through an alias, keeps the mark off the widget. A widget that no rule joined to a kind gets
+`kind_lookup: not found`, every row that names it prints `[kind not found]`, and
+`periplus find --mark 'kind not found'` lists every such widget. The map report lists
+`kind_missing` in its own last pass, after the pass that added nothing. The same holds for
+`unless_matched` with `target: matched_node`.
+
+`periplus validate inv` reports no problem. `cog.gear` is joined to `inv.kind::gear`, and
+`nut.bolt` names no kind the file declares. `periplus find --mark 'kind not found'` lists one
+widget:
+
+```text
+inv.widget::nut.bolt  inv.widget  mapped  stock/parts.inv:3  [kind not found]
+```
+
+The map report shows the last pass:
+
+```text
+Map rule passes:
+  pass 1: inv widget_of_kind fired 1
+  pass 2: none
+  pass 3: inv kind_missing fired 1
+```
+
+Emit the attribute alone. A rule that writes it beside an edge runs in the passes, so its chain
+reads only what earlier passes made and can mark a widget a later pass joins. A rule in the last
+pass does not see a node that a run-time mark makes in that same pass. The attribute is declared
+as any map rule's is, with a `mark` a reader sees.
+
 ## Withhold what a file rule found
 
 A name convention can read a thing that other code shows is something else, and a file rule
@@ -448,7 +987,35 @@ function's place, the hook its name gave it:
 ```
 
 A rule that withholds emits nothing else, and `matched_node` needs `follow`; either refusal leaves
-the rule not executed. A file rule cannot withhold.
+the rule not executed. A file rule cannot withhold. Because it runs before every other map rule,
+an `edge` or `incoming_edge` step over a kind that only map rules make never reaches an edge;
+`periplus validate` names such a rule and the map rules that make the kind.
+
+A map rule that fires zero times while its walks reach nodes a withhold rule took out is listed
+in the report under `withheld_walks`. When the rule is meant to lose those nodes, name the
+withhold rule in its `yields_to`, as `<pack>/<rule>`, so the report lists it only for nodes
+another withhold rule took out. The map does not change. A name may be a rule of the rule's own
+pack or of a pack it depends on. Here `hook_of_name` expects `registered_hook` to take out the
+hooks of registered functions:
+
+```yaml
+- rule: hook_of_name
+  reads: map
+  match:
+    node_type: kit.fn
+    where: [{id_matches: '^kit\.fn::(?<name>\w+)$'}]
+    follow: [{node: 'kit.hook::on_{name}'}]
+  emits: [{edge: {kind: seen, from: this_node, to: matched_node}}]
+  confidence: inferred
+  yields_to: [kit/registered_hook]
+```
+
+A name that is no rule of those packs, or a rule that withholds nothing, leaves the rule not
+executed:
+
+```text
+kit/rules/kit.yaml: the rule hook_of_name cannot be executed: yields_to names kit/hook, which is no withhold rule the engine runs
+```
 
 ## Internal node types
 

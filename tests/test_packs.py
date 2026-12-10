@@ -483,3 +483,45 @@ def test_no_file_inside_a_pack_directory_is_opened(tmp_path: Path) -> None:
 
     assert _AUDIT_OPENS == []
     assert first == second
+
+
+def test_all_bundled_packs_loaded_together_claim_no_ending_for_two_file_types() -> None:
+    """Validate loads one pack with its dependencies, so two packs that depend on neither other can
+    each validate and still refuse to load side by side in one project. Loaded together, no ending
+    or file name is claimed for file types of different names read the same way."""
+    from periplus.engine.check import _type_conflicts
+    from periplus.manifest import resolve_pack_order
+    from periplus.packs import PackRoot
+
+    shipped = importlib.resources.files("periplus") / PACKS_DIRECTORY
+    root = PackRoot(
+        kind="bundled", display=str(shipped), traversable=shipped, exists=True, source=None
+    )
+    candidates = discover_candidates((root,))
+    matched, problems = match_pins(BUNDLED_PACK_NAMES, candidates)
+    assert problems == ()
+    packs, problems = resolve_pack_order(matched, candidates)
+    assert problems == ()
+    assert len(packs) == len(BUNDLED_PACK_NAMES)
+    assert [p.message for p in _type_conflicts(packs)] == []
+
+
+def test_all_bundled_packs_loaded_together_pass_the_checks_map_runs_before_reading() -> None:
+    """A project that pins every bundled pack and gives every value they declare is refused for
+    nothing: no edge kind, node type, value or folder of one pack clashes with another's."""
+    from periplus.engine.check import blind_withholds, checked
+    from periplus.engine.packload import declared_values
+    from periplus.manifest import resolve_pack_order
+    from periplus.packs import PackRoot
+
+    shipped = importlib.resources.files("periplus") / PACKS_DIRECTORY
+    root = PackRoot(
+        kind="bundled", display=str(shipped), traversable=shipped, exists=True, source=None
+    )
+    candidates = discover_candidates((root,))
+    matched, _ = match_pins(BUNDLED_PACK_NAMES, candidates)
+    packs, _ = resolve_pack_order(matched, candidates)
+    values = {name: "x" for pack in packs for name in declared_values(pack)}
+    rule_set, problems = checked(packs, values, dict.fromkeys(values, "settings.yml"))
+    assert rule_set is not None
+    assert [p.message for p in [*problems, *blind_withholds(rule_set)]] == []

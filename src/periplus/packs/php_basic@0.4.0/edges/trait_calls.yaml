@@ -1,0 +1,71 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A $this->m() call inside a trait method, joined in each class that uses the trait. Inside a
+# trait, $this is the object of the class that uses it, so the call runs that class's m().
+# edges/this_calls.yaml joins the call under the trait: to the trait's own m() when the trait
+# declares it, else to an unresolved <trait>::m. These rules add, for each class that uses the
+# trait, a calls edge from the trait method to the m() PHP runs for that class, inferred, at the
+# call's line. PHP runs the class's own m() first, then the trait's, then an inherited one. The
+# first rule takes the class's own m(), else one a trait it uses declares, else the one its nearest
+# ancestor or a trait of that ancestor declares, and makes nothing when the trait declares m() and
+# the class does not: that edge is this_calls.yaml's. The
+# other two take the own m() of a subclass of the using class, one and two levels down, which PHP
+# runs before the trait's. A class with no such m() gets no edge, and the unresolved mark under the
+# trait stays.
+#
+# Limits: a trait used by two classes gets an edge to each; each is a true possibility. A subclass
+# three or more levels below the using class gets no edge for its own m(). A trait that uses this
+# trait counts as a using class, so its own m() gets an edge; the classes that use that trait are
+# not walked. A call on a property, $this->a->b(), is find_call_site's.
+rules:
+
+- rule: trait_this_call_in_user
+  reads: map
+  match:
+    node_type: php.call_site
+    where: &trait_site [{id_matches: '^php\.call_site::(?<trait>[^:]+)::(?<tmethod>[^:]+)::\$this->(?<method>\w+)$'}]
+    follow:
+    - node: 'php.type::{trait}'
+    - incoming_edge: mixes_in
+    - id_matches: '^php\.type::(?<user>.+)$'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<declarer>.+)$'
+    - not: [{node: 'php.trait_abstract_method::{declarer}::{method}'}]
+    - not: [{node: 'php.private_method::{declarer}::{method}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]
+    - node: 'php.method::{declarer}::{method}'
+    # An inherited m() loses to the trait's own.
+    unless_matched:
+    - [{node: 'php.type::{declarer}'}, {id_matches: '^php\.type::(?!{user}$)'}, {node: 'php.method::{trait}::{method}'}]
+  emits: [{edge: {kind: calls, from: {template: '{trait}::{tmethod}', types: [php.method]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: trait_this_call_in_subclass
+  reads: map
+  match:
+    node_type: php.call_site
+    where: *trait_site
+    follow:
+    - node: 'php.type::{trait}'
+    - incoming_edge: mixes_in
+    - incoming_edge: inherits
+    - id_matches: '^php\.type::(?<sub>.+)$'
+    - node: 'php.method::{sub}::{method}'
+  emits: [{edge: {kind: calls, from: {template: '{trait}::{tmethod}', types: [php.method]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: trait_this_call_in_second_subclass
+  reads: map
+  match:
+    node_type: php.call_site
+    where: *trait_site
+    follow:
+    - node: 'php.type::{trait}'
+    - incoming_edge: mixes_in
+    - incoming_edge: inherits
+    - incoming_edge: inherits
+    - id_matches: '^php\.type::(?<sub>.+)$'
+    - node: 'php.method::{sub}::{method}'
+  emits: [{edge: {kind: calls, from: {template: '{trait}::{tmethod}', types: [php.method]}, to: matched_node}}]
+  confidence: inferred

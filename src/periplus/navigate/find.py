@@ -268,6 +268,7 @@ def run(
     paths: Collection[str] = (),
     marks: Collection[str] = (),
     *,
+    states: Collection[str] = (),
     any_word: bool = False,
     parts: bool = False,
     edges: bool = True,
@@ -279,10 +280,11 @@ def run(
     Each word, split at white space, must match a thing's id, attributes or description, or
     with ``any_word`` one word must. ``types`` keeps a node of any of them or their subtypes,
     ``paths`` a node with a location whose file starts with any of them, and ``marks`` a node
-    that carries any of these mark texts; empty keeps every node. ``parts`` keeps the things
-    that are not main. An edge is kept when one of its ends would be, and matches by its
-    description, by its code line unless ``source`` is off, or by its kind's meaning with
-    ``kinds`` or when no thing matched. ``limit`` is the text budget in characters, 0 for none.
+    that carries any of these mark texts, and ``states`` a node in any of these states; empty
+    keeps every node. ``parts`` keeps the things that are not main. An edge is kept when one of
+    its ends would be, and matches by its description, by its code line unless ``source`` is
+    off, or by its kind's meaning with ``kinds`` or when no thing matched. ``limit`` is the text
+    budget in characters, 0 for none.
     """
     words = list(dict.fromkeys(text.casefold().split())) or [text.casefold()]
     try:
@@ -295,7 +297,7 @@ def run(
             places = Places(index, names)
             terms = _terms(told, text)
             report = _things(
-                index, places, words, any_word, types, paths, marks, told, parts, terms
+                index, places, words, any_word, types, paths, marks, states, told, parts, terms
             )
             rows = tuple(replace(r, source=lines.at(r.location)) for r in report.matches.items)
             report = replace(report, matches=cut(rows, 0))
@@ -303,7 +305,7 @@ def run(
                 wanted, prefixes, _ = narrowing(index, types, paths)
 
                 def kept(node_id: str) -> bool:
-                    return _kept(index, node_id, wanted, prefixes, marks)
+                    return _kept(index, node_id, wanted, prefixes, marks, states)
 
                 legend = document.get("legend", {}).get("edge_kinds", {})
                 meanings = legend if kinds or not rows else {}
@@ -312,7 +314,12 @@ def run(
     except HarnessError as error:
         return FindReport(problems=(error.problem(),))
     again = ["periplus", "find", *([text] if text else [])]
-    for flag, values in (("--type", types), ("--path", paths), ("--mark", marks)):
+    for flag, values in (
+        ("--type", types),
+        ("--path", paths),
+        ("--mark", marks),
+        ("--state", states),
+    ):
         again += [part for value in values for part in (flag, value)]
     for flag, on in (("--any", any_word), ("--kinds", kinds)):
         again += [flag] if on else []
@@ -335,9 +342,13 @@ def _kept(
     wanted: set[str] | None,
     prefixes: Collection[str],
     marks: Collection[str],
+    states: Collection[str] = (),
 ) -> bool:
-    """Whether the node fits the types, the path prefixes and the marks, as a thing must."""
+    """Whether the node fits the types, the path prefixes, the marks and the states, as a thing
+    must."""
     node = index.nodes[node_id]
+    if states and node["state"] not in states:
+        return False
     if wanted is not None and node["type"] not in wanted:
         return False
     files = [_strip(as_text(loc["file"])) for loc in node["locations"]]
@@ -354,6 +365,7 @@ def _things(
     types: Collection[str],
     paths: Collection[str],
     marks: Collection[str],
+    states: Collection[str],
     told: Mapping[str, Any],
     parts: bool,
     terms: Sequence[TermMatch],
@@ -366,6 +378,10 @@ def _things(
     for mark in sorted(set(marks) - set(held)):
         known = f"the map's marks: {', '.join(held)}" if held else "the map holds no marks"
         warnings.append(f"no node carries the mark {mark!r}; {known}")
+    present = sorted({as_text(node["state"]) for node in index.nodes.values()})
+    for state in sorted(set(states) - set(present)):
+        said = f"no node is in the state {state!r}; the map's states: {', '.join(present)}"
+        warnings.append(said)
     described = {i: entry["text"] for i, entry in (told.get("nodes") or {}).items()}
     found = {w: {m[1]: m for m in search(index, w, wanted, prefixes, described)} for w in words}
     rarest = sorted(words, key=lambda w: (len(found[w]), w))
@@ -395,7 +411,11 @@ def _things(
             group=group,
             terms=tuple(named.get(node_id, ())),
         )
-        if (marks and not set(marks) & set(row.marks)) or (parts and group == "main"):
+        if (
+            (marks and not set(marks) & set(row.marks))
+            or (states and row.state not in states)
+            or (parts and group == "main")
+        ):
             continue
         tiers = tuple(0 if r < 6 else 1 if r == 6 else 2 for r in ranks)
         keyed.append(((_GROUPS.index(group), tiers, ranks, node_id), row))
@@ -679,7 +699,7 @@ def _head(report: FindReport) -> list[str]:
     ]
     split = ", ".join(part for part in said if part)
     things = amount(len(rows), "thing") + (f" ({split})" if split else "")
-    lines = [f"periplus find: {things}, {amount(len(report.edges), 'edge')}"]
+    lines = [f"periplus find: {things}, {amount(len(report.edges), 'matching edge')}"]
     main = Counter(row.type for row in rows if row.group == "main")
     rest = Counter(row.type for row in rows if row.group != "main")
     lines += [f"main by type: {_counted(main, 'type')}"] if main else []

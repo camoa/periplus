@@ -287,6 +287,11 @@ class ExitCode(IntEnum):
     #: tool that installed Periplus.
     UPGRADE_FAILED = 35
 
+    #: One match of a rutter's pattern ran past ``pattern_time_limit`` seconds of processor time on
+    #: one file, so ``periplus map`` stopped and wrote no map. Raised as ``slow.PatternTooSlow``.
+    #: Remedy: rewrite the pattern the message names, or raise the limit in the settings.
+    PATTERN_TOO_SLOW = 36
+
     #: The reader of standard output closed it early, as ``| head`` does. 128 plus the number of
     #: SIGPIPE, the status a shell reports for a command that pipe ended. Returned by ``cli.main``.
     OUTPUT_CLOSED = 141

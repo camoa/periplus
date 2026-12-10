@@ -19,9 +19,9 @@ own rutter `myproject`, planted under [Where a rule belongs](#where-a-rule-belon
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.5.0
-  - js_basic@0.0.2
-  - drupal_js_basic@0.2.0
+  - drupal_basic@0.6.0
+  - js_basic@0.0.3
+  - drupal_js_basic@0.3.0
   - myproject@0.0.1
 ```
 
@@ -145,11 +145,11 @@ Files that did not parse cleanly:
   none
 
 Packs:
-  drupal_basic 0.5.0
-  drupal_js_basic 0.2.0
-  js_basic 0.0.2
+  drupal_basic 0.6.0
+  drupal_js_basic 0.3.0
+  js_basic 0.0.3
   myproject 0.0.1
-  php_basic 0.3.0
+  php_basic 0.4.0
   twig_basic 0.1.0
   yaml_basic 0.1.0
 
@@ -161,15 +161,24 @@ Rules executed:
 Rules that fired zero times:
 ...
 
+Rules whose file pattern selected no file:
+  none
+
+Rules that fired zero times and walked to nodes a withhold rule took out:
+  none
+
 Rules that fired and made nothing:
   none
 
 Map rule passes:
-  pass 1: drupal_basic preprocess_instance_by_shape fired 1, drupal_basic claim_folder_0 fired 1, drupal_basic claim_folder_1 fired 2, drupal_basic library_in_module fired 2
+  pass 1: drupal_basic preprocess_instance_by_shape fired 1, drupal_basic claim_folder fired 3, drupal_basic library_in_module fired 2
   pass 2: drupal_basic function_in_module fired 1, drupal_basic template_member_of_module fired 1, drupal_js_basic script_in_module fired 1
   pass 3: drupal_js_basic behavior_in_module fired 1
   pass 4: none
   pass 5: none
+
+Map rules that read the map before it was finished:
+  none
 
 Rules not executed:
   none
@@ -202,6 +211,26 @@ Exit 33 says no file was selected at all: every pinned rutter looked only in fol
 none of its files. No map is written, and a map already at the path is left as it was. Read
 `empty_packs`, then declare where the code is under `folders` in `.periplus/settings.yml`.
 
+Exit 36 says one match of one rutter pattern ran past `pattern_time_limit` seconds of processor
+time, 60 by default, on one file. No map is written. The message names the rutter, the rule, the
+pattern's key and the file; in JSON, `detail` holds `step`, `file`, `key` and `limit`. Rewrite the
+pattern as [the text rules page](rutter-author-guide-text.md#patterns-that-cannot-run-away) shows,
+or raise the limit in `.periplus/settings.yml`; `0` turns it off. Many short matches that add up to
+more than the limit never stop the run.
+
+Exit 22 says a rule made an edge whose end has a type the edge kind does not allow there. The run
+lists one problem per such end, in message order, up to ten; the tenth counts the rest. Each
+message names the edge, the end and its type, then `made by <pack>/<rule> at <file>:<line>` for
+each rule that made the edge, then a hint. In JSON, `detail` holds `kind`, `from`, `to`, `end`
+(`from` or `to`), `made_by` (every place, each with `pack`, `rule`, `file` and `line`), `hint`,
+`group` when a boundary group lists the end as the refused type, and `more` on the tenth when more
+were found. Either the rule reaches too wide, or the kind declares too few types at that end:
+narrow the rule, or add the type to the kind's `from` or `to`. The hint names the pack that
+declared the kind; when several do, the first in load order, which does not depend on the order of
+the pins. Exit 21, two types on no shared chain for one id, is listed the same way, with `id`,
+`types`, `made_by` and `hint` in `detail`. Type collisions are found before any edge is checked,
+so a run with both shows only the 21s until they are fixed.
+
 ### `empty_packs`
 
 Text heading: Packs that selected no file, printed first and only when a row exists. Each row is
@@ -212,6 +241,24 @@ says they hold no file the rutter's rules read. A rutter that matches nothing in
 not an error, so the run goes on. When the rutter should
 have found files, declare the folder it names under `folders` in the settings, and run the map
 again.
+
+### `added_folders`
+
+Text heading: Folders whose values rutters that do not depend on each other add up, printed after
+`empty_packs` and only when a row exists. Each row is a folder that two or more rutters give a
+value, neither depending on the other, above a rutter that declares it. It names each such rutter
+with its value, and the value used, which holds every item of theirs once, sorted. The rules of
+every rutter that read the folder read all of it, so a project rutter that sets the folder widens
+what another rutter's rules read. A folder that the settings set is not listed:
+
+```text
+Folders whose values rutters that do not depend on each other add up:
+  source: blog gives ./blog/**; shop gives ./shop/**; used ./blog/**, ./shop/**
+```
+
+When the sum reads more than one rutter's rules should, set the folder under `folders` in the
+settings, or give that rutter a folder of its own. In JSON each row has `folder`, `given`, each
+with `pack` and `value`, and `used`.
 
 ### `parse_errors`
 
@@ -226,8 +273,8 @@ read, which shows the first 20 and says how many more the JSON report lists. Eac
 the rules' folders that no rule read. The map knows nothing about it. When it is not empty, look at
 the endings first: a whole family of files is a rule to write, and a single file may be one to
 exclude. Here the `greet` module's `README.md` is listed, since no rule reads Markdown. A file
-outside every rule's folder is not counted. No rule reads a file under `.periplus`, even when a
-rule's folder is the whole project, so such a file is never mapped and never counted here.
+outside every rule's folder is not counted. No rule reads a file under `.periplus` or under a
+`.git` folder, even when a rule's folder is the whole project, so such a file is never mapped and never counted here.
 
 ### `unlisted`
 
@@ -261,6 +308,78 @@ and matched nothing. Most rules of a broad rutter fire zero times on a small pro
 When a rule you expected to fire is listed, the files hold a shape it does not match: plant that
 shape alone in a small project to see why.
 
+### `no_file`
+
+Text heading: Rules whose file pattern selected no file. Each row is a pack, a rule, its
+`match.file` pattern and the reason. Each rule here is also under `zero_fires`. Its folders hold
+files of its type and ending, and the pattern can select none of them. A name is matched as its
+stem, without its folder and without the ending its file type claims, so `'**/fields-*'` and
+`'fields-*.shop'` select nothing where `'fields-*'` selects `fields-one.shop`:
+
+```text
+Rules whose file pattern selected no file:
+  kit deep_glob '**/fields-*': names are matched without their folder, and it holds a /
+  kit ending_glob 'fields-*.shop': names are matched without their ending, and it matches fields-one.shop with it
+```
+
+A rule whose folders hold no file of its type and ending, or whose pattern fits no name there for
+another reason, is listed only under `zero_fires`: a project often lacks a kind of file a rule
+reads. Fix the pattern as the reason says.
+
+### `withheld_walks`
+
+Text heading: Rules that fired zero times and walked to nodes a withhold rule took out. Each row
+is a pack, a map rule that fired zero times, the number of walks whose `node` or `prefixes` step
+named a node a withhold rule took out, that no rule found anywhere else, one such node, and the
+withhold rule that took it out. A withhold rule runs before every map rule, so such a walk ends
+there:
+
+```text
+Rules that fired zero times and walked to nodes a withhold rule took out:
+  own by_name: 2 walks named such a node, as own.hook::ha, which own/hidden took out
+```
+
+A rule that fired at least once is not listed, since taking a node out so that other rules do not
+reach it is what a withhold rule is for. An `unless` chain that names a node a withhold rule took
+out does not hold, so the rule fires there as if the node were never found; the report lists
+nothing for it. When the rule should not fire there, narrow the withhold rule, or test a node it
+leaves.
+
+A row means the rule's author did not expect to lose those nodes. If the loss is intended, as when
+a withhold rule takes out a general node because a more specific one replaces it, say so: name
+the withhold rule in the map rule's `yields_to`, as `<pack>/<rule>`. The rule's walks to nodes
+that rule took out then count for no row; walks to nodes any other withhold rule took out still
+do. The map stays the same:
+
+```yaml
+- rule: hook_of_name
+  reads: map
+  match:
+    node_type: kit.fn
+    where: [{id_matches: '^kit\.fn::(?<name>\w+)$'}]
+    follow: [{node: 'kit.hook::on_{name}'}]
+  emits: [{edge: {kind: seen, from: this_node, to: matched_node}}]
+  confidence: inferred
+  yields_to: [kit/registered_hook]
+```
+
+### `near_misses`
+
+Text heading: Ids a mapped id matches without the marks at the ends of the name. The
+text prints it only when it has rows. Each row is the rule that made an unresolved or referenced
+end, its id and state, and a mapped id of the same type that equals it once the characters that
+are not letters, digits or `_` at either end of the part after `::` are dropped. The rule is the
+one in the end's `unresolved_detail`, else the first in its provenance:
+
+```text
+Ids a mapped id matches without the marks at the ends of the name:
+  shop/badge_class: php.type::\\App\\Badge is unresolved; the map holds php.type::App\\Badge
+```
+
+The rule most likely reads a value written with a mark its target's id does not carry, such as
+a leading backslash. Change the value in the rule, with a `pattern` and a `template` on the edge
+end, so the end names the mapped id. In JSON each row has `id`, `state`, `mapped` and `rule`.
+
 ### `made_nothing`
 
 Text heading: Rules that fired and made nothing. Each row is a pack and a data rule whose edges
@@ -285,8 +404,54 @@ navigation commands on the nodes the rule makes.
 
 Text heading: Map rule passes. Map rules join what the file rules found. Each pass lists the map
 rules that fired in it. The passes stop at one that adds nothing. When a loaded rutter has map
-rules that mark a place decided at run time, one more pass after it runs those rules alone. An empty list means no map rule runs. There is
-nothing to fix here; it explains edges no single file holds.
+rules that mark a place decided at run time, or map rules that emit only attributes, one more pass
+after it runs those rules alone. When every map rule is of that kind, pass 1 shows `none`: it ran
+and had no rule to fire. An empty list means no map rule runs. There is nothing to fix here; it
+explains edges no single file holds.
+
+### `read_early`
+
+Text heading: Map rules that read the map before it was finished. After the last pass, the engine
+runs every map rule once more over the finished map, changing nothing, and compares. Each row is
+a pack, a rule, the file and line of a fact, the fact, `in_map`, and the reason. A row comes in
+two kinds:
+
+- `in_map: true`, in the text `in the map, not on the finished map`: the rule made the fact, and
+  on the finished map it would not. An `unless` chain, a `not` step, a `try` fallback, or the
+  nearest node of an `ancestors` or `prefixes` step read the map before another map rule made
+  what changes the answer.
+- `in_map: false`, in the text `on the finished map, not in the map`: the rule would make the
+  fact on the finished map, and no pass made it. The rule last ran before another map rule made
+  what it reads, such as a node a rule of the last pass made.
+
+The reason says when the rule read the map, as the start of a pass, and which map rule made the
+fact that changes its answer, and in which pass. When taking out one fact gives back the rule's
+answer, it names that fact; when only all of that rule's facts of one kind at one node do, it
+names the kind, as `kit/claim made owned_by edges`. Otherwise it says that the result differs on
+the finished map, and names the map rules that made what the rule reads. Only the first 16 rows
+of a rule get this search; the others name the map rules that make the edge kinds its steps walk.
+A difference the rule's own facts decide lists no row, such as a rule that refuses where its own
+edge already is. The map is the same with or without this check:
+
+```text
+Map rules that read the map before it was finished:
+  kit orphan yard/a.yard:1 in the map, not on the finished map: edge stray kit.item::a -> kit.item::a: this rule read the map at the start of pass 1, before kit/claim made edge owned_by kit.item::a -> kit.box::x in pass 1
+  kit ring yard/a.yard:2 on the finished map, not in the map: edge rings kit.call::x -> kit.call::x: this rule last read the map at the start of pass 2, before kit/mark made node kit.call kit.call::x in pass 3; kit/mark runs in the last pass, after every other map rule, as each rule that emits only attributes or a run-time mark does
+```
+
+Here `orphan` marks each item no box owns with an `unless` on `owned_by`, and `claim` makes
+`owned_by` in the same pass. The passes cannot be reordered from a rule, so for a row in the map:
+
+- Make the fact the rule tests with a file rule. It is then in the map before pass 1.
+- When the rule only marks a place, as `orphan` does, emit only an attribute. Such a rule runs in
+  the last pass, after every rule that makes edges, so its `unless` sees each of them.
+- Otherwise restate the rule so that it does not test the absence of a fact a map rule makes:
+  test the file-rule facts that the other map rule reads.
+
+In the second row, `mark` writes a run-time mark, so it runs in the last pass, after `ring`, and
+no rule that makes edges ever reads its node. For a row not in the map, read the file-rule facts
+the last-pass rule reads, or make the node with a file rule. Then map again and check that the
+row is gone.
 
 ### `packs`
 
@@ -368,7 +533,8 @@ standard error as it runs, `periplus map: slow: rule <rule> of rutter <rutter> o
 so far, still running`, and again with its time when it ends. Timings differ between machines, so
 they stay out of the report and the map. A line almost always means a pattern that backtracks;
 [the text rules page](rutter-author-guide-text.md#a-rule-that-runs-long) says how to find it.
-`--slow-after SECONDS` changes the limit.
+`--slow-after SECONDS` changes the limit. One match that runs past `pattern_time_limit` seconds
+of processor time stops the run with exit 36.
 
 ## Read the map
 
@@ -436,9 +602,9 @@ second project, `joined-only`, beside the planted one, holds one script with onl
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.5.0
-  - js_basic@0.0.2
-  - drupal_js_basic@0.2.0
+  - drupal_basic@0.6.0
+  - js_basic@0.0.3
+  - drupal_js_basic@0.3.0
 ```
 
 <!-- nav-file: joined-only/web/modules/custom/join/js/join.js -->
@@ -496,10 +662,10 @@ Files that did not parse cleanly:
   none
 
 Packs:
-  drupal_basic 0.5.0
-  drupal_js_basic 0.2.0
-  js_basic 0.0.2
-  php_basic 0.3.0
+  drupal_basic 0.6.0
+  drupal_js_basic 0.3.0
+  js_basic 0.0.3
+  php_basic 0.4.0
   twig_basic 0.1.0
   yaml_basic 0.1.0
 
@@ -513,12 +679,21 @@ Rules that fired zero times:
   drupal_js_basic path_in_script_string
 ...
 
+Rules whose file pattern selected no file:
+  none
+
+Rules that fired zero times and walked to nodes a withhold rule took out:
+  none
+
 Rules that fired and made nothing:
   none
 
 Map rule passes:
   pass 1: none
   pass 2: none
+
+Map rules that read the map before it was finished:
+  none
 
 Rules not executed:
   none
@@ -585,11 +760,11 @@ Files that did not parse cleanly:
   none
 
 Packs:
-  drupal_basic 0.5.0
-  drupal_js_basic 0.2.0
-  js_basic 0.0.2
+  drupal_basic 0.6.0
+  drupal_js_basic 0.3.0
+  js_basic 0.0.3
   myproject 0.0.1
-  php_basic 0.3.0
+  php_basic 0.4.0
   twig_basic 0.1.0
   yaml_basic 0.1.0
 
@@ -599,15 +774,24 @@ Rules executed:
 Rules that fired zero times:
 ...
 
+Rules whose file pattern selected no file:
+  none
+
+Rules that fired zero times and walked to nodes a withhold rule took out:
+  none
+
 Rules that fired and made nothing:
   none
 
 Map rule passes:
-  pass 1: drupal_basic preprocess_instance_by_shape fired 1, drupal_basic claim_folder_0 fired 1, drupal_basic claim_folder_1 fired 2, drupal_basic library_in_module fired 2
+  pass 1: drupal_basic preprocess_instance_by_shape fired 1, drupal_basic claim_folder fired 3, drupal_basic library_in_module fired 2
   pass 2: drupal_basic function_in_module fired 1, drupal_basic template_member_of_module fired 1, drupal_js_basic script_in_module fired 1
   pass 3: drupal_js_basic behavior_in_module fired 1
   pass 4: none
   pass 5: none
+
+Map rules that read the map before it was finished:
+  none
 
 Rules not executed:
   none
@@ -653,7 +837,7 @@ Incoming (2):
 <!-- nav-run -->
 ```
 $ periplus find color
-periplus find: 0 things, 0 edges
+periplus find: 0 things, 0 matching edges
 
 no matches
 ```
@@ -833,10 +1017,19 @@ Rules executed:
 Rules that fired zero times:
   none
 
+Rules whose file pattern selected no file:
+  none
+
+Rules that fired zero times and walked to nodes a withhold rule took out:
+  none
+
 Rules that fired and made nothing:
   none
 
 Map rule passes:
+  none
+
+Map rules that read the map before it was finished:
   none
 
 Rules not executed:

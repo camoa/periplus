@@ -201,6 +201,8 @@ class ResolvedSettings:
     #: Path patterns of supporting code added to the packs' own, and whether the packs' count.
     supporting: ResolvedSetting[tuple[str, ...]] | None
     supporting_from_packs: ResolvedSetting[bool] | None
+    #: Seconds one match of one pattern may run on one file; 0 is no limit.
+    pattern_time_limit: ResolvedSetting[float] | None
     accepted_unknowns: ResolvedSetting[tuple[Mapping[str, object], ...]] | None
     #: The named text values every template of every pack may name, merged as ``extensions`` is.
     values: Mapping[str, ResolvedSetting[str]]
@@ -396,6 +398,14 @@ def _as_bool(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def _as_seconds(value: object) -> float | None:
+    """A number of seconds from 0 to a day, and not a ``bool`` wearing one; the timer the limit
+    sets cannot hold infinity, not-a-number, or a far larger number, as ``--slow-after`` says."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 86400:
+        return None
+    return float(value)
+
+
 def _as_string_mapping(value: object) -> Mapping[str, str] | None:
     """A mapping of string to string, all of them, or nothing at all."""
     if isinstance(value, Mapping) and all(
@@ -479,6 +489,7 @@ MERGE_RULES: Mapping[str, _Rule] = {
     "re_include": _Rule("accumulate", _as_strings),
     "supporting": _Rule("accumulate", _as_strings),
     "supporting_from_packs": _Rule("replace", _as_bool),
+    "pattern_time_limit": _Rule("replace", _as_seconds),
     "accepted_unknowns": _Rule("accumulate", _as_mappings),
     "values": _Rule("per_key", _as_string_mapping),
 }
@@ -621,6 +632,7 @@ def resolve_settings(
         re_include=merged["re_include"],
         supporting=merged["supporting"],
         supporting_from_packs=merged["supporting_from_packs"],
+        pattern_time_limit=merged["pattern_time_limit"],
         accepted_unknowns=merged["accepted_unknowns"],
         values=merged["values"],
     )

@@ -10,7 +10,7 @@ from typing import Any
 
 from periplus.engine.packload import Attribute, BoundaryEntry, EdgeKind, TypeInfo
 from periplus.engine.rules import FoundEdge, FoundNode, Skipped
-from periplus.errors import ExitCode, HarnessError
+from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.manifest import LoadedPack
 
 __all__ = [
@@ -30,16 +30,44 @@ __all__ = [
 TYPE_CONFLICT = "type_conflict"
 
 
-class TypeCollision(HarnessError):
+class _Listed(HarnessError):
+    """A failure found once per id or illegal end: ``problems`` holds one per id or illegal end, in
+    message order, the first ``SHOWN`` of them."""
+
+    def __init__(self, problems: Sequence[Problem]) -> None:
+        super().__init__(problems[0].message, problems[0].detail)
+        self.problems = tuple(problems)
+
+
+class TypeCollision(_Listed):
     """Rules found types for one id that share no ancestor type."""
 
     code = ExitCode.TYPE_COLLISION
 
 
-class EdgeIllegal(HarnessError):
-    """An edge's end has a type its kind does not allow there."""
+class EdgeIllegal(_Listed):
+    """Edge ends whose types their kinds do not allow there, one problem per illegal end."""
 
     code = ExitCode.EDGE_ILLEGAL
+
+
+#: How many collisions, or illegal edge ends, one map run reports; the last one reported counts
+#: the rest.
+SHOWN = 10
+
+
+def _shown(problems: list[Problem]) -> list[Problem]:
+    """The first ``SHOWN`` problems in message order, the last of them counting the rest."""
+    shown = sorted(problems, key=lambda problem: problem.message)[:SHOWN]
+    rest = len(problems) - SHOWN
+    if rest > 0:
+        last = shown[-1]
+        shown[-1] = Problem(
+            last.code,
+            f"{last.message}; {rest} more {'is' if rest == 1 else 'are'} not listed",
+            {**last.detail, "more": rest},
+        )
+    return shown
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +131,15 @@ def build_document(
     groups: dict[str, list[FoundNode]] = {}
     for found in nodes:
         groups.setdefault(found.id, []).append(found)
-    merged = {node_id: _merge_node(group, types) for node_id, group in groups.items()}
+    merged: dict[str, dict[str, Any]] = {}
+    collided: list[Problem] = []
+    for node_id, records in groups.items():
+        try:
+            merged[node_id] = _merge_node(records, types)
+        except TypeCollision as error:
+            collided += error.problems
+    if collided:
+        raise TypeCollision(_shown(collided))
     edges = [_landed(edge, merged) for edge in edges]
     unclear = {
         (e.kind, e.source, e.target) for e in edges if not _carried(e, merged, edge_kinds, types)
@@ -115,6 +151,7 @@ def build_document(
         merged_edges.setdefault((edge.kind, edge.source, edge.target), []).append(edge)
     referring: dict[str, set[tuple[str, str, str]]] = {}
     claimed: dict[str, set[str]] = {}
+    illegal: list[Problem] = []
     for kind, source, target in sorted(merged_edges):
         allowed = edge_kinds[kind]
         group = merged_edges[(kind, source, target)]
@@ -150,11 +187,25 @@ def build_document(
                     if t in chain or entry.type in type_chain(types, t)
                 }
                 if not fits & set(kind_types):
-                    raise EdgeIllegal(
-                        f"the edge {kind} from {source} to {target} needs its {at} end to be one "
-                        f"of {', '.join(kind_types)}, and the boundary group {entry.group} of "
-                        f"{entry.pack} lists {end} as {entry.type}",
-                        {"kind": kind, "from": source, "to": target, "group": entry.group},
+                    illegal.append(
+                        _made_by(
+                            ExitCode.EDGE_ILLEGAL,
+                            f"the edge {kind} from {source} to {target} needs its {at} end to be "
+                            f"one of {', '.join(kind_types)}, and the boundary group "
+                            f"{entry.group} of {entry.pack} lists {end} as {entry.type}",
+                            {
+                                "kind": kind,
+                                "from": source,
+                                "to": target,
+                                "end": at,
+                                "group": entry.group,
+                            },
+                            group,
+                            f"the types the kind {kind} declares{_in(allowed)} at its {at} end "
+                            "do not allow "
+                            f"{entry.type}: either the rule reaches too wide, the group lists the "
+                            "name as the wrong type, or the kind is declared too narrow",
+                        )
                     )
                 claimed.setdefault(end, {entry.type}).update(fits & set(ends))
             if merged[end]["state"] == "referenced":
@@ -187,10 +238,14 @@ def build_document(
         elif node["state"] == "mapped" and _runtime(node):
             node["state"] = "unknown_boundary"
     ordered = [merged[node_id] for node_id in sorted(merged)]
-    written = [
-        _edge(key, group, merged, edge_kinds, types, found_ids)
+    illegal += [
+        problem
         for key, group in sorted(merged_edges.items())
+        for problem in _illegal_ends(key, group, merged, edge_kinds, types, found_ids)
     ]
+    if illegal:
+        raise EdgeIllegal(_shown(illegal))
+    written = [_edge(key, group) for key, group in sorted(merged_edges.items())]
     hidden = {node["id"] for node in ordered if _internal(types, node["type"])}
     kept = [edge for edge in written if edge["from"] not in hidden and edge["to"] not in hidden]
     left_out = LeftOut(
@@ -596,11 +651,16 @@ def _merge_node(group: Sequence[FoundNode], types: Mapping[str, TypeInfo]) -> di
             t for t in type_chain(types, deepest) if all(t in type_chain(types, n) for n in leaves)
         ]
         if not shared:
-            raise TypeCollision(
+            problem = _made_by(
+                ExitCode.TYPE_COLLISION,
                 f"{group[0].id} was found as {', '.join(found)}, which do not lie on one type "
                 "chain",
                 {"id": group[0].id, "types": ", ".join(found)},
+                group,
+                "two things share one id: either a rule's id reaches too wide, or the types "
+                "need one parent",
             )
+            raise TypeCollision([problem])
         deepest = shared[0]
         conflict = sorted(
             {
@@ -609,13 +669,13 @@ def _merge_node(group: Sequence[FoundNode], types: Mapping[str, TypeInfo]) -> di
                 if n.type not in type_chain(types, deepest)
             }
         )
-    values: dict[str, dict[tuple[str, int, str, str], Any]] = {}
+    values: dict[str, list[tuple[tuple[str, int, str, str], Any]]] = {}
     named: dict[tuple[str, str, str], set[str]] = {}
     minted = {(node.pack, node.rule, node.confidence) for node in group}
     for node in attributed:
         sets = named.setdefault((node.pack, node.rule, node.confidence), set())
         for name, value, line in node.attributes:
-            values.setdefault(name, {})[(node.file, line, node.pack, node.rule)] = value
+            values.setdefault(name, []).append(((node.file, line, node.pack, node.rule), value))
             sets.add(name)
     result: dict[str, Any] = {
         "id": group[0].id,
@@ -634,9 +694,7 @@ def _merge_node(group: Sequence[FoundNode], types: Mapping[str, TypeInfo]) -> di
             for (p, r, c), names in sorted(named.items())
         ],
     }
-    attributes = {
-        name: _attribute(contributions.items()) for name, contributions in values.items()
-    }
+    attributes = {name: _attribute(contributions) for name, contributions in values.items()}
     if conflict:
         attributes[TYPE_CONFLICT] = conflict
     if attributes:
@@ -658,27 +716,71 @@ def _attribute(contributions: Iterable[tuple[tuple[str, int, str, str], Any]]) -
     return {"differs": entries}
 
 
-def _edge(
+def _illegal_ends(
     key: tuple[str, str, str],
     group: Sequence[FoundEdge],
     merged: Mapping[str, Mapping[str, Any]],
     edge_kinds: Mapping[str, EdgeKind],
     types: Mapping[str, TypeInfo],
     found: set[str],
-) -> dict[str, Any]:
+) -> list[Problem]:
+    """One problem per end a rule found whose type the edge's kind does not allow there."""
     kind, source, target = key
-    for end, allowed in (
-        (source, edge_kinds[kind].from_types),
-        (target, edge_kinds[kind].to_types),
+    problems: list[Problem] = []
+    for at, end, allowed in (
+        ("from", source, edge_kinds[kind].from_types),
+        ("to", target, edge_kinds[kind].to_types),
     ):
-        if end not in found:
-            continue
-        if not set(allowed) & set(type_chain(types, merged[end]["type"])):
-            raise EdgeIllegal(
-                f"the edge {kind} from {source} to {target} needs {end} to be one of "
-                f"{', '.join(allowed)}, and it is {merged[end]['type']}",
-                {"kind": kind, "from": source, "to": target},
+        found_type = merged[end]["type"]
+        if end in found and not set(allowed) & set(type_chain(types, found_type)):
+            problems.append(
+                _made_by(
+                    ExitCode.EDGE_ILLEGAL,
+                    f"the edge {kind} from {source} to {target} needs {end} to be one of "
+                    f"{', '.join(allowed)}, and it is {found_type}",
+                    {"kind": kind, "from": source, "to": target, "end": at},
+                    group,
+                    f"the types the kind {kind} declares{_in(edge_kinds[kind])} at its {at} "
+                    "end do not allow "
+                    f"{found_type}: either the rule reaches too wide, or the kind is declared "
+                    "too narrow",
+                )
             )
+    return problems
+
+
+def _in(kind: EdgeKind) -> str:
+    """``" in <pack>"``, naming the pack that declared the kind first; ``""`` when none is
+    recorded."""
+    return f" in {kind.pack}" if kind.pack else ""
+
+
+def _made_by(
+    code: ExitCode,
+    stated: str,
+    detail: Mapping[str, Any],
+    group: Sequence[FoundEdge] | Sequence[FoundNode],
+    hint: str,
+) -> Problem:
+    """The problem of one illegal edge or one collision: what is wrong, each rule that made it at
+    its first place, then the hint; the detail lists every place by pack, rule, file and line."""
+    places = sorted({(e.pack, e.rule, e.file, e.line) for e in group})
+    first: dict[tuple[str, str], str] = {}
+    for pack, rule, file, line in places:
+        first.setdefault((pack, rule), f"{pack}/{rule} at {file}:{line}")
+    return Problem(
+        code,
+        f"{stated}; made by {', '.join(first.values())}; {hint}",
+        {
+            **detail,
+            "made_by": [{"pack": p, "rule": r, "file": f, "line": n} for p, r, f, n in places],
+            "hint": hint,
+        },
+    )
+
+
+def _edge(key: tuple[str, str, str], group: Sequence[FoundEdge]) -> dict[str, Any]:
+    kind, source, target = key
     places = sorted({(edge.file, edge.line) for edge in group})
     values: dict[str, list[tuple[tuple[str, int, str, str], Any]]] = {}
     sets: dict[tuple[str, str, str], set[str]] = {}

@@ -1,0 +1,21 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# const url = useMemo(() => '/api/a', [id]): the name holds the route the arrow gives, with the
+# value before useMemo read as url_name_assign_first reads it.
+
+rules:
+- rule: url_name_use_memo
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript, text: '(?<![\w$.])(?:const|let)\s+(?<var>\w+)\s*(?::\s*\w+\s*)?=(?![=>])\s*+(?:[^;\n()\[\]{}=!/<>]|[!<>]=?+|===?+|/(?![/*])|\((?:[^;\n()\[\]{}]|\([^;\n()\[\]{}]*\))*+\))*?useMemo\(\s*+\(\)\s*+=>\s*+[`''"](?<url>/api/[^`''"\s]*)[`''"]'}
+  values:
+    target:
+      template: '{url}'
+      normalize:
+      - {replace: '[?#].*$', with: ''}
+      - {replace: '\$\{[^}]*\}', with: '[]'}
+      - {replace: '\$\{[^}]*$', with: '[]'}
+      - {replace: '(?<=.)/$', with: ''}
+  id: {template: '{module}|{var}'}
+  emits: [{edge: {kind: name_holds_route, from: this_node, to: {template: '{target}'}}}]
+  confidence: inferred

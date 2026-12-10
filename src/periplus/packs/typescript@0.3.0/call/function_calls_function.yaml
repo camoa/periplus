@@ -1,0 +1,11 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# One function calling another, in the same file or through an import, or handing a function it
+# declares to be called (call/function_reference.yaml).
+
+edge_kinds:
+- kind: function_calls_function
+  cause: from
+  description: "the function calls that function, found by the name the file binds through a declaration or an import, or hands a function declared inside it to be called, as onClick={load} or then(load)"
+  from: typescript.callable
+  to: typescript.callable

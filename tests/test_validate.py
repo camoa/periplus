@@ -36,7 +36,7 @@ SCHEMA_DIRECTORY = SRC / "periplus" / "contract" / "schema"
 
 #: The bundled pack the fixtures are cut from, and the name every copy is renamed to. The version
 #: half is kept as it ships, so the copy is the real pack with one word changed.
-SOURCE_PACK = "go_basic@0.0.3"
+SOURCE_PACK = "go_basic@0.0.4"
 FIXTURE_PACK = "gofixture"
 FIXTURE_DIRECTORY = f"{FIXTURE_PACK}@0.0.3"
 
@@ -47,7 +47,7 @@ BUNDLED_PACK_NAMES = tuple(
 
 #: A rutter small enough to read, for the one test that names a pack's files.
 CLEAN_RUTTER = "js_basic"
-CLEAN_RUTTER_DIRECTORY = "js_basic@0.0.2"
+CLEAN_RUTTER_DIRECTORY = "js_basic@0.0.3"
 
 
 def _yaml() -> YAML:
@@ -313,7 +313,7 @@ def test_a_pack_file_that_parses_to_nothing_is_checked_and_refused_rather_than_s
     Three assertions, because a repair can satisfy any two and still be wrong.
 
     ``checked`` has to name all three, or the command is still not saying what it opened. The
-    errors have to be exactly ``$`` / ``None is not of type 'object'`` — the message the shipped
+    errors have to be exactly ``$`` / ``null is not of type 'object'`` — the message the shipped
     ``pack-file.schema.json`` already produces from its top-level ``"type": "object"``, so this is
     the schema doing the refusing and not a rule written into the engine beside it. And
     ``problems`` has to stay empty, which is the assertion that separates this fault from the one
@@ -337,7 +337,7 @@ def test_a_pack_file_that_parses_to_nothing_is_checked_and_refused_rather_than_s
         (error["file"], error["pointer"], error["message"])
         for error in payload["errors"]
         if error["file"] in added
-    ] == [(name, "$", "None is not of type 'object'") for name in added]
+    ] == [(name, "$", "null is not of type 'object'") for name in added]
     assert payload["problems"] == [], (
         "a file that parses to nothing was reported as a file that could not be read"
     )
@@ -768,3 +768,86 @@ def test_the_format_choices_are_exactly_the_renderers_the_validator_offers() -> 
 
     assert tuple(fmt.choices or ()) == tuple(RENDERERS) == ("text", "json")
     assert fmt.default == next(iter(RENDERERS))
+
+
+ODD_RULES = """\
+node_types:
+- {name: acme.t, id_namespace: acme.t}
+rules:
+- rule: listed
+  reads: file
+  in: [src]
+  match: {file: '*', filetype: lst, text: 'set (?<names>.*)', split: [{group: names, on: ','}]}
+  id: {template: '{names}'}
+  emits: [{node: {type: acme.t}}]
+  confidence: declared
+- rule: empty
+  reads: file
+  in: [src]
+  match: {file: '*', filetype: lst, text: 'set (?<names>.*)', split: null}
+  id: {template: '{names}'}
+  emits: [{node: {type: acme.t}}]
+  confidence: declared
+- rule: negative
+  reads: file
+  in: [src]
+  match: {annotation: Thing, filetype: lst, where: [{applies_to: x}]}
+  id: {from: {annotation_key: -1}}
+  emits: [{node: {type: acme.t}}]
+  confidence: declared
+"""
+
+
+def test_a_schema_error_shows_the_value_as_json_and_each_problem_once(tmp_path: Path) -> None:
+    """The value is printed as JSON text, as the author wrote it, not as Python prints it; two
+    schema branches that report one problem at one place give one error."""
+    from periplus.preflight import check_runtime_dependencies
+    from periplus.validate import validate
+
+    pack = tmp_path / ".periplus" / "packs" / "acme@0.0.1"
+    (pack / "rules").mkdir(parents=True)
+    (pack / "pack.yaml").write_text(
+        "pack: acme\nversion: 0.0.1\ndepends: []\nfolders:\n  src: ./src\n"
+        "files:\n  types:\n    lst:\n      endings: [lst]\n      reader: text\n"
+    )
+    (pack / "rules" / "r.yaml").write_text(ODD_RULES)
+    report = validate(
+        tmp_path,
+        {"PERIPLUS_CONFIG_DIR": str(tmp_path / "config")},
+        check_runtime_dependencies(),
+        "acme",
+    )
+    assert [(e.pointer, e.message) for e in report.errors] == [
+        ("$.rules[0].match.split", '[{"group": "names", "on": ","}] is not of type \'object\''),
+        ("$.rules[1].match.split", "null is not of type 'object'"),
+        (
+            "$.rules[2].id.from",
+            '{"annotation_key": -1} is not valid under any of the given schemas',
+        ),
+    ]
+    assert report.errors[2].best == "$.rules[2].id.from.annotation_key: -1 is not of type 'string'"
+
+
+def test_an_ending_a_dependency_already_types_names_the_type_a_rule_can_use(
+    tmp_path: Path,
+) -> None:
+    """A rutter that declares its own text type for yml beside drupal_basic's is told which type
+    to name in its rules instead."""
+    from periplus.preflight import check_runtime_dependencies
+    from periplus.validate import validate
+
+    pack = tmp_path / ".periplus" / "packs" / "acme@0.0.1"
+    (pack / "rules").mkdir(parents=True)
+    (pack / "pack.yaml").write_text(
+        "pack: acme\nversion: 0.0.1\ndepends: [drupal_basic]\nfolders:\n  src: ./src\n"
+        "files:\n  types:\n    aaa_yml:\n      endings: [yml]\n      reader: text\n"
+    )
+    report = validate(
+        tmp_path,
+        {"PERIPLUS_CONFIG_DIR": str(tmp_path / "config")},
+        check_runtime_dependencies(),
+        "acme",
+    )
+    [message] = [p.message for p in report.problems if "ending yml" in p.message]
+    assert "drupal_yml_text in drupal_basic/pack.yaml" in message
+    assert "filetype: drupal_yml_text" in message

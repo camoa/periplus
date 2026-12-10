@@ -648,6 +648,17 @@ def test_a_value_of_the_wrong_shape_is_dropped_rather_than_coerced(tmp_path: Pat
     assert numbers.packs is None
 
 
+def test_a_pattern_time_limit_the_timer_cannot_hold_is_dropped(tmp_path: Path) -> None:
+    """Infinity, not-a-number and a number past a day are dropped as a wrong shape is, as
+    ``--slow-after`` refuses them, because the timer the limit sets cannot hold them."""
+    for index, text in enumerate((".inf", ".nan", "1e300", "86401", "-1")):
+        resolved, _ = _resolve(tmp_path / str(index), project=f"pattern_time_limit: {text}\n")
+        assert resolved.pattern_time_limit is None, text
+    kept, _ = _resolve(tmp_path / "kept", project="pattern_time_limit: 86400\n")
+    assert kept.pattern_time_limit is not None
+    assert kept.pattern_time_limit.value == 86400.0
+
+
 def test_a_key_the_settings_schema_does_not_name_changes_nothing(tmp_path: Path) -> None:
     """An unrecognised key is ignored without comment, whatever it holds.
 

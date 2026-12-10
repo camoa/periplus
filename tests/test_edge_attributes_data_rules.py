@@ -296,3 +296,30 @@ def test_literal_pattern_and_normalize_are_accepted_and_not_executed(
     rule = _read_rule("crate", item)
     assert not rule.supported
     assert rule.reason == f"the key emits.*.edge.attributes.*.{key} is accepted and not executed"
+
+
+@pytest.mark.parametrize(
+    ("ends", "key"),
+    [
+        ({"from": "this_node", "to": {"from": {"key": "cls"}, "types": ["x.class"]}}, "types"),
+        ({"from": {"from": {"key": "cls"}, "case": "lower"}, "to": "this_node"}, "case"),
+    ],
+)
+def test_a_key_a_data_edge_end_does_not_take_is_named_with_the_keys_it_takes(
+    ends: dict[str, Any], key: str
+) -> None:
+    item = {
+        "rule": "parts",
+        "reads": "file",
+        "in": ["hold"],
+        "match": {"file": "*", "filetype": "box", "each": "items.*"},
+        "id": {"from": "key"},
+        "emits": [{"edge": {"kind": "holds", **ends}}],
+        "confidence": "declared",
+    }
+    rule = _read_rule("crate", item)
+    assert not rule.supported
+    assert rule.reason == (
+        f"an edge end of a data rule does not take {key}; it takes boundary, each, from, "
+        "on_miss, pattern, template, type and where"
+    )

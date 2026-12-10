@@ -41,8 +41,24 @@ depending on order, because a graph has no single load order to appeal to. Two f
 declaring the same type is a conflict and fails. Two files contributing rules to one type is
 ordinary.
 
+A folder's value follows the same graph. A pack that names a folder a pack it depends on names
+replaces that value. Packs that give one folder different values, none depending on another, add
+their values up, sorted and each item once, when they all depend on a pack that gives the folder
+a value; with no such pack the run fails with exit 18. With `base` giving `source: ./**`, and
+`shop` and `blog` each depending on `base` and giving `source: ./shop/**` and `source:
+./blog/**`, a project that pins both reads `source` as `./blog/**` and `./shop/**`. A folder in
+the project settings replaces every pack's value. The map report names each folder whose values
+were added up, under `added_folders`, with each pack's value and the value used.
+
 There are no kinds of pack. A pack with nothing beneath it is a root and need not be a
 language. If any level were special, a third party could not occupy it.
+
+The grammar keys of every pack that declares one file type and pins a grammar combine into one
+grammar, in load order. A pack adds keys and list entries; it does not change a value another
+pack sets. A key the engine reads with a default counts as set to that default by the first
+pack. `identity.call_arguments` has no default. A pack that gives `identity`, a grammar key past
+the pin, or `imports`, and declares no file type read as a tree, is refused: no grammar reads
+those keys.
 
 ### 3. Select files
 
@@ -67,7 +83,9 @@ templates with patterns alone.
 ### 5. Run map rules to a fixpoint
 
 Every rule whose `reads` is `map`, repeatedly, until nothing changes. A rule that writes the mark
-`resolution: runtime` is held back from the loop and runs once, in one last pass after it.
+`resolution: runtime` is held back from the loop and runs once, in one last pass after it. So
+does a rule that emits only attributes: no rule reads a node attribute, so nothing waits on it,
+and its `unless` chains see every edge the loop made.
 
 It terminates because a pass may only add attributes or refine a type downward through a
 hierarchy the packs declare, and that hierarchy is finite. Nothing moves back up. Edges a map
@@ -112,7 +130,11 @@ A run fails, loudly, on any of these. None of them may be a warning.
 
 - A pack naming a type nothing in its dependency graph declares.
 - Two packs declaring the same type.
-- An edge whose endpoints are not legal for its kind.
+- An edge whose endpoints are not legal for its kind: exit 22. The message names the edge, the
+  types the kind allows at that end, the type found, and each rule that made the edge, with its
+  file and line.
+- Two rules that give one id types that lie on no one chain: exit 21. The message names the id,
+  the types, and each rule that found it, with its file and line.
 - An unknown key anywhere in a pack. Three separate silent failures in one day came from
   keys that read fine and did nothing: `on:` parsed as the boolean `true` in five rules; two
   `id:` keys in one mapping discarded 48 rule names; a duplicate `pack:` key threw away a
@@ -124,7 +146,9 @@ A run fails, loudly, on any of these. None of them may be a warning.
 
 `periplus validate` runs the same checks before any source file is read, over every pinned
 rutter when the project pins the one named. A rutter with a schema error is refused before its
-rules are checked; the other rutters' problems are still reported.
+rules are checked; the other rutters' problems are still reported. A schema error prints a value
+that is not text as JSON, as `null` or `[{"group": "names"}]`, and one fault at one place is
+listed once.
 
 ## What it must report
 
@@ -158,7 +182,9 @@ byte-comparing, including under a Turkish locale, where `I` does not lowercase t
 - **Cardinality.** Nothing expresses that a class extends one class and implements many. A
   second `inherits` edge on one PHP class would sit in a map looking fine. It belongs on the
   edge kind, per pack, because Go has no `inherits` at all and a Go struct embeds many.
-- **Descriptions.** The join exists; the artifact has no schema.
+- **Descriptions.** The join exists, and the descriptions file has a schema,
+  `schema/descriptions.schema.json`, which `periplus spec` prints with the other schemas.
 - **Incremental runs.** Every run is a full run. `source_hash` is the obvious lever.
-- **Addressing inside a data file.** `each: "services.*"` is one underspecified line, and two
-  packs need it.
+- **Addressing inside a data file.** A data rule's `each` takes a key path with a star per
+  level, as `regions.*` or `handlers.*.*`, and the rutter guides describe it. This contract does
+  not define the path yet.

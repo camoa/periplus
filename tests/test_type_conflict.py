@@ -168,9 +168,70 @@ def test_types_with_no_shared_ancestor_still_refuse_the_map(tmp_path: Path) -> N
         (
             ExitCode.TYPE_COLLISION,
             "own.thing::gamma was found as own.stray, own.thing, which do not lie on one type "
-            "chain",
+            "chain; made by own/stray_line at src/one.sx:2, own/thing_line at src/one.sx:1; "
+            "two things share one id: either a rule's id reaches too wide, or the types need "
+            "one parent",
         )
     ]
+    assert report.problems[0].detail["made_by"] == [
+        {"pack": "own", "rule": "stray_line", "file": "src/one.sx", "line": 2},
+        {"pack": "own", "rule": "thing_line", "file": "src/one.sx", "line": 1},
+    ]
+
+
+def test_every_collision_is_reported_in_order(tmp_path: Path) -> None:
+    _project(tmp_path, EDIT, STRAY, "thing gamma\nstray gamma\nthing delta\nstray delta\n")
+    report, _ = map_project(tmp_path)
+    assert [(p.code, p.detail["id"]) for p in report.problems] == [
+        (ExitCode.TYPE_COLLISION, "own.thing::delta"),
+        (ExitCode.TYPE_COLLISION, "own.thing::gamma"),
+    ], report.problems
+
+
+def test_collisions_past_ten_are_counted_on_the_tenth(tmp_path: Path) -> None:
+    source = "".join(f"thing g{i:02}\nstray g{i:02}\n" for i in range(12))
+    _project(tmp_path, EDIT, STRAY, source)
+    report, _ = map_project(tmp_path)
+    problems = report.problems
+    assert [p.detail["id"] for p in problems] == [f"own.thing::g{i:02}" for i in range(10)]
+    assert problems[-1].detail["more"] == 2 and problems[-1].message.endswith(
+        "; 2 more are not listed"
+    ), problems[-1]
+    assert not any("more" in p.detail for p in problems[:-1])
+
+
+#: A rutter that depends on own and declares the kind saves, which own here does not.
+SAVER_MANIFEST = MANIFEST.replace("pack: own", "pack: {name}").replace(
+    "depends: []", "depends: [own]"
+)
+SAVER = """edge_kinds:
+- {kind: saves, from: own.edit_form, to: own.thing}
+rules:
+- rule: saves_line
+  reads: file
+  in: [src]
+  match: {file: '*', filetype: code, text: '(?m)^(?<name>\\w+) saves (?<to>\\w+)'}
+  id: {from: {capture: name}}
+  emits: [{edge: {kind: saves, from: this_node, to: {from: {capture: to}}}}]
+  confidence: declared
+"""
+
+
+@pytest.mark.parametrize("pins", [("zed", "own", "alpha"), ("alpha", "own", "zed")])
+def test_the_hint_names_one_pack_of_two_that_declare_a_kind_whatever_the_pin_order(
+    tmp_path: Path, pins: tuple[str, ...]
+) -> None:
+    """alpha and zed depend on own and not on each other; both declare saves."""
+    kept = TYPES.replace("- {kind: saves, from: own.edit_form, to: own.thing}\n", "")
+    own = kept[: kept.index("- rule: saves_line")] + kept[kept.index("- rule: extends_line") :]
+    rutter(tmp_path, "own", MANIFEST, {"types.yaml": own})
+    for name in ("alpha", "zed"):
+        rutter(tmp_path, name, SAVER_MANIFEST.format(name=name), {"saves.yaml": SAVER})
+    pin(tmp_path, *(f"{name}@0.0.1" for name in pins))
+    plant(tmp_path, {"src/one.sx": "thing gamma\nthing delta\ngamma saves delta\n"})
+    report, _ = map_project(tmp_path)
+    assert [p.code for p in report.problems] == [ExitCode.EDGE_ILLEGAL], report.problems
+    assert "the kind saves declares in alpha at its from end" in report.problems[0].detail["hint"]
 
 
 def test_the_report_lists_each_conflict_with_its_candidates(tmp_path: Path) -> None:

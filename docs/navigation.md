@@ -87,7 +87,9 @@ under the project root, found by walking up from the working directory. A slice 
 file that `slice --out`, `extract`, `join`, `common` or `minus` writes is a map too: every
 command that takes `--map` reads it. `join`, `common`, `minus` and `diff` take map files as
 their arguments instead. `--out` creates the missing folders of its path. Do not give `--out` the
-path of the map you read: the new file would replace it.
+path of the map you read: the new file would replace it. Save map files under `.periplus/`, as
+`--out .periplus/items.map.json`: `fresh` reads no file there, and counts a map file saved
+elsewhere in the project as a file added, so it exits 34.
 
 **JSON.** Every command takes `--format text|json` to pick the report (default `text`), except
 `export`. The JSON report has sorted keys and is described by the shipped
@@ -401,7 +403,7 @@ a hub: name, type, `hop N` and `fan N`, the edges it would follow. In JSON: `com
 ### find
 
 ```
-periplus find [TEXT ...] [--any] [--type T]... [--path P]... [--mark TEXT]... [--parts] [--edges|--no-edges] [--kinds] [--source|--no-source] [--limit N] [--ids] [--map PATH] [--format text|json]
+periplus find [TEXT ...] [--any] [--type T]... [--path P]... [--mark TEXT]... [--state S]... [--parts] [--edges|--no-edges] [--kinds] [--source|--no-source] [--limit N] [--ids] [--map PATH] [--format text|json]
 ```
 
 Lists the things that hold the words of `TEXT`, then the edges that hold them. Several words
@@ -419,11 +421,12 @@ whose id or attribute holds the word comes before one whose description alone ho
 closer match comes first: the whole id, the name, a name that starts with the word, a name that
 holds it, the id, an attribute, the description. Ties go by id.
 
-**Counts first.** The first line counts the things by group and the edges, and the next lines
-count the main things, the other things and the edges by type or kind:
+**Counts first.** The first line counts the things by group and the edges that hold the words,
+not every edge the things have, and the next lines count the main things, the other things and
+the edges by type or kind:
 
 ```
-periplus find: 9 things (4 main, 3 parts, 1 in supporting code, 1 not mapped or with no location), 0 edges
+periplus find: 9 things (4 main, 3 parts, 1 in supporting code, 1 not mapped or with no location), 0 matching edges
 main by type: t.method 3, t.class 1
 not main by type: t.call 2, t.class 1, t.function 1, t.param 1
 ```
@@ -474,7 +477,7 @@ An edge found by its description:
 
 ```
 $ periplus find lockout
-periplus find: 0 things, 1 edge
+periplus find: 0 things, 1 matching edge
 edges by kind: calls 1
 
 edges:
@@ -487,7 +490,7 @@ An edge found by its code line, the word in no id or description:
 
 ```
 $ periplus find blocked_admin
-periplus find: 0 things, 1 edge
+periplus find: 0 things, 1 matching edge
 edges by kind: calls 1
 
 edges:
@@ -497,8 +500,8 @@ edges:
 
 The words must all be in one place: the description, or one attribute value, or the code line,
 or the meaning. An edge whose description matches comes first, then those whose attribute does,
-then those whose code line does, then those whose kind does; then by place, kind and ends. An edge is kept when one of its ends fits `--type`, `--path`
-and `--mark`. `--no-edges` leaves the edges out. `--ids` prints the ids of the things, then both
+then those whose code line does, then those whose kind does; then by place, kind and ends. An edge is kept when one of its ends fits `--type`, `--path`,
+`--mark` and `--state`. `--no-edges` leaves the edges out. `--ids` prints the ids of the things, then both
 ends of each edge, each id once. A `TEXT` left out matches no edge.
 
 **Narrowing.** `--type T` keeps type `T` and its subtypes. `--path P` keeps the nodes with a file
@@ -510,6 +513,10 @@ mean (`did you mean: ...`). A `--path` that no file in the map starts with print
 brackets. Repeat it to keep nodes that carry any of several marks. `TEXT` may then be left out:
 `periplus find --mark "not installed"` lists every marked node. A mark no node carries prints a
 warning that names the marks the map holds.
+
+`--state S` keeps the nodes in state `S`, such as `referenced` or `unresolved`. Repeat it to keep
+several states. `TEXT` may be left out: `periplus find --state referenced --state unresolved`
+lists every such node. A state no node is in prints a warning that names the states the map holds.
 
 The JSON report is never cut: `items` holds every match, so `shown` equals `total`. It adds
 `by_type`, every match counted by type, and `edges`, each with `kind`, `from`, `to`, `location`,
@@ -575,8 +582,8 @@ entry as `description: <text> (<file>:<line>)`, or `description: none` when the 
 edge with an entry gets the same line, indented, under its row. When the thing at the other end
 of a row has an entry, `other description: <text> (<file>:<line>)` follows, so one reply says what
 each linked thing does; in JSON the row holds it, or `null`, in `other_description`. JSON puts the entry, or `null`, in
-a `description` key. A descriptions file that is not YAML, or not the shape the `periplus-map`
-skill's `descriptions.schema.json` states, is a problem with exit 30, and `show` still prints the
+a `description` key. A descriptions file that is not YAML, or not the shape the descriptions
+schema states, which `periplus spec` prints, is a problem with exit 30, and `show` still prints the
 node and its edges. A top-level key the schema does not name is not refused, by `show` or any
 other command: one line on standard error names it, and the rest of the file loads, so a file
 written for a newer Periplus still works.
@@ -730,9 +737,10 @@ Prints every shortest chain of edges from `FROM` to `TO`, following each edge in
 direction. Each step names its edge's location, with the source line and the description of the
 node it reaches under it. Each end of a step is followed by its marks,
 `a --calls--> b  [not installed]  file:line`. In JSON a step adds `location`, `source`,
-`description`, `from_marks` and `to_marks`. Without a
-chain it prints `no path`, and exits 0. `--kind K` follows only edges of kind `K`; repeat it for
-several kinds.
+`description`, `from_marks` and `to_marks`. Without a chain it prints `no path` and a `hint:`
+line naming the reverse `path` and a `show` of both ends, each id quoted for the shell when it
+holds a space or another shell character, with `--kind` added when it was given; an empty result
+exits 0, as `find` does. `--kind K` follows only edges of kind `K`; repeat it for several kinds.
 
 ## Macros
 
@@ -997,7 +1005,7 @@ exits 30. `--out` naming one of the inputs exits 27. In JSON: `command`, `inputs
 ### diff
 
 ```
-periplus diff OLD NEW [--limit N] [--ids [--change added|removed|changed]...] [--format text|json]
+periplus diff OLD NEW [--limit N] [--by-rule] [--ids [--change added|removed|changed]...] [--format text|json]
 ```
 
 Says what changed from the map `OLD` to the map `NEW`, with the compare `join` uses: things and
@@ -1014,6 +1022,16 @@ repeated, keeps the changes named. `--change` without `--ids` exits 2. In JSON: 
 (each with `path`, `things` and `edges`), `header`, `things` and `edges` (each with `added`,
 `removed` and `changed`, each a cut list whose items hold `id`, `type` and `fields`, or `kind`,
 `from`, `to` and `fields`), `things_by_type`, `edges_by_kind`, `warnings` and `problems`.
+
+`--by-rule` lists the changes under the rule that made each record, for a rutter author who
+mapped once after several new rules. After the counts, `by rule: N rules`, then each rule as
+`pack/rule` with its counts, sorted by pack, then rule, then its lists in the plain order. A record
+several rules made is listed under each. A record that other rules now make, and that is otherwise
+equal, is `reassigned` under the old rules and the new, and its row ends with
+`rules OLD -> NEW`; a provenance change that keeps the rules, such as a new confidence, stays
+`changed`. `--by-rule` with `--ids` exits 2. In JSON it adds `by_rule`: one entry per rule with
+`pack`, `rule`, and `things` and `edges`, each with `added`, `removed`, `changed` and
+`reassigned`, whose items also hold `provenance` with the `old` and `new` rows.
 
 Between two builds of one project, it is the change a pull request makes to the map. Between the
 whole map and a slice, it is what the slice leaves out.
@@ -1134,10 +1152,13 @@ In JSON: `command`, `found`, `entries`, `fresh`, `changed`, `gone`, `unreadable`
 
 ## Exit codes
 
+The codes of the read commands are below. [Settings and exit codes](settings-and-exit-codes.md#exit-codes)
+lists every code, the setup and build ones too.
+
 | Code | Meaning |
 |---|---|
 | 0 | The report printed. An empty result is still 0. |
-| 2 | A bad option, such as `--depth 0` outside `slice`, `--raw` with `--touch` or with several `ID`s, `--ids` with `--format json`, `-` that reads no id, `slice` with no start, `slice --direction out` or `in`, `slice --ids` with `--out`, `slice --from` with `WORDS`, `depth --ids` without `--entrances`, `at` with no line number of 1 or more, or `diff --change` without `--ids`. `join`, `common` or `minus` with one map, or `join`, `common`, `minus` or `diff` with maps of different versions. A walk on a map with no cause list from several `ID`s. |
+| 2 | A bad option, such as `--depth 0` outside `slice`, `--raw` with `--touch` or with several `ID`s, `--ids` with `--format json`, `-` that reads no id, `slice` with no start, `slice --direction out` or `in`, `slice --ids` with `--out`, `slice --from` with `WORDS`, `depth --ids` without `--entrances`, `at` with no line number of 1 or more, `diff --change` without `--ids`, or `diff --by-rule` with `--ids`. `join`, `common` or `minus` with one map, or `join`, `common`, `minus` or `diff` with maps of different versions. A walk on a map with no cause list from several `ID`s. |
 | 17 | The map file that `slice --out`, `extract`, `join`, `common` or `minus` would write does not pass the map schema, because a map it was made from does not. Nothing is written. Run `periplus check-map` on that map. |
 | 20 | `fresh` meets a file or folder in the project that cannot be read, as `map` does. Fix the file's permissions. |
 | 27 | `slice --out` or `extract --out` names the map being read, `--out` of `join`, `common` or `minus` names one of its inputs, or the file cannot be written even after its missing folders are created; or `stamp` cannot write the descriptions file. |
@@ -1281,7 +1302,7 @@ Find the helper, then everything under `shop` that is a function:
 <!-- nav-run -->
 ```console
 $ periplus find helper
-periplus find: 1 thing (1 main), 3 edges
+periplus find: 1 thing (1 main), 3 matching edges
 main by type: python.function 1
 edges by kind: calls 1, contains 1, imports 1
 
@@ -1302,7 +1323,7 @@ A term's old name finds the thing it names, though no id holds the word:
 <!-- nav-run -->
 ```console
 $ periplus find salute
-periplus find: 1 thing (1 main), 0 edges
+periplus find: 1 thing (1 main), 0 matching edges
 main by type: typer.command 1
 terms matching the words: 1
   greeting: What the shop says to a person who asks for it.
@@ -1316,7 +1337,7 @@ typer.command::shop.cli.app:hello  typer.command  mapped  shop/cli.py:7  [term g
 <!-- nav-run -->
 ```console
 $ periplus find shop --type python.function --limit 100
-periplus find: 2 things (2 main), 0 edges
+periplus find: 2 things (2 main), 0 matching edges
 main by type: python.function 2
 showing 1 of 2 things; all: periplus find shop --type python.function --limit 0
 
@@ -1534,6 +1555,7 @@ periplus path python.module::shop.cli python.function::shop.tools.helper
 $ periplus path python.function::shop.tools.helper python.module::shop.cli
 periplus path python.function::shop.tools.helper python.module::shop.cli
 no path
+hint: edges are followed only in their own direction; run periplus path python.module::shop.cli python.function::shop.tools.helper for the reverse, and periplus show python.function::shop.tools.helper python.module::shop.cli for every edge each end has
 ```
 
 Print what lies around the helper in one call: what the walks by cause reach from it, two hops

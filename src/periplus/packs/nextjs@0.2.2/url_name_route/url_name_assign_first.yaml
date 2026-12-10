@@ -1,0 +1,24 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# const url = cond ? `/api/a` : `/api/b`: the name holds the first route. The text is the value
+# itself, a branch, or a part joined with +. A string inside the arguments of a call, as
+# const r = fetch('/api/a'), a string compared with == or ===, as const ok = x === '/api/a', and a
+# string in a comment after the value are not the name's value: no edge. A ${...} part is [], also
+# when a quote inside it ends the text early.
+
+rules:
+- rule: url_name_assign_first
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript, text: '(?<![\w$.])(?:const|let)\s+(?<var>\w+)\s*(?::\s*\w+\s*)?=(?![=>])\s*+(?:[^;\n()\[\]{}=!/<>]|[!<>]=?+|===?+|/(?![/*])|\((?:[^;\n()\[\]{}]|\([^;\n()\[\]{}]*\))*+\))*?(?<![=!]=)(?<![=!]=\s)[`''"](?<url>/api/[^`''"\s]*)[`''"](?!\s*[=!]=)'}
+  values:
+    target:
+      template: '{url}'
+      normalize:
+      - {replace: '[?#].*$', with: ''}
+      - {replace: '\$\{[^}]*\}', with: '[]'}
+      - {replace: '\$\{[^}]*$', with: '[]'}
+      - {replace: '(?<=.)/$', with: ''}
+  id: {template: '{module}|{var}'}
+  emits: [{edge: {kind: name_holds_route, from: this_node, to: {template: '{target}'}}}]
+  confidence: inferred

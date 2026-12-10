@@ -68,6 +68,12 @@
       "type": "boolean",
       "description": "false drops every pack's supporting patterns, so only supporting above counts."
     },
+    "pattern_time_limit": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 86400,
+      "description": "Seconds of processor time one match of one pattern may run on one file before periplus map stops with exit 36 and writes no map. 0 turns the limit off. Default 60. At most 86400, a day."
+    },
     "re_include": {
       "type": "array", "items": {"type": "string"},
       "description": "Takes back a pack's exclusion without forking the pack. It has to exist for the same reason the extension override does: a pack states a convention, and one repository is always the exception."

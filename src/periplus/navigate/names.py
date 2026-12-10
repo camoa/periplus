@@ -12,6 +12,36 @@ __all__ = ["Names"]
 #: A character other than a letter, digit or underscore, before one: a short name starts after it.
 _CUT = re.compile(r"\W(?=\w)")
 
+#: Each closing bracket and its opening one.
+_BRACKETS = {"}": "{", ")": "(", "]": "["}
+_BRACKET = re.compile(r"[{}()\[\]]")
+
+
+def _inside_brackets(name: str) -> list[bool]:
+    """For each place in ``name``, whether the tail from there closes a bracket it never opened,
+    so a cut there is inside a bracketed part.
+
+    One pass from the end over the brackets: for each kind, the lowest depth any start of the
+    tail reaches, opening counted up and closing down, is 0 or that of the tail one bracket on,
+    moved by this bracket. Each place takes the answer of the first bracket at or after it."""
+    brackets = [found.start() for found in _BRACKET.finditer(name)]
+    lowest = dict.fromkeys(_BRACKETS.values(), 0)
+    answers = []
+    for place in reversed(brackets):
+        character = name[place]
+        if character in lowest:
+            lowest[character] = min(0, lowest[character] + 1)
+        else:
+            lowest[_BRACKETS[character]] -= 1
+        answers.append(any(depth < 0 for depth in lowest.values()))
+    inside = [False] * (len(name) + 1)
+    start = 0
+    for place, answer in zip(brackets, reversed(answers), strict=True):
+        if answer:
+            inside[start : place + 1] = [True] * (place + 1 - start)
+        start = place + 1
+    return inside
+
 
 class Names:
     """The shortest name ``resolve`` takes back to each node: the tail of its id after its first
@@ -62,7 +92,8 @@ class Names:
     def _tail_set(node_id: str) -> set[str]:
         """Each tail of the id's name that a short name may be."""
         name = node_id.split("::", 1)[-1]
-        return {name, *(name[cut.end() :] for cut in _CUT.finditer(name))}
+        inside = _inside_brackets(name)
+        return {name, *(name[c.end() :] for c in _CUT.finditer(name) if not inside[c.end()])}
 
     @classmethod
     def _tails(cls, node_id: str) -> list[str]:

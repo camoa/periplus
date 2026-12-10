@@ -26,7 +26,7 @@ from test_validate import (
 
 from periplus.errors import ExitCode
 
-SOURCE = "drush_basic@0.1.0"
+SOURCE = "drush_basic@0.1.1"
 RULE_FILE = Path("command") / "command_docblock.yaml"
 TEXT_RULE_FILE = Path("command") / "command_text.yaml"
 TEXT_RULE = r"""$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
@@ -36,7 +36,7 @@ rules:
   in: [source]
   match:
     file: '**'
-    filetype: drupal_php_text
+    filetype: php_text
     reads_sections: [block_comment]
     text: '@command[ \t]+(?<name>[\w:.-]+)'
   id: {template: '{name}'}
@@ -47,7 +47,7 @@ rules:
   in: [source]
   match:
     file: '**'
-    filetype: drupal_php_text
+    filetype: php_text
     reads_sections: [block_comment]
     text: '@command[ \t]+(?<name>[\w:.-]+)[\s\S]*?function\s+(?<method>\w+)'
   id: {template: '{name}'}
@@ -267,7 +267,7 @@ def test_validate_in_a_project_refuses_an_omitted_declared_value_as_map_does_c2(
     assert expected == [
         (
             RULE_NOT_EXECUTABLE,
-            "go_basic/pack.yaml: the rutter go_basic reads the settings value module, which the "
+            "go_basic/pack.yaml: the rutter go_basic reads the settings value go_module, which the "
             "project settings do not give",
         )
     ]
@@ -705,6 +705,8 @@ def test_validate_refuses_a_reference_rule_condition_as_map_does(
     assert [m for _, m in expected] == [
         "acmeref/rules.yaml: the rule acmeref_makes cannot be executed: the match.where of a "
         "reference rule holds only name_matches, within, not_within, in_table and not_in_table "
-        "conditions, within and not_within each a list of tree node types"
+        "conditions, within and not_within each a list of tree node types, each alone or as "
+        "{type, field} with an optional direct: true and an optional with of a field and a kind, "
+        "a text or both"
     ]
     assert (status, actual) == (map_status, expected)

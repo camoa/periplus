@@ -1,0 +1,43 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An alias of a Drush command, from the @aliases tag in the docblock of a method that also carries
+# the @command tag, read from the tree. Each alias is a node in its own namespace, so an alias
+# written like another command's name stays apart from that command, and alias_of_command joins
+# it to the command that the @command tag declares on the same method. Every alias of the list is
+# read, split by commas with or without spaces; the list ends at the first item that is not a name.
+
+rules:
+- rule: command_alias
+  reads: file
+  in:
+  - source
+  match: {declaration: method_declaration, name_child: name, filetype: php,
+    where: [{not_within: [anonymous_class]}]}
+  id:
+    from:
+    - declared_name
+    - {docblock: '\A(?=[\s\S]*@command\s+[\w:.-])[\s\S]*?@aliases[ \t]+(?<alias>[\w:.-]+(?:[ \t]*,[ \t]*[\w:.-]+)*)', split: {group: alias, on: '[ \t]*,[ \t]*'}}
+    template: '{declared_name}:{alias}'
+    normalize: [{replace: '^[^:]*:', with: ''}]
+  emits:
+  - node:
+      type: drush.command_alias
+  confidence: declared
+- rule: command_alias_edges
+  reads: file
+  in:
+  - source
+  match: {declaration: method_declaration, name_child: name, filetype: php,
+    where: [{not_within: [anonymous_class]}]}
+  id:
+    from:
+    - declared_name
+    - {docblock: '\A(?=[\s\S]*@command\s+[\w:.-])[\s\S]*?@aliases[ \t]+(?<alias>[\w:.-]+(?:[ \t]*,[ \t]*[\w:.-]+)*)', split: {group: alias, on: '[ \t]*,[ \t]*'}}
+    template: '{declared_name}:{alias}'
+    normalize: [{replace: '^[^:]*:', with: ''}]
+  emits:
+  - edge:
+      kind: alias_of_command
+      from: this_node
+      to: {declared: drush.command}
+  confidence: declared

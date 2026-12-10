@@ -1,0 +1,73 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A quoted text where PHP names a cache context, in the cache_context_list span of pack.yaml: an
+# argument of addCacheContexts(), setCacheContexts() or Cache::mergeContexts(), the body of
+# getCacheContexts(), the 'contexts' => list of a '#cache' => [...] array, or
+# $x['#cache']['contexts'][] = '...';. Each text is an internal drupal.cache_context_site
+# <owner>|<text> at its line, owned by the method or the procedural function around it. A text
+# outside the span makes nothing.
+#
+# The map rule joins the site to the service core's CacheContextsManager gets for it,
+# cache_context.<id>, where the id is the text before its first colon: url.query_args:page uses
+# cache_context.url.query_args. A context whose service the map does not hold joins nothing.
+# mention/mention_php.yaml reads the same site so that a cache context named like a service, as
+# user.permissions, gives no mentions_service edge.
+
+node_types:
+- name: drupal.cache_context_site
+  id_namespace: drupal.cache_context_site
+  internal: true
+  description: "internal: a quoted text written where PHP names a cache context, named <method or function>|<text>, at the text's line"
+
+edge_kinds:
+- kind: uses_cache_context
+  cause: from
+  from: [php.method, php.function]
+  to: drupal.service
+  description: "the method or function names that cache context where code sets cache contexts; the end is the context's cache_context.<id> service"
+
+rules:
+- rule: cache_context_site_in_method
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: &context_text '[\[(,\s][''"](?<text>[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*(?::[^''"\s]*)?)[''"](?=\s*[,\]);])'
+  values:
+    in_list: &in_list {from: {enclosing: cache_context_list, capture: mark}}
+    method: &function {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id:
+    template: '{in_list}|{psr4_class}::{method}|{text}'
+    normalize: &strip_list [{replace: '^[^|]*\|', with: ''}]
+  line: {capture: text}
+  emits: [{node: {type: drupal.cache_context_site}}]
+  confidence: declared
+
+- rule: cache_context_site_in_function
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    ending: [module, theme, inc, install, profile]
+    text: *context_text
+  values:
+    in_list: *in_list
+    function: *function
+  id:
+    template: '{in_list}|{function}|{text}'
+    normalize: *strip_list
+  line: {capture: text}
+  emits: [{node: {type: drupal.cache_context_site}}]
+  confidence: declared
+
+- rule: code_uses_cache_context
+  reads: map
+  match:
+    node_type: drupal.cache_context_site
+    where: [{id_matches: '^drupal\.cache_context_site::(?<owner>[^|]+)\|(?<context>[^:|]+)(?::[^|]*)?$'}]
+    follow:
+    - node: 'drupal.service::cache_context.{context}'
+  emits: [{edge: {kind: uses_cache_context, from: {template: '{owner}', types: [php.method, php.function]}, to: matched_node}}]
+  confidence: inferred

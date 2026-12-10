@@ -28,7 +28,7 @@ the conventions page is not read as documentation:
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.3.0
+  - php_basic@0.4.0
   - invoicing@0.1.0
 ```
 
@@ -204,7 +204,7 @@ rules:
       template: '{page_dir}/{target}'
       normalize:
       - {replace: '^/', with: ''}
-      - {replace: '(^|/)\./', with: '$1'}
+      - {replace: '(?:^|(?<=/))\./', with: ''}
       - {replace: '[^/]+/\.\./', with: ''}
       - {replace: '[^/]+/\.\./', with: ''}
       - {replace: '[^/]+/\.\./', with: ''}
@@ -467,9 +467,10 @@ rules:
 ## The gate for missing names
 
 A rule that marks a name no join found reads the joins through `unless`. A map rule's `unless`
-sees the map as it stood when its pass began, and nothing runs one map rule after another. So
-written plainly, the rule runs in pass 1 beside the joins and marks real names as missing. No
-message warns of it. On this project the plain rule marked 28 names; the gated rule marks 5.
+sees the map as it stood when its pass began. Only a rule that emits nothing but attributes
+waits for every other map rule, in one last pass; this rule emits an edge. So written
+plainly, it runs in pass 1 beside the joins and marks real names as missing. No message warns of
+it. On this project the plain rule marked 28 names; the gated rule marks 5.
 
 The gate makes it wait: one rule per shape of a code name writes a self-edge in pass 1, and the
 missing-name rule follows that edge, so it fires in pass 2, after every join. This holds only
@@ -564,7 +565,7 @@ Incoming (3):
 
 ```console
 $ periplus find --type docphp.name --limit 0
-periplus find: 2 things (2 not mapped or with no location), 0 edges
+periplus find: 2 things (2 not mapped or with no location), 0 matching edges
 not main by type: docphp.name 2
 
 docphp.name::Invoice::archive  docphp.name  unresolved  no location
@@ -592,7 +593,7 @@ Incoming (5):
     md.doc::docs/adr/0001-payment-gateway.md  md.page  mapped  docs/adr/0001-payment-gateway.md:16  x1  declared  invoicing:link_page
   ...
 $ periplus find Markdown link --kinds --type md.page --limit 0
-periplus find: 0 things, 11 edges
+periplus find: 0 things, 11 matching edges
 edges by kind: links_to 9, links_to_file 2
 ```
 

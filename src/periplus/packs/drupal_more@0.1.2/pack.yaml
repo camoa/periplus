@@ -1,0 +1,10 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# More Drupal PHP reading, on the PHP text type, php_text: base fields an entity class defines,
+# the PHP that reads and writes a field by name, and the handler classes an entity type names.
+# It adds no file type, no path value and no folder; drupal_basic's source and entity_type_classes
+# folders, its psr4_class value and the php_text type serve every rule.
+
+pack: drupal_more
+version: 0.1.2
+depends: [drupal_basic, advancedqueue_basic]

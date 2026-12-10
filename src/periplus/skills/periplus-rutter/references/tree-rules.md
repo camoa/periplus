@@ -1,0 +1,293 @@
+# Tree rules
+
+A file type with `reader: tree` is read as a parse tree, by the grammar its rutter pins. Two rule
+shapes read it:
+
+- A **declaration rule**, `match: {declaration: <node type>, name_child: <field>, filetype: <type>}`,
+  makes a node for each tree node of that type. Its id reads sources such as `declared_name`,
+  `enclosing_type` or `{docblock: <pattern>}`.
+- A **reference rule**, `match: {reference: <node type>, name_child: <field>, filetype: <type>}`,
+  makes an edge for each use, such as a call. It has no `id`; its edge starts at
+  `enclosing_declaration`, and its end resolves the written name through the file's imports.
+
+Both take a `where` list of conditions. Read a bundled tree rutter, as `php_basic` or `go_basic`,
+through `periplus spec <pack>` before writing one.
+
+## Find the names of the grammar
+
+No page lists a grammar's node types and fields. Print the tree of a small sample file with the
+pinned grammar and read them off. Each parenthesis opens a node type; a word before a colon is a
+field. With the Python package of the grammar installed:
+
+```text
+python3 -c "import sys, tree_sitter as ts, tree_sitter_go as g; print(ts.Parser(ts.Language(g.language())).parse(open(sys.argv[1], 'rb').read()).root_node)" sample.go
+```
+
+A node type or field the grammar does not define is refused with exit 26, and so is a supertype
+where a node type is read. A field name is accepted in `body_child`, in `name_child` lists and in
+`name_matches` without `nth`. A declaration rule's string `name_child`, and the `field` of a
+`within` entry, take a field only. A field read on a known node type, as these two, an id source,
+`identity.namespace.name_child`, `identity.attribute.arguments` and `argument_name`, is also
+refused when the grammar rules that field out on that type.
+
+## Pass a match only inside, or outside, some code
+
+`within: [<node type>, ...]` passes a match only when one of the tree nodes from its parent up to
+its nearest holder has one of the types. `not_within` passes it only when none has. Two rules then
+split a call in a method's own body from one in a closure inside it, in place of a twin rule that
+catches the other case.
+
+An entry may name a field: `{type: <node type>, field: <field>}` is met when the climb reaches a
+node of that type from its child in that field. Use it to tell the left side of an assignment, a
+write, from the right side, a read. `not_within: [<assignment type>]` alone would drop the reads
+too. `direct: true` asks that the match be that child itself; read the grammar's tree first. Go's
+`left` holds an `expression_list`, so with `direct` no write is passed over:
+
+<!-- example within: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - go_basic@0.0.4
+  - kit@0.0.1
+values:
+  go_module: example.com/app
+```
+
+<!-- example within: .periplus/packs/kit@0.0.1/pack.yaml -->
+```yaml
+pack: kit
+version: 0.0.1
+depends: [go_basic]
+```
+
+<!-- example within: .periplus/packs/kit@0.0.1/rules/settings.yaml -->
+```yaml
+node_types:
+- {name: kit.setting, id_namespace: kit.setting}
+edge_kinds:
+- {kind: reads_setting, from: go.function, to: kit.setting, description: the function reads that field of conf}
+rules:
+- rule: reads_setting
+  reads: file
+  in: [go_source]
+  match:
+    reference: selector_expression
+    name_child: field
+    filetype: go
+    where:
+    - name_matches: {child: operand, pattern: conf}
+    - name_matches: {child: field, pattern: '(?<key>\w+)'}
+    - not_within: [{type: assignment_statement, field: left}]
+  emits: [{edge: {kind: reads_setting, from: enclosing_declaration, to: {template: '{key}', types: [kit.setting]}}}]
+  confidence: declared
+```
+
+<!-- example within: shop/shop.go -->
+```go
+package shop
+
+var conf struct{ Rate, Limit int }
+
+func Set() {
+	conf.Rate = 2
+}
+
+func Get() int {
+	return conf.Limit
+}
+```
+
+`periplus validate kit` reports no problem. The map holds one `reads_setting` edge, from
+`go.function::example.com/app/shop.Get` to `kit.setting::Limit` at line 10. `conf.Rate = 2` is a
+write, so it makes nothing.
+
+### `with`: test another child of that node
+
+One node type may hold several operators, as `delete conf.k`, `typeof conf.k` and `!conf.k`. An
+entry with a field may add `with: {field: <field>, kind: <node type>}`, `with: {field, text:
+<pattern>}`, or both. The entry is then met only when that node has a child in the `with` field of
+that kind, whose whole text matches the pattern:
+
+<!-- example within-with: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - js_basic@0.0.3
+  - kit@0.0.1
+```
+
+<!-- example within-with: .periplus/packs/kit@0.0.1/pack.yaml -->
+```yaml
+pack: kit
+version: 0.0.1
+depends: [js_basic]
+```
+
+<!-- example within-with: .periplus/packs/kit@0.0.1/rules/settings.yaml -->
+```yaml
+node_types:
+- {name: kit.setting, id_namespace: kit.setting}
+edge_kinds:
+- {kind: reads_setting, from: js.function, to: kit.setting, description: the function reads that key of conf}
+- {kind: removes_setting, from: js.function, to: kit.setting, description: the function deletes that key of conf}
+rules:
+- rule: reads_setting
+  reads: file
+  in: [js_source]
+  match:
+    reference: member_expression
+    name_child: object
+    filetype: javascript
+    where:
+    - &conf {name_matches: conf}
+    - &key {name_matches: {child: property, pattern: '(?<key>\w+)'}}
+    - not_within:
+      - {type: unary_expression, field: argument, direct: true, with: {field: operator, kind: delete}}
+  emits: [{edge: {kind: reads_setting, from: enclosing_declaration, to: {template: '{key}', types: [kit.setting]}}}]
+  confidence: declared
+- rule: removes_setting
+  reads: file
+  in: [js_source]
+  match:
+    reference: member_expression
+    name_child: object
+    filetype: javascript
+    where:
+    - *conf
+    - *key
+    - within:
+      - {type: unary_expression, field: argument, direct: true, with: {field: operator, kind: delete}}
+  emits: [{edge: {kind: removes_setting, from: enclosing_declaration, to: {template: '{key}', types: [kit.setting]}}}]
+  confidence: declared
+```
+
+<!-- example within-with: app/conf.js -->
+```js
+function reset() {
+  delete conf.rate;
+}
+
+function check() {
+  return typeof conf.limit;
+}
+```
+
+`periplus validate kit` reports no problem. The map holds a `removes_setting` edge from
+`js.function::app/conf.js:reset` to `kit.setting::rate` at line 2, and a `reads_setting` edge from
+`js.function::app/conf.js:check` to `kit.setting::limit` at line 6. Without `with`, the entry
+would pass over the `typeof` read too.
+
+### `{name}` in a `with` text
+
+A `with` text may name a capture of the rule's own `name_matches` patterns as `{name}`. The engine
+fills in, for each match, the text that capture took, escaped. So a test can ask whether the node
+holds the match's own name, as "the function around this call takes the called name as a
+parameter":
+
+<!-- example within-with-capture: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - js_basic@0.0.3
+  - kit@0.0.1
+```
+
+<!-- example within-with-capture: .periplus/packs/kit@0.0.1/pack.yaml -->
+```yaml
+pack: kit
+version: 0.0.1
+depends: [js_basic]
+```
+
+<!-- example within-with-capture: .periplus/packs/kit@0.0.1/rules/callbacks.yaml -->
+```yaml
+node_types:
+- {name: kit.callback, id_namespace: kit.callback}
+edge_kinds:
+- {kind: calls_callback, from: js.function, to: kit.callback, description: the function calls a function it takes as that parameter}
+rules:
+- rule: calls_callback
+  reads: file
+  in: [js_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: javascript
+    where:
+    - name_matches: '(?<callee>[A-Za-z_$][\w$]*)'
+    - within:
+      - {type: function_declaration, field: body, with: {field: parameters, text: '(?s).*(?<![\w$]){callee}(?![\w$]).*'}}
+  emits: [{edge: {kind: calls_callback, from: enclosing_declaration, to: {template: '{callee}', types: [kit.callback]}}}]
+  confidence: declared
+```
+
+<!-- example within-with-capture: app/load.js -->
+```js
+function load(url, done) {
+  send(url);
+  done();
+}
+```
+
+`periplus validate kit` reports no problem. The map holds one `calls_callback` edge, from
+`js.function::app/load.js:load` to `kit.callback::done` at line 3. `{2}` stays a quantifier. A
+name no `name_matches` pattern captures is refused with exit 26.
+
+## Name tests
+
+- `name_matches: <pattern>` tests the name child. `name_matches: {child: <node type or field>,
+  pattern: <pattern>}` tests another child; `nth: 2` reads the second child of that node type,
+  counted from 1, when two children share a type and have no field.
+- `in_table: <table>` and `not_in_table: <table>` pass a name that is, or is not, a key of a table
+  in `pack.yaml`. `{table, capture: <name>}` tests a named capture instead. Two small rules then
+  split one shape.
+- `{table, fill: qualified_name}` on a reference rule tests the name resolved through the imports,
+  so an aliased import still matches. `{table, fill: enclosing_type}` tests the enclosing type's
+  full name, and with `pattern` and `capture` a capture of it.
+- `skip_names: [<name>, ...]` skips names, checked before the test that the name is written, so a
+  keyword such as `self` can be skipped. An item may be `{table: <name>}`, which skips the table's
+  keys.
+
+## Ends of a reference rule
+
+- `fallback: [as_written]` tries the name as written when the first resolution finds nothing.
+  Under `php_basic`, whose identity resolves `helper()` in namespace `App` to `App\helper`,
+  `fallback: [as_written]` lands the call on `App\helper`, else on `helper`, and `on_miss` marks
+  `App\helper` when neither is mapped. With `on_miss_name: fallback`, as `php_basic` writes it, the
+  mark falls under `helper` instead, the likelier miss for a global function. A pack whose
+  identity does not prefix the namespace writes `resolve: [prefix_with: namespace]` beside it.
+- `{argument: N}` reads a call's argument. It needs `identity.call_arguments` in the grammar's
+  rutter, or the rule is not executed. `{argument: N, qualified: true}` reads a class name
+  constant, as `Name::class`, as the full name of that class; the grammar lists such constants
+  under `constant_access.names_scope`.
+- `match.encloses_for: [<pack>]` on a declaration rule makes its node the start of that pack's
+  reference-rule edges written inside it, in place of copying those rules.
+
+## Declaration rules
+
+- A `name_child` list is a path of one step or more. Each step is a field, else the first named
+  child of that node type, so `[name]` reaches a name with no field.
+- An attribute `{name, template}` may name the id's sources, as the group of a
+  `{docblock: <pattern>}` source, to store a short text, such as a summary line, cut at 300
+  characters.
+- `match.docblock_across` lets a docblock stand past a line comment or above the namespace
+  statement: list the node types the walk back may pass, and a comment as `{type, pattern}`.
+- One fire per item of a repeated child, docblock line or annotation entry is in
+  [One fire per item](one-fire-per-item.md).
+
+## Grammar keys in a rutter you extend
+
+A rule may need a grammar key the bundled rutter lacks, such as `identity.comment` for a docblock.
+Do not fork the bundled rutter. In your rutter's `pack.yaml`, depend on it, pin the same `grammar`,
+declare the file type with `files.extends: <bundled pack>`, and add the key. Keys and list entries
+add to the bundled rutter's. A value it already sets cannot change; a key the engine reads with a
+default counts as set to that default. A language that writes annotations with other marks, or a
+doc comment as several line comments, declares `identity.annotation` and `identity.comment_run` the
+same way. An `identity` block in a rutter that declares no file type read as a tree is refused.
+
+## Keys the engine does not run
+
+The schemas accept some keys the engine does not run, as the `resolution` block and
+`excluded_tokens` of `php_basic`. A rule that holds one is listed under `not_executed`; a manifest
+or pack file that holds one outside a rule refuses the map. Do not copy them from a bundled rutter.
+The rutter author guide's tree references page lists them all.

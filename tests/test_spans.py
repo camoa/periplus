@@ -260,7 +260,7 @@ def test_a_declaration_and_a_reference_rule_list_the_end_they_cannot_make(tmp_pa
     pack = tmp_path / ".periplus" / "packs" / "probe@0.0.1"
     (pack / "rules").mkdir(parents=True)
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks: [php_basic@0.3.0, probe@0.0.1]\n"
+        "periplus_version: 0\npacks: [php_basic@0.4.0, probe@0.0.1]\n"
     )
     (pack / "pack.yaml").write_text(
         "pack: probe\nversion: 0.0.1\ndepends: [php_basic]\nfolders:\n  code: ./src\n"
@@ -383,7 +383,7 @@ def test_a_declaration_with_no_written_name_then_an_absent_id_source_still_maps(
     pack = tmp_path / ".periplus" / "packs" / "probe@0.0.1"
     (pack / "rules").mkdir(parents=True)
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks: [php_basic@0.3.0, probe@0.0.1]\n"
+        "periplus_version: 0\npacks: [php_basic@0.4.0, probe@0.0.1]\n"
     )
     (pack / "pack.yaml").write_text(
         "pack: probe\nversion: 0.0.1\ndepends: [php_basic]\nfolders:\n  code: ./src\n"
@@ -649,14 +649,20 @@ rules:
     assert document["edges"] == []
 
 
-def _cfgs(root: Path, end: str, source: str) -> tuple[MapReport, dict[str, Any]]:
+# A path value src/a.cfg does not match: nope is declared and has no value for that file.
+NOPE = ", path_values: {nope: {pattern: '^nowhere/(?<nope>\\w+)', template: '{nope}'}}"
+
+
+def _cfgs(
+    root: Path, end: str, source: str, path_values: str = ""
+) -> tuple[MapReport, dict[str, Any]]:
     """Map one cfg file with one data rule whose wants edge has the end ``end``."""
     pack = root / ".periplus" / "packs" / "cfgs@0.0.1"
     (pack / "rules").mkdir(parents=True)
     (root / ".periplus" / "settings.yml").write_text("periplus_version: 0\npacks: [cfgs@0.0.1]\n")
     (pack / "pack.yaml").write_text(
         "pack: cfgs\nversion: 0.0.1\ndepends: []\nfolders:\n  src: ./src\nfiles:\n  types:\n"
-        "    cfg: {endings: [cfg], reader: data, format: yaml}\n"
+        f"    cfg: {{endings: [cfg], reader: data, format: yaml{path_values}}}\n"
     )
     (pack / "rules" / "cfgs.yaml").write_text(
         "node_types:\n- {name: cfgs.entry, id_namespace: cfgs.entry}\nedge_kinds:\n"
@@ -694,7 +700,7 @@ LIST_END = "{from: [{each: 'items.*'}], template: '{key}'"
             "a: {items: [x1]}\n",
             "tag, items.*",
         ),
-        # A template naming a value no part or path value gives.
+        # A template naming a path value that has no value for this file.
         (
             f"{LIST_END[:-1]}.{{nope}}', where: [{{matches: 'x*'}}]}}",
             "a: {items: [x1]}\n",
@@ -711,7 +717,7 @@ LIST_END = "{from: [{each: 'items.*'}], template: '{key}'"
 def test_a_value_lost_to_another_cause_than_the_filter_lists_its_row(
     tmp_path: Path, end: str, source: str, keys: str
 ) -> None:
-    report, document = _cfgs(tmp_path, end, source)
+    report, document = _cfgs(tmp_path, end, source, NOPE if "{nope}" in end else "")
     assert report.skipped == (("src/a.cfg", 1, "deps", f"edge wants: no value for key {keys}"),)
     assert document["edges"] == []
 
@@ -777,7 +783,7 @@ def test_a_key_read_by_the_list_form_is_a_value_though_its_own_value_is_null(
 ) -> None:
     """The list form reads b, the key; its null value does not hide the template's loss."""
     end = f"{LIST_END[:-1]}.{{nope}}'}}"
-    report, _ = _cfgs(tmp_path, end, "a: {items: {b: ~}}\n")
+    report, _ = _cfgs(tmp_path, end, "a: {items: {b: ~}}\n", NOPE)
     assert report.skipped == (("src/a.cfg", 1, "deps", "edge wants: no value for key items.*"),)
 
 

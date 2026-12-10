@@ -514,6 +514,14 @@ def build_parser() -> argparse.ArgumentParser:
         "to keep several",
     )
     find.add_argument(
+        "--state",
+        action="append",
+        default=[],
+        metavar="S",
+        help="keep nodes in state S, such as referenced or unresolved; give it again to keep "
+        "several",
+    )
+    find.add_argument(
         "--limit",
         type=int,
         default=FIND_BUDGET,
@@ -1033,6 +1041,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --ids, print only the things of this change; repeat for several "
         "(default: all three)",
     )
+    changed.add_argument(
+        "--by-rule",
+        action="store_true",
+        help="list the changes under each rule that made them, as PACK/RULE with its counts, "
+        "sorted by pack then rule; a record several rules made is listed under each, and one "
+        "now made by other rules but otherwise equal is listed as reassigned under the old "
+        "rules and the new; with --format json each record also carries its provenance in "
+        "both maps",
+    )
     add_limit(changed, 50, "rows of each list")
     add_ids(changed)
     add_format(changed)
@@ -1395,6 +1412,7 @@ def _dispatch(argv: Sequence[str] | None = None) -> int:
             map_path=args.map,
             paths=args.path,
             marks=args.mark,
+            states=args.state,
             any_word=args.any,
             parts=args.parts,
             edges=args.edges,
@@ -1687,6 +1705,8 @@ def _dispatch(argv: Sequence[str] | None = None) -> int:
 
         if args.change and not args.ids:
             parser.error("--change picks what --ids prints; give --ids too")
+        if args.by_rule and args.ids:
+            parser.error("--by-rule groups the report; --ids prints ids only, so give one")
         compared = run_diff(
             start=Path.cwd(),
             env=os.environ,
@@ -1694,6 +1714,7 @@ def _dispatch(argv: Sequence[str] | None = None) -> int:
             new=args.new,
             limit=0 if args.ids else args.limit,
             changes=args.change or CHANGES,
+            by_rule=args.by_rule,
         )
         return _emit(args, DIFF_RENDERERS, compared, diff_listed)
 

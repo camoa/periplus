@@ -80,6 +80,20 @@ forms, commands and scheduled jobs, with the path from each one to that code.
 The agent works back from the code to each place where something starts. You get one path for
 each way in, step by step.
 
+**Follow a request from one stack into another.**
+
+```
+This project has a Periplus map. Which back-end code runs when the item card component loads an
+item? And which front-end code calls the item controller?
+```
+
+This works when a rutter joins the two stacks, as `drupal_next` joins Next.js to Drupal. The agent
+runs `periplus path` from the component to the controller method, and `periplus affected` on the
+controller with `--depth all` to find every caller. You get each chain, from the front-end call
+through the shared endpoint and the back-end route to the code, with file and line. A call that
+reaches nothing on the other side is a gap: [Joining two stacks](joining-two-stacks.md#check-the-join)
+says how to find one.
+
 **Review a feature before a change.**
 
 ```

@@ -213,21 +213,33 @@ def test_an_id_from_an_argument_and_the_name_filter_on_a_declaration(tmp_path: P
     ("field", "read"),
     [
         ("  call_arguments: arguments\n", True),
-        ("", True),
         ("  call_arguments: parameters\n", False),
     ],
 )
 def test_the_call_arguments_field_comes_from_the_grammar(
     tmp_path: Path, field: str, read: bool
 ) -> None:
-    """Set to the call's field, or left to its default, the argument is read; set to the
-    attribute's field, every argument is missing."""
+    """Set to the call's field, the argument is read; set to the attribute's field, every
+    argument is missing."""
     report, document = _map(tmp_path, field)
     shows = [e for e in document["edges"] if e["kind"] == "shows"]
     entries = [n for n in document["nodes"] if n["id"].startswith("own.entry::")]
     assert (len(shows), len(entries)) == ((1, 1) if read else (0, 0)), (shows, entries)
     missing = {(6, "show", "argument 0 is missing"), (10, "entry", "argument 0 is missing")}
     assert (missing <= _rows(report)) is not read, _rows(report)
+
+
+def test_a_rule_reading_an_argument_without_call_arguments_is_not_executed(
+    tmp_path: Path,
+) -> None:
+    """No engine default names the field: the reference end and the declaration id that read a
+    call's argument are refused, naming the key."""
+    report = _run(tmp_path, field="")
+    missing = "the grammar for php declares no identity.call_arguments"
+    assert sorted(p.message for p in report.problems) == [
+        f"own/rules/own.yaml: the rule {name} cannot be executed: {missing}"
+        for name in ("entry", "show")
+    ]
 
 
 def test_an_id_from_an_argument_with_a_body_child_is_not_run(tmp_path: Path) -> None:

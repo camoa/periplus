@@ -31,8 +31,9 @@ Each one solves one task.
 
 Write a rutter. Start with the first page, then open the one that fits the rule you need.
 
-- [Writing a rutter](rutter-author-guide.md): the files of a rutter, one rule of each shape, how
-  to check a rutter, and which ability to reach for before a workaround.
+- [Writing a rutter](rutter-author-guide.md): the files of a rutter, grammar keys added to a
+  rutter you extend, one rule of each shape, the exit 21 and 22 messages, how to check a rutter,
+  and which ability to reach for before a workaround.
 - [Text spans](rutter-author-guide-text.md): rules on text files. Spans, values from enclosing
   spans, the line of a node, a path below a folder, a project that is one unit at its root, and
   which data-rule values list a skipped row.
@@ -44,11 +45,18 @@ Write a rutter. Start with the first page, then open the one that fits the rule 
 - [Import paths and call arguments](rutter-author-guide-imports.md): a name bound from an import
   path, and a call's arguments.
 - [Second children and id patterns](rutter-author-guide-abilities.md): a condition on a second
-  child, an id that must fit a pattern, a declared end, `within` and `not_within`, every entry of
-  a group in a docblock annotation, and a class constant as a call's argument.
+  child, an id that must fit a pattern, a declared end, `within` and `not_within` with a field,
+  every match in a docblock, every child of a tree node, every item of a list in one value, a
+  docblock further back, every entry of a group in a docblock annotation, every annotation of a
+  docblock, annotations and doc comments in another language, a class constant as a call's
+  argument, and a class a call's argument names.
 - [Map rules](rutter-author-guide-map-rules.md): rules that read the map the file rules made, run
-  in passes, one hop each. A fire placed at an edge it walked, a capture looked up in a table, and
-  a place marked as decided at run time.
+  in passes, one hop each. A fire placed at an edge it walked, a candidate refused in a climb, a
+  capture looked up in a table, an attribute from a map rule and two values under `differs`, a
+  place marked as decided at run time, and a mark where an expected edge was not found.
+- [Joining two stacks](joining-two-stacks.md): a third rutter that joins two stacks, such as a
+  front end and its back end, through one node both sides name, so one walk crosses from one
+  stack into the other.
 
 ## Reference
 
@@ -56,8 +64,10 @@ Look these up while you work.
 
 - [Navigating the map](navigation.md): which command answers which question, and each command's
   options, output and exit codes.
-- [Bundled rutters](rutters.md): every rutter that ships with Periplus, what it maps and what it
-  depends on.
+- [Bundled rutters](rutters.md): every rutter that ships with Periplus, what it maps, what it
+  depends on, and which rutters load together.
+- [Settings and exit codes](settings-and-exit-codes.md): every key of `.periplus/settings.yml`
+  with when to set it, and every exit code with what to do.
 - [Questions and answers](faq.md): short answers to what people and agents ask, each with a
   link to the page that holds the detail.
 - [Glossary](glossary.md): the words Periplus uses, each in one or two sentences, and the pairs

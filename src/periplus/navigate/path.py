@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -20,7 +21,14 @@ from periplus.navigate.listing import (
     payload,
     problem_lines,
 )
-from periplus.navigate.mapfile import MapIndex, as_json, as_text, load_map, reading_fields
+from periplus.navigate.mapfile import (
+    MapIndex,
+    as_json,
+    as_text,
+    load_map,
+    map_flag,
+    reading_fields,
+)
 from periplus.navigate.show import node_descriptions
 from periplus.navigate.source import SourceLines, description_line, located, source_line, where
 from periplus.report import _escape, _json_problem, amount
@@ -58,6 +66,7 @@ class PathReport:
     chains: Listing[tuple[Step, ...]] = NONE
     warnings: tuple[str, ...] = ()
     problems: tuple[Problem, ...] = ()
+    hint: str = ""
 
     @property
     def exit_code(self) -> ExitCode:
@@ -150,7 +159,20 @@ def run(
         return PathReport(problems=(error.problem(),))
     warnings = from_resolved + to_resolved + kind_warnings(kinds, held)
     listing = Listing(placed, total, len(chains), len(chains) < total)
-    return PathReport(from_id, to_id, listing, warnings, problems)
+    hint = "" if total else _no_path_hint(from_id, to_id, kinds, map_flag(index.given))
+    return PathReport(from_id, to_id, listing, warnings, problems, hint)
+
+
+def _no_path_hint(from_id: str, to_id: str, kinds: Collection[str], flag: str) -> str:
+    """What to run next when no chain joins the two ids."""
+    source, target = shlex.quote(_escape(from_id)), shlex.quote(_escape(to_id))
+    flag = _escape(flag)
+    kind = "; or drop --kind, which kept only the kinds named" if kinds else ""
+    return (
+        f"hint: edges are followed only in their own direction; run periplus path {target} "
+        f"{source}{flag} for the reverse, and periplus show {source} {target}{flag} for every "
+        f"edge each end has{kind}"
+    )
 
 
 def _placed(
@@ -193,7 +215,7 @@ def render_text(report: PathReport) -> str:
     if report.source:
         lines[0] += f" {_escape(report.source)} {_escape(report.target)}"
         if report.chains.total == 0:
-            lines.append("no path")
+            lines += ["no path", report.hint]
         else:
             lines.append(amount(report.chains.total, "shortest chain"))
         for number, chain in enumerate(report.chains.items, 1):

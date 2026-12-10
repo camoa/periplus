@@ -63,7 +63,7 @@ def _named_groups(expression: str) -> str:
 def compile_pattern(expression: str) -> re.Pattern[str]:
     """The expression as a compiled pattern. Raises ``re.error`` when it does not compile.
 
-    The pack format names RE2; this uses Python's ``re`` engine instead.
+    A pack's patterns are Python ``re`` patterns, as the rules spec says.
     """
     return re.compile(_named_groups(expression))
 
@@ -92,23 +92,31 @@ def fill_values(text: str, fill: Callable[[str], str]) -> str:
     return _VALUE.sub(lambda found: fill(found[1]) if found[1] else found[0], text)
 
 
-def filled_pattern(expression: str, values: Mapping[str, str]) -> re.Pattern[str] | None:
-    """The expression compiled with each value it names filled in as literal text, escaped;
-    ``None`` when a value it names is absent or the filled expression does not compile."""
+def filled_pattern(
+    expression: str, values: Mapping[str, str], grouped: bool = False
+) -> re.Pattern[str] | None:
+    """The expression compiled with each value it names filled in as literal text, escaped, and
+    with ``grouped`` inside a non-capturing group, so a quantifier after it repeats the whole
+    value; ``None`` when a value it names is absent or the filled expression does not compile."""
     names = value_names(expression)
     if any(name not in values for name in names):
         return None
-    return _compiled(expression, tuple((name, values[name]) for name in names))
+    return _compiled(expression, tuple((name, values[name]) for name in names), grouped)
 
 
 @lru_cache(maxsize=4096)
-def _compiled(expression: str, values: tuple[tuple[str, str], ...]) -> re.Pattern[str] | None:
+def _compiled(
+    expression: str, values: tuple[tuple[str, str], ...], grouped: bool = False
+) -> re.Pattern[str] | None:
     """The expression with the values filled in, compiled; ``None`` when it does not compile, as
     an empty value inside a character class makes ``[]``. Cached by the values it names, so a
     path value does not recompile the pattern on every call."""
     given = dict(values)
+    form = "(?:{})" if grouped else "{}"
     try:
-        return compile_pattern(fill_values(expression, lambda name: re.escape(given[name])))
+        return compile_pattern(
+            fill_values(expression, lambda name: form.format(re.escape(given[name])))
+        )
     except re.error:
         return None
 

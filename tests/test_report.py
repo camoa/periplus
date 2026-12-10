@@ -234,3 +234,30 @@ def test_a_section_whose_stage_did_not_run_says_so_rather_than_reading_empty(
     assert rows[0].strip().startswith("skipped - "), rows
 
     assert json.loads(render_json(report))["skipped"]["packs"]
+
+
+def test_status_shows_every_setting_the_engine_reads(tmp_path: Path) -> None:
+    """Each key the merge reads is a row of Effective settings and a key of the JSON form."""
+    from periplus.report import render_json, render_text
+    from periplus.settings import MERGE_RULES
+
+    root = tmp_path / "project"
+    (root / ".periplus").mkdir(parents=True)
+    (root / ".periplus" / "settings.yml").write_text(
+        "values:\n  module: example.com/app\nsupporting: ['qa/**']\n"
+        "supporting_from_packs: false\npattern_time_limit: 120\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "userconf"
+    config.mkdir()
+    report = _resolve(root, config)
+
+    rows = _section(render_text(report), "Effective settings")
+    shown = {row.split()[0] for row in rows if not row.startswith("   ")}
+    assert set(MERGE_RULES) <= shown, rows
+    assert any("module = example.com/app" in row for row in rows), rows
+    assert any(row.split()[:2] == ["pattern_time_limit", "120.0"] for row in rows), rows
+
+    document = json.loads(render_json(report))
+    assert set(MERGE_RULES) <= set(document["settings"])
+    assert document["settings"]["supporting"]["value"] == ["qa/**"]

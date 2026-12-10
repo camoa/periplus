@@ -1,0 +1,517 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A subscriber keys its events in getSubscribedEvents(): X::NAME => 'method', X::NAME =>
+# ['method', 10], or $events[X::NAME][] = ['method']. Each key is a subscribed_by edge from the
+# event to that method of the class, named by Drupal's PSR-4 layout under src, or by the file's
+# namespace for a class a module, install, inc, theme, profile or plain .php file keeps outside
+# src, so the rules are inferred: on the class or its nearest mapped ancestor that declares the
+# method, else unresolved on the class as written. Only a key inside the body of
+# getSubscribedEvents counts, read where an array element starts, after [, ( or a comma, so a
+# constant inside an expression, as 'pre.' . X::NAME, is no key; such a key, and a listener written
+# as an expression, is a runtime registration (event/listener_registration.yaml). Every listener of
+# a list of lists, as in X::NAME => [['first', 10], ['second']], is read: the first at the key's
+# line, each later one at its own line by the _later rules below. Each subscribed_by edge holds the
+# listener's priority as written, 10 or self::LATE, in the edge attribute priority, and 0 when none
+# is written, the priority Symfony gives such a listener, so a reader compares the listeners of
+# one event on one scale. The _listener twin writes it on its use_names_listener edge, a key of
+# the file's own namespace on a use_has_priority self-link, and the map rules read it from there
+# with an edge_attribute step.
+#
+# Each key is an internal drupal.event_use at its line (event/event.yaml), and the map rules make
+# its edge there: from the event of the text the constant holds, when a mapped file declares it
+# with a text, on X or the nearest mapped ancestor or interface of X that declares it, else from
+# the event of the constant <class>::<NAME> of the class that declares it. X is read through the
+# file's use statements, a grouped one among them (event/use_binding.yaml). A class no use binds
+# is in the file's own namespace, as PHP reads it, and so are self::NAME and static::NAME, which
+# name a constant of the subscriber's own class: the event of that constant, unresolved when no
+# mapped class declares it, and kept only when no use binds X (a use_bound edge from the bound
+# key). In a trait, self::NAME and static::NAME name the using class's constant: the key is kept
+# only when the trait declares the constant, else it is the runtime registration
+# event/listener_registration.yaml gives (event/event.yaml). parent::NAME is X::NAME with X the
+# class's written parent, read here when the parent is
+# written with no backslash and by event/listener_registration.yaml when it has one; with no
+# written parent, in a trait or a class that extends nothing, it is a runtime registration
+# (event/listener_registration.yaml). A priority
+# written as a constant, self::LATE or X::FIRST, holds the integer a mapped file declares it with
+# (use_priority_constant, event/event.yaml), else stays as written; a comment around it is no part
+# of it. A
+# key written with its namespace, \A\B::NAME or A\B::NAME, as a name, 'kernel.request', or as a
+# class, X::class, is read by event/listener_registration.yaml, and a subclass's inherited keys by
+# event/inherited_subscription.yaml. Each use rule's _listener twin makes the listener a known end,
+# so a listener no mapped file declares ends at an unresolved method; the map rule
+# key_method_on_ancestor takes that end back when a mapped ancestor declares the method. A key in a
+# trait that a mapped subscriber class uses is that class's key (event/trait_subscription.yaml), so
+# the map rules below make nothing for it.
+
+rules:
+- rule: event_subscribed_use
+  reads: file
+  line: {capture: wkey}
+  in: [source]
+  match: &event_subscribed_use
+    file: '**'
+    filetype: php_text
+    text: '[\[,(](?:\s|//[^\n]*(?![^\n])|/\*(?:[^*]|\*(?!/))*\*/|#(?!\[)[^\n]*(?![^\n]))*(?<!\\)\b(?<wkey>(?:[A-Z]\w*|parent)::[A-Z][A-Z0-9_]*)\s*(?:=>|\]\s*(?:\[\s*\]\s*)?=)\s*(?:\[\s*){0,2}[''"](?<method>\w+)[''"](?=\s*[,\]\);])(?:\s*,\s*(?<priority>(?:(?=(?:(?<pcref>(?:self|static|\\?(?:[A-Za-z_]\w*\\)+[A-Z]\w*)::[A-Z][A-Z0-9_]*)|(?<pcu>[A-Z]\w*::[A-Z][A-Z0-9_]*))\s*[,\]\)]))?[^\]\[''"=>;,]*?)\s*,?\s*\])?'
+  values:
+    in_subscriber: {from: {enclosing: subscribed_events, capture: mark}}
+    fn: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    in_class: {from: {enclosing: class_like_body, capture: class}, join: ','}
+    fns: {from: {enclosing: php_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '(?<=.)$', with: '\'}]}
+    m_src: {template: '§{in_class}§{fn}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§', with: '{psr4_class}::'}, {replace: '^§.*$', with: ''}]}
+    m_mod: {template: '{fns}§{in_class}§{fn}', normalize: [{replace: '^[^§]*§§[\s\S]*$', with: ''}, {replace: '^', with: '¤{procedural_owner}'}, {replace: '^(?!¤)[\s\S]*$', with: ''}, {replace: '^¤php\.function::', with: ''}, {replace: '§(?=[^§]*§)', with: ''}, {replace: '§', with: '::'}]}
+    f_own: {template: '§{in_class}§{fn}', normalize: [{replace: '^§[^§]+§.*$', with: ''}, {replace: '^§§', with: '¤{procedural_owner}'}, {replace: '^¤php\.function::', with: ''}, {replace: '^[§¤].*$', with: ''}]}
+    meth: {template: '{m_src}{m_mod}'}
+    this_cls: {template: '{meth}', normalize: [{replace: '::\w+$', with: ''}]}
+    here_ns: {template: '§{fns}', normalize: [{replace: '^§.*$', with: '{psr4_namespace}'}, {replace: '^§', with: ''}]}
+    parent_cls: {from: {enclosing: class_like_body, capture: parent}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    key: {template: '{parent_cls}§{wkey}', normalize: [{replace: '^[^§]*§(?!parent::)', with: ''}, {replace: '^[^§]*\\[^§]*§parent::[\s\S]*$', with: ''}, {replace: '^§parent::[\s\S]*$', with: ''}, {replace: '§parent(?=::)', with: ''}]}
+  id:
+    template: '{key}|{in_subscriber}|subscribed|{this_cls}::{method}'
+    resolve: [bound_first_segment]
+    separator: '::'
+    normalize: [{replace: '\|[^|]*\|subscribed\|', with: '|subscribed|'}]
+  emits: [{node: {type: drupal.event_use}}]
+  confidence: inferred
+
+- rule: event_subscribed_use_listener
+  reads: file
+  line: {capture: wkey}
+  in: [source]
+  match: *event_subscribed_use
+  values:
+    in_subscriber: {from: {enclosing: subscribed_events, capture: mark}}
+    fn: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    in_class: {from: {enclosing: class_like_body, capture: class}, join: ','}
+    fns: {from: {enclosing: php_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '(?<=.)$', with: '\'}]}
+    m_src: {template: '§{in_class}§{fn}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§', with: '{psr4_class}::'}, {replace: '^§.*$', with: ''}]}
+    m_mod: {template: '{fns}§{in_class}§{fn}', normalize: [{replace: '^[^§]*§§[\s\S]*$', with: ''}, {replace: '^', with: '¤{procedural_owner}'}, {replace: '^(?!¤)[\s\S]*$', with: ''}, {replace: '^¤php\.function::', with: ''}, {replace: '§(?=[^§]*§)', with: ''}, {replace: '§', with: '::'}]}
+    f_own: {template: '§{in_class}§{fn}', normalize: [{replace: '^§[^§]+§.*$', with: ''}, {replace: '^§§', with: '¤{procedural_owner}'}, {replace: '^¤php\.function::', with: ''}, {replace: '^[§¤].*$', with: ''}]}
+    meth: {template: '{m_src}{m_mod}'}
+    this_cls: {template: '{meth}', normalize: [{replace: '::\w+$', with: ''}]}
+    here_ns: {template: '§{fns}', normalize: [{replace: '^§.*$', with: '{psr4_namespace}'}, {replace: '^§', with: ''}]}
+    parent_cls: {from: {enclosing: class_like_body, capture: parent}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    key: {template: '{parent_cls}§{wkey}', normalize: [{replace: '^[^§]*§(?!parent::)', with: ''}, {replace: '^[^§]*\\[^§]*§parent::[\s\S]*$', with: ''}, {replace: '^§parent::[\s\S]*$', with: ''}, {replace: '§parent(?=::)', with: ''}]}
+    prio: {template: '{method}|{priority}', normalize: [{replace: '//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#[^\n]*', with: ''}, {replace: '\|\s+', with: '|'}, {replace: '\s+$', with: ''}, {replace: '^\w+\|$', with: '0'}, {replace: '^\w+\|', with: ''}]}
+    pk: {template: '§{this_cls}§{pcref}{pcu}', normalize: [{replace: '§(?:self|static)(?=::)', with: ''}, {replace: '^§[^§]*§', with: ''}, {replace: '^§', with: '@'}]}
+    ph: {template: '§{here_ns}§{pcu}', normalize: [{replace: '§', with: ''}]}
+  id:
+    template: '{key}|{in_subscriber}|subscribed|{this_cls}::{method}'
+    resolve: [bound_first_segment]
+    separator: '::'
+    normalize: [{replace: '\|[^|]*\|subscribed\|', with: '|subscribed|'}]
+  emits:
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{pk}', resolve: [{full_if_prefixed: '@'}, {full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{ph}', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_bound, from: this_node, to: {template: 'bound|{key}|{this_cls}::{method}', type: drupal.event_use}}}
+  - {edge: {kind: use_names_listener, from: this_node, to: {template: '{this_cls}::{method}', types: [php.method], on_miss: unresolved}, attributes: {priority: {template: '{prio}'}}}}
+  - {edge: {kind: use_has_priority, from: this_node, to: {template: '{key}|subscribed|{this_cls}::{method}', resolve: [bound_first_segment], separator: '::', type: drupal.event_use}, attributes: {priority: {template: '{prio}'}}}}
+  confidence: inferred
+
+- rule: event_subscribed_use_own_class
+  reads: file
+  line: {capture: constant}
+  in: [source]
+  match: &event_subscribed_use_own_class
+    file: '**'
+    filetype: php_text
+    text: '[\[,(](?:\s|//[^\n]*(?![^\n])|/\*(?:[^*]|\*(?!/))*\*/|#(?!\[)[^\n]*(?![^\n]))*(?<sw>self|static)::(?<constant>[A-Z][A-Z0-9_]*)\s*(?:=>|\]\s*(?:\[\s*\]\s*)?=)\s*(?:\[\s*){0,2}[''"](?<method>\w+)[''"](?=\s*[,\]\);])(?:\s*,\s*(?<priority>(?:(?=(?:(?<pcref>(?:self|static|\\?(?:[A-Za-z_]\w*\\)+[A-Z]\w*)::[A-Z][A-Z0-9_]*)|(?<pcu>[A-Z]\w*::[A-Z][A-Z0-9_]*))\s*[,\]\)]))?[^\]\[''"=>;,]*?)\s*,?\s*\])?'
+  values:
+    in_subscriber: {from: {enclosing: subscribed_events, capture: mark}}
+    fn: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    in_class: {from: {enclosing: class_like_body, capture: class}, join: ','}
+    fns: {from: {enclosing: php_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '(?<=.)$', with: '\'}]}
+    m_src: {template: '§{in_class}§{fn}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§', with: '{psr4_class}::'}, {replace: '^§.*$', with: ''}]}
+    m_mod: {template: '{fns}§{in_class}§{fn}', normalize: [{replace: '^[^§]*§§[\s\S]*$', with: ''}, {replace: '^', with: '¤{procedural_owner}'}, {replace: '^(?!¤)[\s\S]*$', with: ''}, {replace: '^¤php\.function::', with: ''}, {replace: '§(?=[^§]*§)', with: ''}, {replace: '§', with: '::'}]}
+    f_own: {template: '§{in_class}§{fn}', normalize: [{replace: '^§[^§]+§.*$', with: ''}, {replace: '^§§', with: '¤{procedural_owner}'}, {replace: '^¤php\.function::', with: ''}, {replace: '^[§¤].*$', with: ''}]}
+    meth: {template: '{m_src}{m_mod}'}
+    this_cls: {template: '{meth}', normalize: [{replace: '::\w+$', with: ''}]}
+    here_ns: {template: '§{fns}', normalize: [{replace: '^§.*$', with: '{psr4_namespace}'}, {replace: '^§', with: ''}]}
+  id:
+    template: '{in_subscriber}|{this_cls}::{constant}|subscribed_here|{this_cls}::{method}'
+    normalize: [{replace: '^[^|]*\|', with: ''}]
+  emits: [{node: {type: drupal.event_use}}]
+  confidence: inferred
+
+- rule: event_subscribed_use_own_class_listener
+  reads: file
+  line: {capture: constant}
+  in: [source]
+  match: *event_subscribed_use_own_class
+  values:
+    in_subscriber: {from: {enclosing: subscribed_events, capture: mark}}
+    fn: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    in_class: {from: {enclosing: class_like_body, capture: class}, join: ','}
+    fns: {from: {enclosing: php_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '(?<=.)$', with: '\'}]}
+    m_src: {template: '§{in_class}§{fn}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§', with: '{psr4_class}::'}, {replace: '^§.*$', with: ''}]}
+    m_mod: {template: '{fns}§{in_class}§{fn}', normalize: [{replace: '^[^§]*§§[\s\S]*$', with: ''}, {replace: '^', with: '¤{procedural_owner}'}, {replace: '^(?!¤)[\s\S]*$', with: ''}, {replace: '^¤php\.function::', with: ''}, {replace: '§(?=[^§]*§)', with: ''}, {replace: '§', with: '::'}]}
+    f_own: {template: '§{in_class}§{fn}', normalize: [{replace: '^§[^§]+§.*$', with: ''}, {replace: '^§§', with: '¤{procedural_owner}'}, {replace: '^¤php\.function::', with: ''}, {replace: '^[§¤].*$', with: ''}]}
+    meth: {template: '{m_src}{m_mod}'}
+    this_cls: {template: '{meth}', normalize: [{replace: '::\w+$', with: ''}]}
+    here_ns: {template: '§{fns}', normalize: [{replace: '^§.*$', with: '{psr4_namespace}'}, {replace: '^§', with: ''}]}
+    prio: {template: '{method}|{priority}', normalize: [{replace: '//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#[^\n]*', with: ''}, {replace: '\|\s+', with: '|'}, {replace: '\s+$', with: ''}, {replace: '^\w+\|$', with: '0'}, {replace: '^\w+\|', with: ''}]}
+    pk: {template: '§{this_cls}§{pcref}{pcu}', normalize: [{replace: '§(?:self|static)(?=::)', with: ''}, {replace: '^§[^§]*§', with: ''}, {replace: '^§', with: '@'}]}
+    ph: {template: '§{here_ns}§{pcu}', normalize: [{replace: '§', with: ''}]}
+  id:
+    template: '{in_subscriber}|{this_cls}::{constant}|subscribed_here|{this_cls}::{method}'
+    normalize: [{replace: '^[^|]*\|', with: ''}]
+  emits:
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{pk}', resolve: [{full_if_prefixed: '@'}, {full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{ph}', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_names_listener, from: this_node, to: {template: '{this_cls}::{method}', types: [php.method], on_miss: unresolved}, attributes: {priority: {template: '{prio}'}}}}
+  - {edge: {kind: use_has_priority, from: this_node, to: {template: '{this_cls}::{constant}|subscribed_here|{this_cls}::{method}', type: drupal.event_use}, attributes: {priority: {template: '{prio}'}}}}
+  confidence: inferred
+
+# In a trait, self::NAME or static::NAME names the using class's constant unless the trait declares
+# it: the site that keeps this key or the runtime registration key_trait_runtime gives
+# (event/event.yaml).
+- rule: event_subscribed_use_own_class_trait_site
+  reads: file
+  line: {capture: constant}
+  in: [source]
+  match: *event_subscribed_use_own_class
+  values:
+    in_subscriber: {from: {enclosing: subscribed_events, capture: mark}}
+    fn: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    in_class: {from: {enclosing: class_like_body, capture: class}, join: ','}
+    kind: {from: {enclosing: class_like_body, capture: kind}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    meth: {template: '§{in_class}§{fn}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§', with: '{psr4_class}::'}, {replace: '^§.*$', with: ''}]}
+    this_cls: {template: '{meth}', normalize: [{replace: '::\w+$', with: ''}]}
+    tmark: {template: '§{in_subscriber}§{kind}§trait‖drupal.event_use::{this_cls}::{constant}|subscribed_here|{this_cls}::{method}‖drupal.runtime_subscription::{meth}|{sw}::{constant}‖drupal.class_constant::{this_cls}::{constant}', normalize: [{replace: '^§[^§]+§trait§', with: ''}, {replace: '^§[\s\S]*$', with: ''}]}
+  id: {template: '{tmark}'}
+  emits: [{node: {type: drupal.event_use}}]
+  confidence: inferred
+
+- rule: event_key_in_namespace
+  reads: file
+  line: {capture: wclass}
+  in: [source]
+  match: &event_key_in_namespace
+    file: '**'
+    filetype: php_text
+    text: '[\[,(](?:\s|//[^\n]*(?![^\n])|/\*(?:[^*]|\*(?!/))*\*/|#(?!\[)[^\n]*(?![^\n]))*(?<!\\)\b(?<wclass>[A-Z]\w*|parent)::(?<constant>[A-Z][A-Z0-9_]*)\s*(?:=>|\]\s*(?:\[\s*\]\s*)?=)\s*(?:\[\s*){0,2}[''"](?<method>\w+)[''"](?=\s*[,\]\);])(?:\s*,\s*(?<priority>(?:(?=(?:(?<pcref>(?:self|static|\\?(?:[A-Za-z_]\w*\\)+[A-Z]\w*)::[A-Z][A-Z0-9_]*)|(?<pcu>[A-Z]\w*::[A-Z][A-Z0-9_]*))\s*[,\]\)]))?[^\]\[''"=>;,]*?)\s*,?\s*\])?'
+  values:
+    in_subscriber: {from: {enclosing: subscribed_events, capture: mark}}
+    parent_cls: {from: {enclosing: class_like_body, capture: parent}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    class: {template: '{parent_cls}§{wclass}', normalize: [{replace: '^[^§]*§(?!parent$)', with: ''}, {replace: '^[^§]*\\[^§]*§parent$', with: ''}, {replace: '^§parent$', with: ''}, {replace: '§parent$', with: ''}]}
+    fn: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    in_class: {from: {enclosing: class_like_body, capture: class}, join: ','}
+    fns: {from: {enclosing: php_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '(?<=.)$', with: '\'}]}
+    m_src: {template: '§{in_class}§{fn}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§', with: '{psr4_class}::'}, {replace: '^§.*$', with: ''}]}
+    m_mod: {template: '{fns}§{in_class}§{fn}', normalize: [{replace: '^[^§]*§§[\s\S]*$', with: ''}, {replace: '^', with: '¤{procedural_owner}'}, {replace: '^(?!¤)[\s\S]*$', with: ''}, {replace: '^¤php\.function::', with: ''}, {replace: '§(?=[^§]*§)', with: ''}, {replace: '§', with: '::'}]}
+    f_own: {template: '§{in_class}§{fn}', normalize: [{replace: '^§[^§]+§.*$', with: ''}, {replace: '^§§', with: '¤{procedural_owner}'}, {replace: '^¤php\.function::', with: ''}, {replace: '^[§¤].*$', with: ''}]}
+    meth: {template: '{m_src}{m_mod}'}
+    this_cls: {template: '{meth}', normalize: [{replace: '::\w+$', with: ''}]}
+    here_ns: {template: '§{fns}', normalize: [{replace: '^§.*$', with: '{psr4_namespace}'}, {replace: '^§', with: ''}]}
+  id:
+    template: '{in_subscriber}|{here_ns}{class}::{constant}|subscribed_here|{this_cls}::{method}'
+    normalize: [{replace: '^[^|]*\|', with: ''}]
+  emits: [{node: {type: drupal.event_use}}]
+  confidence: inferred
+
+# A key of the file's own namespace names its listener too, so a subclass reaches the key from the
+# method (event/inherited_subscription.yaml); the self-link below carries its priority.
+- rule: event_key_in_namespace_listener
+  reads: file
+  line: {capture: wclass}
+  in: [source]
+  match: *event_key_in_namespace
+  values:
+    in_subscriber: {from: {enclosing: subscribed_events, capture: mark}}
+    parent_cls: {from: {enclosing: class_like_body, capture: parent}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    class: {template: '{parent_cls}§{wclass}', normalize: [{replace: '^[^§]*§(?!parent$)', with: ''}, {replace: '^[^§]*\\[^§]*§parent$', with: ''}, {replace: '^§parent$', with: ''}, {replace: '§parent$', with: ''}]}
+    fn: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    in_class: {from: {enclosing: class_like_body, capture: class}, join: ','}
+    fns: {from: {enclosing: php_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '(?<=.)$', with: '\'}]}
+    m_src: {template: '§{in_class}§{fn}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§', with: '{psr4_class}::'}, {replace: '^§.*$', with: ''}]}
+    m_mod: {template: '{fns}§{in_class}§{fn}', normalize: [{replace: '^[^§]*§§[\s\S]*$', with: ''}, {replace: '^', with: '¤{procedural_owner}'}, {replace: '^(?!¤)[\s\S]*$', with: ''}, {replace: '^¤php\.function::', with: ''}, {replace: '§(?=[^§]*§)', with: ''}, {replace: '§', with: '::'}]}
+    f_own: {template: '§{in_class}§{fn}', normalize: [{replace: '^§[^§]+§.*$', with: ''}, {replace: '^§§', with: '¤{procedural_owner}'}, {replace: '^¤php\.function::', with: ''}, {replace: '^[§¤].*$', with: ''}]}
+    meth: {template: '{m_src}{m_mod}'}
+    this_cls: {template: '{meth}', normalize: [{replace: '::\w+$', with: ''}]}
+    here_ns: {template: '§{fns}', normalize: [{replace: '^§.*$', with: '{psr4_namespace}'}, {replace: '^§', with: ''}]}
+    prio: {template: '{method}|{priority}', normalize: [{replace: '//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#[^\n]*', with: ''}, {replace: '\|\s+', with: '|'}, {replace: '\s+$', with: ''}, {replace: '^\w+\|$', with: '0'}, {replace: '^\w+\|', with: ''}]}
+    pk: {template: '§{this_cls}§{pcref}{pcu}', normalize: [{replace: '§(?:self|static)(?=::)', with: ''}, {replace: '^§[^§]*§', with: ''}, {replace: '^§', with: '@'}]}
+    ph: {template: '§{here_ns}§{pcu}', normalize: [{replace: '§', with: ''}]}
+  id:
+    template: '{in_subscriber}|{here_ns}{class}::{constant}|subscribed_here|{this_cls}::{method}'
+    normalize: [{replace: '^[^|]*\|', with: ''}]
+  emits:
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{pk}', resolve: [{full_if_prefixed: '@'}, {full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{ph}', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_names_listener, from: this_node, to: {template: '{this_cls}::{method}', types: [php.method], on_miss: unresolved}, attributes: {priority: {template: '{prio}'}}}}
+  confidence: inferred
+
+- rule: event_key_in_namespace_priority
+  reads: file
+  line: {capture: wclass}
+  in: [source]
+  match: *event_key_in_namespace
+  values:
+    in_subscriber: {from: {enclosing: subscribed_events, capture: mark}}
+    parent_cls: {from: {enclosing: class_like_body, capture: parent}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    class: {template: '{parent_cls}§{wclass}', normalize: [{replace: '^[^§]*§(?!parent$)', with: ''}, {replace: '^[^§]*\\[^§]*§parent$', with: ''}, {replace: '^§parent$', with: ''}, {replace: '§parent$', with: ''}]}
+    fn: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    in_class: {from: {enclosing: class_like_body, capture: class}, join: ','}
+    fns: {from: {enclosing: php_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '(?<=.)$', with: '\'}]}
+    m_src: {template: '§{in_class}§{fn}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§', with: '{psr4_class}::'}, {replace: '^§.*$', with: ''}]}
+    m_mod: {template: '{fns}§{in_class}§{fn}', normalize: [{replace: '^[^§]*§§[\s\S]*$', with: ''}, {replace: '^', with: '¤{procedural_owner}'}, {replace: '^(?!¤)[\s\S]*$', with: ''}, {replace: '^¤php\.function::', with: ''}, {replace: '§(?=[^§]*§)', with: ''}, {replace: '§', with: '::'}]}
+    f_own: {template: '§{in_class}§{fn}', normalize: [{replace: '^§[^§]+§.*$', with: ''}, {replace: '^§§', with: '¤{procedural_owner}'}, {replace: '^¤php\.function::', with: ''}, {replace: '^[§¤].*$', with: ''}]}
+    meth: {template: '{m_src}{m_mod}'}
+    this_cls: {template: '{meth}', normalize: [{replace: '::\w+$', with: ''}]}
+    here_ns: {template: '§{fns}', normalize: [{replace: '^§.*$', with: '{psr4_namespace}'}, {replace: '^§', with: ''}]}
+    prio: {template: '{method}|{priority}', normalize: [{replace: '//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#[^\n]*', with: ''}, {replace: '\|\s+', with: '|'}, {replace: '\s+$', with: ''}, {replace: '^\w+\|$', with: '0'}, {replace: '^\w+\|', with: ''}]}
+    pk: {template: '§{this_cls}§{pcref}{pcu}', normalize: [{replace: '§(?:self|static)(?=::)', with: ''}, {replace: '^§[^§]*§', with: ''}, {replace: '^§', with: '@'}]}
+    ph: {template: '§{here_ns}§{pcu}', normalize: [{replace: '§', with: ''}]}
+  id:
+    template: '{in_subscriber}|{here_ns}{class}::{constant}|subscribed_here|{this_cls}::{method}'
+    normalize: [{replace: '^[^|]*\|', with: ''}]
+  emits: [{edge: {kind: use_priority_constant, from: this_node, to: {template: '{pk}', resolve: [{full_if_prefixed: '@'}, {full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', types: [drupal.class_constant]}}}, {edge: {kind: use_priority_constant, from: this_node, to: {template: '{ph}', types: [drupal.class_constant]}}}, {edge: {kind: use_has_priority, from: this_node, to: {template: '{here_ns}{class}::{constant}|subscribed_here|{this_cls}::{method}', type: drupal.event_use}, attributes: {priority: {template: '{prio}'}}}}]
+  confidence: inferred
+
+# The second and later listeners of a list of lists, X::NAME => [['a', 10], ['b'], ['c', -5]]: each
+# ['method', priority] after a comma inside the key's listener_list span (pack.yaml) is a use of
+# the same shapes as above, at the method's line, so the same map rules make its edge.
+- rule: event_subscribed_use_later
+  reads: file
+  in: [source]
+  match: &later_listener
+    file: '**'
+    filetype: php_text
+    text: ',\s*\[\s*[''"](?<method>\w+)[''"]\s*(?:,\s*(?<priority>(?:(?=(?:(?<pcref>(?:self|static|\\?(?:[A-Za-z_]\w*\\)+[A-Z]\w*)::[A-Z][A-Z0-9_]*)|(?<pcu>[A-Z]\w*::[A-Z][A-Z0-9_]*))\s*[,\]\)]))?[^\]\[''"=>;,]*?)\s*,?\s*)?\]'
+  values: &later_values
+    in_subscriber: {from: {enclosing: subscribed_events, capture: mark}}
+    fn: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    in_class: {from: {enclosing: class_like_body, capture: class}, join: ','}
+    fns: {from: {enclosing: php_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '(?<=.)$', with: '\'}]}
+    m_src: {template: '§{in_class}§{fn}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§', with: '{psr4_class}::'}, {replace: '^§.*$', with: ''}]}
+    m_mod: {template: '{fns}§{in_class}§{fn}', normalize: [{replace: '^[^§]*§§[\s\S]*$', with: ''}, {replace: '^', with: '¤{procedural_owner}'}, {replace: '^(?!¤)[\s\S]*$', with: ''}, {replace: '^¤php\.function::', with: ''}, {replace: '§(?=[^§]*§)', with: ''}, {replace: '§', with: '::'}]}
+    f_own: {template: '§{in_class}§{fn}', normalize: [{replace: '^§[^§]+§.*$', with: ''}, {replace: '^§§', with: '¤{procedural_owner}'}, {replace: '^¤php\.function::', with: ''}, {replace: '^[§¤].*$', with: ''}]}
+    meth: {template: '{m_src}{m_mod}'}
+    this_cls: {template: '{meth}', normalize: [{replace: '::\w+$', with: ''}]}
+    here_ns: {template: '§{fns}', normalize: [{replace: '^§.*$', with: '{psr4_namespace}'}, {replace: '^§', with: ''}]}
+    wkey: {from: {enclosing: listener_list, capture: key}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    wclass: {from: {enclosing: listener_list, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    constant: {from: {enclosing: listener_list, capture: constant}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    parent_cls: {from: {enclosing: class_like_body, capture: parent}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    key: {template: '{parent_cls}§{wkey}', normalize: [{replace: '^[^§]*§(?!parent::)', with: ''}, {replace: '^[^§]*\\[^§]*§parent::[\s\S]*$', with: ''}, {replace: '^§parent::[\s\S]*$', with: ''}, {replace: '§parent(?=::)', with: ''}]}
+    class: {template: '{parent_cls}§{wclass}', normalize: [{replace: '^[^§]*§(?!parent$)', with: ''}, {replace: '^[^§]*\\[^§]*§parent$', with: ''}, {replace: '^§parent$', with: ''}, {replace: '§parent$', with: ''}]}
+    own: {from: {enclosing: own_listener_list, capture: constant}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    sw: {from: {enclosing: own_listener_list, capture: sw}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    kind: {from: {enclosing: class_like_body, capture: kind}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    tmark: {template: '§{in_subscriber}§{kind}§trait‖drupal.event_use::{this_cls}::{own}|subscribed_here|{this_cls}::{method}‖drupal.runtime_subscription::{meth}|{sw}::{own}‖drupal.class_constant::{this_cls}::{own}', normalize: [{replace: '^§[^§]+§trait§', with: ''}, {replace: '^§[\s\S]*$', with: ''}]}
+    prio: {template: '{method}|{priority}', normalize: [{replace: '//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#[^\n]*', with: ''}, {replace: '\|\s+', with: '|'}, {replace: '\s+$', with: ''}, {replace: '^\w+\|$', with: '0'}, {replace: '^\w+\|', with: ''}]}
+    pk: {template: '§{this_cls}§{pcref}{pcu}', normalize: [{replace: '§(?:self|static)(?=::)', with: ''}, {replace: '^§[^§]*§', with: ''}, {replace: '^§', with: '@'}]}
+    ph: {template: '§{here_ns}§{pcu}', normalize: [{replace: '§', with: ''}]}
+  id:
+    template: '{key}|{in_subscriber}|subscribed|{this_cls}::{method}'
+    resolve: [bound_first_segment]
+    separator: '::'
+    normalize: [{replace: '\|[^|]*\|subscribed\|', with: '|subscribed|'}]
+  line: {capture: method}
+  emits: [{node: {type: drupal.event_use}}]
+  confidence: inferred
+
+- rule: event_subscribed_use_later_listener
+  reads: file
+  in: [source]
+  match: *later_listener
+  values: *later_values
+  id:
+    template: '{key}|{in_subscriber}|subscribed|{this_cls}::{method}'
+    resolve: [bound_first_segment]
+    separator: '::'
+    normalize: [{replace: '\|[^|]*\|subscribed\|', with: '|subscribed|'}]
+  line: {capture: method}
+  emits:
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{pk}', resolve: [{full_if_prefixed: '@'}, {full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{ph}', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_bound, from: this_node, to: {template: 'bound|{key}|{this_cls}::{method}', type: drupal.event_use}}}
+  - {edge: {kind: use_names_listener, from: this_node, to: {template: '{this_cls}::{method}', types: [php.method], on_miss: unresolved}, attributes: {priority: {template: '{prio}'}}}}
+  - {edge: {kind: use_has_priority, from: this_node, to: {template: '{key}|subscribed|{this_cls}::{method}', resolve: [bound_first_segment], separator: '::', type: drupal.event_use}, attributes: {priority: {template: '{prio}'}}}}
+  confidence: inferred
+
+- rule: event_subscribed_use_own_class_later
+  reads: file
+  in: [source]
+  match: *later_listener
+  values: *later_values
+  id:
+    template: '{in_subscriber}|{this_cls}::{own}|subscribed_here|{this_cls}::{method}'
+    normalize: [{replace: '^[^|]*\|', with: ''}]
+  line: {capture: method}
+  emits: [{node: {type: drupal.event_use}}]
+  confidence: inferred
+
+- rule: event_subscribed_use_own_class_later_listener
+  reads: file
+  in: [source]
+  match: *later_listener
+  values: *later_values
+  id:
+    template: '{in_subscriber}|{this_cls}::{own}|subscribed_here|{this_cls}::{method}'
+    normalize: [{replace: '^[^|]*\|', with: ''}]
+  line: {capture: method}
+  emits:
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{pk}', resolve: [{full_if_prefixed: '@'}, {full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{ph}', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_names_listener, from: this_node, to: {template: '{this_cls}::{method}', types: [php.method], on_miss: unresolved}, attributes: {priority: {template: '{prio}'}}}}
+  - {edge: {kind: use_has_priority, from: this_node, to: {template: '{this_cls}::{own}|subscribed_here|{this_cls}::{method}', type: drupal.event_use}, attributes: {priority: {template: '{prio}'}}}}
+  confidence: inferred
+
+- rule: event_subscribed_use_own_class_later_trait_site
+  reads: file
+  in: [source]
+  match: *later_listener
+  values: *later_values
+  id: {template: '{tmark}'}
+  line: {capture: method}
+  emits: [{node: {type: drupal.event_use}}]
+  confidence: inferred
+
+- rule: event_key_in_namespace_later
+  reads: file
+  in: [source]
+  match: *later_listener
+  values: *later_values
+  id:
+    template: '{in_subscriber}|{here_ns}{class}::{constant}|subscribed_here|{this_cls}::{method}'
+    normalize: [{replace: '^[^|]*\|', with: ''}]
+  line: {capture: method}
+  emits: [{node: {type: drupal.event_use}}]
+  confidence: inferred
+
+- rule: event_key_in_namespace_later_listener
+  reads: file
+  in: [source]
+  match: *later_listener
+  values: *later_values
+  id:
+    template: '{in_subscriber}|{here_ns}{class}::{constant}|subscribed_here|{this_cls}::{method}'
+    normalize: [{replace: '^[^|]*\|', with: ''}]
+  line: {capture: method}
+  emits:
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{pk}', resolve: [{full_if_prefixed: '@'}, {full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_priority_constant, from: this_node, to: {template: '{ph}', types: [drupal.class_constant]}}}
+  - {edge: {kind: use_names_listener, from: this_node, to: {template: '{this_cls}::{method}', types: [php.method], on_miss: unresolved}, attributes: {priority: {template: '{prio}'}}}}
+  confidence: inferred
+
+- rule: event_key_in_namespace_later_priority
+  reads: file
+  in: [source]
+  match: *later_listener
+  values: *later_values
+  id:
+    template: '{in_subscriber}|{here_ns}{class}::{constant}|subscribed_here|{this_cls}::{method}'
+    normalize: [{replace: '^[^|]*\|', with: ''}]
+  line: {capture: method}
+  emits: [{edge: {kind: use_priority_constant, from: this_node, to: {template: '{pk}', resolve: [{full_if_prefixed: '@'}, {full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', types: [drupal.class_constant]}}}, {edge: {kind: use_priority_constant, from: this_node, to: {template: '{ph}', types: [drupal.class_constant]}}}, {edge: {kind: use_has_priority, from: this_node, to: {template: '{here_ns}{class}::{constant}|subscribed_here|{this_cls}::{method}', type: drupal.event_use}, attributes: {priority: {template: '{prio}'}}}}]
+  confidence: inferred
+
+- rule: event_subscribed_by_text
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::(?<event>(?<cc>[^|]+)::(?<cn>[A-Z][A-Z0-9_]*))\|subscribed\|(?<listener>(?<lc>[^|]+)::(?<lm>\w+))$'}, {id_matches: '^(?<use_id>[\s\S]+)$'}]
+    unless: [&trait_user [{node: 'php.type::{lc}'}, {incoming_edge: mixes_in}, {try: [{incoming_edge: mixes_in}]}, {ancestors: [inherits, implements]}, {id_matches: '^php\.type::(?:Symfony\\Component\\EventDispatcher\\EventSubscriberInterface|Drupal\\Core\\EventSubscriber\\(?:HttpExceptionSubscriberBase|DefaultExceptionHtmlSubscriber|CustomPageExceptionHtmlSubscriber)|Drupal\\Core\\Routing\\(?:RouteSubscriberBase|StaticRouteDiscoveryBase)|Drupal\\Core\\Config\\(?:ConfigImportValidateEventSubscriberBase|ConfigFactoryOverrideBase))$'}]]
+    follow:
+    - try: [{edge: use_dispatcher}, {edge_attribute: dispatcher}]
+    - try: [{edge: use_names_listener}, {edge_attribute: priority}]
+    - try: [{edge: use_has_priority}, {edge_attribute: priority}]
+    - try: [{node: 'php.type::{cc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<cd>.+)$'}, {not: [{node: 'php.private_constant::{cd}::{cn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{cd}$'}]}]}, {node: 'drupal.class_constant::{cd}::{cn}'}, {id_matches: '^drupal\.class_constant::(?<event>.+)$'}]
+    - node: 'drupal.class_constant::{event}'
+    - edge: has_constant_text
+    - id_matches: '^drupal\.constant_text::(?<text>.+)$'
+    - try: [{node: 'php.type::{lc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<lc>.+)$'}, {not: [{node: 'php.trait_abstract_method::{lc}::{lm}'}]}, {not: [{node: 'php.private_method::{lc}::{lm}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{lc}$'}]}]}, {node: 'php.method::{lc}::{lm}'}]
+    - node: 'php.method::{lc}::{lm}'
+    - id_matches: '^(?<target_id>[\s\S]+)$'
+    - try: [{node: '{use_id}'}, {edge: use_priority_constant}, {id_matches: '^drupal\.class_constant::(?<pc>.+)::(?<pn>[A-Z_][A-Z0-9_]*)$'}, {node: 'php.type::{pc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<pcd>.+)$'}, {not: [{node: 'php.private_constant::{pcd}::{pn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{pcd}$'}]}]}, {node: 'drupal.class_constant::{pcd}::{pn}'}, {edge: has_constant_int}, {id_matches: '^drupal\.constant_int::(?<priority>-?\d+)$'}, {node: '{target_id}'}]
+  emits: [{edge: {kind: subscribed_by, from: {template: '{text}', types: [drupal.event]}, to: matched_node, attributes: {priority: {template: '{priority}'}, dispatcher: {template: '{dispatcher}'}}}}]
+  confidence: inferred
+
+# untexted is captured only where no mapped file gives the constant a text.
+
+- rule: event_subscribed_by_text_here
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::(?<event>(?<cc>(?<ns>(?:[^|\\]*\\)*?)(?<wr>[^|]*?))::(?<cn>[A-Z][A-Z0-9_]*))\|subscribed_here\|(?<listener>(?<lc>(?P=ns)[^|\\]+)::(?<lm>\w+))$'}, {id_matches: '^(?<use_id>[\s\S]+)$'}]
+    unless: &key_bound [[{node: 'drupal.event_use::bound|{wr}::{cn}|{listener}'}], *trait_user]
+    follow:
+    - try: [{edge: use_dispatcher}, {edge_attribute: dispatcher}]
+    - try: [{edge: use_names_listener}, {edge_attribute: priority}]
+    - try: [{edge: use_has_priority}, {edge_attribute: priority}]
+    - try: [{node: 'php.type::{cc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<cd>.+)$'}, {not: [{node: 'php.private_constant::{cd}::{cn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{cd}$'}]}]}, {node: 'drupal.class_constant::{cd}::{cn}'}, {id_matches: '^drupal\.class_constant::(?<event>.+)$'}]
+    - node: 'drupal.class_constant::{event}'
+    - edge: has_constant_text
+    - id_matches: '^drupal\.constant_text::(?<text>.+)$'
+    - try: [{node: 'php.type::{lc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<lc>.+)$'}, {not: [{node: 'php.trait_abstract_method::{lc}::{lm}'}]}, {not: [{node: 'php.private_method::{lc}::{lm}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{lc}$'}]}]}, {node: 'php.method::{lc}::{lm}'}]
+    - node: 'php.method::{lc}::{lm}'
+    - id_matches: '^(?<target_id>[\s\S]+)$'
+    - try: [{node: '{use_id}'}, {edge: use_priority_constant}, {id_matches: '^drupal\.class_constant::(?<pc>.+)::(?<pn>[A-Z_][A-Z0-9_]*)$'}, {node: 'php.type::{pc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<pcd>.+)$'}, {not: [{node: 'php.private_constant::{pcd}::{pn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{pcd}$'}]}]}, {node: 'drupal.class_constant::{pcd}::{pn}'}, {edge: has_constant_int}, {id_matches: '^drupal\.constant_int::(?<priority>-?\d+)$'}, {node: '{target_id}'}]
+  emits: [{edge: {kind: subscribed_by, from: {template: '{text}', types: [drupal.event]}, to: matched_node, attributes: {priority: {template: '{priority}'}, dispatcher: {template: '{dispatcher}'}}}}]
+  confidence: inferred
+
+# untexted is captured only where no mapped file gives the constant a text.
+- rule: event_subscribed_by_constant
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::(?<event>(?<cc>[^|]+)::(?<cn>[A-Z][A-Z0-9_]*))\|subscribed\|(?<listener>(?<lc>[^|]+)::(?<lm>\w+))$'}, {id_matches: '^(?<use_id>[\s\S]+)$'}]
+    unless: [*trait_user]
+    follow:
+    - try: [{edge: use_dispatcher}, {edge_attribute: dispatcher}]
+    - try: [{edge: use_names_listener}, {edge_attribute: priority}]
+    - try: [{edge: use_has_priority}, {edge_attribute: priority}]
+    - node: 'drupal.event_use::{event}|subscribed|{listener}'
+    - try: [{node: 'php.type::{cc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<cd>.+)$'}, {not: [{node: 'php.private_constant::{cd}::{cn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{cd}$'}]}]}, {node: 'drupal.class_constant::{cd}::{cn}'}, {id_matches: '^drupal\.class_constant::(?<event>.+)$'}]
+    - try: [{node: 'drupal.class_constant::{event}'}, {edge: has_constant_text}]
+    - id_matches: '^(?:drupal\.constant_text::|drupal\.(?:event_use|class_constant)::(?<untexted>))'
+    - try: [{node: 'php.type::{lc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<lc>.+)$'}, {not: [{node: 'php.trait_abstract_method::{lc}::{lm}'}]}, {not: [{node: 'php.private_method::{lc}::{lm}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{lc}$'}]}]}, {node: 'php.method::{lc}::{lm}'}]
+    - node: 'php.method::{lc}::{lm}'
+    - id_matches: '^(?<target_id>[\s\S]+)$'
+    - try: [{node: '{use_id}'}, {edge: use_priority_constant}, {id_matches: '^drupal\.class_constant::(?<pc>.+)::(?<pn>[A-Z_][A-Z0-9_]*)$'}, {node: 'php.type::{pc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<pcd>.+)$'}, {not: [{node: 'php.private_constant::{pcd}::{pn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{pcd}$'}]}]}, {node: 'drupal.class_constant::{pcd}::{pn}'}, {edge: has_constant_int}, {id_matches: '^drupal\.constant_int::(?<priority>-?\d+)$'}, {node: '{target_id}'}]
+  emits: [{edge: {kind: subscribed_by, from: {template: '{event}{untexted}', types: [drupal.event]}, to: matched_node, attributes: {priority: {template: '{priority}'}, dispatcher: {template: '{dispatcher}'}}}}]
+  confidence: inferred
+
+- rule: event_subscribed_in_namespace
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::(?<event>(?<cc>(?<ns>(?:[^|\\]*\\)*?)(?<wr>[^|]*?))::(?<cn>[A-Z][A-Z0-9_]*))\|subscribed_here\|(?<listener>(?<lc>(?P=ns)[^|\\]+)::(?<lm>\w+))$'}, {id_matches: '^(?<use_id>[\s\S]+)$'}]
+    unless: *key_bound
+    follow:
+    - try: [{edge: use_dispatcher}, {edge_attribute: dispatcher}]
+    - try: [{edge: use_names_listener}, {edge_attribute: priority}]
+    - try: [{edge: use_has_priority}, {edge_attribute: priority}]
+    - try: [{node: 'php.type::{cc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<cd>.+)$'}, {not: [{node: 'php.private_constant::{cd}::{cn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{cd}$'}]}]}, {node: 'drupal.class_constant::{cd}::{cn}'}, {id_matches: '^drupal\.class_constant::(?<event>.+)$'}]
+    - try: [{node: 'drupal.class_constant::{event}'}, {edge: has_constant_text}]
+    - id_matches: '^(?:drupal\.constant_text::|drupal\.(?:event_use|class_constant)::(?<untexted>))'
+    - try: [{node: 'php.type::{lc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<lc>.+)$'}, {not: [{node: 'php.trait_abstract_method::{lc}::{lm}'}]}, {not: [{node: 'php.private_method::{lc}::{lm}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{lc}$'}]}]}, {node: 'php.method::{lc}::{lm}'}]
+    - node: 'php.method::{lc}::{lm}'
+    - id_matches: '^(?<target_id>[\s\S]+)$'
+    - try: [{node: '{use_id}'}, {edge: use_priority_constant}, {id_matches: '^drupal\.class_constant::(?<pc>.+)::(?<pn>[A-Z_][A-Z0-9_]*)$'}, {node: 'php.type::{pc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<pcd>.+)$'}, {not: [{node: 'php.private_constant::{pcd}::{pn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{pcd}$'}]}]}, {node: 'drupal.class_constant::{pcd}::{pn}'}, {edge: has_constant_int}, {id_matches: '^drupal\.constant_int::(?<priority>-?\d+)$'}, {node: '{target_id}'}]
+  emits: [{edge: {kind: subscribed_by, from: {template: '{event}{untexted}', types: [drupal.event]}, to: matched_node, attributes: {priority: {template: '{priority}'}, dispatcher: {template: '{dispatcher}'}}}}]
+  confidence: inferred
+
+# A key whose method the subscriber's class does not declare and a mapped ancestor does: the
+# method as written, which the _listener twin left as an end, is taken back at the key, so the
+# edge above reaches the ancestor's method alone.
+- rule: key_method_on_ancestor
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::.*\|subscribed(?:_here)?\|(?<lc>[^|]+)::(?<lm>\w+)$'}, {id_matches: '^(?<use_id>[\s\S]+)$'}]
+    follow:
+    - node: 'php.type::{lc}'
+    - id_matches: '^(?<from_node>.+)$'
+    - edge: inherits
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<d>.+)$'
+    - not: [{node: 'php.trait_abstract_method::{d}::{lm}'}]
+    - not: [{node: 'php.private_method::{d}::{lm}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{d}$'}]}]
+    - node: 'php.method::{d}::{lm}'
+    - not: [{node: 'php.private_method::{lc}::{lm}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{lc}$'}]}]
+    - node: 'php.method::{lc}::{lm}'
+    unless: [[{node: 'php.type::{lc}'}, {edge: contains}, {id_matches: '^php\.method::{lc}::{lm}$'}]]
+  emits: [{withhold: matched_node}]
+  confidence: inferred

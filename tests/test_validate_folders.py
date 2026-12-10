@@ -231,3 +231,21 @@ def test_validate_takes_a_folder_name_a_dependency_declares(tmp_path, capsys, mo
     code, problems = _named_folder(tmp_path, capsys, monkeypatch, extra, depends="[u]")
 
     assert (code, folder_problems(problems)) == (0, [])
+
+
+def test_map_refuses_a_settings_folder_no_loaded_pack_declares(tmp_path, capsys, monkeypatch):
+    plant(tmp_path, src="./src", in_folder="src")
+    settings = tmp_path / ".periplus" / "settings.yml"
+    settings.write_text(settings.read_text() + "folders:\n  nosuch: ./src\n")
+    code, problems = run(tmp_path, capsys, monkeypatch, "map")
+    assert (code, folder_problems(problems)) == (
+        FOLDER_EXIT,
+        [
+            (
+                FOLDER_EXIT,
+                "folder nosuch under folders in the settings is not declared by any loaded "
+                "rutter; they declare: src",
+            )
+        ],
+    )
+    assert not (tmp_path / ".periplus" / "map.json").exists()

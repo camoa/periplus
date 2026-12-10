@@ -1,0 +1,36 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# Every method of a methods list written one item per line, however many it holds, as
+# methods:
+#   - GET
+#   - POST
+# split cuts the list and upper-cases each item as endpoint_method_flow does, so a dash, quotes and
+# a comment after an item make no node.
+
+rules:
+- rule: endpoint_method_listed_node
+  reads: file
+  in: [module_root]
+  match: &m0
+    file: '*.routing'
+    filetype: drupal_yml_text
+    text: (?m)^(?<route>[\w.]+):\n(?:[ \t][^\n]*\n)*?[ \t]+path:[ \t]*['"]?(?<path>/[^'"\n]*)['"]?\n(?:[ \t][^\n]*\n)*?[ \t]+methods:[ \t]*\n(?<m>(?:[ \t]+-[^\n]*\n?)+)
+    split: {group: m, on: '(?:[^A-Za-z#]|#[^\n]*)+'}
+  values: &v0
+    target: {template: '{path}', normalize: [{replace: '\{[^}]+\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    method: {template: '{m}', case: upper}
+  id: {template: 'drupal{target}|{method}'}
+  line: {capture: m}
+  emits:
+  - node: {type: drupal_next.endpoint_method}
+  confidence: declared
+- rule: endpoint_method_listed
+  reads: file
+  in: [module_root]
+  match: *m0
+  values: *v0
+  id: {template: 'drupal{target}|{method}'}
+  line: {capture: m}
+  emits:
+  - edge: {kind: endpoint_method_served_by, from: this_node, to: {template: '{route}'}}
+  confidence: declared

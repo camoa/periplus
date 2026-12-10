@@ -51,7 +51,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["provider", "provider_version", "language", "grammar_version"],
-      "description": "Only a pack that owns a language declares this. A domain pack gets its grammars by depending on packs that own them, because a domain pack owning a language means every domain pack touching that language redeclares it and they drift. Each key of this block and of identity that names a tree node type or a field, and the ast, group_ast, clause and facts of each imports entry in the pack's files, is checked against this grammar before any file is read: a name it does not define is refused, and so is a supertype where a node type is read. The fields: identity.namespace.name_child, identity.attribute.arguments and .argument_name, identity.call_argument_name, and the values of an imports entry's facts; identity.call_arguments is a field or a node type.",
+      "description": "A pack that owns a language declares this. A domain pack gets its grammars by depending on packs that own them, because a domain pack owning a language means every domain pack touching that language redeclares it and they drift. A pack that depends on the owner and declares the same file type may pin the same grammar to add keys: the grammar and identity blocks of every loaded pack that declares a file type and pins a grammar combine in load order. A key the others leave out is taken, a list gains the entries it lacks, the first pack's first, and a key set to two different values is refused, naming both packs; identity.qualified_name.parts is one value, and so is the form of identity.namespace, path_value or declaration with name_child. The imports entries of their files add up by ast, and two packs' different entries for one ast are refused. A pack that writes identity, a key of this block past the pin, or imports entries, and pins no grammar or declares no file type read as a tree, is refused. Each key of this block and of identity that names a tree node type or a field, and the ast, group_ast, clause and facts of each imports entry in the pack's files, is checked against this grammar before any file is read: a name it does not define is refused, and so is a supertype where a node type is read. The fields: identity.namespace.name_child, identity.attribute.arguments and .argument_name, identity.call_argument_name, and the values of an imports entry's facts; identity.call_arguments is a field or a node type.",
       "properties": {
         "provider":         {"enum": ["tree-sitter"]},
         "provider_version": {"$ref": "#/$defs/exactVersion"},
@@ -61,12 +61,13 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["node", "scope", "name"],
-          "description": "A class constant read as a call's or an attribute's argument: the tree node type of the access, the node types its first named child, the scope, may have, and the node types its last named child, the constant's name, may have. A scope that is a written name resolves as one. A scope whose text enclosing lists is the enclosing class, and any other scope stands for no text; without enclosing, no scope is. The argument then stands for the text the run read declared for that constant. A pack that reads the file type may declare it, and the first such pack in load order is used.",
+          "description": "A class constant read as a call's or an attribute's argument: the tree node type of the access, the node types its first named child, the scope, may have, and the node types its last named child, the constant's name, may have. A scope that is a written name resolves as one. A scope whose text enclosing lists is the enclosing class, and any other scope stands for no text; without enclosing, no scope is. The argument then stands for the text the run read declared for that constant. A pack that reads the file type may declare it, and its keys combine with those of the other packs that declare the file type, as the grammar block says.",
           "properties": {
             "node":  {"type": "string", "minLength": 1},
             "scope": {"type": "array", "items": {"type": "string"}, "minItems": 1},
             "name":  {"type": "array", "items": {"type": "string"}, "minItems": 1},
-            "enclosing": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+            "enclosing": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "names_scope": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "description": "The texts of a constant's name that make the access stand for the full name of its scope, not for a declared text. A source {argument: N, qualified: true} reads such an argument."}
           }
         },
         "constant_declaration": {
@@ -214,7 +215,7 @@
     "identity": {
       "type": "object",
       "additionalProperties": false,
-      "description": "How this language composes a qualified name and reads names, attributes and call arguments in its tree. Closed: a key the engine does not read is refused.",
+      "description": "How this language composes a qualified name and reads names, attributes and call arguments in its tree. Closed: a key the engine does not read is refused. The blocks of the packs that declare one file type and pin a grammar combine as the grammar block says: a pack that extends another adds keys and list entries, and does not change a value the other sets.",
       "properties": {
         "qualified_name": {
           "type": "object",
@@ -246,7 +247,24 @@
           },
           "description": "The resolution steps a written name goes through, in order: a step that takes no text, or a mapping of one step to its text."
         },
-        "comment": {"type": "string", "description": "The tree node type of a comment, where a docblock and an annotation are read."},
+        "comment": {"type": "string", "description": "The tree node type of a comment, where a docblock and an annotation are read. A rule with a docblock source or an annotation is not executed when the grammar of its file type has none."},
+        "comment_run": {"type": "string", "description": "A pattern, searched in a comment's text, that makes the docblock a run of comments: the comment right before the declaration and each earlier comment that fits it, when the docblock's comment fits it too. A comment joins the run when it ends on the line before the next one starts and no code ends on the line it starts on. The run is read as one text, its comments joined in source order, each at its own line. Without it, the docblock is one comment."},
+        "annotation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["line_prefix", "sigil", "arguments", "groups", "quote", "key_value", "entry_separator", "margin"],
+          "description": "How an annotation is written in a docblock, which an annotation rule needs. An annotation is the sigil, its name, and its body between the arguments' marks, at the start of a comment line after the line prefix. Its name is word characters and those of qualified_name.separator. Each mark is one character, and a quoted text cannot hold its quote mark.",
+          "properties": {
+            "line_prefix": {"type": "string", "description": "A pattern of what may stand on a comment line before an annotation's sigil, such as the comment's opening mark and spaces."},
+            "sigil": {"type": "string", "minLength": 1, "description": "The text that starts an annotation, right before its name."},
+            "arguments": {"type": "string", "minLength": 2, "maxLength": 2, "description": "The marks that open and close an annotation's body, as ()."},
+            "groups": {"type": "string", "minLength": 2, "maxLength": 2, "description": "The marks that open and close a group of entries that is a key's value, as {}."},
+            "quote": {"type": "string", "minLength": 1, "maxLength": 1, "description": "The mark around a quoted text."},
+            "key_value": {"type": "string", "minLength": 1, "maxLength": 1, "description": "The mark between an entry's key and its value."},
+            "entry_separator": {"type": "string", "minLength": 1, "maxLength": 1, "description": "The mark between two entries of a body or a group."},
+            "margin": {"type": "string", "description": "The characters stripped around a key or a value, such as spaces and the comment's own marks at the start of a line."}
+          }
+        },
         "attribute": {
           "type": "object",
           "additionalProperties": false,
@@ -261,7 +279,7 @@
             "literal_content": {"type": "string"}
           }
         },
-        "call_arguments": {"type": "string", "description": "The tree field of a call that holds its arguments, read by an id or a reference end from {argument: N}; on a call node without that field, its first named child of that node type. Default: arguments."},
+        "call_arguments": {"type": "string", "description": "The tree field of a call that holds its arguments, read by an id or a reference end from {argument: N}; on a call node without that field, its first named child of that node type. No default: a rule that reads an argument is not executed without it."},
         "call_argument": {"type": "string", "description": "The tree node type that holds one argument of a call; its value is its last named child. Without it, each named child of the arguments field is one argument, a comment or other extra node left out."},
         "call_argument_name": {"type": "string", "description": "The field of an argument that holds its name. A named argument is found by its name, not its position, and its value is its last named child."},
         "call_literals": {"type": "array", "items": {"type": "string"}, "description": "The tree node types of a call argument's text literal. Without them, no argument is a text literal."},

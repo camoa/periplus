@@ -1,0 +1,49 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A route with no methods line accepts every method. Its endpoint_served_by edge holds methods:
+# any, and each method a Next.js module calls on that endpoint gets its method node at the route's
+# path line, served by the route. A blank line or a comment inside the route stops nothing. A
+# methods line at the route's own indent withholds the mark, so a method the route does not list
+# stays referenced; methods: [] lists none, as Symfony reads it, and withholds nothing. A methods
+# key nested deeper, as under options, is not the route's.
+
+edge_attributes:
+- name: methods
+  on: [endpoint_served_by]
+  description: "any, when the route lists no methods and so accepts every HTTP method"
+
+rules:
+- rule: endpoint_served_by_route_any_method
+  reads: file
+  in: [module_root]
+  match:
+    file: '*.routing'
+    filetype: drupal_yml_text
+    text: (?m)^(?<route>[\w.]+):\n(?=(?:[ \t]*+(?:#[^\n]*+)?\n)*+(?<ind>[ \t]++)[^ \t\n#])(?!(?:[ \t][^\n]*+\n|#[^\n]*+\n|\n)*?(?P=ind)methods:(?![ \t]*+\[[ \t]*+\][ \t]*+(?:#[^\n]*+)?$))(?:[ \t][^\n]*+\n)*?[ \t]+path:[ \t]*['"]?(?<path>/[^'"\n]*)
+  values:
+    target: {template: '{path}', normalize: [{replace: '\{[^}]+\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+  id: {template: '{route}'}
+  line: {capture: path}
+  emits:
+  - edge: {kind: endpoint_served_by, from: {template: 'drupal{target}'}, to: this_node, attributes: {methods: {template: any}}}
+  confidence: declared
+
+- rule: endpoint_method_any_node
+  reads: map
+  match: &called
+    node_type: typescript.module
+    follow:
+    - edge: calls_endpoint_method
+    - id_matches: '^drupal_next\.endpoint_method::(?<endpoint>[^|]+)\|(?<method>[A-Z]+)$'
+    - node: 'drupal_next.endpoint::{endpoint}'
+    - edge: endpoint_served_by
+    - edge_attribute: methods
+    - place: edge
+  id: {template: '{endpoint}|{method}'}
+  emits: [{node: {type: drupal_next.endpoint_method}}]
+  confidence: inferred
+- rule: endpoint_method_any
+  reads: map
+  match: *called
+  emits: [{edge: {kind: endpoint_method_served_by, from: {template: '{endpoint}|{method}', type: drupal_next.endpoint_method}, to: matched_node}}]
+  confidence: inferred

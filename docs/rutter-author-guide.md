@@ -16,7 +16,8 @@ walks through them. [Text spans](rutter-author-guide-text.md) covers nested regi
 [Second children and id patterns](rutter-author-guide-abilities.md) tests a call's class and its
 method in one rule, and keeps an id only when its source fits a pattern. [Map rules](rutter-author-guide-map-rules.md) chain files.
 [Tree references](rutter-author-guide-references.md) covers calls read from a parse tree, tables,
-`add_table_rows`, `in_table` and `encloses_for`.
+`add_table_rows`, `in_table` and `encloses_for`. [Joining two stacks](joining-two-stacks.md)
+joins a front end to its back end, or any two stacks, through one node both sides name.
 
 Before you write a workaround, check whether one of these abilities states the shape:
 
@@ -26,15 +27,62 @@ Before you write a workaround, check whether one of these abilities states the s
 - One join that differs only by a name or a type: an `in_table` follow step with `value`, and an
   end typed `types: ['{name}']`, in place of one rule per row
   ([Map rules](rutter-author-guide-map-rules.md#a-table-in-place-of-one-rule-per-row)).
+- A climb that must pass over some candidates, such as a member declared without a body: a
+  `not: [<steps>]` follow step refuses the candidate, and `ancestors` moves on
+  ([Refuse a candidate and climb on](rutter-author-guide-map-rules.md#refuse-a-candidate-and-climb-on)).
+- The nearest folder, or longest dotted name, at any depth: a `prefixes` follow step tries each
+  prefix of a value, nearest first, or every one with `every: true`, in place of one rule per
+  depth
+  ([The nearest match at any depth](rutter-author-guide-map-rules.md#the-nearest-match-at-any-depth)).
 - A join that shows the code names no target: a map rule emits a node with
   `resolution: runtime`, in one last pass
   ([Map rules](rutter-author-guide-map-rules.md#mark-a-place-decided-at-run-time)).
+- Every node of a type should have an edge, and a reader should see where none was found: a map
+  rule that emits only a declared attribute with a `mark`, with an `unless` chain on that edge; it
+  runs in one last pass
+  ([Map rules](rutter-author-guide-map-rules.md#say-where-an-expected-edge-was-not-found)).
+- A docblock that repeats one kind of line, one per parameter or per reference:
+  `{docblock: <pattern>, each: true}`, one fire per match with `{index}`
+  ([Every match in the docblock](rutter-author-guide-abilities.md#every-match-in-the-docblock)).
 - A group of entries in a docblock annotation: `match.each` with one or two stars, in place of a
   rule per key or per position
   ([Every entry of a group](rutter-author-guide-abilities.md#every-entry-of-a-group-in-a-docblock-annotation)).
+- Several like children of one tree node, such as a call's arguments or the keys of a
+  destructuring pattern: `match.each: {child, of, pattern}` on a declaration or reference rule,
+  one fire per child with `{index}`, in place of a rule per position
+  ([Every child of a matched node](rutter-author-guide-abilities.md#every-child-of-a-matched-node)).
+- A list written in one value, as `@tags a, b, c` or `names: x, y`: `split: {group, on}` on a text
+  rule's match or a docblock source, one fire per item with `{index}`, in place of a rule per
+  position
+  ([Every item of a list in one value](rutter-author-guide-abilities.md#every-item-of-a-list-in-one-value)).
+- A list whose items may hold the separator, as `['a, b', '@x']`: `item: <pattern>` in a text
+  rule's split reads item, separator, item from the start, and its one named group picks the value
+  ([Items that hold the separator](rutter-author-guide-abilities.md#items-that-hold-the-separator)).
+- Records with no key of their own, one per line, as table rows that can repeat every cell:
+  `{line}` in the id, the line the fire sits at; the id then changes when a line above it moves
+  ([The line in the id](rutter-author-guide-abilities.md#a-record-with-no-key-of-its-own-the-line-in-the-id)).
+- Several annotations of one docblock, when a later rule must pick one by its name:
+  `annotation: '*'`, once per annotation at the top level, with the name as `{annotation}`; the id
+  wraps one key's value, or the value written first without a key, `annotation_key: '0'`
+  ([Every annotation of a docblock](rutter-author-guide-abilities.md#every-annotation-of-a-docblock-whatever-its-name)).
+- A docblock that stands past a line comment or above the namespace statement:
+  `match.docblock_across` with the node types that may stand between
+  ([A docblock further back](rutter-author-guide-abilities.md#a-docblock-further-back)).
+- Annotations in a language whose comments differ, or a doc comment written as several line
+  comments: `identity.annotation` and `identity.comment_run` in the manifest
+  ([Annotations in another language](rutter-author-guide-abilities.md#annotations-and-doc-comments-in-another-language)).
 - A match that is not the rule's business, such as a call in a closure or in an attribute:
-  `within` or `not_within`, on a declaration or a reference rule
+  `within` or `not_within`, on a declaration or a reference rule; an entry
+  `{type, field}` tells the left side of an assignment from the right. `direct: true` asks that
+  the match be the field's own child, so check the grammar's tree first. `with: {field, kind,
+  text}` on the entry tests another child of that node, so `delete x` and `typeof x` differ
   ([The method around a match](rutter-author-guide-abilities.md#a-field-resolved-through-the-imports-and-the-method-around-a-match)).
+- A call that names a class by a constant, as `Name::class`: `{argument: N, qualified: true}`,
+  with the constant's names under the grammar's `constant_access.names_scope`
+  ([A class a call's argument names](rutter-author-guide-abilities.md#a-class-a-calls-argument-names)).
+- A data edge end that needs a name the rule computes, such as its owner: name the rule's
+  `values`, `file_stem` or `key` in the end's template
+  ([One rule of each shape](#one-rule-of-each-shape)).
 - A class tested by its full name after the imports: `fill: qualified_name` on a reference rule's
   `in_table` or `not_in_table`
   ([Tree references](rutter-author-guide-references.md#a-name-tested-against-a-table-in_table-and-not_in_table)).
@@ -84,6 +132,134 @@ $ cp -r "$REPO"/examples/second-stack/packs/. .periplus/packs/
 $ cp "$REPO"/examples/second-stack/settings.yml .periplus/settings.yml
 ```
 
+## Adding grammar keys to a rutter you extend
+
+A rutter that reads a file as a tree pins a grammar in its manifest's `grammar` block, and says
+in its `identity` block how the language's tree reads: the comment's node type, the node types of
+a written name, the call keys. Every loaded rutter that declares the file type and pins a grammar
+gives keys to one grammar for that file type. The keys combine in load order, dependencies first,
+so the pin order in the settings does not change them:
+
+- A key the other rutters leave out is taken.
+- A list, such as `written_names` or `call_literals`, gains the entries it lacks: the first
+  rutter's entries first, then each later rutter's new ones.
+- A key set twice to one value is that value.
+- A key set to two values, such as two `comment` types, refuses the map and `periplus validate`,
+  naming both manifests, the key and both values. `qualified_name.parts` counts as one value,
+  since its order makes the full name. So does the namespace: `namespace.path_value` and
+  `namespace.declaration` with `name_child` are two forms of it, and a rutter that gives the other
+  form is refused, naming both forms. A key the engine reads with a default when the first
+  rutter leaves it out counts as set to that default: `call_argument`, `call_argument_name`,
+  `attribute.argument` and `attribute.argument_name` to none, and `resolve` to `as_written`.
+- The `imports` entries of the rutters' files add up by the statement each reads, its `ast`: a
+  rutter may add entries for a statement no earlier rutter reads. Entries for a statement another
+  rutter already reads must be the same, or the map is refused, naming both files and both
+  entries.
+
+So a rutter adds to the grammar of a rutter it extends, and it cannot change a value that rutter
+sets: the other rutter's rules read the grammar too. The rule holds for two rutters that do not
+depend on each other as well.
+
+The bundled `go_basic` declares no comment type, and a rule that reads a docblock needs one. This
+rutter depends on `go_basic`, declares the file type with `files.extends`, pins the same grammar,
+and adds the comment type and the node type of a type's name to the written names:
+
+<!-- example extend-grammar: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - go_basic@0.0.4
+  - gox@0.0.1
+values:
+  go_module: example.com/app
+```
+
+<!-- example extend-grammar: .periplus/packs/gox@0.0.1/pack.yaml -->
+```yaml
+pack: gox
+version: 0.0.1
+depends: [go_basic]
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: go
+  grammar_version: "0.25.0"
+identity:
+  comment: comment
+  written_names: [type_identifier]
+files:
+  extends: go_basic
+  types:
+    go: {endings: [go], reader: tree}
+```
+
+<!-- example extend-grammar: .periplus/packs/gox@0.0.1/rules/gox.yaml -->
+```yaml
+node_types:
+- {name: gox.ref, id_namespace: gox.ref}
+edge_kinds:
+- {kind: embeds, from: go.struct, to: go.struct, description: the struct embeds that struct}
+rules:
+- rule: ref
+  reads: file
+  in: [go_source]
+  match: {declaration: function_declaration, name_child: name, filetype: go}
+  id:
+    from: [declared_name, {docblock: '@ref\s+(?<target>\w+)', each: true}]
+    template: '{declared_name}:{index}:{target}'
+  emits: [{node: {type: gox.ref}}]
+  confidence: declared
+- rule: embeds
+  reads: file
+  in: [go_source]
+  match: {reference: field_declaration, name_child: type, filetype: go, whole_written: true}
+  emits: [{edge: {kind: embeds, from: enclosing_declaration, to: {types: [go.struct]}}}]
+  confidence: declared
+```
+
+<!-- example extend-grammar: shop/shop.go -->
+```go
+package shop
+
+type Base struct{}
+
+type Leaf struct {
+	Base
+}
+
+/* @ref ledger
+   @ref journal */
+func Total() {}
+```
+
+`periplus validate gox` reports no problem, and the map holds `gox.ref::Total:1:ledger` and
+`gox.ref::Total:2:journal`, and an `embeds` edge from `go.struct::example.com/app/shop.Leaf` to
+`go.struct::example.com/app/shop.Base`. One grammar serves every rule of the file type, so the
+rules of `go_basic` read the combined `written_names` too: a list entry a rutter adds widens what
+every rule on that file type resolves.
+
+Without `comment: comment`, the rule `ref` is not executed:
+
+```text
+gox/rules/gox.yaml: the rule ref cannot be executed: the grammar for go declares no identity.comment; a rutter that depends on a pack that declares the grammar may declare it in its own identity block
+```
+
+The same holds for an annotation rule, and for any docblock source, with `each`, `split` or
+`match.docblock_across`. A line `call_arguments: argument_list` in the manifest of `gox` changes a
+value `go_basic` sets, and is refused:
+
+```text
+gox/pack.yaml: identity.call_arguments is argument_list, and go_basic/pack.yaml, which also declares the grammar for go, sets it to arguments; a rutter may add a grammar key or a list entry to the rutters it shares a file type with, not change a value one of them sets
+```
+
+A rutter that writes an `identity` block, a `grammar` key past the pin, or `imports` entries, and
+pins no grammar or declares no file type read as a tree, is refused: no grammar would read those
+keys. The message names the key and what is missing, as
+`gox/pack.yaml: the key identity is accepted and not executed: gox declares no file type read as a tree, so no file type's grammar reads its keys; declare the file type, as files.types with reader: tree`.
+Each key a rutter
+gives is checked against the grammar it pins, in messages that name its own manifest; a field it
+names is checked on the node type the combined grammar names, whichever rutter names it.
+
 ## How `init` pins a rutter and places its folders
 
 `periplus init` pins each rutter on the search path whose `detect` block matches the project. The
@@ -121,6 +297,42 @@ whose rules reach only absent optional folders gets no row.
 an `optional_folders` item or a detector path names, in braces or as the key, that neither the
 rutter nor a rutter it depends on declares under `folders`.
 
+## When two rutters give one folder a value
+
+A rutter that names a folder of a rutter it depends on replaces that rutter's value. Two rutters
+that give one folder different values, where neither depends on the other, add their values up
+when both depend on a rutter that gives the folder a value. The folder then stands for every item
+of both, sorted, each once. Here `base` reads `source`, and `shop` and `blog` each narrow it:
+
+```yaml
+# base@0.1.0/pack.yaml
+pack: base
+version: 0.1.0
+depends: []
+folders:
+  source: ./**
+# shop@0.1.0/pack.yaml
+pack: shop
+version: 0.1.0
+depends: [base]
+folders:
+  source: ./shop/**
+# blog@0.1.0/pack.yaml
+pack: blog
+version: 0.1.0
+depends: [base]
+folders:
+  source: ./blog/**
+```
+
+A project that pins `shop` and `blog` reads `source` as `./blog/**` and `./shop/**`, and not the
+rest of the project. A rutter that depends on both replaces the sum with its own value, and a
+`folders` entry in the settings replaces every rutter's. The map report names each folder added up
+this way under `added_folders`, with each rutter's value and the value used, since the rules of
+`base` then read both. Two rutters with no such rutter below both, which may mean different things
+by one name, still stop `periplus map` with exit 18: `folder source has different values in the
+loaded packs: ...`.
+
 ## One rule of each shape
 
 A whole-file rule makes one node per file, at line 1. The id comes from a path value, which the
@@ -148,7 +360,11 @@ module:
 
 A whole-file rule may hold `values`, each a template over path values, settings values,
 `file_stem`, the values before it and, under `match.each`, `key`, with `normalize` and `case` as
-values have elsewhere. Its id may name them:
+values have elsewhere. Its id and its edge ends may name them, and `file_stem` and `key` too; in
+an end's list form, an each part's key fills `key` in place of the fire's; to name the fire's key
+there too, give it a value, as `entry: {template: '{key}'}`, and name `{entry}`. An end may also
+name its pattern's captures and the last segment of a key it reads; any other name is refused at
+load, as it is in the id:
 
 ```yaml
   values:
@@ -158,20 +374,87 @@ values have elsewhere. Its id may name them:
 
 With the settings value `app: shop` and a path value `area` of `lib`, `src/lib/one.sx` gets the
 id `SHOP.LIB.ONE`. A value from a capture or an enclosing span is refused, since the rule has
-neither. A value named `file_stem` or `key` is refused, since the engine gives those names.
+neither. A value named `file_stem` or `key` is refused, since the engine gives those names. A
+value, a path value or a settings value named as a capture of an end or the last segment of a key
+it reads is refused too, since the end would fill that name from the file and the id from the
+value. A name with no value for a file, as a path value whose pattern does not match, makes
+nothing there: the id makes no node and lists no row, and so does a `from: []` end, while a key or
+list end lists `no value for key`.
+
+This rule fires on each job of a configuration file and links it to each step the job lists. The
+end names the rule's value `job`, which holds the fire's key, `file_stem`, and the each part's key:
+
+<!-- example data-ends: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - inv@0.1.0
+```
+
+<!-- example data-ends: .periplus/packs/inv@0.1.0/pack.yaml -->
+```yaml
+pack: inv
+version: 0.1.0
+depends: []
+folders:
+  config: ./config
+files:
+  types:
+    cfg: {endings: [cfg], reader: data, format: yaml}
+```
+
+<!-- example data-ends: config/orders.cfg -->
+```yaml
+jobs:
+  nightly:
+    steps: [load, send]
+```
+
+<!-- example data-ends: .periplus/packs/inv@0.1.0/rules/jobs.yaml -->
+```yaml
+node_types:
+- {name: inv.job, id_namespace: inv.job}
+- {name: inv.step, id_namespace: inv.step}
+edge_kinds:
+- {kind: job_runs, from: inv.job, to: inv.step}
+rules:
+- rule: job_step
+  reads: file
+  in: [config]
+  match: {file: '*', filetype: cfg, each: 'jobs.*'}
+  values:
+    job: {template: '{key}'}
+  id: {template: '{file_stem}.{key}'}
+  emits:
+  - edge:
+      kind: job_runs
+      from: this_node
+      to: {from: [{each: 'steps.*'}], template: '{file_stem}.{job}|{key}'}
+  confidence: declared
+```
+
+`periplus validate inv` reports no problem. `config/orders.cfg` gives `inv.job::orders.nightly`
+two `job_runs` edges at line 3, to `inv.step::orders.nightly|load` and
+`inv.step::orders.nightly|send`.
 
 `match.file` globs the file's stem, its name less its type's ending: `file: mission` reads
 `mission.yaml`. A rule reads the files directly in each folder `in` names; a folder value needs
-`/**` to reach those below. A text rule fires once per match of `match.text`, an RE2 pattern, on a
-file type read as text. A rule names one `filetype`, so a stack that holds one thing in files of
+`/**` to reach those below. A text rule fires once per match of `match.text`, a regular
+expression, on a file type read as text. The engine runs Python's `re`, so a look-ahead such as
+`(?!tmp_)`, a look-behind of fixed width and a back-reference `\1` are accepted in `match.text`, a
+split's `on`, `name_matches`, `id_matches` and a normalize `replace`; a look-behind of varying width
+is refused. To read a column by position, anchor it: `'(?m)^[^,\n]*,(?<key>[^,\n]+)'` reads the
+second. A rule names one `filetype`, so a stack that holds one thing in files of
 several types writes one rule per type.
 Two endings that share sections and spans can be one file type listing both endings, as
 `code: {endings: [inc, theme], reader: text}`; then one rule reads both. `match.ending: theme`
 keeps one of them, and a path value such as `ext: {pattern: '\.(?<ext>\w+)$', template: '{ext}'}`
 tells them apart in an id.
 One rule reads one way: to read a tree type's files as text too, declare a
-second type on that ending under `files.types`, as `php_notes: {endings: [php], reader: text}`; each
-rule takes its own type's path values and sections, and two types read alike are refused. A text
+second type on that ending under `files.types`, as `php_basic` declares
+`php_text: {endings: [php], reader: text}`; each rule takes its own type's path values and
+sections, and two types read alike are refused, so a rutter beside `php_basic` declares `php_text`
+again to add its path values and sections. A text
 rule's node sits at the match's line, its id a template over captures, path values and
 `file_stem`, which a value's template may name too; a value named `file_stem` is refused:
 
@@ -215,8 +498,14 @@ A `replace` pattern may name a path value or a settings value as `{name}`. The e
 value as literal text, escaped, so a dot in the value matches only a dot. With the settings value
 `app_prefix: shop`, `{replace: '^{app_prefix}\.', with: ''}` turns `shop.cart.Basket` into
 `cart.Basket`. The `with` text may name one too, filled in as written: `with: '{app_prefix}-'`
-gives `shop-`. Everything else in `with` is literal text: `$`, `\1` and `\g<0>` stay as written,
-and so does a backslash, so `with: '\{app_prefix}'` gives `\{app_prefix}` and fills nothing in.
+gives `shop-`. Everything else in `with` is literal text, a lone `$` and a backslash included, so
+`with: '\{app_prefix}'` gives `\{app_prefix}` and fills nothing in. `with` never fills a group of
+the `replace` pattern, so a reference in it to a group that pattern has, as `$1`, `${a}`, `\1`,
+`\g<a>` or `$0`, is refused when the pack loads. Text that names no group of the pattern stays
+literal, as `$5.00`, `$$1`, or `${app_prefix}` with the value filled in. To write a literal `$1`
+beside a pattern that has a group 1, make that group non-capturing, `(?:...)`. To move a part,
+capture it in the rule's pattern and write it as `{name}` in the template, or split the step: `{replace: '(?:^|(?<=/))\./', with: ''}` drops each `./`, where
+`'(^|/)\./'` with `'$1'` is refused.
 There is no way to write the text `{app_prefix}` in `with` while `app_prefix` is a value. A path value's own normalize may name settings values only. A name that is neither
 is refused when the pack loads: exit 26 for a rule, exit 19 for a path value. A quantifier such as
 `{2}` stays a quantifier. A brace after an odd number of backslashes stays literal, so
@@ -289,7 +578,24 @@ candidate type could carry is not written, and the map report's Type conflicts s
 node and counts those edges. A boundary classification that reaches such a node changes no type,
 and adds its type to the list as `<type> by <pack>/boundary.<group>`. Only the engine writes
 `type_conflict`: a rule that names it refuses the map with exit 19. Types that share no ancestor
-are two things under one id, and refuse the map with exit 21.
+are two things under one id, and refuse the map with exit 21. The message names the id, the
+types, and each rule that found it, with its file and line. Here the rule `item` reads
+`item bolt` and the rule `part` reads `part bolt`, and both types mint ids in `inv.item`:
+
+```text
+21 inv.item::bolt was found as inv.item, inv.part, which do not lie on one type chain; made by inv/item at notes/stock.note:1, inv/part at notes/stock.note:2; two things share one id: either a rule's id reaches too wide, or the types need one parent
+```
+
+Narrow one rule's id, or declare one type below the other with `parent`. An edge whose end a rule
+found as a type its kind does not allow there refuses the map with exit 22. The message names
+the edge, the type the kind allows, the type found, and each rule that made the edge, with its
+file and line:
+
+```text
+22 the edge kept_with from inv.item::bolt to inv.item::shelf needs inv.item::shelf to be one of inv.item, and it is inv.bin; made by inv/kept_with at notes/stock.note:1; the types the kind kept_with declares in inv at its to end do not allow inv.bin: either the rule reaches too wide, or the kind is declared too narrow
+```
+
+Narrow the rule, or add the type to the kind's `from` or `to`.
 
 Sections are spans of a file type's text that a text rule does not read. A match that starts
 inside one gives nothing, unless the rule lists its name, as `match: {reads_sections: [string]}`. Python's sections are its strings and its comments, the first being:
@@ -343,7 +649,9 @@ node type, such as a `name_child` list, refuses a name that is neither. A supert
 `expression` in some grammars, is the type of no node, so a key that compares a node's type
 refuses it. `body_child` names the node type of the holder's body. A field name is accepted
 there too, and it makes a holder whose body ends no walk to an enclosing holder; some bundled
-rules use that. With `--format json`, each schema error holds `file`, `pointer`,
+rules use that. A schema error prints a value that is not text as JSON, as you write it in YAML,
+such as `null` or `[{"group": "names"}]`. Two branches of the schema that find one fault at one
+place give one error. With `--format json`, each schema error holds `file`, `pointer`,
 `keyword`, `message`, `context` and `hint`. The `hint` is empty except for a fault in the
 `boundary` block, where it gives the shape to write, as
 `write boundary: {<group>: {type: <node type>, ancestry: [<edge kind>], names: {<name>: <node type or ~>}}}`;
@@ -352,11 +660,36 @@ project matched, and from where; `periplus spec <pack>` prints the schemas and w
 manifest declares and inherits. In the map report, `not_executed` lists the rules the engine cannot
 run and why, `problems` what the run could not do, `unlisted` the folders it could not list: each
 should be empty. `unread` lists the files in the rules' folders that no rule read. No rule reads a
-file under `.periplus`, so none is listed. `unread` holds `.git` when a folder is the whole project,
-so it is rarely empty there. A
+file under `.periplus` or under a `.git` folder, so none is listed. A
 rule holding a key the schemas accept and the engine does not run is not executed;
 [Tree references](rutter-author-guide-references.md) lists the keys. An unresolved end is a node in
 state `unresolved`, counted in `counts.nodes_by_state`.
+
+### Measure what a new rule added
+
+Keep a copy of the map from before the rule, map again, and compare the two by rule. `diff
+--by-rule` lists each change under the rule that made it, so a rule that added too much, or
+nothing, shows at once:
+
+```
+$ cp .periplus/map.json before.map.json
+$ periplus map
+$ periplus diff before.map.json .periplus/map.json --by-rule
+periplus diff
+old: before.map.json (3 things, 1 edge)
+new: .periplus/map.json (3 things, 2 edges)
+header: cause_from_kinds, legend, packs
+things: 0 added, 0 removed, 0 changed
+edges: 1 added, 0 removed, 0 changed
+  added by kind: renders 1
+by rule: 1 rule
+mailer/renders_template_key: things 0 added, 0 removed, 0 changed, 0 reassigned; edges 1 added, 0 removed, 0 changed, 0 reassigned
+  edges added:
+    renders  php.method::App\\Mail\\Welcome::content -> laravel.view::emails.welcome
+```
+
+The rule is the one in [The second child of one type](rutter-author-guide-abilities.md#the-second-child-of-one-type).
+`--limit 0` lists every row. [Navigating the map](navigation.md#diff) gives the other options.
 
 ## Adding a reference type
 
@@ -394,9 +727,10 @@ The end resolves through the file's bindings only. A name whose first segment no
 resolves to nothing, and an end that resolves to nothing makes no edge. So a builtin such as
 `print(`, a local or a parameter whose name no import binds, a method on an object such as
 `self.save(`, a function of the same module, a `def` or `class` header, and a keyword against its
-parenthesis, such as `if(`, `return(`, `raise(` or `import(`, give nothing. The format has no
-lookbehind, so the first branch consumes any name after a dot, as in `f().name(`, `x .name(` or a
-`.name(` that starts a line, and captures nothing. An end whose capture is empty makes nothing.
+parenthesis, such as `if(`, `return(`, `raise(` or `import(`, give nothing. The first branch
+consumes any name after a dot, as in `f().name(`, `x .name(` or a `.name(` that starts a line, and
+captures nothing. An end whose capture is empty makes nothing. Patterns are Python `re`, so a
+lookbehind of fixed width, such as `(?<!\.)`, is another way to pass over a name after a dot.
 
 `types` lists the candidate types in order. The end lands on the first that a rule maps under the
 resolved name; when none does, it is an unresolved node of the first type, searched for under that
@@ -547,15 +881,18 @@ one kind must agree on `cause`.
 - A form the patterns do not read gives nothing: a keyword value with nested braces or brackets,
   a call nested two deep, or a quote escaped in a text literal; a mount whose first argument is a
   call, `add_typer(typer.Typer(), ...)`; an import continued with `\` or followed by `;`, losing
-  the names after it; more than three names in an import list; a call with a space before its
+  the names after it; more than three names in an import list, because `python_text` keeps one
+  rule per position where `match.split` would cut the list into items; a call with a space before its
   parenthesis, `helper (x)`, or in an f-string, `f"{helper(x)}"`, which the string section hides.
 - A command decorator the patterns miss: more than two decorators before its `def`, a blank line or
   comment between them, one continued with `\`, or an apostrophe in a comment in its arguments.
 - A method, a nested function or a base class. A text rule sees text, not scopes, so every call
   is from the module, and a method call on an object gives nothing.
-- A pattern that looks ahead or back, or that repeats a capture: RE2 has none. The engine runs
-  Python's `re`, which loads a lookahead and refuses a lookbehind of varying width; neither is
-  portable. Stacked decorators therefore take one rule per depth, an import list one per position.
+- In these text rutters, stacked decorators take one rule per depth and an import list one rule
+  per position. Neither is a limit of the format: `match.split` cuts a list into items
+  ([Every item of a list in one value](rutter-author-guide-abilities.md#every-item-of-a-list-in-one-value)),
+  and a tree rule's `match.each` fires once per member of a repeating field, such as a class's
+  decorators.
 - An edge from a text rule whose two ends are both templates. One end must be `this_node`, which
   takes no `on_miss`, so a mount is stated by two rules, one for each end.
 - An edge from a whole-file rule on a text file. A template's edge is a text rule on `\A`.

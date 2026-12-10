@@ -1,0 +1,69 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What an annotated command's docblock declares beside its name, read as text inside the docblock
+# that holds its @command tag (the span drush_command_docblock in this pack's manifest): each
+# @option <name> tag as a drush.command_option <command>|<name>, and each @param tag's variable,
+# other than $options, as a drush.command_argument <command>|<name>, as the annotated-command
+# library takes a command's arguments from its method's parameters. Every such tag is read, before
+# or after @command, each at its own line. Declared: the tag states it.
+#
+# Limits: an option declared only in the $options default array, with no @option tag, gives
+# nothing.
+
+rules:
+- rule: command_option
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    reads_sections: [block_comment]
+    text: '@option[ \t]+\$?(?<option>[\w-]+)'
+  values: &in_docblock
+    command: {from: {enclosing: drush_command_docblock, capture: command}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{command}|{option}'}
+  line: {capture: option}
+  emits: [{node: {type: drush.command_option}}]
+  confidence: declared
+
+- rule: command_option_edges
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    reads_sections: [block_comment]
+    text: '@option[ \t]+\$?(?<option>[\w-]+)'
+  values: *in_docblock
+  id: {template: '{command}|{option}'}
+  line: {capture: option}
+  emits: [{edge: {kind: option_of_command, from: this_node, to: {template: '{command}', type: drush.command}}}]
+  confidence: declared
+
+- rule: command_argument
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    reads_sections: [block_comment]
+    text: '@param[ \t]+(?:[^\s$]+[ \t]+)?\$(?!options\b)(?<argument>\w+)'
+  values: *in_docblock
+  id: {template: '{command}|{argument}'}
+  line: {capture: argument}
+  emits: [{node: {type: drush.command_argument}}]
+  confidence: declared
+
+- rule: command_argument_edges
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    reads_sections: [block_comment]
+    text: '@param[ \t]+(?:[^\s$]+[ \t]+)?\$(?!options\b)(?<argument>\w+)'
+  values: *in_docblock
+  id: {template: '{command}|{argument}'}
+  line: {capture: argument}
+  emits: [{edge: {kind: argument_of_command, from: this_node, to: {template: '{command}', type: drush.command}}}]
+  confidence: declared

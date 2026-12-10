@@ -1,0 +1,65 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# fetch(url) where url may be a prop: the name is the prop's, shared across modules. Each fetch of
+# a name counts, several on one line too. TypeScript is read as text, and no id can name a line,
+# so a local constant is told apart by place: a const that starts its line, whose value does not
+# start with props, in the same function span as the fetch, at the same indentation, and whose
+# block closes at the same line, gives no prop name. That closing line is the next line, at that
+# indentation or shallower, that starts with }, together with the line after it, looked for in
+# the next 200 lines only: a const whose block runs longer hides nothing. async function
+# load() { const endpoint = "/x"; fetch(endpoint); } gives none. Stays a prop: const r = props.r,
+# across lines too, a name destructured from props, a const in a callback or a block the fetch
+# sits outside, a fetch in another branch, and a const in a comment or a string.
+# Still passed over wrongly: a fetch in a sibling block whose closing line and the line after it
+# read the same as those of the block that declares the name. A fetch before the const in the same
+# block is passed over, as the language reads the name as the const. Still kept wrongly: a local
+# declared with let or var, destructured from another object, written after other code on its
+# line, or at a shallower indentation than the fetch, as a fetch inside an if under it. The
+# functions are typescript's function_body spans, so a callback is part of the function around it.
+
+node_types:
+# One fetch of a name: <module>|<name>|<the functions around it, outermost first, joined by />, or
+# - outside any function>|<the indentation of its line>|<the closing line of its block>.
+- name: react.prop_fetch
+  description: "Internal: a fetch() call with a name as the URL, by function, indentation and the line its block closes at; a map rule gives the prop name unless a local const there holds the name"
+  id_namespace: react.prop_fetch
+  internal: true
+# A const that starts its line and whose value does not start with props, with the same parts.
+- name: react.local_name
+  description: "Internal: a name declared with const at the start of its line, not from props, by function, indentation and the line its block closes at"
+  id_namespace: react.local_name
+  internal: true
+
+rules:
+- rule: fetch_prop_site
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?m)^(?<indent>[ \t]*)(?:(?!(?<![.\w])fetch\(\s*\w+!?\s*[,)])[^\n])*(?<calls>(?<![.\w])fetch\(\s*\w+!?\s*[,)](?:(?:(?!(?<![.\w])fetch\(\s*\w+!?\s*[,)])[^\n])+(?<![.\w])fetch\(\s*\w+!?\s*[,)])*)(?=[^\n]*+(?:\n(?!(?!(?P=indent)[ \t])[ \t]*\})[^\n]*+){0,200}+(?<close>\n[ \t]*\}[^\n]*(?:\n[^\n]*)?|\Z|\n))'
+    split: {group: calls, on: '(?:(?!(?<![.\w])fetch\(\s*\w+!?\s*[,)])[^\n])+', item: '(?<![.\w])fetch\(\s*(?<var>\w+)!?\s*[,)]'}
+  line: {capture: var}
+  values:
+    scope: &scope {from: {enclosing: function_body, capture: name}, join: /, normalize: [{replace: '^$', with: '-'}]}
+  id: &id {template: '{module}|{var}|{scope}|{indent}|{close}', normalize: [{replace: '\n', with: '~'}]}
+  emits: [{node: {type: react.prop_fetch}}]
+  confidence: inferred
+- rule: local_name_in_function
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript, text: '(?m)^(?<indent>[ \t]*)const\s+(?<var>\w+)\s*(?::[^=\n]{0,100})?=(?!\s*props\b)(?=[^\n]*+(?:\n(?!(?!(?P=indent)[ \t])[ \t]*\})[^\n]*+){0,200}+(?<close>\n[ \t]*\}[^\n]*(?:\n[^\n]*)?|\Z))'}
+  values:
+    scope: *scope
+  id: *id
+  emits: [{node: {type: react.local_name}}]
+  confidence: declared
+- rule: fetch_prop_name
+  reads: map
+  match:
+    node_type: react.prop_fetch
+    where: [{id_matches: '^react\.prop_fetch::(?<module>[^|]+)\|(?<var>[^|]+)\|(?<scope>[^|]+)\|(?<indent>[^|]*)\|(?<close>.*)$'}]
+    follow: [{node: 'typescript.module::{module}'}]
+    unless: [[{node: 'react.local_name::{module}|{var}|{scope}|{indent}|{close}'}]]
+  emits: [{edge: {kind: fetches_name, from: matched_node, to: {template: 'prop|{var}'}}}]
+  confidence: inferred

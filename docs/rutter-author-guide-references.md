@@ -6,7 +6,7 @@ A tree rutter states one with a reference rule. `php_basic` has several for PHP 
 with [php.function, php.method] at each end; each block below is from the file its fence names, in
 src/periplus/packs.
 
-```yaml php_basic@0.3.0/edges/find_structure.yaml
+```yaml php_basic@0.4.0/edges/find_structure.yaml
 - rule: calls_function
   reads: file
   in: [source]
@@ -48,7 +48,9 @@ Where such a match is not the rule's business, `where: [{within: [<node type>, .
 `not_within`, as on a declaration rule
 ([The method around a match](rutter-author-guide-abilities.md#a-field-resolved-through-the-imports-and-the-method-around-a-match)),
 passes it over with no row and no fire: `not_within: [attribute_list]` leaves out a `new` written
-in a class's attribute, which no method holds.
+in a class's attribute, which no method holds. An entry `{type: assignment_expression, field: left,
+direct: true}` leaves out only a match that is the left side of an assignment, a write, and keeps
+the same expression on the right side.
 
 `name_child` names the field whose whole text is the written name, so a qualified name stays whole.
 The grammar's `resolve` steps then run on it with the file's imports and namespace, as on names
@@ -115,6 +117,12 @@ searched for as `helper`. Use it when the fallback name is the likelier one outs
 global function from a library is. The key needs `on_miss` and `fallback` in the same end; without
 either, the rule is refused.
 
+For more than two names, as the caller's folder, then the project root, then a table, write one
+map rule per name, each with an `unless` chain for every name before it. The third reads
+`unless: [[{node: 'kit.file::{dir}/{name}'}], [{node: 'kit.file::{name}'}]]` and follows
+`[{in_table: {table: aliases, capture: name, value: target}}, {node: 'kit.file::{target}'}]`
+([Map rules](rutter-author-guide-map-rules.md#map-rules-a-chain-in-passes)).
+
 ## What a tree reference cannot say today
 
 - A method call on an object, `$x->m()`, whose class is known only at run time. `$this->m()`, and
@@ -136,7 +144,7 @@ A written name that no file declares, such as the method of a `\Drupal::` shortc
 its end through a table the rutter carries. `tables` is a top-level key of `pack.yaml`: a map from
 a table's name to a map of written name to node name. The Drupal pack declares several; two of them:
 
-```yaml drupal_basic@0.5.0/pack.yaml
+```yaml drupal_basic@0.6.0/pack.yaml
 # Name tables that call/call.yaml looks a written name up in.
 tables:
   # Each static method of core's Drupal class, as of Drupal 11.4, that gets one fixed service from
@@ -157,7 +165,7 @@ the nearer pack's wins whole, so a key that only the farther one holds is not fo
 a table that none of them declares refuses the map with exit 26, naming the `tables` key.
 `periplus validate` checks this too and gives the same message.
 
-```yaml drupal_basic@0.5.0/call/call.yaml
+```yaml drupal_basic@0.6.0/call/call.yaml
 # \Drupal::logger('my_module'), \Drupal::currentUser() and the other shortcuts, to the service the
 # table shortcut_services gives for the method's name. Inferred: the table, not the file, names the
 # service. The methods other rules read, and getContainer, are left to them; setContainer and
@@ -347,7 +355,7 @@ The project's classes extend and implement classes the map never reads, such as 
 `ancestry` and its `names`. The Drupal pack declares two groups, `core_classes` and
 `core_interfaces`:
 
-```yaml drupal_basic@0.5.0/pack.yaml
+```yaml drupal_basic@0.6.0/pack.yaml
 # The core and Symfony classes and interfaces that the custom code builds on and the map never
 # reads. Each one an inherits or implements edge reaches becomes a boundary node this pack draws,
 # with no location. A custom class that descends from a name with a type takes that type: those
@@ -470,7 +478,7 @@ it names only sources the rule's id reads: `declared_name`, a field, or the grou
 docblock source. A filled value has each run of whitespace made one space and is cut at 300
 characters; a value that comes out empty sets nothing. The node gets the value under that name,
 and its provenance row lists the name in `sets`. A template that names anything else refuses the
-map with exit 26: a declaration rule's attribute template names only the sources of its id.
+map with exit 26: a declaration rule's attribute template names only the sources of its id and line.
 
 The map schema declares one such mark, `resolution: runtime`: an unknown boundary, reason
 run-time. A rule read this call site, but its target or argument is built at run time, and no rule
@@ -685,7 +693,7 @@ twins in one file and share the match through a YAML anchor: `match: &m {...}`, 
 rule made a node for the file, the edge is skipped and `skipped` says
 `no value for enclosing_file`. This is `drupal_js_basic` linking a script to its behavior:
 
-```yaml drupal_js_basic@0.2.0/behavior/behavior.yaml
+```yaml drupal_js_basic@0.3.0/behavior/behavior.yaml
 - rule: behavior_from_assignment_in_file
   reads: file
   in: [js_source]
@@ -696,14 +704,14 @@ rule made a node for the file, the edge is skipped and `skipped` says
 ```
 
 A pack outside the bundle uses both this end and the key filter above with no engine change:
-`tests/test_demo_d_library_files.py` maps a project-local pack that has them and gets the same nodes
+In the Periplus repository, [`tests/test_demo_d_library_files.py`](../tests/test_demo_d_library_files.py) maps a project-local pack that has them and gets the same nodes
 and edges as the bundled rutters.
 
 ## An edge end from the file's path alone: from: []
 
 A data rule's edge end may be `from: []` with a `template` and nothing else. The template is
-filled once per fire from the file's path values, at the fire's line, and reads no key of the
-file. `drupal_basic` uses it for `config_owner_named`: each simple configuration file links to an
+filled once per fire from what the rule's id may name, the file's path values among them, at the
+fire's line, and reads no key of the file. `drupal_basic` uses it for `config_owner_named`: each simple configuration file links to an
 internal node named for the module or theme its name starts with. An end with `from: []` and no template is refused, and the rule is not
 run. This project-local pack links each configuration file to the module its file name starts
 with:
@@ -759,7 +767,7 @@ rules:
 
 `config/mymod.settings.yml` gives the edge `app.config::mymod.settings` to `app.module::mymod`, a
 referenced node, since no rule maps the module. A file whose name the pattern does not fit has no
-`owner` value and gives no edge. `tests/test_demo_d_template_rules.py` maps a rutter of this shape.
+`owner` value and gives no edge. In the Periplus repository, [`tests/test_demo_d_template_rules.py`](../tests/test_demo_d_template_rules.py) maps a rutter of this shape.
 
 ## A call on a property of the enclosing object
 
@@ -772,7 +780,7 @@ rutter writes. The type resolves through the file's imports and namespace, as a 
 A `property_typed_as` edge runs from each property to its type node. The map rule
 `calls_through_typed_property` reads each call site:
 
-```yaml php_basic@0.3.0/edges/find_structure.yaml
+```yaml php_basic@0.4.0/edges/find_structure.yaml
 - rule: calls_through_typed_property
   reads: map
   match:
@@ -825,7 +833,7 @@ site `$this-><member>-><method>()`, with an edge to and from its enclosing metho
 node, not its twin. A function's parameter has no enclosing method;
 `variable_calls_in_function.yaml` gives it the id `<function>::$<name>`. The map rule reads each call site:
 
-```yaml php_basic@0.3.0/edges/find_structure.yaml
+```yaml php_basic@0.4.0/edges/find_structure.yaml
 - rule: calls_through_assigned_property
   reads: map
   match:
@@ -858,7 +866,7 @@ that class's assignment of it, to the assigned parameter of the assigning method
 Every step names a whole id with `node:` or follows an edge. The `try` step then finds the class
 that declares the method, as in the rule above. The `calls` edge runs from the method around the
 call to `<declarer>::<method>`, at the call site's line, inferred.
-`drupal_basic@0.5.0/service` holds the same walk for a property assigned `\Drupal::service('<id>')`, in single or double quotes: it follows
+`drupal_basic@0.6.0/service` holds the same walk for a property assigned `\Drupal::service('<id>')`, in single or double quotes: it follows
 `service_class` from that service to its class. Its `service_chain_calls.yaml` and
 `service_local_calls.yaml` take the same walk for a call on the service written in one expression
 and on a method's local variable assigned the service.
@@ -872,7 +880,7 @@ parent class through a property only a child assigns gives no edge: no rule walk
 to the child's assignment. A property typed by a union of two or more class names gives no edge
 either, and neither does a property set in `create()` from `$container->get('<id>')`. Such a call keeps its
 call site node, with no `calls` edge. In a Drupal class,
-`drupal_basic@0.5.0/call/service_through_create.yaml` gives that call a `calls_service` edge to
+`drupal_basic@0.6.0/call/service_through_create.yaml` gives that call a `calls_service` edge to
 the service `create()` names, at the call's line.
 
 ## Keys the schemas accept and the engine does not run
@@ -911,7 +919,7 @@ file.rules.*.emits.*.edge.from.where.*.in_table: capture fill pattern table
 file.rules.*.emits.*.edge.from.where.*.name_matches: child nth pattern
 file.rules.*.emits.*.edge.from.where.*.not_in_table: capture fill pattern table
 file.rules.*.emits.*.edge.to.from: argument_class argument_key array_key_class each each_key
-    incoming_edges literal qualified value
+    incoming_edges literal value
 file.rules.*.emits.*.edge.to.from.*: annotation_key argument argument_class argument_key
     array_key_class attribute_argument capture each_key incoming_edges literal qualified value
 file.rules.*.emits.*.edge.to.where.*: ancestor_reaches applies_to attribute_argument
@@ -924,7 +932,7 @@ file.rules.*.emits.*.edge.to.where.*.not_in_table: capture fill pattern table
 file.rules.*.emits.*.node: state
 file.rules.*.id: on_miss
 file.rules.*.id.from: argument_class argument_key array_key_class each each_key incoming_edges
-    key literal qualified value
+    key literal value
 file.rules.*.id.from.*: annotation_key argument argument_class argument_key array_key_class
     attribute_argument capture each each_key incoming_edges key literal value
 file.rules.*.match: argument array_entry grammar method_call static_call subscript_assignment

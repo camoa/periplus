@@ -44,7 +44,7 @@ def _edge_text(report: find.FindReport) -> list[str]:
 def test_edges_at_one_code_line_print_as_one_row(tmp_path: Path) -> None:
     report = find.run(tmp_path, {}, "zap", (), 0, _site(tmp_path), edges=True)
 
-    assert find.render_text(report).splitlines()[0] == "periplus find: 0 things, 4 edges"
+    assert find.render_text(report).splitlines()[0] == "periplus find: 0 things, 4 matching edges"
     assert _edge_text(report) == [
         "  src/a.php:2  [source]  call_site_in cs -> a; calls a -> b; has_call_site a -> cs",
         "      | zap();",
@@ -56,7 +56,7 @@ def test_edges_at_one_code_line_print_as_one_row(tmp_path: Path) -> None:
 def test_more_than_three_edges_at_one_line_print_their_count_by_kind(tmp_path: Path) -> None:
     report = find.run(tmp_path, {}, "zip", (), 0, _site(tmp_path))
 
-    assert find.render_text(report).splitlines()[0] == "periplus find: 0 things, 5 edges"
+    assert find.render_text(report).splitlines()[0] == "periplus find: 0 things, 5 matching edges"
     assert _edge_text(report) == [
         "  src/a.php:4  [source]  5 edges: calls 3, uses 2",
         "      | zip(); zip();",

@@ -15,7 +15,7 @@ from test_demo_a_support import map_project, mapped, nodes, pin, plant, rutter
 from periplus.errors import ExitCode
 from periplus.map import MapReport
 
-LARAVEL = ("php_basic@0.3.0", "laravel_basic@0.0.5")
+LARAVEL = ("php_basic@0.4.0", "laravel_basic@0.0.6")
 BOOKS = "app/Http/Controllers/BookController.php"
 INDEX = "App\\Http\\Controllers\\BookController::index"
 
@@ -284,7 +284,7 @@ rules:
 - rule: probe_nothing
   reads: file
   in: [routes]
-  match: {file: '*', filetype: route_file, text: 'probe (?<a>nothing) (?<b>\w*);'}
+  match: {file: '*', filetype: php_text, text: 'probe (?<a>nothing) (?<b>\w*);'}
   id: {from: {capture: a}}
   emits:
   - edge: {kind: probe_second, from: this_node, to: {from: {capture: b}}}
@@ -292,7 +292,7 @@ rules:
 - rule: probe_two
   reads: file
   in: [routes]
-  match: {file: '*', filetype: route_file, text: 'probe (?<a>both) (?<b>\w+) (?<c>\w*);'}
+  match: {file: '*', filetype: php_text, text: 'probe (?<a>both) (?<b>\w+) (?<c>\w*);'}
   id: {from: {capture: a}}
   emits:
   - edge: {kind: probe_first, from: this_node, to: {from: {capture: b}}}
@@ -420,12 +420,17 @@ def test_routes_and_views_root_set_in_settings_move_the_folders_they_read(tmp_pa
         tmp_path, "  routes: ./routing\n  views_root: ./frontend/resources/views\n"
     )
     report, document = map_project(tmp_path)
-    assert report.problems == () and report.not_executed == () and report.skipped == ()
-    assert _located(document, "handled_by", "includes_view") == [
-        ("handled_by", "laravel.route::web:GET /books", "php.method::" + INDEX,
-         [("routing/web.php", 6)]),
+    assert report.problems == () and report.not_executed == ()
+    # php_basic reads every folder, so the route call at the top of the file has no holder.
+    assert report.skipped == (
+        ("routing/web.php", 6, "calls_static_method", "no enclosing declaration is mapped"),
+        ("routing/web.php", 6, "references_class_plain", "no enclosing declaration is mapped"),
+    )
+    assert _located(document, "route_handled_by", "includes_view") == [
         ("includes_view", "laravel.view::books.index", "laravel.view::books.row",
          [("frontend/resources/views/books/index.blade.php", 5)]),
+        ("route_handled_by", "laravel.route::web:GET /books", "php.method::" + INDEX,
+         [("routing/web.php", 6)]),
     ]
 
 
@@ -514,7 +519,7 @@ def test_route_groups_join_prefixes_and_names_and_keep_each_routes_line(tmp_path
     handled = sorted(
         (e["from"], [loc["line"] for loc in e["locations"]])
         for e in document["edges"]
-        if e["kind"] == "handled_by"
+        if e["kind"] == "route_handled_by"
     )
     assert handled == [
         (route, lines) for route, name, lines in routes if route != "laravel.route::web:GET admin/x"

@@ -1,0 +1,72 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A name a function binds that is not a nested function: a parameter of an arrow or a function
+# expression written inside it, items.map((pick) => ...) or function (save) {...}, or a const, let
+# or var whose value is not a function, const save = 5. Text gives no scope, so the name counts for
+# the whole holder; function_reference.yaml makes nothing for a handed-over name the holder binds
+# this way.
+
+node_types:
+# <module>:<the functions around it, joined by :>|<name>.
+- name: typescript.local_name
+  description: "Internal: a parameter or a non-function local a function binds; a handed-over name it shares does not reach the nested function"
+  id_namespace: typescript.local_name
+  internal: true
+
+rules:
+- rule: local_name_arrow_parameters
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '\((?<params>[^()]*)\)\s*(?::[^=;{}()\n]*)?=>'
+    split: {group: params, on: ','}
+  values: &local
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+    local:
+      from: {capture: params}
+      normalize:
+      - {replace: '^[\s{\[.]*', with: ''}
+      - {replace: '[^\w$][\s\S]*$', with: ''}
+  id: &name {template: '{module}:{fn}|{local}'}
+  line: {capture: params}
+  emits: [{node: {type: typescript.local_name}}]
+  confidence: inferred
+- rule: local_name_arrow_parameter
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?<![\w$.])(?<params>[a-z_$][\w$]*)\s*=>'
+  values: *local
+  id: *name
+  line: {capture: params}
+  emits: [{node: {type: typescript.local_name}}]
+  confidence: inferred
+- rule: local_name_function_parameters
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '\bfunction\b\s*\*?\s*[\w$]*\s*(?:<[^()]*>)?\((?<params>[^()]*)\)'
+    split: {group: params, on: ','}
+  values: *local
+  id: *name
+  line: {capture: params}
+  emits: [{node: {type: typescript.local_name}}]
+  confidence: inferred
+- rule: local_name_value
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?<![\w$.])(?:const|let|var)\s+(?<params>[a-z_$][\w$]*)\s*(?::[^=;\n]*)?=(?![=>])\s*+(?!(?:async\b\s*)?(?:function\b|\(|[A-Za-z_$][\w$]*\s*=>|<)|(?:React\.)?(?:useCallback|useMemo|forwardRef|memo)\b)'
+  values: *local
+  id: *name
+  line: {capture: params}
+  emits: [{node: {type: typescript.local_name}}]
+  confidence: inferred

@@ -1,0 +1,72 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A function handed over to be called, not called where it is written: a JSX attribute's value,
+# onClick={load}, the first argument of a call, then(load) or useEffect(load), or the second of
+# two when the first is a string or a plain name, emitter.on('x', load). Only a function declared
+# directly inside the function that hands it over counts, so a call inside a nested function its
+# holder never calls by name stays reachable from the holder. A name in a list, such as a hook's
+# dependency list [load], returned in an object, return { load }, or assigned in one,
+# const cfg={load}, makes nothing; so does a name after a keyword such as if( or typeof(, and an
+# argument of a console call.
+
+node_types:
+# One name handed over inside one function: <module>:<the functions around it, joined by :>|<name>.
+- name: typescript.function_reference
+  description: "Internal: a name a function hands over as a JSX attribute value or a call's argument; a map rule joins it to the function of that name declared inside the holder"
+  id_namespace: typescript.function_reference
+  internal: true
+
+rules:
+- rule: function_reference_attribute
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?<![\w$.-])(?<!const\s)(?<!let\s)(?<!var\s)[A-Za-z_$][\w$-]*=\{\s*(?<callee>[a-z_$][\w$]*)\s*\}(?![ \t]*;)'
+  values: &holder
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: &reference {template: '{module}:{fn}|{callee}'}
+  line: {capture: callee}
+  emits: [{node: {type: typescript.function_reference}}]
+  confidence: inferred
+- rule: function_reference_argument
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?<![\w$])(?<!console\.)(?<!function\s)(?:(?<=\.)|(?!(?:if|for|while|switch|catch|with|return|typeof|void|delete|await|yield|in|of|instanceof|console)\b))[\w$]+\(\s*(?<callee>[a-z_$][\w$]*)\s*(?=[,)])'
+  values: *holder
+  id: *reference
+  line: {capture: callee}
+  emits: [{node: {type: typescript.function_reference}}]
+  confidence: inferred
+- rule: function_reference_second_argument
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?<![\w$])(?<!console\.)(?<!function\s)(?:(?<=\.)|(?!(?:if|for|while|switch|catch|with|return|typeof|void|delete|await|yield|in|of|instanceof|console)\b))[\w$]+\(\s*(?:''[^''\n]*''|"[^"\n]*"|[\w$.]+)\s*,\s*(?<callee>[a-z_$][\w$]*)\s*\)(?!\s*\{)'
+  values: *holder
+  id: *reference
+  line: {capture: callee}
+  emits: [{node: {type: typescript.function_reference}}]
+  confidence: inferred
+# The holder and the nested function must both be in the map, so a name that is not a function
+# declared in the holder, such as a prop, a state value or an import, makes nothing. A parameter
+# or a non-function const, let or var of that name anywhere in the holder (local_name.yaml) hides
+# the nested function, so the name makes nothing.
+- rule: function_reference_nested
+  reads: map
+  match:
+    node_type: typescript.function_reference
+    where: [{id_matches: '^typescript\.function_reference::(?<holder>[^|]+)\|(?<callee>.+)$'}]
+    follow:
+    - {node: 'typescript.callable::{holder}'}
+    - {node: 'typescript.callable::{holder}:{callee}'}
+    unless: [[{node: 'typescript.local_name::{holder}|{callee}'}]]
+  emits:
+  - edge: {kind: function_calls_function, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}
+  confidence: inferred

@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import posixpath
+import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
@@ -23,11 +24,15 @@ from jsonschema import Draft202012Validator
 
 import periplus
 from periplus.engine.check import checked
-from periplus.engine.emit import LeftOut, build_document, render
+from periplus.engine.emit import EdgeIllegal, LeftOut, TypeCollision, build_document, render
 from periplus.engine.packload import RuleSet
 from periplus.engine.rules import (
+    PATTERN_KEYS,
     MapPass,
+    ReadEarly,
+    WithheldWalks,
     file_rule_matches,
+    rules_without_files,
     run_file_rules,
     run_map_rules,
     withhold_found,
@@ -36,13 +41,20 @@ from periplus.engine.select import (
     FileTypes,
     Listings,
     Selection,
+    added_folders,
     base_folders,
     files_in,
     folder_problems,
     optional_folders,
     resolve_folders,
+    unknown_folder_settings,
 )
-from periplus.engine.slow import DEFAULT_SLOW_AFTER, SlowWatch
+from periplus.engine.slow import (
+    DEFAULT_PATTERN_TIME_LIMIT,
+    DEFAULT_SLOW_AFTER,
+    PatternTooSlow,
+    SlowWatch,
+)
 from periplus.engine.source import read_file
 from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.layout import PROJECT_MARKER, SETTINGS_FILENAME
@@ -205,9 +217,28 @@ class MapReport:
     #: Each pinned pack whose file rules selected no file, with each base folder its rules reach:
     #: the folder, its value as written, and the number of directories it resolved to.
     empty_packs: tuple[tuple[str, tuple[tuple[str, str, int], ...]], ...] = ()
+    #: Each folder whose value adds up the values of packs that do not depend on each other: the
+    #: folder, each such pack with its value, and the value used.
+    added_folders: tuple[
+        tuple[str, tuple[tuple[str, tuple[str, ...]], ...], tuple[str, ...]], ...
+    ] = ()
     #: Each data rule, by pack and rule, that made no node, edge or attribute in the whole run and
     #: listed no skipped row, though a fire reached values that its edges' own filters removed.
     made_nothing: tuple[tuple[str, str], ...] = ()
+    #: Each file rule, by pack and rule, whose file pattern can select none of the files its
+    #: folders hold of its type and ending, with the pattern and the reason; each is also among
+    #: the rules that fired zero times.
+    no_file: tuple[tuple[str, str, str, str], ...] = ()
+    #: Each fact on which a map rule's result on the finished map differs from what it stated: the
+    #: pack, the rule, the file, the line, the fact, whether the map holds it, and the reason.
+    read_early: tuple[ReadEarly, ...] = ()
+    #: Each map rule that fired zero times while its walks named nodes a withhold rule took out:
+    #: the pack, the rule, the number of such walks, the first such node and the withhold rule.
+    withheld_walks: tuple[WithheldWalks, ...] = ()
+    #: Each unresolved or referenced id that a mapped id of its type equals once the marks at
+    #: either end of its name are dropped: the id, the mapped id, the rule that made the end and
+    #: the id's state.
+    near_misses: tuple[tuple[str, str, str, str], ...] = ()
 
     @property
     def exit_code(self) -> ExitCode:
@@ -307,7 +338,9 @@ def prepare(
         settings.exclude.value if settings.exclude else (),
         settings.re_include.value if settings.re_include else (),
     )
-    folder_refused = folder_problems(rule_set, packs, overrides)
+    folder_refused = unknown_folder_settings(packs, overrides) or folder_problems(
+        rule_set, packs, overrides
+    )
     if folder_refused:
         return folder_refused
     listings = Listings(root)
@@ -359,11 +392,14 @@ def run(
     )
     overrides, selection, folders = prepared.overrides, prepared.selection, prepared.folders
     try:
-        with SlowWatch(slow_after) as watch:
+        limit = settings.pattern_time_limit
+        seconds = DEFAULT_PATTERN_TIME_LIMIT if limit is None else limit.value
+        with SlowWatch(slow_after, seconds, PATTERN_KEYS) as watch:
             found = run_file_rules(prepared.listings, rule_set, packs, folders, selection, watch)
         found_nodes, found_edges, fires, opened, read, removed, broken, skipped, filtered = found
         listings, pinned = prepared.listings, prepared.pinned
         empty = _empty_packs(listings, rule_set, packs, pinned, folders, read, overrides, selection)
+        added = added_folders(packs, overrides)
         directories = sorted({path for name in prepared.wanted for path in folders[name]})
         listed, unlisted = files_in(listings, directories, selection)
         unread = sorted(set(listed) - read)
@@ -380,13 +416,17 @@ def run(
                 unread=tuple(unread),
                 unlisted=tuple(unlisted),
                 empty_packs=empty,
+                added_folders=added,
             )
         made = {(n.pack, n.rule) for n in found_nodes} | {(e.pack, e.rule) for e in found_edges}
-        found_nodes, found_edges, withheld = withhold_found(rule_set, found_nodes, found_edges)
+        with SlowWatch(slow_after, seconds, PATTERN_KEYS) as watch:
+            found_nodes, found_edges, withheld, taken = withhold_found(
+                rule_set, found_nodes, found_edges, watch
+            )
+            map_nodes, map_edges, map_fires, map_passes, unread_by_map, read_early, walks = (
+                run_map_rules(rule_set, found_nodes, found_edges, withheld=taken, watch=watch)
+            )
         fires.update(withheld)
-        map_nodes, map_edges, map_fires, map_passes, unread_by_map = run_map_rules(
-            rule_set, found_nodes, found_edges
-        )
         skipped.extend(unread_by_map)
         fires.update(map_fires)
         made |= {(n.pack, n.rule) for n in map_nodes} | {(e.pack, e.rule) for e in map_edges}
@@ -407,6 +447,10 @@ def run(
             supporting=_supporting_paths(packs, settings),
             attributes=rule_set.attributes,
         )
+    except PatternTooSlow as error:
+        return _failed([_too_slow(error)])
+    except (EdgeIllegal, TypeCollision) as error:
+        return _failed(error.problems)
     except HarnessError as error:
         return _failed([error.problem()])
     declared = {info.id_namespace for info in rule_set.types.values() if info.id_namespace}
@@ -450,15 +494,27 @@ def run(
         unlisted=tuple(unlisted),
         map_passes=tuple(map_passes),
         made_nothing=made_nothing,
+        read_early=tuple(read_early),
+        withheld_walks=tuple(walks),
+        no_file=rules_without_files(
+            listings,
+            rule_set,
+            packs,
+            folders,
+            selection,
+            {(pack, rule) for (pack, rule), count in fires.items() if count == 0},
+        ),
         internal=left_out,
         boundaries=_boundaries(document),
         unknown=_unknown(document),
+        near_misses=_near_misses(document),
         conflicts=tuple(
             (n["id"], tuple(n["attributes"]["type_conflict"]))
             for n in document["nodes"]
             if "type_conflict" in n.get("attributes", {})
         ),
         empty_packs=empty,
+        added_folders=added,
     )
 
 
@@ -524,6 +580,28 @@ def _unknown(document: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(found))
 
 
+#: The marks at either end of a name, such as a leading backslash.
+_END_MARKS = re.compile(r"^\W+|\W+$")
+
+
+def _near_misses(document: Mapping[str, Any]) -> tuple[tuple[str, str, str, str], ...]:
+    """Each unresolved or referenced id that equals a mapped id of its type once the marks at
+    either end of the part after ``::`` are dropped, with that id, the rule in its detail or else
+    in its first provenance row, and its state, sorted."""
+    mapped = {(n["type"], n["id"]) for n in document["nodes"] if n["state"] == "mapped"}
+    found = []
+    for node in document["nodes"]:
+        if node["state"] not in ("unresolved", "referenced"):
+            continue
+        namespace, separator, name = node["id"].partition("::")
+        trimmed = f"{namespace}{separator}{_END_MARKS.sub('', name)}"
+        if trimmed != node["id"] and (node["type"], trimmed) in mapped:
+            first = node["provenance"][0]
+            rule = node.get("unresolved_detail", {}).get("rule", f"{first['pack']}/{first['rule']}")
+            found.append((node["id"], trimmed, rule, node["state"]))
+    return tuple(sorted(found))
+
+
 def _counted(rows: Sequence[str]) -> str:
     """Each distinct row and how many times it occurs, by row."""
     return ", ".join(f"{_escape(row)} {n}" for row, n in sorted(Counter(rows).items()))
@@ -559,6 +637,13 @@ def _empty_pack_advice(pack: str, bases: Sequence[tuple[str, str, int]]) -> str:
     )
 
 
+#: Where a read-early fact is, by whether the map holds it.
+_WHERE_HELD = {
+    True: "in the map, not on the finished map",
+    False: "on the finished map, not in the map",
+}
+
+
 def render_text(report: MapReport) -> str:
     """The report as lines a person reads. Every outside string goes through ``_escape``. Packs
     that selected no file come first, and only when there are some."""
@@ -575,6 +660,16 @@ def render_text(report: MapReport) -> str:
                 )
                 + _empty_pack_advice(pack, bases)
                 for pack, bases in report.empty_packs
+            ],
+        )
+    if report.added_folders:
+        lines += _section(
+            "Folders whose values rutters that do not depend on each other add up",
+            [
+                f"{_escape(name)}: "
+                + "; ".join(f"{_escape(p)} gives {_escape(', '.join(v))}" for p, v in given)
+                + f"; used {_escape(', '.join(used))}"
+                for name, given, used in report.added_folders
             ],
         )
     lines += _section(
@@ -663,6 +758,21 @@ def render_text(report: MapReport) -> str:
         "Rules that fired zero times", [f"{_escape(p)} {_escape(r)}" for p, r in report.idle]
     )
     lines += _section(
+        "Rules whose file pattern selected no file",
+        [
+            f"{_escape(p)} {_escape(r)} '{_escape(g)}': {_escape(why)}"
+            for p, r, g, why in report.no_file
+        ],
+    )
+    lines += _section(
+        "Rules that fired zero times and walked to nodes a withhold rule took out",
+        [
+            f"{_escape(p)} {_escape(r)}: {n} {'walk' if n == 1 else 'walks'} named such a node, "
+            f"as {_escape(node)}, which {_escape(by)} took out"
+            for p, r, n, node, by in report.withheld_walks
+        ],
+    )
+    lines += _section(
         "Rules that fired and made nothing",
         [f"{_escape(p)} {_escape(r)}" for p, r in report.made_nothing],
     )
@@ -674,6 +784,22 @@ def render_text(report: MapReport) -> str:
             for n, rows in report.map_passes
         ],
     )
+    lines += _section(
+        "Map rules that read the map before it was finished",
+        [
+            f"{_escape(p)} {_escape(r)} {_escape(f)}:{n} {_WHERE_HELD[held]}: "
+            f"{_escape(fact)}: {_escape(why)}"
+            for p, r, f, n, fact, held, why in report.read_early
+        ],
+    )
+    if report.near_misses:
+        lines += _section(
+            "Ids a mapped id matches without the marks at the ends of the name",
+            [
+                f"{_escape(rule)}: {_escape(node)} is {state}; the map holds {_escape(mapped)}"
+                for node, mapped, rule, state in report.near_misses
+            ],
+        )
     lines += _section(
         "Rules not executed",
         [f"{_escape(p)} {_escape(r)} {_escape(why)}" for p, r, why in report.not_executed],
@@ -704,8 +830,30 @@ def render_json(report: MapReport) -> str:
         "executed": [{"pack": p, "rule": r, "fires": n} for p, r, n in report.executed],
         "zero_fires": [{"pack": p, "rule": r} for p, r in report.idle],
         "made_nothing": [{"pack": p, "rule": r} for p, r in report.made_nothing],
+        "no_file": [
+            {"pack": p, "rule": r, "pattern": g, "reason": why} for p, r, g, why in report.no_file
+        ],
+        "read_early": [
+            {
+                "pack": p,
+                "rule": r,
+                "file": f,
+                "line": n,
+                "fact": fact,
+                "in_map": held,
+                "reason": why,
+            }
+            for p, r, f, n, fact, held, why in report.read_early
+        ],
+        "withheld_walks": [
+            {"pack": p, "rule": r, "walks": n, "node": node, "withheld_by": by}
+            for p, r, n, node, by in report.withheld_walks
+        ],
         "not_executed": [
             {"pack": p, "rule": r, "reason": why} for p, r, why in report.not_executed
+        ],
+        "near_misses": [
+            {"id": i, "state": s, "mapped": m, "rule": r} for i, m, r, s in report.near_misses
         ],
         "opened": list(report.opened),
         "parse_errors": list(report.parse_errors),
@@ -736,6 +884,14 @@ def render_json(report: MapReport) -> str:
             "by_node": [{"node": n, "candidates": list(c)} for n, c in report.conflicts],
         },
         "problems": [_json_problem(p) for p in report.problems],
+        "added_folders": [
+            {
+                "folder": name,
+                "given": [{"pack": p, "value": list(v)} for p, v in given],
+                "used": list(used),
+            }
+            for name, given, used in report.added_folders
+        ],
         "empty_packs": [
             {
                 "pack": pack,
@@ -753,6 +909,21 @@ RENDERERS: Mapping[str, Callable[[MapReport], str]] = {
     "text": render_text,
     "json": render_json,
 }
+
+
+def _too_slow(error: PatternTooSlow) -> Problem:
+    """The problem of one match that ran past the pattern time limit."""
+    message = (
+        f"{error.what} on {error.file}: one match of its pattern {error.key} ran past the limit "
+        f"of {error.limit:g} s of processor time, so the map stopped and nothing was written. "
+        "Parts of a pattern that can match the same text under a repeat, as in (?:a+)+$ or "
+        "(?:a|aa)*b, are the usual cause: see 'Patterns that cannot run away' in "
+        "docs/rutter-author-guide-text.md. "
+        f"Rewrite the pattern, or raise pattern_time_limit in {PROJECT_MARKER}/{SETTINGS_FILENAME}"
+        " (0 turns it off)"
+    )
+    detail = {"step": error.what, "file": error.file, "key": error.key, "limit": error.limit}
+    return Problem(ExitCode.PATTERN_TOO_SLOW, message, detail)
 
 
 def _supporting_paths(packs: Sequence[LoadedPack], settings: ResolvedSettings) -> list[str]:

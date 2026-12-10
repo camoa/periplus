@@ -2,7 +2,9 @@
 
 Read [Writing a rutter](rutter-author-guide.md) first. This page covers the keys a text rutter uses
 for nested regions of a file, for a node's line, and for a path below a folder; and the two rows
-a map report adds when a rule fires and makes less than it names.
+a map report adds when a rule fires and makes less than it names. A list written in one capture,
+as `a, b, c`, is cut into one fire per item by `match.split`
+([Every item of a list in one value](rutter-author-guide-abilities.md#every-item-of-a-list-in-one-value)).
 
 ## Spans
 
@@ -10,7 +12,7 @@ A span is a region of a text file that holds other matches, such as a Laravel ro
 type declares its spans beside its sections, each with a `name`, an `open` pattern and a
 `balance` pair of an opening and a closing token:
 
-```yaml laravel_basic@0.0.5/pack.yaml
+```yaml laravel_basic@0.0.6/pack.yaml
 spans:
 - name: group
   open: 'Route::(?:(?:prefix\(\s*[''"](?<prefix>[^''"]*)[''"]\s*\)|name\(\s*[''"](?<name>[^''"]*)[''"]\s*\)|middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\))\s*->\s*)+group(?=\s*\()'
@@ -87,7 +89,7 @@ only where the opening token matches never closes, and that span runs to the end
 
 A text rule's value may read a capture of every span that holds the match:
 
-```yaml laravel_basic@0.0.5/rules/routes.yaml
+```yaml laravel_basic@0.0.6/rules/routes.yaml
   values:
     method: {from: {capture: verb}, case: upper}
     prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
@@ -111,7 +113,7 @@ tell the two cases apart: with no prefix the leading space goes and the URI stay
 `/outside`; with one the space becomes a slash, `admin/stats`, and a URI of `/` alone leaves
 `admin/v1`. A name prefix works the same way, `join` left empty:
 
-```yaml laravel_basic@0.0.5/rules/routes.yaml
+```yaml laravel_basic@0.0.6/rules/routes.yaml
     name_prefix: {from: {enclosing: group, capture: name}}
     full_name: {template: '{name_prefix}{name}'}
 ```
@@ -146,7 +148,7 @@ that capture's own line. A capture that took no part leaves the match's line.
 A path value searches its `pattern` in the file's path from the project folder. With
 `relative_to`, it searches the path below a named folder:
 
-```yaml laravel_basic@0.0.5/pack.yaml
+```yaml laravel_basic@0.0.6/pack.yaml
 view:
   pattern: '^(?<name>.+)\.blade\.php$'
   template: '{name}'
@@ -220,7 +222,7 @@ A capture that is also a settings value stays refused, as for any template.
 A data rule can turn each key under a list into the path of another file. A path value on the
 file's type gives the folder the file sits in, and the edge's `to` joins it with each key:
 
-```yaml drupal_js_basic@0.2.0/pack.yaml
+```yaml drupal_js_basic@0.3.0/pack.yaml
     yml:
       endings: [yml]
       reader: data
@@ -252,7 +254,7 @@ rule's other edges still emit. In this planted rutter, beside `laravel_basic`:
 - rule: probe_nothing
   reads: file
   in: [routes]
-  match: {file: '*', filetype: route_file, text: 'probe (?<a>nothing) (?<b>\w*);'}
+  match: {file: '*', filetype: php_text, text: 'probe (?<a>nothing) (?<b>\w*);'}
   id: {from: {capture: a}}
   emits:
   - edge: {kind: probe_second, from: this_node, to: {from: {capture: b}}}
@@ -260,7 +262,7 @@ rule's other edges still emit. In this planted rutter, beside `laravel_basic`:
 - rule: probe_two
   reads: file
   in: [routes]
-  match: {file: '*', filetype: route_file, text: 'probe (?<a>both) (?<b>\w+) (?<c>\w*);'}
+  match: {file: '*', filetype: php_text, text: 'probe (?<a>both) (?<b>\w+) (?<c>\w*);'}
   id: {from: {capture: a}}
   emits:
   - edge: {kind: probe_first, from: this_node, to: {from: {capture: b}}}
@@ -287,6 +289,20 @@ not written, or a data rule's key path that reaches nothing or only null. Packs 
 edges that way, as `drupal_basic` does for a permission with and without a plus sign. An optional
 key a file leaves out is silent by design: the file does not state that relation. An id that
 names an absent value makes nothing and leaves no row, on a data rule as on a text rule.
+
+An id capture that matched empty text is a row. A text rule whose id capture, or a capture its id
+template names, matched empty text makes no node and lists `id: no value for capture key` or
+`id: no value for key`. A data rule whose id names the entry's key lists `id: no value for key`
+for an empty key, as `'': {name: y}`. An empty value, such as an enclosing span the match is not
+inside, still makes nothing and lists no row: rules use it as a filter. For the line `item,,second` and the
+pattern `'(?m)^item,(?<key>[^,\n]*),(?<label>[^,\n]*)$'`:
+
+```
+src/list.row:2 by_capture id: no value for capture key
+src/list.row:2 by_template id: no value for key
+```
+
+A tree rule's empty call or attribute argument lists `argument 0 is empty`.
 
 A data rule's `where`, `pattern` and `listed_at` pick between edges, so a value they leave out
 leaves no row. A data edge leaves its row when it lost a value its filter did not leave out: a
@@ -332,7 +348,7 @@ again. So read a rule listed there as a filter to check against the files, not a
 ## A rule that runs long
 
 `periplus map` names on standard error a rule or span that has spent more than 10 seconds on one
-file, while it still runs, and gives its time when it ends:
+file, while it still runs, and gives its time when it ends. A map rule is named on `the map`:
 
 ```
 periplus map: slow: rule <rule> of rutter <rutter> on <file>: 10.00 s so far, still running
@@ -343,3 +359,40 @@ The cause is a pattern that backtracks: a quantifier inside a quantifier, as `(?
 optional groups that can match the same text before a greedy tail. On a line that almost matches,
 such a pattern tries every way to split it. Remove the nesting or anchor the pattern on a literal,
 and map again. `--slow-after SECONDS` changes the limit; the map and the report do not change.
+
+One match of one pattern that runs past `pattern_time_limit` seconds of processor time, 60 by
+default, stops the map with exit 36, and no map is written:
+
+```
+rule <rule> of rutter <rutter> on <file>: one match of its pattern match.text ran past the limit
+of 60 s of processor time, so the map stopped and nothing was written. ...
+```
+
+The key after `its pattern` names the pattern: `match.text`, `spans.open`, `split.on`,
+`name_matches`, `normalize.replace` and the others. Set the limit in `.periplus/settings.yml`, as
+`pattern_time_limit: 120`; `0` turns it off. A rule that takes long over many short matches is
+never stopped: only one match counts. The limit counts the processor time the run used, so time
+a loaded or suspended machine does not run it is not counted. It may only stop a run; a map it lets
+through is the map you would get without it. Python on Windows has no `setitimer`, so there
+nothing stops a match.
+
+## Patterns that cannot run away
+
+Python's `re` tries the ways a pattern can match one after another. When two parts of a pattern
+can take the same characters, and a repeat sits over them, the ways multiply with each character.
+On a line that almost matches, the search then tries every one of them before it fails.
+
+| Shape | Runs away on | Write instead |
+|---|---|---|
+| `(?:\w+\s?)+$` | a long word followed by `!` | `\w+(?:\s\w+)*$`: each repeat starts on a character the last one cannot take |
+| `(?:a\|aa)*b` | a long run of `a` with no `b` | `a*b`: one way to take each character |
+| `(?:[^;]\|\{[^}]*\})*;` | many `{}` and no `;` | `(?:[^;{]\|\{[^}]*\})*;`: the alternatives start on different characters |
+| `(?:\d+)*x` | a long run of digits with no `x` | `\d*x`: no repeat directly over a repeat |
+
+Three rules keep a pattern linear:
+
+- Make the alternatives under a repeat start on different characters, so only one can go on.
+- Do not put a repeat directly over a group that ends in a repeat of the same characters.
+- Where a part must never give characters back, say so: a possessive repeat, `\w++`, `[^"]*+`, or
+  an atomic group, `(?>...)`, keeps what it took. Both need Python 3.11 or later, which Periplus
+  requires.

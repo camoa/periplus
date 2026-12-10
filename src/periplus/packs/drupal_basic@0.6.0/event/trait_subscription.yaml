@@ -1,0 +1,173 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A getSubscribedEvents() written in a trait keys the events of each class that uses the trait,
+# and Symfony calls the listener on that class: its own method, another trait's, a parent's, or the
+# trait's own. A using class is a subscriber when it implements EventSubscriberInterface or extends
+# a core subscriber base, through its mapped parents. For each key of such a trait and each
+# subscriber class that uses it, directly or through one trait that uses it, and that declares no
+# getSubscribedEvents() of its own, the rules below make the key's subscribed_by edge from the
+# event, named as event/event_subscriber.yaml and event/listener_registration.yaml name it, to the
+# listener looked up from that class, else unresolved on that class; for a key whose constant no
+# mapped file gives a text, unresolved on the trait, as written. A class that is no subscriber gets
+# nothing. While a subscriber class uses the trait, the rules that read the key against the trait
+# alone make nothing for it. A trait no mapped subscriber class uses keeps its edges as before. A
+# subclass of a using class gets the keys through event/inherited_subscription.yaml.
+
+rules:
+# Taken back before the passes, so no member lookup through the trait stops on it, for a key whose
+# constant a mapped file gives a text: its rules end an unresolved listener on the using class. A
+# key of a constant with no text keeps it, as the end its rule falls back to.
+- rule: trait_key_listener_on_user
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::(?<ev>(?<cc>[^|]+)::(?<cn>[A-Z][A-Z0-9_]*))\|subscribed(?:_here)?\|(?<lc>[^|]+)::(?<lm>\w+)$'}]
+    follow:
+    - try: [{node: 'php.type::{cc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<cd>.+)$'}, {not: [{node: 'php.private_constant::{cd}::{cn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{cd}$'}]}]}, {node: 'drupal.class_constant::{cd}::{cn}'}, {id_matches: '^drupal\.class_constant::(?<ev>.+)$'}]
+    - node: 'drupal.class_constant::{ev}'
+    - edge: has_constant_text
+    - node: 'php.type::{lc}'
+    - incoming_edge: mixes_in
+    - try: [{incoming_edge: mixes_in}]
+    - id_matches: '^php\.type::(?<sub>.+)$'
+    - ancestors: [inherits, implements]
+    - id_matches: &subscriber '^php\.type::(?:Symfony\\Component\\EventDispatcher\\EventSubscriberInterface|Drupal\\Core\\EventSubscriber\\(?:HttpExceptionSubscriberBase|DefaultExceptionHtmlSubscriber|CustomPageExceptionHtmlSubscriber)|Drupal\\Core\\Routing\\(?:RouteSubscriberBase|StaticRouteDiscoveryBase)|Drupal\\Core\\Config\\(?:ConfigImportValidateEventSubscriberBase|ConfigFactoryOverrideBase))$'
+    - node: 'php.type::{sub}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<d>.+)$'
+    - not: [{node: 'php.trait_abstract_method::{d}::{lm}'}]
+    - not: [{node: 'php.private_method::{d}::{lm}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{d}$'}]}]
+    - edge: contains
+    - id_matches: '^php\.method::{d}::{lm}$'
+    - node: 'php.method::{lc}::{lm}'
+    unless: [[{node: 'php.type::{lc}'}, {edge: contains}, {id_matches: '^php\.method::{lc}::{lm}$'}]]
+  emits: [{withhold: matched_node}]
+  confidence: inferred
+
+# A key written X::NAME through a use statement, its constant given a text by a mapped file.
+- rule: trait_key_subscribed_by_text
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::(?<event>(?<cc>[^|]+)::(?<cn>[A-Z][A-Z0-9_]*))\|subscribed\|(?<listener>(?<lc>[^|]+)::(?<lm>\w+))$'}, {id_matches: '^(?<use_id>[\s\S]+)$'}]
+    follow: &user_then_text
+    - node: 'php.type::{lc}'
+    - incoming_edge: mixes_in
+    - try: [{incoming_edge: mixes_in}]
+    - id_matches: '^php\.type::(?<sub>(?<lst>.+))$'
+    - ancestors: [inherits, implements]
+    - id_matches: *subscriber
+    - node: '{use_id}'
+    - try: [{edge: use_dispatcher}, {edge_attribute: dispatcher}]
+    - try: [{edge: use_names_listener}, {edge_attribute: priority}]
+    - try: [{edge: use_has_priority}, {edge_attribute: priority}]
+    - try: [{node: 'php.type::{cc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<cd>.+)$'}, {not: [{node: 'php.private_constant::{cd}::{cn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{cd}$'}]}]}, {node: 'drupal.class_constant::{cd}::{cn}'}, {id_matches: '^drupal\.class_constant::(?<event>.+)$'}]
+    - node: 'drupal.class_constant::{event}'
+    - edge: has_constant_text
+    - id_matches: '^drupal\.constant_text::(?<text>.+)$'
+    - node: 'php.type::{sub}'
+    - try: [{id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<lst>.+)$'}, {not: [{node: 'php.trait_abstract_method::{lst}::{lm}'}]}, {not: [{node: 'php.private_method::{lst}::{lm}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{lst}$'}]}]}, {node: 'php.type::{lst}'}, {edge: contains}, {id_matches: '^php\.method::{lst}::{lm}$'}]
+    - node: 'drupal.event::{text}'
+    - id_matches: '^(?<target_id>[\s\S]+)$'
+    - try: [{node: '{use_id}'}, {edge: use_priority_constant}, {id_matches: '^drupal\.class_constant::(?<pc>.+)::(?<pn>[A-Z_][A-Z0-9_]*)$'}, {node: 'php.type::{pc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<pcd>.+)$'}, {not: [{node: 'php.private_constant::{pcd}::{pn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{pcd}$'}]}]}, {node: 'drupal.class_constant::{pcd}::{pn}'}, {edge: has_constant_int}, {id_matches: '^drupal\.constant_int::(?<priority>-?\d+)$'}, {node: '{target_id}'}]
+    unless_matched: &own_events [[{node: 'php.method::{sub}::getSubscribedEvents'}]]
+  emits: [{edge: {kind: subscribed_by, from: matched_node, to: {template: '{lst}::{lm}', types: [php.method], on_miss: unresolved}, attributes: {priority: {template: '{priority}'}, dispatcher: {template: '{dispatcher}'}}}}]
+  confidence: inferred
+
+# The same key of the file's own namespace, or self::NAME or static::NAME the trait declares.
+- rule: trait_key_subscribed_by_text_here
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::(?<event>(?<cc>(?<ns>(?:[^|\\]*\\)*?)(?<wr>[^|]*?))::(?<cn>[A-Z][A-Z0-9_]*))\|subscribed_here\|(?<listener>(?<lc>(?P=ns)[^|\\]+)::(?<lm>\w+))$'}, {id_matches: '^(?<use_id>[\s\S]+)$'}]
+    unless: &key_bound [[{node: 'drupal.event_use::bound|{wr}::{cn}|{listener}'}]]
+    follow: *user_then_text
+    unless_matched: *own_events
+  emits: [{edge: {kind: subscribed_by, from: matched_node, to: {template: '{lst}::{lm}', types: [php.method], on_miss: unresolved}, attributes: {priority: {template: '{priority}'}, dispatcher: {template: '{dispatcher}'}}}}]
+  confidence: inferred
+
+# A key whose constant no mapped file gives a text: the event of the constant.
+- rule: trait_key_subscribed_by_constant
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::(?<event>(?<cc>[^|]+)::(?<cn>[A-Z][A-Z0-9_]*))\|subscribed\|(?<listener>(?<lc>[^|]+)::(?<lm>\w+))$'}, {id_matches: '^(?<use_id>[\s\S]+)$'}]
+    follow: &user_then_constant
+    - node: 'php.type::{lc}'
+    - id_matches: '^php\.type::(?<lst>.+)$'
+    - incoming_edge: mixes_in
+    - try: [{incoming_edge: mixes_in}]
+    - id_matches: '^php\.type::(?<sub>.+)$'
+    - ancestors: [inherits, implements]
+    - id_matches: *subscriber
+    - node: '{use_id}'
+    - try: [{edge: use_dispatcher}, {edge_attribute: dispatcher}]
+    - try: [{edge: use_names_listener}, {edge_attribute: priority}]
+    - try: [{edge: use_has_priority}, {edge_attribute: priority}]
+    - node: '{use_id}'
+    - try: [{node: 'php.type::{cc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<cd>.+)$'}, {not: [{node: 'php.private_constant::{cd}::{cn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{cd}$'}]}]}, {node: 'drupal.class_constant::{cd}::{cn}'}, {id_matches: '^drupal\.class_constant::(?<event>.+)$'}]
+    - try: [{node: 'drupal.class_constant::{event}'}, {edge: has_constant_text}]
+    - id_matches: '^(?:drupal\.constant_text::|drupal\.(?:event_use|class_constant)::(?<untexted>))'
+    - node: 'php.type::{sub}'
+    - try: [{id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<lst>.+)$'}, {not: [{node: 'php.trait_abstract_method::{lst}::{lm}'}]}, {not: [{node: 'php.private_method::{lst}::{lm}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{lst}$'}]}]}, {node: 'php.type::{lst}'}, {edge: contains}, {id_matches: '^php\.method::{lst}::{lm}$'}]
+    - node: 'php.method::{lst}::{lm}'
+    - id_matches: '^(?<target_id>[\s\S]+)$'
+    - try: [{node: '{use_id}'}, {edge: use_priority_constant}, {id_matches: '^drupal\.class_constant::(?<pc>.+)::(?<pn>[A-Z_][A-Z0-9_]*)$'}, {node: 'php.type::{pc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<pcd>.+)$'}, {not: [{node: 'php.private_constant::{pcd}::{pn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{pcd}$'}]}]}, {node: 'drupal.class_constant::{pcd}::{pn}'}, {edge: has_constant_int}, {id_matches: '^drupal\.constant_int::(?<priority>-?\d+)$'}, {node: '{target_id}'}]
+    unless_matched: *own_events
+  emits: [{edge: {kind: subscribed_by, from: {template: '{event}{untexted}', types: [drupal.event]}, to: matched_node, attributes: {priority: {template: '{priority}'}, dispatcher: {template: '{dispatcher}'}}}}]
+  confidence: inferred
+
+- rule: trait_key_subscribed_in_namespace
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::(?<event>(?<cc>(?<ns>(?:[^|\\]*\\)*?)(?<wr>[^|]*?))::(?<cn>[A-Z][A-Z0-9_]*))\|subscribed_here\|(?<listener>(?<lc>(?P=ns)[^|\\]+)::(?<lm>\w+))$'}, {id_matches: '^(?<use_id>[\s\S]+)$'}]
+    unless: *key_bound
+    follow: *user_then_constant
+    unless_matched: *own_events
+  emits: [{edge: {kind: subscribed_by, from: {template: '{event}{untexted}', types: [drupal.event]}, to: matched_node, attributes: {priority: {template: '{priority}'}, dispatcher: {template: '{dispatcher}'}}}}]
+  confidence: inferred
+
+# A key written as a name, with its namespace, or as a class (event/listener_registration.yaml).
+- rule: trait_key_registered_named
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::(?<site>[^|]*\|reg(?:_named)?\|php\.method::(?<lc>[^|]+)::getSubscribedEvents\|c:(?<lm>\w+))$'}, {id_matches: '^(?<use_id>[\s\S]+)$'}]
+    follow: &user_then_named
+    - node: 'php.type::{lc}'
+    - incoming_edge: mixes_in
+    - try: [{incoming_edge: mixes_in}]
+    - id_matches: '^php\.type::(?<sub>(?<lst>.+))$'
+    - ancestors: [inherits, implements]
+    - id_matches: *subscriber
+    - node: '{use_id}'
+    - try: [{edge: use_dispatcher}, {edge_attribute: dispatcher}]
+    - edge: use_has_priority
+    - edge_attribute: priority
+    - node: 'php.type::{sub}'
+    - try: [{id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<lst>.+)$'}, {not: [{node: 'php.trait_abstract_method::{lst}::{lm}'}]}, {not: [{node: 'php.private_method::{lst}::{lm}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{lst}$'}]}]}, {node: 'php.type::{lst}'}, {edge: contains}, {id_matches: '^php\.method::{lst}::{lm}$'}]
+    - node: 'drupal.event_use::{site}'
+    - edge: use_names_event
+    - id_matches: '^drupal\.event::(?<ev>.+)$'
+    - try: [{id_matches: '^drupal\.event(?:_use)?::(?<cc>[^|]+)::(?<cn>[A-Z][A-Z0-9_]*)(?:\||$)'}, {node: 'php.type::{cc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<cd>.+)$'}, {not: [{node: 'php.private_constant::{cd}::{cn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{cd}$'}]}]}, {node: 'drupal.class_constant::{cd}::{cn}'}, {id_matches: '^drupal\.class_constant::(?<ev>.+)$'}]
+    - try: [{node: 'drupal.class_constant::{ev}'}, {edge: has_constant_text}, {id_matches: '^drupal\.constant_text::(?<ev>.+)$'}]
+    - node: 'drupal.event::{ev}'
+    - id_matches: '^(?<target_id>[\s\S]+)$'
+    - try: [{node: '{use_id}'}, {edge: use_priority_constant}, {id_matches: '^drupal\.class_constant::(?<pc>.+)::(?<pn>[A-Z_][A-Z0-9_]*)$'}, {node: 'php.type::{pc}'}, {id_matches: '^(?<from_node>.+)$'}, {ancestors: [inherits, implements]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<pcd>.+)$'}, {not: [{node: 'php.private_constant::{pcd}::{pn}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{pcd}$'}]}]}, {node: 'drupal.class_constant::{pcd}::{pn}'}, {edge: has_constant_int}, {id_matches: '^drupal\.constant_int::(?<priority>-?\d+)$'}, {node: '{target_id}'}]
+    unless_matched: *own_events
+  emits: [{edge: {kind: subscribed_by, from: matched_node, to: {template: '{lst}::{lm}', types: [php.method], on_miss: unresolved}, attributes: {priority: {template: '{priority}'}, dispatcher: {template: '{dispatcher}'}}}}]
+  confidence: inferred
+
+- rule: trait_key_registered_here
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::(?<site>(?<hev>[^|]*)\|reg_here\|(?<owner>php\.method::(?<lc>[^|]+)::getSubscribedEvents)\|c:(?<lm>\w+))$'}, {id_matches: '^(?<use_id>[\s\S]+)$'}]
+    unless: [[{node: 'drupal.event_use::bound|§{hev}|reg|{owner}|c:{lm}'}]]
+    follow: *user_then_named
+    unless_matched: *own_events
+  emits: [{edge: {kind: subscribed_by, from: matched_node, to: {template: '{lst}::{lm}', types: [php.method], on_miss: unresolved}, attributes: {priority: {template: '{priority}'}, dispatcher: {template: '{dispatcher}'}}}}]
+  confidence: inferred

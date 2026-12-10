@@ -101,6 +101,30 @@ def test_the_id_pattern_key_is_executed() -> None:
     assert "file.rules.*.id.pattern" in EXECUTED_KEYS & _schema_paths()
 
 
+def test_the_docblock_each_keys_are_executed() -> None:
+    """``each`` of a docblock source, alone and wrapped in ``qualified``."""
+    keys = {f"file.rules.*.id.from.*.{k}each" for k in ("", "qualified.")}
+    assert keys <= EXECUTED_KEYS & _schema_paths()
+
+
+def test_the_tree_each_keys_are_executed() -> None:
+    """``child``, ``of`` and ``pattern`` of a tree rule's ``match.each``."""
+    keys = {f"file.rules.*.match.each.{k}" for k in ("child", "of", "pattern")}
+    assert keys <= EXECUTED_KEYS & _schema_paths()
+
+
+def test_the_split_keys_are_executed() -> None:
+    """``split`` on a text rule's match and on a docblock source, alone and wrapped in
+    ``qualified``."""
+    keys = {f"file.rules.*.match.split{k}" for k in ("", ".group", ".on")}
+    keys |= {
+        f"file.rules.*.id.from.*.{q}split{k}"
+        for q in ("", "qualified.")
+        for k in ("", ".group", ".on")
+    }
+    assert keys <= EXECUTED_KEYS & _schema_paths()
+
+
 def test_the_declared_end_keys_are_executed() -> None:
     """The end ``{declared: <type>}`` of a tree declaration rule's edge, at from and at to."""
     keys = {f"file.rules.*.emits.*.edge.{end}.declared" for end in ("from", "to")}

@@ -844,8 +844,69 @@
       }
     },
 
+    "diff_provenance": {
+      "description": "The record's provenance rows as each map holds them; empty for the map that does not hold the record.",
+      "type": "object", "additionalProperties": false, "required": ["old", "new"],
+      "properties": {
+        "old": {"type": "array", "items": {"type": "object"}},
+        "new": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+
+    "diff_rule_things": {
+      "allOf": [{"$ref": "#/$defs/listing"}],
+      "properties": {
+        "items": {
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "type", "fields", "provenance"],
+            "properties": {
+              "id": {"type": "string"},
+              "type": {"type": "string"},
+              "fields": {"type": "array", "items": {"type": "string"}},
+              "provenance": {"$ref": "#/$defs/diff_provenance"}
+            }
+          }
+        }
+      }
+    },
+
+    "diff_rule_edges": {
+      "allOf": [{"$ref": "#/$defs/listing"}],
+      "properties": {
+        "items": {
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["kind", "from", "to", "fields", "provenance"],
+            "properties": {
+              "kind": {"type": "string"},
+              "from": {"type": "string"},
+              "to": {"type": "string"},
+              "fields": {"type": "array", "items": {"type": "string"}},
+              "provenance": {"$ref": "#/$defs/diff_provenance"}
+            }
+          }
+        }
+      }
+    },
+
+    "diff_rule": {
+      "description": "One rule's share of a diff --by-rule: the records it made, in either map, that were added, removed, changed, or reassigned (equal but for provenance, and made by other rules than before), each list cut to --limit rows.",
+      "type": "object", "additionalProperties": false, "required": ["pack", "rule", "things", "edges"],
+      "properties": {
+        "pack": {"type": "string"},
+        "rule": {"type": "string"},
+        "things": {
+          "type": "object", "additionalProperties": false, "required": ["added", "removed", "changed", "reassigned"],
+          "properties": {"added": {"$ref": "#/$defs/diff_rule_things"}, "removed": {"$ref": "#/$defs/diff_rule_things"}, "changed": {"$ref": "#/$defs/diff_rule_things"}, "reassigned": {"$ref": "#/$defs/diff_rule_things"}}
+        },
+        "edges": {
+          "type": "object", "additionalProperties": false, "required": ["added", "removed", "changed", "reassigned"],
+          "properties": {"added": {"$ref": "#/$defs/diff_rule_edges"}, "removed": {"$ref": "#/$defs/diff_rule_edges"}, "changed": {"$ref": "#/$defs/diff_rule_edges"}, "reassigned": {"$ref": "#/$defs/diff_rule_edges"}}
+        }
+      }
+    },
+
     "diff": {
-      "description": "periplus diff: the two maps with their sizes, the header fields that differ, and for things and for edges the lists added, removed and changed, each cut to --limit rows, with counts by type or kind.",
+      "description": "periplus diff: the two maps with their sizes, the header fields that differ, and for things and for edges the lists added, removed and changed, each cut to --limit rows, with counts by type or kind; with --by-rule, also by_rule.",
       "type": "object", "additionalProperties": false, "required": ["command", "maps", "header", "things", "edges", "things_by_type", "edges_by_kind", "warnings", "problems"],
       "properties": {
         "command": {"const": "diff"},
@@ -871,6 +932,7 @@
         },
         "things_by_type": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "integer"}}},
         "edges_by_kind": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "integer"}}},
+        "by_rule": {"description": "With --by-rule only: one entry per rule named in either map's provenance of a changed record, sorted by pack, then rule. A record several rules made is under each.", "type": "array", "items": {"$ref": "#/$defs/diff_rule"}},
         "warnings": {"$ref": "#/$defs/warnings"},
         "problems": {"$ref": "#/$defs/problems"}
       }

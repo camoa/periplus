@@ -104,19 +104,24 @@ When several writers share the work:
 
 ## Tools
 
-- `periplus undescribed` counts the main things with no entry, by file; `--ids` lists them.
+- `periplus undescribed` counts the main things with no entry, by file; `--by type` or
+  `--by container` counts them by type or module; `--parts-too` counts parts, such as
+  parameters, too; `--ids` lists them.
 - `periplus in FILE --ids` lists the ids of what the map holds in a file, in line order.
 - `periplus order` puts a set in order, each thing after what it calls or uses.
 - `periplus show ID` prints, under each link, the entry of the thing at the other end: what each
   thing it calls does, once that thing is described.
 - `periplus stamp` writes a fingerprint of each entry's code into the entry.
+  It keeps a fingerprint an entry already has, so a rewritten stale entry stays stale.
+  `periplus stamp --all` writes a fresh one into every entry: run it only when every entry
+  `periplus stale` lists was rewritten.
 - `periplus stale` lists the entries whose code changed since the stamp, those whose node is
   gone, and the term ids the map no longer holds.
 - `periplus find` with an entry's words checks that the entry is reachable.
 
 Each takes `--map PATH`, so a file written by `periplus slice`, `extract`, `join`, `common` or
 `minus` works as the map. Options and output are in
-[Navigation](https://github.com/camoa/periplus/blob/v0.12.0/docs/navigation.md#undescribed).
+[Navigation](https://github.com/camoa/periplus/blob/v0.13.0/docs/navigation.md#undescribed).
 
 ## Tips
 
@@ -138,7 +143,7 @@ name to its `text`, its `words`, optional `old` names, the node `ids` it names, 
 `origin`. `fingerprint` is written by
 `periplus stamp`; do not write it by hand. Keep `nodes` sorted by id and `edges` by `from`,
 `kind`, `to`, so a new pass adds lines without moving old ones. The exact shape is in
-[the descriptions schema](https://github.com/camoa/periplus/blob/v0.12.0/src/periplus/skills/periplus-map/references/descriptions.schema.json).
+[the descriptions schema](https://github.com/camoa/periplus/blob/v0.13.0/src/periplus/contract/schema/descriptions.schema.json).
 
 - Quote a `text` that holds `: ` or ` #`; unquoted, YAML misreads it.
 - Write ids with single backslashes, as `--ids` prints them. Text rows and raw JSON print each

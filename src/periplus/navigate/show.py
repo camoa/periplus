@@ -41,7 +41,6 @@ from periplus.navigate.mapfile import (
 from periplus.navigate.source import SourceLines, located, source_line, where
 from periplus.report import _escape, _json_problem
 from periplus.settings import find_project_root
-from periplus.skills_install import SKILLS_DIRECTORY
 from periplus.yamlread import load
 
 __all__ = [
@@ -66,8 +65,8 @@ __all__ = [
 #: ``.periplus/descriptions.yaml``, found by walking up from the map file's folder, or the one
 #: beside the map file when no project is found.
 DESCRIPTIONS = "descriptions.yaml"
-#: Below the skills folder, one segment each: ``joinpath`` need not accept a separator.
-_DESCRIPTIONS_SCHEMA = ("periplus-map", "references", "descriptions.schema.json")
+#: Below the package, one segment each: ``joinpath`` need not accept a separator.
+_DESCRIPTIONS_SCHEMA = ("contract", "schema", "descriptions.schema.json")
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,7 +324,7 @@ def _descriptions(map_file: Path) -> tuple[Mapping[str, Any], tuple[Problem, ...
     except (YAMLError, OSError, UnicodeDecodeError) as error:
         detail = {"path": str(path), "detail": str(error)}
         return {}, (Problem(ExitCode.NOT_A_MAP, f"{path} is not readable YAML", detail),)
-    node = files("periplus") / SKILLS_DIRECTORY
+    node = files("periplus")
     for segment in _DESCRIPTIONS_SCHEMA:
         node = node / segment
     schema = json.loads(node.read_text(encoding="utf-8"))

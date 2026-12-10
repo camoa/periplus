@@ -3,11 +3,11 @@
 # default layout: a web route file with one closure route and two controller routes, one naming its
 # class in full, a base controller and a controller whose method returns a view, a model, Blade
 # views (one extends a layout and includes a partial, one uses components), a config file and a
-# migration. Its settings pin php_basic@0.3.0 and laravel_basic@0.0.5 and move no folder. The map
+# migration. Its settings pin php_basic@0.4.0 and laravel_basic@0.0.6 and move no folder. The map
 # exits 0 with no problems and nothing not executed, and holds exactly the route, view, controller,
-# model, config and migration nodes, the handled_by edge from each controller route to its method,
-# the Blade extends and include edges, the uses_component edges (<x-slot> and {{-- --}} tags give
-# none), and php_basic's own class and method nodes beside them. The controller's view('books.index')
+# model, config and migration nodes, the route_handled_by edge from each controller route to its
+# method, the Blade extends and include edges, the uses_component edges (<x-slot> and {{-- --}} tags
+# give none), and php_basic's own class and method nodes beside them. The controller's view('books.index')
 # is a renders edge from its method; the closure route's view('welcome') gives none.
 # An api.php route file is planted with routes inside a //, /* */ or # comment or a quoted string
 # (no node), and routes after #[Pure], a trailing comment, '/glob/*', a heredoc, a nowdoc, a
@@ -173,7 +173,7 @@ return new class extends Migration
     }
 };
 EOF
-printf 'periplus_version: 0\npacks:\n  - php_basic@0.3.0\n  - laravel_basic@0.0.5\n' \
+printf 'periplus_version: 0\npacks:\n  - php_basic@0.4.0\n  - laravel_basic@0.0.6\n' \
     >"$site/.periplus/settings.yml"
 
 (cd "$site" && "$PERIPLUS" map --output "$work/one.json" --format json >"$work/one-report.json")
@@ -252,42 +252,6 @@ assert edges == [
      "php.method::App\\Http\\Controllers\\BookController::index", [(controller, 9)]),
     ("extends_view", "laravel.view::books.index", "laravel.view::layouts.app",
      [("resources/views/books/index.blade.php", 1)]),
-    ("handled_by", "laravel.route::api:GET /backslash-one",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 37)]),
-    ("handled_by", "laravel.route::api:GET /backslash-two",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 38)]),
-    ("handled_by", "laravel.route::api:GET /backtick",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 30)]),
-    ("handled_by", "laravel.route::api:GET /comment-html",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 42)]),
-    ("handled_by", "laravel.route::api:GET /glob/*",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 13)]),
-    ("handled_by", "laravel.route::api:GET /hash-html",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 52)]),
-    ("handled_by", "laravel.route::api:GET /heredoc-one",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 20)]),
-    ("handled_by", "laravel.route::api:GET /heredoc-two",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 21)]),
-    ("handled_by", "laravel.route::api:GET /html",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 46)]),
-    ("handled_by", "laravel.route::api:GET /interp-one",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 47)]),
-    ("handled_by", "laravel.route::api:GET /interp-two",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 48)]),
-    ("handled_by", "laravel.route::api:GET /last",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 14)]),
-    ("handled_by", "laravel.route::api:GET /multiline",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 35)]),
-    ("handled_by", "laravel.route::api:GET /nowdoc-one",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 27)]),
-    ("handled_by", "laravel.route::api:GET /nowdoc-two",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 28)]),
-    ("handled_by", "laravel.route::api:GET /trail",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 12)]),
-    ("handled_by", "laravel.route::web:GET /books",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/web.php", 10)]),
-    ("handled_by", "laravel.route::web:GET /q",
-     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/web.php", 11)]),
     ("implemented_by", "laravel.controller::App\\Http\\Controllers\\BookController",
      "php.type::App\\Http\\Controllers\\BookController", [(controller, 7)]),
     ("implemented_by", "laravel.controller::App\\Http\\Controllers\\Controller",
@@ -308,6 +272,42 @@ assert edges == [
      [("resources/views/layouts/app.blade.php", 2)]),
     ("renders", "php.method::App\\Http\\Controllers\\BookController::index",
      "laravel.view::books.index", [(controller, 11)]),
+    ("route_handled_by", "laravel.route::api:GET /backslash-one",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 37)]),
+    ("route_handled_by", "laravel.route::api:GET /backslash-two",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 38)]),
+    ("route_handled_by", "laravel.route::api:GET /backtick",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 30)]),
+    ("route_handled_by", "laravel.route::api:GET /comment-html",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 42)]),
+    ("route_handled_by", "laravel.route::api:GET /glob/*",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 13)]),
+    ("route_handled_by", "laravel.route::api:GET /hash-html",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 52)]),
+    ("route_handled_by", "laravel.route::api:GET /heredoc-one",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 20)]),
+    ("route_handled_by", "laravel.route::api:GET /heredoc-two",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 21)]),
+    ("route_handled_by", "laravel.route::api:GET /html",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 46)]),
+    ("route_handled_by", "laravel.route::api:GET /interp-one",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 47)]),
+    ("route_handled_by", "laravel.route::api:GET /interp-two",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 48)]),
+    ("route_handled_by", "laravel.route::api:GET /last",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 14)]),
+    ("route_handled_by", "laravel.route::api:GET /multiline",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 35)]),
+    ("route_handled_by", "laravel.route::api:GET /nowdoc-one",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 27)]),
+    ("route_handled_by", "laravel.route::api:GET /nowdoc-two",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 28)]),
+    ("route_handled_by", "laravel.route::api:GET /trail",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/api.php", 12)]),
+    ("route_handled_by", "laravel.route::web:GET /books",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/web.php", 10)]),
+    ("route_handled_by", "laravel.route::web:GET /q",
+     "php.method::App\\Http\\Controllers\\BookController::index", [("routes/web.php", 11)]),
     ("uses_component", "laravel.view::dashboard", "laravel.view::components.alert",
      [("resources/views/dashboard.blade.php", 1)]),
     ("uses_component", "laravel.view::dashboard", "laravel.view::components.missing",

@@ -24,7 +24,7 @@ periplus_version: 0
 # story for a pack that arrives inside a downloaded dependency.
 #
 # packs:
-#   - drupal_basic@0.5.0
+#   - drupal_basic@0.6.0
 
 
 # Extra directories to resolve packs from, beside the ones Periplus ships and the two it always
@@ -90,11 +90,18 @@ periplus_version: 0
 # supporting_from_packs:
 
 
+# Seconds of processor time one match of one rutter pattern may run on one file. A match that runs
+# longer stops the map with exit 36, naming the rutter, the rule, the pattern and the file. 60 when
+# not set; 0 turns it off; at most 86400, a day.
+#
+# pattern_time_limit:
+
+
 # Named text values no pack can know, such as the module path this project's packages sit under.
-# Any template of any pack may name one as {module}, as it names a value from a file's path.
+# Any template of any pack may name one as {go_module}, as it names a value from a file's path.
 #
 # values:
-#   module: example.com/app
+#   go_module: example.com/app
 
 
 # Gaps accepted as permanent, with a reason and a name against each. Dynamic dispatch, a computed

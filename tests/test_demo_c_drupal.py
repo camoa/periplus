@@ -17,7 +17,7 @@ from periplus.errors import ExitCode
 from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
 
-DRUPAL = "  - drupal_basic@0.5.0\n"
+DRUPAL = "  - drupal_basic@0.6.0\n"
 MODULE = Path("web/modules/custom/my_module")
 
 
@@ -740,7 +740,7 @@ def test_a_path_written_whole_links_to_the_node_its_route_serves_and_a_joined_on
             str(module / "templates/xy-button.html.twig"): BUTTON,
             str(module / "js/xy.js"): SCRIPT,
         },
-        packs=DRUPAL + "  - drupal_js_basic@0.2.0\n",
+        packs=DRUPAL + "  - drupal_js_basic@0.3.0\n",
     )
     document, _ = _map(tmp_path)
     path = "drupal.url_path::/x/y"

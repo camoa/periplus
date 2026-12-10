@@ -1,0 +1,174 @@
+# Settings and exit codes
+
+This page lists every key of `.periplus/settings.yml`, with when to set it, and every exit code a
+Periplus command can end with, with what to do. The commands that read the map have their own
+detail in [Navigating the map](navigation.md#exit-codes).
+
+## The settings file
+
+`periplus init` writes `.periplus/settings.yml`. It holds every key, each commented out except
+`periplus_version`, with a comment on each. Commit the file: the map is built from it. Paths are
+relative to the folder that holds `.periplus/`. Patterns are globs: `*` stays inside one folder,
+`**` crosses folders. A settings file in the user configuration folder, such as
+`~/.config/periplus/settings.yml`, is read too; `periplus status` names both.
+
+| Key | Set it when | Example |
+|---|---|---|
+| `periplus_version` | Always. `init` writes it. | `periplus_version: 0` |
+| `packs` | Always: the rutters this project loads, each as `name@version`. A rutter's dependencies load with it, so pin only the one you want. [Bundled rutters](rutters.md) lists them. | `packs: [drupal_basic@0.6.0]` |
+| `folders` | The code is not where a rutter's default says. `init` writes the folders it found elsewhere. | `folders: {config: config/default}` |
+| `values` | A rutter needs a text value it cannot find, such as Go's `go_module` or `typescript_alias_root`. Without it, the map stops at exit 26 and names the value. | `values: {go_module: example.com/app}` |
+| `exclude` | Files are not the project's code: generated output, vendored copies, build folders. It adds to what the rutters exclude. | `exclude: ['web/sites/*/files/**']` |
+| `re_include` | An `exclude`, the settings' own or a rutter's, takes out a file that is the project's. This takes the file back. | `re_include: ['web/sites/default/files/custom/**']` |
+| `first_party` | Only some folders are the project's own. `include` reads only the files that match. `exclude` never reads the files that match. | `first_party: {exclude: ['web/modules/custom/legacy/**']}` |
+| `extensions` | The project keeps code in a file ending that no rutter claims. It names the file type that reads that ending; `php` is the PHP rutter's type. | `extensions: {.phtml: php}` |
+| `supporting` | Tests or fixtures sit where no rutter expects them. They are mapped, marked `[supporting code]`, and folded in a printed slice. | `supporting: ['qa/**']` |
+| `supporting_from_packs` | The rutters' own supporting patterns, such as `**/tests/**`, are wrong for this project. Set it to `false` to drop them. | `supporting_from_packs: false` |
+| `pack_paths` | Rutters live in a folder other than `.periplus/packs`, such as a shared folder of the team's rutters or the repository's example rutters. | `pack_paths: [tools/rutters]` |
+| `pattern_time_limit` | The map stopped at exit 36 on a slow pattern that you cannot rewrite now. It is the seconds of processor time one match may run on one file: 60 when not set, `0` for no limit, at most 86400. A value outside that, `.inf` included, is ignored and 60 applies. | `pattern_time_limit: 120` |
+| `accepted_unknowns` | A place that the code decides at run time was read and accepted as a gap the map keeps. Each entry holds `id`, `rule`, `reason`, `accepted_by` and `accepted_on`. [Judging a map](mapping-quality.md) says how such a place is marked. | see below |
+
+`php_basic` already excludes `vendor` and `node_modules`. A file ending that `drupal_basic`
+reads, such as `.module`, `.inc` or `.theme`, needs no `extensions` entry.
+
+A project that pins both `laravel_basic` and `drupal_basic` sets `source` under `folders`.
+`drupal_basic` reads the custom modules and themes, `laravel_basic` reads every folder, and the
+two values add up to every folder. Without the setting, `php_basic` also reads Drupal core and
+contributed code. List both stacks' PHP:
+
+```yaml
+folders:
+  source: [web/modules/custom/**, web/themes/custom/**, app/**, bootstrap/**, config/**, database/**, routes/**, packages/**]
+```
+
+A Laravel application in a subfolder, such as `api`, puts `api/**` in that list. It also sets
+`routes: api/routes`, `views_root: api/resources/views`, `config_files: api/config`,
+`migration_files: api/database/migrations`, `controllers: api/app/Http/Controllers/**` and
+`models: api/app/Models/**`.
+
+`typescript_alias_root` names the folder the `@/` import alias points at, as a path from the
+project root. For `"@/*": ["./src/*"]` in `frontend/tsconfig.json`, it is `frontend/src`. A wrong
+value still maps and exits 0, and each `@/` import ends at a `referenced` module whose id starts
+with the wrong folder. List them after the map:
+
+```
+$ periplus find --type typescript.module --state referenced --no-edges
+periplus find: 1 thing (1 not mapped or with no location), 0 matching edges
+not main by type: typescript.module 1
+
+typescript.module::frontend/components/ItemList  typescript.module  referenced  no location
+```
+
+That map was built with `frontend`; with `frontend/src` the command prints `no matches`.
+
+An `accepted_unknowns` entry:
+
+```yaml
+accepted_unknowns:
+  - id: dynamic-plugin-id
+    rule: drupal.plugin_annotation
+    reason: the plugin id is assembled from a config value at run time
+    accepted_by: your.name
+    accepted_on: 2026-01-01
+```
+
+### Check what is in force
+
+`periplus status` prints Effective settings: each key, its value and the file it came from, or
+`not declared`. Under Pack roots it lists each folder that rutters
+load from, `pack_paths` among them, and under Candidates every rutter on disk with the version to
+pin.
+
+### A second settings file
+
+A project can hold two maps, such as one for a front end alone. Write a second settings file
+beside the first. Name it with `--settings` and name the map it builds with `--output`:
+
+```
+periplus status --settings .periplus/front.settings.yml
+periplus map --settings .periplus/front.settings.yml --output .periplus/front.map.json
+periplus fresh --settings .periplus/front.settings.yml --map .periplus/front.map.json
+```
+
+The commands that read the map then take `--map .periplus/front.map.json`. A file named with
+`--settings` that does not exist stops the command with exit 3:
+
+```
+$ periplus status --settings .periplus/front.settings.yml
+...
+Problems:
+  3  the settings file named on the command line is not there: .periplus/front.settings.yml
+       path: .periplus/front.settings.yml
+```
+
+## Run Periplus without the command on the path
+
+`python -m periplus` runs the same commands as `periplus`, with the Python that has Periplus
+installed. Use it when the `periplus` command is not on the path, as in some CI jobs:
+
+```
+python -m periplus map
+python -m periplus types
+```
+
+## Exit codes
+
+A command that finishes exits 0. `init`, `status`, `spec`, `validate`, `update`, `map` and
+`upgrade` end their report with a Problems section when they cannot finish: each row is a code and
+a message. The command exits with the lowest code among the rows, except `validate`, which exits
+16 when any file breaks a schema. A `map` that stops writes no map and leaves an old one as it
+was. Fix what the message names, then run the command again.
+
+| Code | What happened | What to do |
+|---|---|---|
+| 0 | The command finished. An empty result is still 0. | Nothing. |
+| 1 | Periplus failed inside, with a Python traceback. | Report it, with the traceback, as [Contributing](../CONTRIBUTING.md) says. |
+| 2 | A bad option, or options that do not go together. | `periplus COMMAND --help` lists the options. [Navigating the map](navigation.md#exit-codes) lists the pairs the read commands refuse. |
+| 3 | A settings file named with `--settings` is not there. | Fix the path. |
+| 4 | The settings file cannot be read, such as a key written twice. | Open the file the message names; write each key once. |
+| 5 | A pin names no rutter folder on the search path. This is the usual state after `periplus upgrade`: the pins still name the old versions. A misspelled pin does the same. | Run `periplus update`, which moves each pin to the installed version. For a misspelled pin, take the name and version from `periplus status`, under Candidates. |
+| 6 | A pinned rutter is found in two places, such as a copy of a bundled rutter in `.periplus/packs` with the same name and version. | Remove the copy, or give it another version and pin that. |
+| 9 | A Python package that Periplus needs is not installed. | Install the package the message names. |
+| 10 | `init` found a settings file, or a file where its folders belong. | Read the file and go on from it. `init` overwrites nothing. |
+| 11 | A rutter's `pack.yaml` cannot be read. | Fix the file the message names. |
+| 12 | A rutter's `depends` names a rutter that is not on the search path. | Install or copy that rutter, or fix the name. |
+| 13 | A rutter's `depends` names a rutter found in two folders, such as a copy of a bundled rutter in `.periplus/packs`. | Remove one of the two. |
+| 14 | Rutters depend on each other in a circle. | Remove one `depends` entry. |
+| 15 | `periplus spec NAME` or `validate NAME` names a rutter that is not on the search path. | Fix the name. The message lists the rutters there. |
+| 16 | A rutter file breaks the schema. | `periplus validate NAME` names the file, the place and the key. |
+| 17 | `periplus map`: no rutter is pinned, or the map built fails its own schema, which is a fault in Periplus. A set command: a map it reads fails the schema. Nothing is written. | Pin a rutter under `packs`. For a map that fails its schema, run `periplus check-map` and report it. |
+| 18 | A folder value cannot be used: it is unknown, it leaves the project root, as `../elsewhere`, or two loaded rutters give one folder different values. A folder name under `folders` that no loaded rutter declares stops the map too. | Fix the value under `folders`. For an unknown name, pick one of the names the message lists. When two rutters disagree, the message names both. |
+| 19 | A rutter's rule file cannot be read, or two loaded rutters disagree: one edge kind declared with other ends, or a rutter's text name that is also a settings value. | In a bundled pair, pin one of the two: [Which rutters load together](rutters.md#which-rutters-load-together). In your own rutter, fix the file the message names. |
+| 20 | A source file or folder cannot be read: its permissions, bytes that are not UTF-8, or a data file that does not parse. | Fix the file, or exclude it. |
+| 21 | Rules give one id two types that are not on one `parent` chain. | Fix the rutter, as [Writing a rutter](rutter-author-guide.md) says. |
+| 22 | An edge's end has a type its kind does not allow there. | Fix the rule or the kind's `from` and `to`. |
+| 23 | A rule names a node type that its rutter and the rutters it depends on do not declare. | Declare the type, or add the rutter that declares it to `depends`. |
+| 24 | A rule names an edge kind that its rutter and the rutters it depends on do not declare. | Declare the kind, or add the rutter that declares it to `depends`. |
+| 25 | Two rules of one rutter have one name. | Rename one. |
+| 26 | A rule cannot run. Most often a rutter needs a settings value the project does not give; the message names it. | Add that value under `values`. Otherwise fix the rule the message names. |
+| 27 | The map or another file cannot be written to the path. | Fix the folder's permissions, or give `--output` another path. |
+| 28 | A rutter pins a parser version other than the one installed. The message names the rutter, the package and both versions. | Install that `tree-sitter-<language>` package at the pinned version. |
+| 29 | A read command found no map. | Run `periplus map`, or fix `--map`. |
+| 30 | The file is not a map, or the descriptions file is not valid. | Run `periplus check-map`; build the map again. |
+| 31 | An id names no node, or a short name fits more than one. | Use the full id from `periplus find`. |
+| 32 | `slice --out` holds more things than `--limit` allows. | Narrow the slice, or raise `--limit`. |
+| 33 | No pinned rutter found a file. The section Packs that selected no file names each folder it looked in. | Set the right folders under `folders`. |
+| 34 | `periplus fresh` found the map stale, or could not tell. | Run `periplus map`. |
+| 35 | `periplus upgrade` failed: it cannot read PyPI, cannot tell how Periplus was installed, or the upgrade did not change the version. | Read the message. `periplus upgrade --check` prints the installed version and the newest, and changes nothing. |
+| 36 | One match of one rutter pattern ran past `pattern_time_limit` seconds of processor time on one file. The message names the rutter, the rule, the pattern and the file. | Rewrite the pattern, as [Text spans](rutter-author-guide-text.md#patterns-that-cannot-run-away) shows, or raise `pattern_time_limit`. |
+| 141 | Standard output closed before the report was written, as when the output is piped into `head`. | Nothing. |
+
+A pin of a version that is not installed ends `periplus map` with:
+
+```
+Problems:
+  5 no pack directory is named 'laravel_basic@0.0.5' on the pack search path
+```
+
+Two rutters that cannot load together end it. Here a rutter of the project's own, `mine`, declares
+the edge kind `calls` that `php_basic` also declares, with other ends:
+
+```
+Problems:
+  19 the edge kind calls is declared with different ends, groups, realizes, cause or description in php_basic/edges/edge_kinds.yaml, after mine/types/kinds.yaml
+```

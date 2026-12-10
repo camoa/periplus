@@ -10,6 +10,8 @@ from typing import Any
 
 from test_demo_b_support import clean_map, edge_set, map_site, plant, settings
 
+from periplus.engine.packload import _field_impossible
+
 PACK = """\
 pack: probe
 version: 0.0.1
@@ -205,7 +207,7 @@ class Shapes
 
 
 def _shapes(root: Path) -> Any:
-    plant(root, {**settings("php_basic@0.3.0"), "src/Shapes.php": SHAPES})
+    plant(root, {**settings("php_basic@0.4.0"), "src/Shapes.php": SHAPES})
     _, document = clean_map(root)
     return document
 
@@ -508,3 +510,217 @@ def test_the_map_is_the_same_bytes_from_two_folders(tmp_path: Path) -> None:
     assert (first / "probe" / "map.json").read_bytes() == (
         second / "probe" / "map.json"
     ).read_bytes()
+
+
+FIELDS = """\
+node_types:
+- {name: own.unit, id_namespace: own.unit}
+- {name: own.key, id_namespace: own.key}
+- {name: own.site, id_namespace: own.site}
+edge_kinds:
+- {kind: own_reads, from: [own.unit], to: [own.key]}
+- {kind: own_reads_outside_left, from: [own.unit], to: [own.key]}
+- {kind: own_writes, from: [own.unit], to: [own.key]}
+rules:
+- rule: box_class
+  reads: file
+  in: [source]
+  match: {declaration: class_declaration, name_child: name, body_child: declaration_list,
+    filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: own.unit}}]
+  confidence: declared
+- rule: unit_method
+  reads: file
+  in: [source]
+  match: {declaration: method_declaration, name_child: name, filetype: php}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{node: {type: own.unit}}]
+  confidence: declared
+- rule: reads
+  reads: file
+  in: [source]
+  match: {reference: member_access_expression, name_child: object, filetype: php,
+    where: [&self {name_matches: '\\$this'},
+      &key {name_matches: {child: name, pattern: '(?<k>\\w+)'}},
+      {not_within: [{type: assignment_expression, field: left, direct: true}]}]}
+  emits: [{edge: {kind: own_reads, from: enclosing_declaration,
+    to: {template: '{k}', type: own.key}}}]
+  confidence: declared
+- rule: reads_outside_left
+  reads: file
+  in: [source]
+  match: {reference: member_access_expression, name_child: object, filetype: php,
+    where: [*self, *key, {not_within: [{type: assignment_expression, field: left}]}]}
+  emits: [{edge: {kind: own_reads_outside_left, from: enclosing_declaration,
+    to: {template: '{k}', type: own.key}}}]
+  confidence: declared
+- rule: writes
+  reads: file
+  in: [source]
+  match: {reference: member_access_expression, name_child: object, filetype: php,
+    where: [*self, *key, {within: [{type: assignment_expression, field: left, direct: true}]}]}
+  emits: [{edge: {kind: own_writes, from: enclosing_declaration,
+    to: {template: '{k}', type: own.key}}}]
+  confidence: declared
+- rule: left_site
+  reads: file
+  in: [source]
+  match: {declaration: member_access_expression, name_child: name, filetype: php,
+    where: [{within: [{type: assignment_expression, field: left}]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{node: {type: own.site}}]
+  confidence: declared
+"""
+
+FIELDS_SOURCE = """\
+<?php
+class Box
+{
+    public function run()
+    {
+        $this->written = 1;
+        $a = $this->onRight;
+        $this->parent->child = 2;
+        $other[$this->inIndex] = 3;
+        $this->chained = $this->alsoRight;
+        $f = function () {
+            return $this->inClosure;
+        };
+    }
+}
+"""
+
+
+def _fields(root: Path, rules: str) -> tuple[Any, Any]:
+    plant(
+        root,
+        {
+            ".periplus/settings.yml": "periplus_version: 0\npacks: [own@0.0.1]\n",
+            ".periplus/packs/own@0.0.1/pack.yaml": PACK.replace("pack: probe", "pack: own"),
+            ".periplus/packs/own@0.0.1/rules/own.yaml": rules,
+            "src/Box.php": FIELDS_SOURCE,
+        },
+    )
+    return map_site(root)
+
+
+def _keys(document: Any, kind: str) -> list[str]:
+    return sorted(to.removeprefix("own.key::") for _, _, to in edge_set(document, kind))
+
+
+def test_a_field_entry_names_the_field_of_a_node_the_match_fills(tmp_path: Path) -> None:
+    """A within or not_within entry {type, field} holds when the climb from the match reaches a
+    node of that type from its child in that field, the match itself or a node above it; with
+    direct: true, only when the match is that child. A read on the right side, in a closure
+    assigned on the right, below the left side or in its index stays a read under direct; the
+    plain form passes over everything inside the left side."""
+    report, document = _fields(tmp_path, FIELDS)
+    assert report.problems == () and report.not_executed == (), report
+    assert _keys(document, "own_reads") == [
+        "alsoRight",
+        "inClosure",
+        "inIndex",
+        "onRight",
+        "parent",
+    ]
+    assert _keys(document, "own_reads_outside_left") == ["alsoRight", "inClosure", "onRight"]
+    assert _keys(document, "own_writes") == ["chained", "written"]
+
+
+def test_a_declaration_rule_tests_the_field_its_match_fills(tmp_path: Path) -> None:
+    """A declaration rule's within takes the same entry: each member access inside a left side,
+    $this->parent below $this->parent->child among them, is a site; none on a right side is."""
+    _, document = _fields(tmp_path, FIELDS)
+    assert _ids(document, "own.site") == [
+        "own.site::Box::chained",
+        "own.site::Box::child",
+        "own.site::Box::inIndex",
+        "own.site::Box::parent",
+        "own.site::Box::written",
+    ]
+
+
+def test_a_field_entry_type_or_field_the_grammar_lacks_is_refused_before_a_file_is_read(
+    tmp_path: Path,
+) -> None:
+    """The type of a field entry is checked as a node type, and its field as a field of the grammar;
+    the exact check on the type has its own test."""
+    rules = FIELDS.replace(
+        "[{type: assignment_expression, field: left, direct: true}]}]}\n  emits: [{edge: {kind: "
+        "own_reads,",
+        "[{type: asignment_expression, field: left, direct: true}]}]}\n  emits: [{edge: {kind: "
+        "own_reads,",
+    ).replace(
+        "{within: [{type: assignment_expression, field: left}]}",
+        "{within: [{type: assignment_expression, field: lft}]}",
+    )
+    report, _ = _fields(tmp_path, rules)
+    assert [p.message for p in report.problems] == [
+        "own/rules/own.yaml: the rule left_site cannot be executed: within names lft, no field "
+        "of the php grammar",
+        "own/rules/own.yaml: the rule reads cannot be executed: not_within names "
+        "asignment_expression, no node type of the php grammar",
+    ]
+
+
+def test_a_field_entry_without_its_field_is_refused(tmp_path: Path) -> None:
+    """An entry written as a mapping names a type and a field; the type alone is refused at load,
+    and the message says the field is missing."""
+    rules = FIELDS.replace(
+        "{type: assignment_expression, field: left}]}]}", "{type: assignment_expression}]}]}"
+    )
+    report, _ = _fields(tmp_path, rules)
+    assert [p.message for p in report.problems] == [
+        f'own/rules/own.yaml $.rules[{n}].match.where[{w}].{key}[0]: {{"type": '
+        f'"assignment_expression"}} is not valid under any of the given schemas; '
+        f"$.rules[{n}].match.where[{w}].{key}[0]: 'field' is a required property"
+        for n, w, key in ((3, 2, "not_within"), (5, 0, "within"))
+    ]
+
+
+def test_a_type_and_a_field_entry_mix_in_one_list(tmp_path: Path) -> None:
+    """A plain type beside a field entry still counts: the read in the closure is passed over by
+    anonymous_function, the write by the field entry."""
+    rules = FIELDS.replace(
+        "{not_within: [{type: assignment_expression, field: left, direct: true}]}",
+        "{not_within: [anonymous_function, {type: assignment_expression, field: left, "
+        "direct: true}]}",
+    )
+    _, document = _fields(tmp_path, rules)
+    assert _keys(document, "own_reads") == ["alsoRight", "inIndex", "onRight", "parent"]
+
+
+def test_a_field_its_node_type_never_has_is_refused_before_a_file_is_read(
+    tmp_path: Path,
+) -> None:
+    """A field the grammar defines, on a node type that never has it, is refused for a field
+    entry and for a declaration rule's name_child, both read on a known node type."""
+    rules = FIELDS.replace(
+        "{type: assignment_expression, field: left, direct: true}]}]}\n  emits: [{edge: {kind: "
+        "own_reads,",
+        "{type: assignment_expression, field: body, direct: true}]}]}\n  emits: [{edge: {kind: "
+        "own_reads,",
+    ).replace(
+        "{declaration: member_access_expression, name_child: name,",
+        "{declaration: member_access_expression, name_child: left,",
+    )
+    report, _ = _fields(tmp_path, rules)
+    assert [p.message for p in report.problems] == [
+        "own/rules/own.yaml: the rule left_site cannot be executed: match.name_child names the "
+        "field left, which member_access_expression does not have in the php grammar",
+        "own/rules/own.yaml: the rule reads cannot be executed: not_within names the field body, "
+        "which assignment_expression does not have in the php grammar",
+    ]
+
+
+def test_the_field_check_refuses_only_what_the_grammar_rules_out() -> None:
+    """A field on some forms of a node type passes, as a single parameter and a parameter list of
+    an arrow function do; a node type or field the grammar lacks is left to the grammar-wide
+    check."""
+    assert not _field_impossible("javascript", "arrow_function", "parameter")
+    assert not _field_impossible("javascript", "arrow_function", "parameters")
+    assert not _field_impossible("php", "binary_expression", "operator")
+    assert _field_impossible("php", "assignment_expression", "body")
+    assert not _field_impossible("php", "no_such_type", "left")
+    assert not _field_impossible("php", "assignment_expression", "no_such_field")

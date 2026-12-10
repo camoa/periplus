@@ -11,7 +11,7 @@ A deterministic, framework-aware semantic code graph, for people and AI agents.
 [![Latest tag](https://img.shields.io/github/v/tag/camoa/periplus)](https://github.com/camoa/periplus/tags)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)](pyproject.toml)
 
-Status: **beta**, version 0.12.0.
+Status: **beta**, version 0.13.0.
 
 </div>
 
@@ -171,7 +171,7 @@ periplus --version
 To install a tagged version from the repository:
 
 ```
-uv tool install git+https://github.com/camoa/periplus@v0.12.0
+uv tool install git+https://github.com/camoa/periplus@v0.13.0
 ```
 
 To install from a local copy of this repository:
@@ -249,7 +249,7 @@ version:
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.5.0
+  - drupal_basic@0.6.0
 folders:
   config: ./config/default
 ```
@@ -257,7 +257,7 @@ folders:
 The `folders` line moves the config folder from `drupal_basic`'s default, `./config/sync`. Leave
 it out when your site uses the default.
 
-In a Drupal project, `periplus init` pins `drupal_basic@0.5.0` when `composer.json` names
+In a Drupal project, `periplus init` pins `drupal_basic@0.6.0` when `composer.json` names
 `drupal/core` or `web/core/lib/Drupal.php` exists. It also pins it for a module, theme or install
 profile with its `*.info.yml` file at the root, which is mapped from the folder that holds it, as
 [Questions and answers](docs/faq.md#how-do-i-map-a-drupal-module-that-is-its-own-repository)
@@ -276,7 +276,7 @@ Outside Drupal, `init` pins `laravel_basic` when `composer.json` requires `larav
 file exists, `typescript` for a `tsconfig.json`, and `react` for a `.tsx` file in `src`. It pins
 `php_basic` for PHP files in the project folder or `src`, and `js_basic` for `index.js` or scripts
 in `src` or `lib`. A stack in a subfolder is not detected. When nothing matches, `init` says so.
-`go_basic` needs `module` and `typescript` needs `typescript_alias_root` under `values`; without
+`go_basic` needs `go_module` and `typescript` needs `typescript_alias_root` under `values`; without
 them `periplus map` stops at exit 26.
 
 ### 3. Map the project
@@ -454,7 +454,9 @@ A project's own rutters sit in `.periplus/packs/`, one folder per rutter, named
 `.yml` file, in any subfolder.
 
 The settings file, `.periplus/settings.yml`, holds these keys, among others. The file that
-`periplus init` writes names every key Periplus reads, each with a comment.
+`periplus init` writes names every key Periplus reads, each with a comment, and
+[Settings and exit codes](docs/settings-and-exit-codes.md#the-settings-file) lists every key with
+when to set it.
 
 - `packs`: the rutters to load, each pinned as `<pack>@<version>`. A pinned rutter's dependencies
   load without a pin of their own.
@@ -464,6 +466,8 @@ The settings file, `.periplus/settings.yml`, holds these keys, among others. The
 - `values`: named text values that any template of any rutter may name, such as `{module}`.
 - `pack_paths`: more folders to find rutters in, relative to the project folder.
 - `re_include`: globs that take back the files a rutter's `files.exclude` leaves out.
+- `pattern_time_limit`: the seconds one match of one rutter pattern may run on one file, 60 by
+  default. A match that runs longer stops the map with exit 36. `0` turns the limit off.
 
 `periplus status` lists where Periplus looks for a pinned rutter: the project's
 `.periplus/packs`, the user configuration directory, the bundled rutters and each `pack_paths`
@@ -618,9 +622,14 @@ periplus upgrade [--check]         # upgrade Periplus from PyPI and refresh the 
 network. It exits 35 when it cannot read PyPI, cannot tell how Periplus was installed, the
 upgrade command fails or leaves the version as it was, or the skills cannot be refreshed. Every command that reads one map takes `--map PATH`.
 `periplus --version` prints the installed version, and `periplus <command> --help` gives each
-command's options.
+command's options. `python -m periplus` runs the same commands where the `periplus` command is not
+on the path. [Settings and exit codes](docs/settings-and-exit-codes.md) lists every settings key
+and every exit code.
 
 ## Troubleshooting
+
+[Settings and exit codes](docs/settings-and-exit-codes.md#exit-codes) lists every exit code, with
+what to do. The ones met most often:
 
 - **`periplus map` stops at exit 17.** The project pins no rutter, so there is nothing to map.
   Run `periplus init`, or pin a rutter under `packs` in `.periplus/settings.yml`. Exit 17 also
@@ -636,6 +645,11 @@ command's options.
   folders that hold none of its files, so no map was written and an existing map was left as it
   was. The report's first section names each rutter and the folders it looked in. Declare where
   the code is under `folders` in `.periplus/settings.yml`.
+- **`periplus map` stops at exit 36: a pattern ran too long.** One match of one rutter pattern ran
+  past `pattern_time_limit` seconds on one file. The message names the rutter, the rule, the
+  pattern's key and the file. Rewrite the pattern as
+  [the text rules page](docs/rutter-author-guide-text.md#patterns-that-cannot-run-away) shows, or
+  raise the limit in `.periplus/settings.yml`. No map is written.
 - **A navigation command stops at exit 29, 30 or 31.** It found no map, the file is not a map,
   or the id names no node. The [navigation guide](docs/navigation.md) gives the remedy for each.
 
@@ -660,11 +674,15 @@ not map yet.
   not run. Such a key outside a rule stops the map. `rutter-author-guide-references.md` lists every key.
 - **No order among rutters.** Two rules in one rutter on one parse-tree node: the last one wins.
   Nothing settles two rutters that give one attribute two values.
-- **One edge kind name for all rutters.** `php_basic`, `go_basic` and `python_text` each declare
-  `calls` with different ends. So one project cannot load `php_basic` beside either of the others.
-- **Patterns run on Python's `re`, not RE2.** Nothing checks for the RE2 subset, and
-  `laravel_basic` uses backreferences and lookarounds. Python `re` refuses only what it cannot
-  compile, such as a variable-width lookbehind.
+- **One edge kind name for all rutters.** `php_basic` and the example `python_text` each declare
+  `calls` with different ends. So one project cannot load `php_basic` beside `python_text`.
+- **A runaway pattern stops the map; it is not rewritten.** A pattern is a Python `re` regular
+  expression: it may use named groups written `(?<name>...)`, look-ahead, look-behind of fixed width
+  and back-references, and a look-behind of varying width is refused. A pattern whose alternatives
+  overlap under a repeat, as `(?:\w+\s?)+$`, can take exponential time on a line that almost
+  matches. When one match runs past `pattern_time_limit` seconds, `periplus map` stops with exit 36
+  and names the rutter, the rule, the pattern and the file. On Windows, which has no `setitimer`,
+  nothing stops it.
 - **An unresolved end takes its first candidate type.** For example, `pathlib.Path` becomes a
   `python.function`. The map states a type it cannot know.
 - **One JSON file, and every run is a full run.** There is no split map and no incremental run.

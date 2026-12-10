@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 from pathlib import Path
 
 from _navigate import _edge, _node
@@ -88,6 +89,29 @@ def test_no_chain_is_an_empty_listing_a_line_saying_so_and_exit_zero(tmp_path: P
     assert "no path" in path.render_text(report)
 
 
+def test_no_path_prints_a_hint_naming_the_reverse_query_and_each_ends_edges(
+    tmp_path: Path,
+) -> None:
+    text = path.render_text(path.run(tmp_path, {}, "x::e", "x::a", [], 10, _map(tmp_path)))
+
+    hint = next(line for line in text.splitlines() if line.startswith("hint:"))
+    assert "periplus path x::a x::e" in hint
+    assert "periplus show x::e x::a" in hint
+    assert "--kind" not in hint
+
+
+def test_no_path_with_kind_says_the_kinds_narrowed_the_walk(tmp_path: Path) -> None:
+    text = path.render_text(path.run(tmp_path, {}, "x::e", "x::a", ["uses"], 10, _map(tmp_path)))
+
+    assert "--kind" in next(line for line in text.splitlines() if line.startswith("hint:"))
+
+
+def test_a_found_path_prints_no_hint(tmp_path: Path) -> None:
+    text = path.render_text(path.run(tmp_path, {}, "x::a", "x::d", [], 10, _map(tmp_path)))
+
+    assert "hint:" not in text
+
+
 def test_the_same_item_is_one_chain_of_no_steps(tmp_path: Path) -> None:
     report = path.run(tmp_path, {}, "x::a", "x::a", [], 10, _map(tmp_path))
 
@@ -144,3 +168,22 @@ def test_the_command_exits_with_the_report_code(tmp_path: Path) -> None:
     assert main(["path", "x::a", "x::d", "--map", str(where)]) == 0
     assert main(["path", "x::a", "x::z", "--map", str(where)]) == 0
     assert main(["path", "x::a", "nope", "--map", str(where)]) == int(ExitCode.NODE_NOT_FOUND)
+
+
+def test_the_hint_quotes_each_id_so_it_pastes_into_a_shell(tmp_path: Path) -> None:
+    document = {
+        "periplus_map_version": 0,
+        "packs": [{"pack": "p", "version": "0.1.0"}],
+        "roots": ["."],
+        "nodes": [_node("x::a b"), _node("x::c d|e")],
+        "edges": [],
+    }
+    (tmp_path / "map.json").write_text(json.dumps(document), encoding="utf-8")
+    report = path.run(tmp_path, {}, "x::a b", "x::c d|e", [], 10, tmp_path / "map.json")
+    text = path.render_text(report)
+
+    hint = next(line for line in text.splitlines() if line.startswith("hint:"))
+    reverse = hint.split("run ", 1)[1].split(" for the reverse", 1)[0]
+    assert shlex.split(reverse)[:4] == ["periplus", "path", "x::c d|e", "x::a b"], hint
+    show = hint.split("and ", 1)[1].split(" for every", 1)[0]
+    assert shlex.split(show)[:4] == ["periplus", "show", "x::a b", "x::c d|e"], hint

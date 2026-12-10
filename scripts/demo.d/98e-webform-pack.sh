@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The bundled webform_basic pack, pinned beside drupal_basic@0.5.0. A handler class in the module's
+# The bundled webform_basic pack, pinned beside drupal_basic@0.6.0. A handler class in the module's
 # src/Plugin/WebformHandler folder with a WebformHandler annotation makes the plugin named by its
 # id, joined to its class by plugin_class. An annotation whose id is not quoted text makes no
 # plugin and is listed under skipped, and the same annotation on a class outside that folder makes
@@ -65,7 +65,7 @@ namespace Drupal\mymodule\Other;
 class NotAHandler {
 }
 EOF
-printf 'periplus_version: 0\npacks:\n  - drupal_basic@0.5.0\n  - webform_basic@0.0.1\n' \
+printf 'periplus_version: 0\npacks:\n  - drupal_basic@0.6.0\n  - webform_basic@0.0.2\n' \
     >"$site/.periplus/settings.yml"
 
 (cd "$site" && "$PERIPLUS" map --output "$work/one.json" --format json >"$work/one-report.json")
@@ -106,6 +106,8 @@ assert nodes == {
     "drupal.module::webform": ("referenced", None),
     "drupal.plugin.webform_handler::email": ("referenced", None),
     "drupal.plugin.webform_handler::my_handler": ("mapped", None),
+    # The plugin's type, named by webform_basic's rows in drupal_basic's annotation tables.
+    "drupal.plugin_type::Drupal\\webform\\Annotation\\WebformHandler": ("referenced", None),
     "php.type::Drupal\\mymodule\\Other\\NotAHandler": ("mapped", None),
     "php.type::Drupal\\mymodule\\Plugin\\WebformHandler\\ComputedHandler": ("mapped", None),
     "php.type::Drupal\\mymodule\\Plugin\\WebformHandler\\MyHandler": ("mapped", None),
@@ -134,6 +136,11 @@ assert edges == sorted([
     ("plugin_class", "drupal.plugin.webform_handler::my_handler",
      "php.type::Drupal\\mymodule\\Plugin\\WebformHandler\\MyHandler",
      [(my_handler, line(my_handler, "@WebformHandler("))]),
+    # drupal_basic now types an annotation plugin below its manager's folder; ComputedHandler,
+    # whose id is not quoted text, gets none.
+    ("plugin_of_type", "php.type::Drupal\\mymodule\\Plugin\\WebformHandler\\MyHandler",
+     "drupal.plugin_type::Drupal\\webform\\Annotation\\WebformHandler",
+     [(my_handler, line(my_handler, 'id = "my_handler",'))]),
     ("inherits", "php.type::Drupal\\mymodule\\Plugin\\WebformHandler\\MyHandler", base,
      [(my_handler, line(my_handler, "class MyHandler extends WebformHandlerBase {"))]),
     ("inherits", "php.type::Drupal\\mymodule\\Plugin\\WebformHandler\\ComputedHandler", base,

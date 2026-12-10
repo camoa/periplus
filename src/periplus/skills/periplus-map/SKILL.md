@@ -40,7 +40,7 @@ references/find-a-feature.md: what the work holds, a worked example, and how to 
 ## The tools
 
 `periplus --help` prints this list; `periplus find --help` prints one command's options. Every
-option, output and exit code is in [Navigation](https://github.com/camoa/periplus/blob/v0.12.0/docs/navigation.md).
+option, output and exit code is in [Navigation](https://github.com/camoa/periplus/blob/v0.13.0/docs/navigation.md).
 
 <!-- periplus-help -->
 ```text
@@ -103,6 +103,20 @@ path, reach, slice and diff; the other commands print every row and take no --li
 periplus COMMAND --help prints the options of one command.
 ```
 
+When the `periplus` command is not found, as when its virtual environment is not active, run
+`python -m periplus` with that environment's Python. It takes the same commands.
+
+Each reference below says when to use an option, with one command and its reply:
+
+| You want | Read |
+|---|---|
+| the map's words, `find` options, every link of one thing and the code that realizes it, what a container holds | [look-up](references/look-up.md) |
+| a walk deeper, by one kind, with what a thing only points at, or across stacks; what only some ids set off | [walks](references/walks.md) |
+| a slice by folder, by type or with its tests; slices combined | [slices-and-sets](references/slices-and-sets.md) |
+| what changed between two maps; a drawing of a slice | [compare-and-export](references/compare-and-export.md) |
+| everything that takes part in a feature | [find-a-feature](references/find-a-feature.md) |
+| the code, where the map has no answer | [code-search](references/code-search.md) |
+
 The commands are small; you combine them. By job:
 - **Find starts:** `periplus find` (`--type`, `--path`, `--mark`, `--any`), `periplus at`,
   `periplus in`, `periplus members`, and `affected --depth all` from what the topic does.
@@ -132,8 +146,9 @@ Defaults that bound a result:
 - Before set work, run `periplus fresh`. On exit 34, tell the user the map is older than the
   code and name the files it lists; rebuild only when asked.
 - Set work always goes through a slice. Ask the user whether a saved slice for it exists, and
-  read it with `--map FILE`. If none does, make one with `periplus slice --out FILE`. The tool
-  names no folder for slices: put it beside the map and tell the user where.
+  read it with `--map FILE`. If none does, make one with `periplus slice --out FILE`. Save it
+  under `.periplus/` and tell the user where; `periplus fresh` counts a map file saved elsewhere
+  in the project as a file added, and exits 34.
 - Before you say a set is complete: it is saved as a slice; it was walked from its entrances
   until what the walk reached was no longer about the topic; and its rim was read, with a
   stated reason for each thing left out.
@@ -154,7 +169,13 @@ Defaults that bound a result:
 
 ## Ways that tend to work
 
+- On a map you do not know, run `periplus legend` first: each edge kind, its cause and what it
+  means. A kind it lists is a fact the map holds.
 - A lookup: `periplus find` on the words, then `periplus reach` or `periplus show`.
+- Across stacks: an edge kind's declared cause lets a walk cross from a front end to the back end.
+  `periplus path` runs from a front-end call to the route and its controller in one chain.
+  A plain relative `fetch` call goes to the Next.js server, not to Drupal; [Which call shapes `drupal_next` joins](https://github.com/camoa/periplus/blob/v0.13.0/docs/joining-two-stacks.md#which-call-shapes-drupal_next-joins).
+- What a change did to how things connect: `periplus diff OLD NEW` on two maps.
 - The steps from A to B: `periplus path A B`, one step a line, each with its file and line. A
   chain holds only the steps that lead to B. For what a method does after that step, run
   `periplus show` on the method: it lists every call the method makes, each with its line.
@@ -168,15 +189,15 @@ Defaults that bound a result:
   way, make partial slices, one per entrance or part, and join them into one file:
 
 ```
-periplus slice --from ENTRANCE --direction off --depth 4 --out login-form.map.json
-periplus join login-form.map.json login-reset.map.json --out login.map.json
+periplus slice --from ENTRANCE --direction off --depth 4 --out .periplus/login-form.map.json
+periplus join .periplus/login-form.map.json .periplus/login-reset.map.json --out .periplus/login.map.json
 ```
 
 - Read the rim, then decide what belongs. `periplus extract` and `periplus minus` take things out:
 
 ```
-periplus find --map login.map.json --ids | periplus reach - --depth 1 --ids | periplus extract - --out rim.map.json
-periplus minus rim.map.json login.map.json
+periplus find --map .periplus/login.map.json --ids | periplus reach - --depth 1 --ids | periplus extract - --out .periplus/rim.map.json
+periplus minus .periplus/rim.map.json .periplus/login.map.json
 ```
 
 - A set that should be one flow but falls into pieces may lack a start, or a link in the map.

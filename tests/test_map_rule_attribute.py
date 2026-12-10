@@ -216,6 +216,56 @@ def test_two_rules_at_one_place_with_different_values_both_show(tmp_path: Path) 
     assert ("box.unit::B", "switched") in report.differing
 
 
+#: Each unit takes the name of each item in it, so a unit with two items gets two values.
+ITEM_NAMES = r"""- rule: item_names
+  reads: map
+  match:
+    node_type: box.unit
+    follow: [{incoming_edge: item_in_unit}, {id_matches: '\.(?<n>\w+)$'}]
+  emits:
+  - attribute: {name: switched, template: '{n}'}
+  confidence: inferred
+"""
+
+
+def test_one_map_rule_at_one_place_with_different_values_shows_both(tmp_path: Path) -> None:
+    project(tmp_path, ITEM_NAMES, yard="unit A\nitem A g\nitem A f\n")
+    report, document = map_project(tmp_path)
+    assert report.problems == (), report
+    assert nodes(document)["box.unit::A"]["attributes"] == {
+        "switched": {
+            "differs": [
+                {"file": "yard/a.box", "line": 1, "value": "f"},
+                {"file": "yard/a.box", "line": 1, "value": "g"},
+            ]
+        }
+    }
+    assert ("box.unit::A", "switched") in report.differing
+
+
+def test_one_file_rule_at_one_place_with_different_values_shows_both(tmp_path: Path) -> None:
+    rule = r"""- rule: unit_set
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: box, text: '(?<name>[A-Z])=(?<v>\w+)'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: box.unit}}, {attribute: {name: switched, template: '{v}'}}]
+  confidence: declared
+"""
+    project(tmp_path, rule, yard="A=on A=off\n")
+    report, document = map_project(tmp_path)
+    assert report.problems == (), report
+    assert nodes(document)["box.unit::A"]["attributes"] == {
+        "switched": {
+            "differs": [
+                {"file": "yard/a.box", "line": 1, "value": "off"},
+                {"file": "yard/a.box", "line": 1, "value": "on"},
+            ]
+        }
+    }
+    assert ("box.unit::A", "switched") in report.differing
+
+
 def test_a_map_rule_writing_on_the_containing_node_is_not_executed(tmp_path: Path) -> None:
     rule = LIST_ON.replace("target: matched_node", "target: containing_node")
     project(tmp_path, rule)

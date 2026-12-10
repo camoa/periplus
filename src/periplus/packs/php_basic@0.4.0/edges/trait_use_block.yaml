@@ -1,0 +1,76 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The block of a trait use, use A, B { B::m insteadof A; A::m as protected am; }.
+# B::m insteadof A: the class does not take m from A, an excludes_trait_member edge from the
+# class to A holding member: m, for a member walk to read.
+# A::m as am, with or without a visibility: the class gains the method am, a second name for A's
+# m(). It is a php.method <class>::am at the clause's line, which the class contains, with an
+# aliases_method edge to A's m(), so a call to am() lands on it as on any method of the class.
+
+edge_attributes:
+- name: member
+  on: [excludes_trait_member, aliases_trait_member]
+  description: "the member's name the trait use block writes after the trait"
+
+edge_kinds:
+- kind: excludes_trait_member
+  cause: none
+  description: "the class's trait use block takes the member another trait declares in place of this trait's, by insteadof"
+  from: php.class_like
+  to: php.trait
+- kind: aliases_trait_member
+  cause: none
+  description: "the method is a second name, given in a trait use block, for the member of that trait"
+  from: php.method
+  to: php.trait
+- kind: aliases_method
+  cause: none
+  description: "the class's method is a second name, given in a trait use block, for that trait's method"
+  from: php.method
+  to: php.method
+
+rules:
+- rule: trait_member_excluded
+  reads: file
+  in: [source]
+  match: {reference: use_instead_of_clause, name_child: [name], filetype: php, where: [{name_matches: {child: class_constant_access_expression, pattern: '.*::(?P<member>\w+)'}}]}
+  emits: [{edge: {kind: excludes_trait_member, from: enclosing_declaration, to: {types: [php.trait]}, attributes: {member: {template: '{member}'}}}}]
+  confidence: declared
+
+- rule: trait_member_alias
+  reads: file
+  in: [source]
+  match: {declaration: use_as_clause, name_child: [name], filetype: php, where: [{has_child: class_constant_access_expression}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{node: {type: php.method}}]
+  confidence: declared
+
+- rule: trait_member_alias_in_class
+  reads: file
+  in: [source]
+  match: {declaration: use_as_clause, name_child: [name], filetype: php, where: [{has_child: class_constant_access_expression}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{edge: {kind: contains, from: enclosing_class, to: this_node}}]
+  confidence: declared
+
+# The trait and member the alias names, written T::m inside the clause.
+- rule: trait_member_alias_trait
+  reads: file
+  in: [source]
+  match: {reference: class_constant_access_expression, name_child: [name], filetype: php, where: [{within: [use_as_clause]}, {name_matches: {child: name, nth: 2, pattern: '(?P<member>\w+)'}}]}
+  emits: [{edge: {kind: aliases_trait_member, from: enclosing_declaration, to: {types: [php.trait]}, attributes: {member: {template: '{member}'}}}}]
+  confidence: declared
+
+- rule: trait_member_alias_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - edge: aliases_trait_member
+    - edge_attribute: member
+    - id_matches: '^php\.type::(?<trait>.+)$'
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<declarer>.+)$'
+    - node: 'php.method::{declarer}::{member}'
+  emits: [{edge: {kind: aliases_method, from: this_node, to: matched_node}}]
+  confidence: declared

@@ -23,7 +23,7 @@ gives the thing's type and its place.
 
 ```
 $ periplus find account --type php.class --no-edges
-periplus find: 2 things (2 main), 0 edges
+periplus find: 2 things (2 main), 0 matching edges
 main by type: php.class 2
 
 php.type::Acme\\Billing\\Account  php.class  mapped  src/Billing/Account.php:5
@@ -127,7 +127,7 @@ right thing, and each row prints its description after `#`:
 
 ```
 $ periplus find customer
-periplus find: 1 thing (1 main), 0 edges
+periplus find: 1 thing (1 main), 0 matching edges
 main by type: php.class 1
 
 php.type::Acme\\Billing\\Account  php.class  mapped  src/Billing/Account.php:5  [description]
@@ -166,7 +166,7 @@ the rows, and marks each row with its term:
 
 ```
 $ periplus find account --type php.class --no-edges
-periplus find: 2 things (2 main), 0 edges
+periplus find: 2 things (2 main), 0 matching edges
 main by type: php.class 2
 terms matching the words: 2
   customer: The organisation that is invoiced and pays.
@@ -187,7 +187,7 @@ An old name reaches the thing too, though no id or description holds it:
 
 ```
 $ periplus find client --no-edges
-periplus find: 1 thing (1 main), 0 edges
+periplus find: 1 thing (1 main), 0 matching edges
 main by type: php.class 1
 terms matching the words: 1
   customer: The organisation that is invoiced and pays.

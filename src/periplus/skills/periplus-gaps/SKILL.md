@@ -7,11 +7,11 @@ description: Reads a Periplus map and the code behind it, lists what the map lac
 
 ## Where the detail lives
 
-- [Navigation](https://github.com/camoa/periplus/blob/v0.12.0/docs/navigation.md) holds the signature, output rows and exit codes of each command used here.
-- [Where a rule belongs](https://github.com/camoa/periplus/blob/v0.12.0/docs/map-report-guide.md#where-a-rule-belongs) and
-  [When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.12.0/docs/map-report-guide.md#when-a-gap-is-the-engines) hold the full choice of destination.
-- [The rutter author guide](https://github.com/camoa/periplus/blob/v0.12.0/docs/rutter-author-guide.md) and the rutter skill hold how a rule is written and a rutter started.
-- [Bundled rutters](https://github.com/camoa/periplus/blob/v0.12.0/docs/rutters.md) lists every rutter that ships with Periplus.
+- [Navigation](https://github.com/camoa/periplus/blob/v0.13.0/docs/navigation.md) holds the signature, output rows and exit codes of each command used here.
+- [Where a rule belongs](https://github.com/camoa/periplus/blob/v0.13.0/docs/map-report-guide.md#where-a-rule-belongs) and
+  [When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.13.0/docs/map-report-guide.md#when-a-gap-is-the-engines) hold the full choice of destination.
+- [The rutter author guide](https://github.com/camoa/periplus/blob/v0.13.0/docs/rutter-author-guide.md) and the rutter skill hold how a rule is written and a rutter started.
+- [Bundled rutters](https://github.com/camoa/periplus/blob/v0.13.0/docs/rutters.md) lists every rutter that ships with Periplus.
 
 ## Find the gaps
 
@@ -27,14 +27,22 @@ classes.
 
 1. Check the map and see what it holds. `periplus check-map` exits 0 on a valid map; fix any
    fault it names before you read further. `periplus types` counts the node types and edge kinds.
-2. List every node. Every id holds the text `::`, so `periplus find :: --limit 0 --no-edges --format json`
-   prints all of them, each row with its id, type, state and first location. A row whose state
-   is `referenced` (a name seen, with nothing describing it) or `unresolved` (a rule looked and
-   failed) is where a missing rule shows, except an id step 4 prints under Site faults.
-3. Read the rows the map skipped. `periplus map --format json` prints the map report; read its
+2. List the nodes in state `referenced` (a name seen, with nothing describing it) or
+   `unresolved` (a rule looked and failed):
+   `periplus find --state referenced --state unresolved --limit 0 --no-edges --format json`.
+   Each row holds the id, type, state and first location. Each is where a missing rule shows,
+   except an id step 4 prints under Site faults. A call that left no edge and no mark is listed
+   as gap-signals says under Call sites with no target.
+3. Read the rows the map skipped. `periplus map --format json` prints the map report. It is
+   long, so send it to a file under `.periplus/`, as `.periplus/map-report.json`, and read its
    `skipped` rows, each a file, line, rule and reason, for code a rule matched and could not use.
    Its `made_nothing` rows name each data rule whose own filters left out every value it reached;
-   check that filter against the files.
+   check that filter against the files. Its `read_early` rows name each map rule that read the map
+   before another map rule finished it: a fact in the map the finished map would not state, or
+   one missing that it would. Each is a gap in that rule's pass order, fixed in its rutter.
+   For any other part with rows, such as `no_file`, `withheld_walks` or a skipped row whose
+   reason you do not know, read [gap-signals](references/gap-signals.md): what each row means
+   and whether a rule, a rutter, the settings or the code closes it.
 4. Print the report from the map file. The program ships with this skill and needs only the
    standard library. Run it from the project root:
    `python3 ${CLAUDE_SKILL_DIR}/scripts/gap_read.py .periplus/map.json`. Under Resolution gaps it prints the count of `referenced` nodes,
@@ -52,7 +60,7 @@ classes.
    whether a rule would resolve it: name the shape the rule would match and the node or edge it
    would emit.
 6. Open `.periplus/descriptions.yaml`, the file the map skill describes. Count every node id in the
-   step 2 list, whichever its state, with no descriptions entry under `nodes` as a description gap to fill; a file with no `nodes` key
+   list `periplus find --limit 0 --no-edges --ids` prints, whichever its state, with no descriptions entry under `nodes` as a description gap to fill; a file with no `nodes` key
    holds zero entries.
 7. Report the gaps grouped by the rule that would close them: one entry per rule, with the count
    of marks it closes and a file and line or two to read, never one entry per mark.
@@ -61,8 +69,9 @@ classes.
 ```
 $ periplus check-map
 $ periplus types
-$ periplus find :: --limit 0 --no-edges --format json
+$ periplus find --state referenced --state unresolved --limit 0 --no-edges --format json
 $ periplus map --format json
+$ periplus find --limit 0 --no-edges --ids
 ```
 
 ## Detail gaps
@@ -118,6 +127,10 @@ place that should define the name is itself in the mapped code.
   and which no hook_theme of the mapped code declares. A theme's template does not count, since it
   may override a hook core declares. A hook_theme that builds its keys at run time, as in a loop,
   prints here too: read it before calling the hook a fault.
+
+A `referenced` name that no file defines, such as a service no services file declares, is a site
+fault the program does not print. Before you propose a rule for one, read gap-signals, A name no
+file defines.
 
 A script a libraries file names and the disk lacks is not printed: the map holds a referenced
 script node both for a missing file and for one outside the mapped folders.
@@ -184,13 +197,24 @@ language rutter's rule to change one list.
 A gap is the engine's when the engine refuses the rule you wrote and no other rule can state the
 shape. Claim it only after two formulations were written, run and refused, quoting the engine's
 message for each. The test is in
-[When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.12.0/docs/map-report-guide.md#when-a-gap-is-the-engines).
+[When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.13.0/docs/map-report-guide.md#when-a-gap-is-the-engines).
 These shapes are rules, not engine gaps: a fact at the line of an edge a map rule walked
 (`place: edge`), one join per table row (`in_table` with `value`, and an end typed from the
 table), a place marked as decided at run time by a map rule (`resolution: runtime`), every entry
 of a group in a docblock annotation (`match.each`), a match passed over in a closure or an
 attribute (`within`, `not_within`), a class tested by its full name (`fill: qualified_name`), and
 a project folder that is one unit (`root_name`). The rutter skill says how to write each.
+
+A call from one stack that reaches nothing in the other, such as a front-end fetch that no
+back-end route in the map serves, is a join gap. It shows as an `unresolved` or `referenced` node
+named by a path, with an edge from the caller and none on to the back end, or as two stacks whose
+nodes no edge links. A joining rutter closes it: a third rutter that depends on both stacks'
+rutters, declares one node type both sides name, and gives its kinds `cause: from`. When a joining
+rutter already exists, as `drupal_next` does, an unmatched call may reach code outside the map,
+reach nothing, or reach a route written in a form no rule reads. Read the call and the back end
+before writing a rule. The periplus-rutter skill's joining reference
+and [Joining two stacks](https://github.com/camoa/periplus/blob/v0.13.0/docs/joining-two-stacks.md)
+say how to write one.
 
 ## Run it again
 

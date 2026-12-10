@@ -1,0 +1,303 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A plugin by the folder it sits in and the short name of its annotation. Drupal's annotation reader
+# does not read a plugin file's imports: core's AnnotatedClassDiscovery::getAnnotationReader()
+# registers the namespace of the annotation class the manager names, a name is looked up in that
+# namespace only, and discovery reads each class below the manager's folder in every module's
+# namespace, in subfolders too. So a class below Drupal\<module>\<folder>\ whose plugin annotation
+# has the short name of the annotation class a manager names is a plugin of that manager's plugin
+# type, whatever module holds the manager and whether the file imports the name. The plugin
+# annotation is the one plugin_id.yaml picks among the annotations at the top level of the class's
+# docblock; every other plugin_annotation_site, as one of a method's
+# docblock or one nested in another annotation, is taken back there before these rules run. The
+# rule below writes a site for a kind this pack maps on its own, such as @Block, in any folder.
+#
+# A manager's folder is its constructor's first argument to parent::__construct: quoted text or a
+# class constant, read by position in the tree, or a local $subdir the constructor sets to quoted
+# text. Its annotation class is a manages_plugin_type edge, in each way plugin_manager.yaml reads
+# it, or a Name::class the constructor names, a references_class edge; in either case a class of an
+# Annotation namespace, which keeps out an attribute class of the same short name. A map rule
+# joins at each depth of the folder below the module. Core's managers are not in
+# the map: the tables core_annotation_namespaces and core_annotation_classes give their folder and
+# the annotation class each reads, by the short name, and a pack for a contributed module adds the
+# rows of its own managers. Inferred: the manager's code, or the table, says which annotation class
+# it reads.
+#
+# When neither gives a type, the rules at the end of this file give one: the class an import names,
+# as a hint, or an unresolved type, named by the short name, or by the folder for @Plugin. A
+# manager whose folder holds the class counts only for its own annotation's short name, or for a
+# class of that namespace that extends its annotation class, as core's reader keeps no other.
+#
+# Limits: a manager whose folder is not quoted text, a class constant or a $subdir set to text, such as
+# $this->subdir or "Plugin/x/$type", or is empty, gives no join, and its plugins end at the
+# unresolved type; a $subdir set on two branches is read at the text set nearest the call only,
+# and its plugins in the other folder end at the unresolved type. A manager whose
+# folder is read but whose annotation class is not, as one in double quotes with an escaped
+# backslash, gives no join, and its plugins get nothing; so does a manager that names no
+# annotation class, whose @Plugin( plugins only the folder names. A plugin outside the folder of
+# the manager in the map that names its annotation, which Drupal does not discover, ends at the
+# unresolved type all the same. An annotation written as a full name, @\Drupal\x\Annotation\Y(,
+# gives no plugin node in plugin_id.yaml and no join here. A class outside src/Plugin, such as one
+# of core's render elements below src/Element, gives none either. A plugin whose kind has its own
+# rules gets plugin_of_type from its annotation only, not its attribute. The class gets no plugin
+# annotation, and so no type, where its docblock stands above a trait that the class follows, which
+# Drupal's parser reads as the class's. When several top-level annotations hold an id and no
+# manager or row names one for the folder, each that names its id by the key id gets a type, else
+# each whose value alone is an id. The import hint, plugin_type_annotation.yaml, still reads the
+# first annotation of the docblock right before the class, and none behind a body nested deeper
+# than five.
+
+node_types:
+- name: drupal.plugin_folder
+  description: "Internal: a folder a plugin manager's constructor names first to parent::__construct, as written, as Plugin/Action"
+  id_namespace: drupal.plugin_folder
+  internal: true
+
+edge_kinds:
+- kind: discovers_plugins_in
+  cause: none
+  description: "internal: the constructor names that folder first to parent::__construct"
+  from: php.method
+  to: drupal.plugin_folder
+
+rules:
+- &manager_folder
+  rule: manager_plugin_folder
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: __construct
+    - name_matches: {child: scope, pattern: parent}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?:''[^'']+''|"[^"$\\]+")\s*,.*'}
+  emits: [{edge: {kind: discovers_plugins_in, from: enclosing_declaration, to: {from: {argument: 0}, types: [drupal.plugin_folder]}}}]
+  confidence: declared
+
+# The folder as a class constant of the manager, self::DIR, whose text the run read.
+- <<: *manager_folder
+  rule: manager_plugin_folder_constant
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: __construct
+    - name_matches: {child: scope, pattern: parent}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?:self|static)::[A-Za-z_]\w*\s*,.*'}
+
+# The folder as $subdir, set to quoted text in the constructor before parent::__construct($subdir.
+- rule: manager_plugin_folder_variable
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '\bfunction\s+__construct\s*\((?:(?!\bfunction\b)[\s\S])*?\$subdir\s*=\s*''(?<subdir>[^''$]+)''\s*;(?:(?!\bfunction\b|\$subdir\s*=)[\s\S])*?\bparent::__construct\(\s*\$subdir\s*,'
+  id: {template: '{subdir}'}
+  line: {capture: subdir}
+  emits: [{edge: {kind: discovers_plugins_in, from: {template: '{psr4_class}::__construct', types: [php.method]}, to: this_node}}]
+  confidence: declared
+
+# Each annotation of a kind this pack maps on its own, @Block(id = "x") and the others, which
+# plugin_id.yaml writes a site for only outside the kind's folder.
+- rule: plugin_kind_annotation_site_in_any_folder
+  reads: file
+  in: [plugin_classes]
+  match:
+    file: '**'
+    filetype: php_text
+    reads_sections: [block_comment]
+    text: '(?m)^[ \t]*\*[ \t]*@(?<short>(?:Block|Action|Constraint|FieldFormatter|FieldType|FieldWidget|Mail|MediaSource|QueueWorker|RestResource|ViewsField|ViewsFilter|ViewsStyle)(?=\())\((?:\s*(?=")|(?:(?!\*/|\n[ \t]*\*[ \t]*@[A-Z])[\s\S])*?(?<![\w$])id\s*=\s*(?="))"(?<pid>[^"]+)"'
+  id: {template: '{psr4_class}::{short}::{pid}'}
+  line: {capture: pid}
+  emits: [{node: {type: drupal.plugin_annotation_site}}]
+  confidence: declared
+
+# A class below a folder at any depth below the module, as Element or Plugin/a/b/c, and a manager
+# in the map that discovers it: its manages_plugin_type edge, then its references_class edge.
+- rule: plugin_of_type_by_folder
+  reads: map
+  match:
+    node_type: drupal.plugin_annotation_site
+    where: [&class_folder {id_matches: '^drupal\.plugin_annotation_site::(?<class>Drupal\\\w+\\(?<sub>\w+(?:\\\w+)*)\\\w+)::(?<short>\w+)::'}]
+    unless: &attribute_wins [[{node: 'drupal.plugin_attribute_site::{class}'}]]
+    follow:
+    - &each_folder {prefixes: {of: '{sub}', on: '\', join: /, as: folder, every: true, node: 'drupal.plugin_folder::{folder}'}}
+    - &manager {incoming_edge: discovers_plugins_in}
+    - {edge: manages_plugin_type}
+    - &annotation_of_short {id_matches: '^(?:drupal\.plugin_type|php\.type)::(?<annotation>(?:[\w\\]*\\)?Annotation\\{short})$'}
+    - &plugin_class {node: 'php.type::{class}'}
+  emits: &to_annotation [{edge: {kind: plugin_of_type, from: matched_node, to: {template: '{annotation}', types: [drupal.plugin_type]}}}]
+  confidence: inferred
+- rule: plugin_of_type_by_folder_named
+  reads: map
+  match:
+    node_type: drupal.plugin_annotation_site
+    where: [*class_folder]
+    unless: *attribute_wins
+    follow: [*each_folder, *manager, {edge: references_class}, *annotation_of_short, *plugin_class]
+  emits: *to_annotation
+  confidence: inferred
+
+# The same, when the annotation's short name is a class in the namespace of the manager's annotation
+# class that extends it: core's reader looks the short name up in that namespace and keeps an
+# annotation that is an instance of the manager's class. The plugin is of the manager's type.
+- rule: plugin_of_type_by_folder_subclass
+  reads: map
+  match:
+    node_type: drupal.plugin_annotation_site
+    where: [*class_folder]
+    unless: *attribute_wins
+    follow:
+    - *each_folder
+    - *manager
+    - {edge: manages_plugin_type}
+    - &managed_annotation {id_matches: '^(?:drupal\.plugin_type|php\.type)::(?<managed>(?<space>(?:[\w\\]*\\)?Annotation\\)\w+)$'}
+    - &subclass_of_short {node: 'php.type::{space}{short}'}
+    - &above {ancestors: [inherits]}
+    - &parent {edge: inherits}
+    - &is_managed {id_matches: '^php\.type::{managed}$'}
+    - *plugin_class
+  emits: &to_managed [{edge: {kind: plugin_of_type, from: matched_node, to: {template: '{managed}', types: [drupal.plugin_type]}}}]
+  confidence: inferred
+- rule: plugin_of_type_by_folder_subclass_named
+  reads: map
+  match:
+    node_type: drupal.plugin_annotation_site
+    where: [*class_folder]
+    unless: *attribute_wins
+    follow: [*each_folder, *manager, {edge: references_class}, *managed_annotation, *subclass_of_short, *above, *parent, *is_managed, *plugin_class]
+  emits: *to_managed
+  confidence: inferred
+
+# A class at or below the folder of one of core's managers, by the annotation's short name: the
+# type its imported annotation reaches.
+- rule: plugin_of_core_type_by_folder
+  reads: map
+  match:
+    node_type: drupal.plugin_annotation_site
+    where: [{id_matches: '^drupal\.plugin_annotation_site::(?<class>Drupal\\[\w\\]+)::(?<short>\w+)::'}]
+    unless: *attribute_wins
+    follow:
+    - &core_folder {in_table: {table: core_annotation_namespaces, capture: short, value: folder}}
+    - {id_matches: '^drupal\.plugin_annotation_site::Drupal\\\w+\\{folder}\\'}
+    - {in_table: {table: core_annotation_classes, capture: short, value: annotation}}
+    - *plugin_class
+  emits: *to_annotation
+  confidence: inferred
+
+# A plugin whose type no manager in the map and no table row gives by its folder. These hold for
+# each rule below that reads a short name other than Plugin: the class carries no plugin
+# attribute, as Drupal reads the attribute; no table row of the short name covers the class's
+# folder; and no manager in the map whose folder is the class's, or one above it, reads an
+# annotation class of that short name, or one that the class of that short name in the same
+# namespace extends.
+#
+# The import of the class's plugin annotation, when it names a class of an Annotation namespace
+# with the short name as written, is a hint to the type: the plugin ends at that class, when no
+# manager in the map manages it and it is not one of the table's classes, whose managers are known.
+# The class in the map must extend core's annotation Plugin; a class outside the map ends at a
+# referenced type. Inferred: Drupal does not read the import.
+- rule: plugin_of_type_by_annotation
+  reads: map
+  match:
+    node_type: drupal.class_annotation
+    where: [{id_matches: &imported_annotation '^drupal\.class_annotation::(?<class>(?<ns>Drupal\\\w+\\(?<sub>Plugin(?:\\\w+)*))\\\w+)::(?<annotation>(?:[\w\\]*\\)?Annotation\\(?<short>(?!Plugin$)\w+))$'}]
+    unless: &import_is_no_hint
+    - &by_attribute [{node: 'drupal.plugin_attribute_site::{class}'}]
+    - &by_table_folder [{in_table: {table: core_annotation_namespaces, capture: short, value: folder}}, {id_matches: '^drupal\.(?:class_annotation|plugin_annotation_site)::Drupal\\\w+\\{folder}\\'}]
+    - &folder_manager_reads [*each_folder, *manager, {edge: manages_plugin_type}, &short_annotation {id_matches: '\\Annotation\\{short}$'}]
+    - &folder_manager_names [*each_folder, *manager, {edge: references_class}, *short_annotation]
+    - &folder_manager_reads_parent [*each_folder, *manager, {edge: manages_plugin_type}, *managed_annotation, *subclass_of_short, *above, *parent, *is_managed]
+    - &folder_manager_names_parent [*each_folder, *manager, {edge: references_class}, *managed_annotation, *subclass_of_short, *above, *parent, *is_managed]
+    - &table_class [{in_table: {table: core_annotation_classes, capture: short, value: known}}, {id_matches: '::{known}$'}]
+    - &managed_in_map [{node: 'drupal.plugin_type::{annotation}'}, {incoming_edge: manages_plugin_type}]
+    - [{node: 'php.type::{annotation}'}, {incoming_edge: references_class}, {edge: discovers_plugins_in}]
+    follow:
+    - {node: 'php.type::{annotation}'}
+    - {ancestors: [inherits]}
+    - {edge: inherits}
+    - {id_matches: '^php\.type::Drupal\\Component\\Annotation\\Plugin$'}
+    - *plugin_class
+    - &generic_plugin {incoming_edge: plugin_class}
+    - &named_as_written {id_matches: '^drupal\.plugin_id::{short}::'}
+    - *plugin_class
+  emits: *to_annotation
+  confidence: inferred
+
+- rule: generic_plugin_of_annotation_type
+  reads: map
+  match:
+    node_type: drupal.class_annotation
+    where: [{id_matches: *imported_annotation}]
+    unless: *import_is_no_hint
+    follow: [*plugin_class, *generic_plugin, *named_as_written, *plugin_class]
+    unless_matched:
+    - [{node: 'php.type::{annotation}'}, {ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Drupal\\Component\\Annotation\\Plugin$'}]
+  emits: *to_annotation
+  confidence: inferred
+
+# The import names a class outside the map that a manager in the map manages, and no manager whose
+# folder holds the class reads its short name: no hint, an unresolved type named by the short name. An
+# annotation class in the map is left out: its plugin type node is a map rule's, which this rule
+# cannot read, so such a plugin outside its manager's folder gets no type.
+- rule: plugin_of_unresolved_type_by_import
+  reads: map
+  match:
+    node_type: drupal.class_annotation
+    where: [{id_matches: *imported_annotation}]
+    unless:
+    - *by_attribute
+    - *by_table_folder
+    - *folder_manager_reads
+    - *folder_manager_names
+    - *folder_manager_reads_parent
+    - *folder_manager_names_parent
+    - *table_class
+    - [{node: 'php.type::{annotation}'}, {ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Drupal\\Component\\Annotation\\Plugin$'}]
+    follow: [{node: 'drupal.plugin_type::{annotation}'}, {incoming_edge: manages_plugin_type}, *plugin_class, *generic_plugin, *named_as_written, *plugin_class]
+  emits: &to_unresolved_short [{edge: {kind: plugin_of_type, from: matched_node, to: {template: '{short}', types: [drupal.plugin_type], on_miss: unresolved}}}]
+  confidence: inferred
+
+# Any other plugin annotation: an unresolved type named by the short name, unless the short name
+# is one of the table's, whose managers discover their own folders only. A manager in the map
+# whose folder is the class's or above it takes the mark away only when it reads that short name,
+# or a class that the class of that short name extends, as the type edge then names the real type. Drupal's generic @Plugin( names no type; the rule after this
+# one reads it.
+- rule: plugin_of_unresolved_type
+  reads: map
+  match:
+    node_type: drupal.plugin_annotation_site
+    where: [{id_matches: '^drupal\.plugin_annotation_site::(?<class>(?<ns>Drupal\\\w+\\(?<sub>Plugin(?:\\\w+)*))\\\w+)::(?!Plugin::)(?<short>\w+)::'}]
+    unless:
+    - *by_attribute
+    - [{in_table: {table: core_annotation_classes, capture: short}}]
+    - *folder_manager_reads
+    - *folder_manager_names
+    - *folder_manager_reads_parent
+    - *folder_manager_names_parent
+    - [{node: 'php.type::{ns}\{short}'}, {ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Drupal\\Component\\Annotation\\Plugin$'}]
+    - [{node: 'drupal.class_annotation_hint::{class}::{short}'}]
+    follow: [*plugin_class]
+    unless_matched:
+    - [{incoming_edge: plugin_class}, {id_matches: '^drupal\.plugin_id::(?<other>\w+)::'}, {in_table: {table: core_annotation_namespaces, capture: other, value: other_folder}}, *plugin_class, {id_matches: '^php\.type::Drupal\\\w+\\{other_folder}\\'}]
+  emits: *to_unresolved_short
+  confidence: inferred
+
+# @Plugin(, the annotation DefaultPluginManager reads when a manager names no annotation class:
+# the folder decides, and the type is named by the folder the class sits in, as Plugin/Thing.
+- rule: plugin_of_unresolved_type_by_folder
+  reads: map
+  match:
+    node_type: drupal.plugin_annotation_site
+    where: [{id_matches: '^drupal\.plugin_annotation_site::(?<class>Drupal\\\w+\\Plugin\\(?<s2>\w+)\\\w+)::Plugin::'}]
+    unless:
+    - *by_attribute
+    - [{node: 'drupal.plugin_folder::Plugin'}, *manager]
+    - [{node: 'drupal.plugin_folder::Plugin/{s2}'}, *manager]
+    follow: [*plugin_class]
+  emits: [{edge: {kind: plugin_of_type, from: matched_node, to: {template: 'Plugin/{s2}', types: [drupal.plugin_type], on_miss: unresolved}}}]
+  confidence: inferred

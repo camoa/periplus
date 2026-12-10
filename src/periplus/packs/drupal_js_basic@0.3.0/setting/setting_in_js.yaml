@@ -1,0 +1,189 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A read and a write of drupalSettings. Each form, and which it is:
+# - drupalSettings.a = x and drupalSettings['a'] = x write a and read nothing: a writes_setting
+#   edge and no reads_setting edge.
+# - drupalSettings.a.b = x reads a: the script takes the object under a and changes it, as
+#   Object.assign(drupalSettings.a, ...) and $.extend(drupalSettings.a, ...) do. A reads_setting
+#   edge, no write.
+# - drupalSettings.a += 1, ||= and the other compound assignments, and drupalSettings.a++ and
+#   --drupalSettings.a, read a and write it back: both edges.
+# - delete drupalSettings.a removes a: a writes_setting edge and no reads_setting edge. typeof
+#   drupalSettings.a and !drupalSettings.a, the same node type with another operator, are reads.
+# - drupalSettings[k] = x, a key decided at run time, is the same run-time mark as a read by a
+#   variable: the mark says only that some key is reached there.
+# - ({ x: drupalSettings.a } = obj), a key written as the value of a pattern's pair, writes a and
+#   reads nothing. [drupalSettings.a] = arr is still read as a read: an element of an array pattern
+#   fills no field, and a default inside the pattern is a read.
+# - const { a, 'b-c': y } = drupalSettings reads each key, quoted or not, at the key's line. A
+#   nested pattern { a: { b } } reads a and not b; a rest element ...rest, a computed key [k]: v
+#   and a quoted key that starts with a digit or holds a character other than a letter, digit,
+#   _, $, . or - give nothing.
+rules:
+# drupalSettings.key, also written window.drupalSettings.key or drupalSettings?.key: a read of the
+# setting key. The edge starts at the nearest mapped behavior, function, member function or class
+# method around the read, else at the script. A function passed as an argument, such as a once()
+# or $.each() callback, and an object literal have no node, so a read in one starts at what holds
+# them.
+- rule: setting_read_in_behavior
+  reads: file
+  in: [js_source]
+  match:
+    reference: member_expression
+    name_child: object
+    filetype: javascript
+    where: [&dotted {name_matches: '(?:window\.)?drupalSettings'}, &dotted_key {name_matches: {child: property, pattern: '(?<js_setting>[A-Za-z_$][\w$]*)'}}, &not_written {not_within: [{type: assignment_expression, field: left, direct: true}, {type: pair_pattern, field: value, direct: true}, {type: unary_expression, field: argument, direct: true, with: {field: operator, kind: delete}}]}]
+  emits: [{edge: {kind: reads_setting, from: enclosing_declaration, to: {template: '{js_setting}', type: drupal.js_setting}}}]
+  confidence: declared
+# drupalSettings['key'] and drupalSettings["key"]: the same read, from the same place.
+- rule: setting_read_in_brackets
+  reads: file
+  in: [js_source]
+  match:
+    reference: subscript_expression
+    name_child: object
+    filetype: javascript
+    where: [*dotted, &bracket_key {name_matches: {child: index, pattern: '[''"](?<js_setting>[\w.-]+)[''"]'}}, *not_written]
+  emits: [{edge: {kind: reads_setting, from: enclosing_declaration, to: {template: '{js_setting}', type: drupal.js_setting}}}]
+  confidence: declared
+# drupalSettings.key = x and drupalSettings['key'] = x: a write of the key, from the same place a
+# read starts.
+- rule: setting_write
+  reads: file
+  in: [js_source]
+  match:
+    reference: member_expression
+    name_child: object
+    filetype: javascript
+    where: [*dotted, *dotted_key, {within: [{type: assignment_expression, field: left, direct: true}]}]
+  emits: [&write {edge: {kind: writes_setting, from: enclosing_declaration, to: {template: '{js_setting}', type: drupal.js_setting}}}]
+  confidence: declared
+- rule: setting_write_in_brackets
+  reads: file
+  in: [js_source]
+  match:
+    reference: subscript_expression
+    name_child: object
+    filetype: javascript
+    where: [*dotted, *bracket_key, {within: [{type: assignment_expression, field: left, direct: true}]}]
+  emits: [*write]
+  confidence: declared
+# drupalSettings.key += x, ||= x and the other compound assignments: a write, beside the read the
+# rules above make.
+- rule: setting_write_by_operator
+  reads: file
+  in: [js_source]
+  match:
+    reference: member_expression
+    name_child: object
+    filetype: javascript
+    where: [*dotted, *dotted_key, {within: [{type: augmented_assignment_expression, field: left, direct: true}]}]
+  emits: [*write]
+  confidence: declared
+- rule: setting_write_by_operator_in_brackets
+  reads: file
+  in: [js_source]
+  match:
+    reference: subscript_expression
+    name_child: object
+    filetype: javascript
+    where: [*dotted, *bracket_key, {within: [{type: augmented_assignment_expression, field: left, direct: true}]}]
+  emits: [*write]
+  confidence: declared
+# ({ x: drupalSettings.key } = obj): a write, as the value of a pattern's pair.
+- rule: setting_write_in_pattern
+  reads: file
+  in: [js_source]
+  match:
+    reference: member_expression
+    name_child: object
+    filetype: javascript
+    where: [*dotted, *dotted_key, {within: [{type: pair_pattern, field: value, direct: true}]}]
+  emits: [*write]
+  confidence: declared
+- rule: setting_write_in_pattern_in_brackets
+  reads: file
+  in: [js_source]
+  match:
+    reference: subscript_expression
+    name_child: object
+    filetype: javascript
+    where: [*dotted, *bracket_key, {within: [{type: pair_pattern, field: value, direct: true}]}]
+  emits: [*write]
+  confidence: declared
+# delete drupalSettings.key: a write, the key removed, and no read.
+- rule: setting_write_by_delete
+  reads: file
+  in: [js_source]
+  match:
+    reference: unary_expression
+    name_child: argument
+    filetype: javascript
+    where: [{name_matches: {child: operator, pattern: 'delete'}}, {name_matches: {child: argument, pattern: '(?:window\.)?drupalSettings\??\.(?<js_setting>[A-Za-z_$][\w$]*)'}}]
+  emits: [*write]
+  confidence: declared
+- rule: setting_write_by_delete_in_brackets
+  reads: file
+  in: [js_source]
+  match:
+    reference: unary_expression
+    name_child: argument
+    filetype: javascript
+    where: [{name_matches: {child: operator, pattern: 'delete'}}, {name_matches: {child: argument, pattern: '(?:window\.)?drupalSettings\[[''"](?<js_setting>[\w.-]+)[''"]\]'}}]
+  emits: [*write]
+  confidence: declared
+# drupalSettings.key++ and --drupalSettings.key: a write, beside the read.
+- rule: setting_write_by_update
+  reads: file
+  in: [js_source]
+  match:
+    reference: member_expression
+    name_child: object
+    filetype: javascript
+    where: [*dotted, *dotted_key, {within: [{type: update_expression, field: argument, direct: true}]}]
+  emits: [*write]
+  confidence: declared
+- rule: setting_write_by_update_in_brackets
+  reads: file
+  in: [js_source]
+  match:
+    reference: subscript_expression
+    name_child: object
+    filetype: javascript
+    where: [*dotted, *bracket_key, {within: [{type: update_expression, field: argument, direct: true}]}]
+  emits: [*write]
+  confidence: declared
+# const { a, b: x, c = 1, 'd-e': y } = drupalSettings: each key is a read, at the key's line, a
+# quoted key without its quotes. What a nested pattern, a rest element and a computed key give is
+# in the notes at the top.
+- rule: setting_destructured
+  reads: file
+  in: [js_source]
+  match:
+    reference: variable_declarator
+    name_child: value
+    filetype: javascript
+    where: [{name_matches: '(?:window\.)?drupalSettings'}]
+    each:
+      child: name
+      of: [shorthand_property_identifier_pattern, pair_pattern, object_assignment_pattern]
+      pattern: '(?s)[''"]?(?<js_setting>[A-Za-z_$][\w$.-]*)[''"]?(?:\s*[:=].*)?'
+  emits: [{edge: {kind: reads_setting, from: enclosing_declaration, to: {template: '{js_setting}', type: drupal.js_setting}}}]
+  confidence: declared
+# drupalSettings[k], a key held in a variable or built by an expression: the key is decided at run
+# time. A drupal.runtime_js_setting marked resolution runtime, named by the script and the read as
+# written, <script path>|drupalSettings[k], with no edge: a reference end cannot name the script,
+# and a declaration rule's edge cannot start at the function around the read.
+- rule: setting_read_by_variable
+  reads: file
+  in: [js_source]
+  match:
+    declaration: subscript_expression
+    name_child: object
+    filetype: javascript
+    where: [{name_matches: '(?:window\.)?drupalSettings'}, {name_matches: {child: index, pattern: '[^''"](?s:.*)'}}]
+  id: {from: [script, declared_name, index], template: '{script}|{declared_name}[{index}]'}
+  emits:
+  - node: {type: drupal.runtime_js_setting}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared

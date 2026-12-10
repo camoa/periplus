@@ -27,7 +27,7 @@ folders:
   notes: ./**
 files:
   types:
-    php_notes:
+    php_text:
       endings: [php]
       reader: text
       path_values:
@@ -44,7 +44,7 @@ rules:
 - rule: owner
   reads: file
   in: [notes]
-  match: {file: '*', filetype: php_notes, text: '(?m)^[ \t]*// @owner (?<owner>\w+)[ \t]*$'}
+  match: {file: '*', filetype: php_text, text: '(?m)^[ \t]*// @owner (?<owner>\w+)[ \t]*$'}
   id: {template: '{dir}/{owner}'}
   emits: [{node: {type: notes.owner}}]
   confidence: declared
@@ -129,13 +129,26 @@ class Util extends \\App\\Main
 """
 
 
-def _notes_site(root: Path, *pins: str, extra: str = "", modules_rules: str = "") -> None:
+#: Beside php_basic, php_text holds its comment sections, and a match inside one gives nothing
+#: unless the rule reads that section.
+NOTES_IN_COMMENTS = NOTES_RULES.replace(
+    "filetype: php_text,", "filetype: php_text, reads_sections: [line_comment, block_comment],"
+)
+
+
+def _notes_site(
+    root: Path,
+    *pins: str,
+    extra: str = "",
+    modules_rules: str = "",
+    notes_rules: str = NOTES_RULES,
+) -> None:
     plant(
         root,
         {
             **settings(*pins),
             ".periplus/packs/notes@0.0.1/pack.yaml": _notes_manifest(extra),
-            ".periplus/packs/notes@0.0.1/rules/notes.yaml": NOTES_RULES,
+            ".periplus/packs/notes@0.0.1/rules/notes.yaml": notes_rules,
             ".periplus/packs/modules@0.0.1/pack.yaml": MODULES_PACK,
             ".periplus/packs/modules@0.0.1/rules/modules.yaml": MODULES_RULES + modules_rules,
             "src/App/Main.php": MAIN_PHP,
@@ -165,12 +178,13 @@ def _expected_notes(root: Path) -> dict[str, list[tuple[str, int]]]:
 def test_a_text_reader_beside_php_basic_adds_its_nodes_and_changes_nothing_else(
     tmp_path: Path,
 ) -> None:
-    """php_basic reads php as a tree and notes reads it as text. The joint map holds php_basic's
+    """php_basic reads php as a tree and notes reads it as text, adding a path value to php_basic's
+    text type php_text. The joint map holds php_basic's
     map alone, node for node and edge for edge, plus one notes node per owner line, at that line;
     both packs' rules run."""
     alone_root, joint_root = tmp_path / "alone", tmp_path / "joint"
-    _notes_site(alone_root, "php_basic@0.3.0")
-    _notes_site(joint_root, "php_basic@0.3.0", "notes@0.0.1")
+    _notes_site(alone_root, "php_basic@0.4.0")
+    _notes_site(joint_root, "php_basic@0.4.0", "notes@0.0.1", notes_rules=NOTES_IN_COMMENTS)
     alone_report, alone = clean_map(alone_root)
     joint_report, joint = clean_map(joint_root)
 
@@ -187,7 +201,7 @@ def test_each_reader_uses_the_path_values_and_sections_of_its_own_file_type(
     tmp_path: Path,
 ) -> None:
     """Beside a tree rutter whose type code declares its own path value dir and a section over
-    block comments, the class ids take code's dir and the notes ids take php_notes' dir, and an
+    block comments, the class ids take code's dir and the notes ids take php_text's dir, and an
     owner line inside a block comment is still a note."""
     _notes_site(tmp_path, "modules@0.0.1", "notes@0.0.1")
     _, document = clean_map(tmp_path)
@@ -259,12 +273,12 @@ def test_a_text_rule_on_a_type_read_only_as_a_tree_is_refused(tmp_path: Path) ->
 
 def test_two_types_of_one_ending_read_the_same_way_are_refused(tmp_path: Path) -> None:
     extra = "    php_more:\n      endings: [php]\n      reader: text\n"
-    _notes_site(tmp_path, "php_basic@0.3.0", "notes@0.0.1", extra=extra)
+    _notes_site(tmp_path, "php_basic@0.4.0", "notes@0.0.1", extra=extra)
     report, document = map_site(tmp_path)
     assert document is None
     assert report.exit_code == ExitCode.PACK_RULES_UNREADABLE
     [problem] = report.problems
-    for name in ("php", "text", "php_more", "php_notes"):
+    for name in ("php", "text", "php_more", "php_text"):
         assert name in problem.message, problem.message
 
 

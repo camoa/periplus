@@ -112,6 +112,7 @@
         "place": {"enum": ["edge"], "description": "Right after an edge or incoming_edge step, or an edge_attribute step on that edge, in follow only: what the fire makes sits at each location of the edge just walked, in place of each location of the matched node. A later place step replaces an earlier one, and a place step inside a try that reaches nothing places nothing. A map rule that withholds takes none."},
         "ancestors": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Run the steps after this one from the current node, else from the nearest node reached by edges of these declared kinds, breadth first, that gives a result: a member found on a class or else on its nearest ancestor."},
         "try": {"items": {"type": "object", "minProperties": 1, "maxProperties": 1}, "description": "A list of follow steps of the kinds above, try included. The steps inside and after it run from the current node, and if they reach nothing the later steps run with the captures it had, so a lookup that may fail (a method on an ancestor the map does not hold) leaves the end to on_miss. An id_matches inside a try that reaches a node rebinds its captures. The engine, not this schema, refuses a value that is not a list or an empty list."},
+        "not": {"items": {"type": "object", "minProperties": 1, "maxProperties": 1}, "description": "A list of follow steps of the kinds above, not included, run as a side walk from the current node with the captures before it. When the side walk reaches a node, the current node is refused: the walk gives nothing here and an ancestors step before it moves on to its next candidate. Otherwise the steps after it run from the same node. Its captures are not known after it, and a place step inside it is refused. The engine, not this schema, refuses a value that is not a list or an empty list."},
         "in_table": {
           "type": "object",
           "additionalProperties": false,
@@ -123,8 +124,32 @@
           },
           "description": "Stay on the current node when the capture is a key of the table, and with value, bring the table's value for it into the captures. A table none of the visible packs declares, or a capture no step before it makes, refuses the rule."
         },
+        "prefixes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["of", "on", "as", "node"],
+          "properties": {
+            "of": {"type": "string", "minLength": 1, "description": "A template filled from the captures before this step: the value whose prefixes are tried. An empty value has none, and an empty prefix, as a leading on text gives, is never tried."},
+            "on": {"type": "string", "minLength": 1, "description": "The literal text the value is cut at. The prefixes are the value itself, then the value without its last part, and so on to its first part."},
+            "as": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "The name each prefix goes under, for the node template and the steps after this one. A name a step before it already captures is refused."},
+            "node": {"type": "string", "description": "The template of the node to move to, filled with the prefix under the as name; it must name that name."},
+            "every": {"type": "boolean", "description": "Optional, default false: run the steps after this one from the node of every prefix a rule found, in place of the nearest one only."},
+            "join": {"type": "string", "description": "Optional, default the on text: the text the prefix's parts are joined with in the as capture, so a value cut at a backslash may be written with slashes."},
+            "rest": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["as", "each_part"],
+              "properties": {
+                "as": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "The name the parts a prefix leaves off go under, for the node template and the steps after this one: empty for the whole value. A name a step before it, or the step's own as, already captures is refused."},
+                "each_part": {"type": "string", "description": "The text each part left off is written as, joined by the join text: with each_part '*', the prefix a of a.b.c leaves '*.*'."}
+              },
+              "description": "Optional: the parts each prefix leaves off, each written as one fixed text."
+            }
+          },
+          "description": "Move to the node of the longest prefix of the value whose node a rule found, at any depth: nearest first, and that prefix only, so a nearer node blocks a farther one even when the steps after it reach nothing. With every, the node of each prefix a rule found. A nearer node a map rule made, which a map rule cannot read, stops the walk as a node step does: nothing, and a skipped row; with every, only that prefix gives nothing. Nothing when no prefix gives a found node."
+        },
         "node": {"type": "string", "description": "Move to the node whose whole id this template gives, filled from the captures before it; nothing when no rule found such a node or an edge end."},
-        "id_matches": {"type": "string", "description": "RE2 searched in the current node's whole id; a node it does not fit gives nothing, and its named captures join the values. Each {name}, a name starting with a letter, is filled first with that capture as literal text; a capture no step before it makes leaves the rule not executed, and a quantifier such as {2} stays one."}
+        "id_matches": {"type": "string", "description": "A Python `re` pattern searched in the current node's whole id; a node it does not fit gives nothing, and its named captures join the values. Each {name}, a name starting with a letter, is filled first with that capture as literal text; a capture no step before it makes leaves the rule not executed, and a quantifier such as {2} stays one."}
       }
     },
     "description": {
@@ -133,6 +158,34 @@
       "maxLength": 200,
       "pattern": "^[^\\n\\r]*(?![\\s\\S])",
       "description": "One line of at most 200 characters, in a developer's words: what the node is, or what the edge says read from its from end to its to end. The map carries the texts of the types and kinds it holds under legend, and periplus legend prints them. Two declarations of one edge kind with different texts are refused, as different ends or groups are; a declaration without one takes the other's. why: an agent reading the map did not know what a kind meant or that the map held a fact, and went to the source files for it."
+    },
+    "withinEntry": {
+      "oneOf": [
+        {"type": "string", "minLength": 1, "description": "A tree node type."},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "field"],
+          "description": "A tree node type and one of its fields: the climb from the matched node reaches a node of that type from its child in that field. The match is that child or lies inside it.",
+          "properties": {
+            "type": {"type": "string", "minLength": 1, "description": "A tree node type."},
+            "field": {"type": "string", "minLength": 1, "description": "A field of the grammar."},
+            "direct": {"type": "boolean", "description": "true: the matched node is itself the child in that field, so a node inside it, such as the object of a member written on the left of an assignment, is not."},
+            "with": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["field"],
+              "anyOf": [{"required": ["kind"]}, {"required": ["text"]}],
+              "description": "A test on another child of the node the entry names: the entry is met only when that node has a child in this field of the node kind given, whose whole text matches the pattern given, or both. So delete and typeof, one node type, are told apart by their operator child.",
+              "properties": {
+                "field": {"type": "string", "minLength": 1, "description": "A field of the grammar, on the entry's type."},
+                "kind": {"type": "string", "minLength": 1, "description": "A tree node type, named or anonymous, such as an operator."},
+                "text": {"type": "string", "minLength": 1, "description": "A Python `re` pattern over the whole text of that child. A {name} that starts with a letter is a capture of the rule's name_matches patterns, filled per match as literal text; a rule naming one no such pattern captures is refused. {2} and {1,3} stay quantifiers."}
+              }
+            }
+          }
+        }
+      ]
     },
     "typeName": {
       "description": "Namespaced by the pack that declares it. A pack may only name a type it declares or that a pack in its dependency graph declares.",
@@ -399,7 +452,14 @@
             },
             "oneOf": [{"required": ["from"]}, {"required": ["template"]}]
           },
-          "description": "Named values of a text rule, in order: each from one capture, from {enclosing: <span>, capture: <capture>}, or a template over captures, path values and the values before it, then normalize, then case. An enclosing value is the capture of each span of its file type with that name holding the match's start, outermost first, joined with join; a span whose capture is absent or empty adds nothing, and no such span gives the empty value. A value whose capture did not take part, or whose template names an absent value, is absent. The id, an attribute and an edge end may name a value."
+          "description": "Named values of a text rule or a data rule, in order: each from one capture, from {enclosing: <span>, capture: <capture>}, or a template over captures, path values, settings values, file_stem, line and the values before it, then normalize, then case. A data rule has no capture, so its values are templates, which may also name key under match.each. An enclosing value is the capture of each span of its file type with that name holding the match's start, outermost first, joined with join; a span whose capture is absent or empty adds nothing, and no such span gives the empty value. A value whose capture did not take part, or whose template names an absent value, is absent. The id, an attribute and an edge end may name a value."
+        },
+        "yields_to": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*/[a-z][a-z0-9_]*$"},
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Only on a map rule: withhold rules, each as <pack>/<rule> of the rule's pack or a pack it depends on, that this rule expects to take out nodes its follow walks to. A walk that names a node one of them took out does not count toward the rule's row in the report's withheld_walks; a walk to a node any other withhold rule took out still does. The map does not change. A name that is no withhold rule the engine runs, of the rule's pack or a pack it depends on, refuses the rule."
         },
         "line": {
           "type": "object",
@@ -427,7 +487,8 @@
             ],
             "properties": {
               "emits": {"items": {"not": {"required": ["withhold"]}}}
-            }
+            },
+            "not": {"required": ["yields_to"]}
           }
         },
         {
@@ -558,7 +619,7 @@
     "match": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Exactly one kind, plus qualifiers on it, plus a where list of conditions. Each key that names a tree node type or a field is checked against the grammar of the rule's file type before any file is read, and a name the grammar does not define refuses the rule. A node type: declaration, reference, holder, has_child, applies_to, within, not_within, and a name_matches child with nth. A field: a declaration rule's name_child written as a string. Either: a name_child list, a reference rule's name_child, a name_matches child without nth, and body_child. A supertype, such as an expression type some grammars declare, is the type of no node and is refused where a node type is read.",
+      "description": "Exactly one kind, plus qualifiers on it, plus a where list of conditions. Each key that names a tree node type or a field is checked against the grammar of the rule's file type before any file is read, and a name the grammar does not define refuses the rule. A node type: declaration, reference, holder, has_child, applies_to, within, not_within, the type of a within or not_within entry {type, field}, and a name_matches child with nth. A field: a declaration rule's name_child written as a string, and the field of such an entry; each is also refused when the grammar rules out that field on the node type it is read on. Either: a name_child list, a reference rule's name_child, a name_matches child without nth, and body_child. A supertype, such as an expression type some grammars declare, is the type of no node and is refused where a node type is read.",
       "properties": {
         "file": {
           "type": "string",
@@ -575,9 +636,25 @@
           "type": "string",
           "description": "Fully qualified attribute class."
         },
+        "docblock_across": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {"type": "string", "minLength": 1},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "pattern"],
+                "properties": {"type": {"type": "string", "minLength": 1}, "pattern": {"type": "string"}}
+              }
+            ]
+          },
+          "minItems": 1,
+          "description": "On an annotation rule, or a declaration rule whose id has a docblock source: the tree node types that may stand between the declaration and its docblock, each alone or as {type, pattern}, the pattern, a Python `re` pattern, searched in the sibling's text. Without it, the docblock is the comment right before the declaration, or the run of comments that ends there when the manifest declares identity.comment_run. With it, the walk back from the declaration passes each earlier sibling an entry names, whose text fits the entry's pattern if it has one, and the docblock is the first sibling it does not pass, when that is a comment. Each type is checked against the grammar. A type that a declaration rule of a loaded pack matches for the same file type is refused, since the walk would pass that declaration and read its docblock."
+        },
         "annotation": {
           "type": "string",
-          "description": "Bare annotation name. It binds to a class the pack supplies, not one the file imports. The engine reads one grammar for it, in the comment right before the declaration: @Name( at the start of a comment line, a body of key = value entries split at commas, a key quoted or a bare word, a value in double quotes, a bare word, a nested annotation or a group in braces of further entries; the pack sets only the comment's node type, identity.comment, and the characters a nested annotation's name may hold besides word characters, those of identity.qualified_name.separator."
+          "description": "Bare annotation name, or '*' for each annotation at the top level of the docblock whatever its name, which templates then name annotation. It binds to a class the pack supplies, not one the file imports. It is read in the docblock, the comment or run of comments right before the declaration, or further back where match.docblock_across reaches, in the syntax the manifest's identity.annotation declares: the sigil and the name at the start of a comment line after the line prefix, a body of key and value entries, a key quoted or a bare word, a value quoted, a bare word, a nested annotation or a group of further entries. A name holds word characters and those of identity.qualified_name.separator; another name is refused at load, and so is the rule when the grammar declares no identity.annotation. A rule of one name, like '*', reads only annotations at the top level, never one nested in another's body."
         },
         "static_call": {
           "type": "string"
@@ -605,13 +682,13 @@
           "type": "array",
           "minItems": 1,
           "items": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/followStep"}},
-          "description": "Only with reads: map. Chains of follow steps, each run from the matched node with the captures of where; when any chain reaches a node, the rule makes nothing for that node. A chain reads the map as it stood when the pass began."
+          "description": "Only with reads: map. Chains of follow steps, each run from the matched node with the captures of where; when any chain reaches a node, the rule makes nothing for that node. A chain reads the map as it stood when the pass began; a rule that emits only attributes runs in one last pass, after a pass of the other map rules adds nothing, so its chains see every edge they made."
         },
         "unless_matched": {
           "type": "array",
           "minItems": 1,
           "items": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/followStep"}},
-          "description": "Only with reads: map and follow. Chains of follow steps, each run from the node follow reached with the captures follow made; when any chain reaches a node, the rule makes nothing for that one result. A chain reads the map as it stood when the pass began."
+          "description": "Only with reads: map and follow. Chains of follow steps, each run from the node follow reached with the captures follow made; when any chain reaches a node, the rule makes nothing for that one result. A chain reads the map as it stood when the pass began; a rule that emits only attributes runs in one last pass, after a pass of the other map rules adds nothing, so its chains see every edge they made."
         },
         "grammar": {
           "type": "string",
@@ -623,8 +700,53 @@
           "description": "Positional argument of the matched call."
         },
         "each": {
-          "type": "string",
-          "description": "A path expression addressing repeated entries inside a data file. On an annotation rule: keys joined by dots that end in a star, as parts.panel.*, naming a group in braces; the rule fires once for each entry of that group whose value is quoted text, at the line of the entry's key. One more star stands for any group's key, which a template names group. Its id is a non-empty {template: ...}, with an optional normalize, or from annotation_key, and an edge may run to {template: ...}, with an optional normalize; a template and a normalize step name key, value and enclosing_type. A path the annotation does not hold makes nothing; an entry that is not key = value or whose value is not quoted text, and a stop in the reading of a group the path reads, are listed under skipped, and the entries read before a stop stay."
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "child",
+                "of",
+                "pattern"
+              ],
+              "properties": {
+                "child": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "minItems": 1
+                    }
+                  ],
+                  "description": "Where the children are: a string names a field only; a list is a path walked from the matched node, each step but the last the child in that field or else the first named child of that node type. The last step reaches the members of that field, or else the first named child of that type. When a member is of an of type, every member is a child, so a field that repeats gives one fire per member; otherwise the children are the named children of the first member."
+                },
+                "of": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1,
+                  "description": "The tree node types of the children the rule fires on."
+                },
+                "pattern": {
+                  "type": "string",
+                  "description": "A Python `re` pattern with exactly one named group, which must match a child's whole text; a fit in part only makes nothing. The group's name is the value the templates name; a fit whose group is empty or took no part makes nothing. The group may not be named index, line, a name the engine fills, a source of the id, a path value or settings value, or a name_matches group."
+                }
+              }
+            }
+          ],
+          "description": "On a tree declaration or reference rule, a mapping {child, of, pattern}: the rule matches its node as without it, its where conditions read on that node, then fires once per child child reaches, in order, of a type in of and whose whole text the pattern fits, at that child's line. Each fire binds the pattern's group and index, the child's number from 1 among all the named children there, a comment and other extras left out; a child of another type, that the pattern does not fit whole, or whose group is empty or took no part, makes nothing and still counts. The id and attribute templates of a declaration rule, and the template ends and edge attributes of a reference rule, may name the group and index. No child makes nothing and no skipped row. Not with a docblock source's each. Otherwise, a path expression addressing repeated entries inside a data file. On an annotation rule: keys joined by dots that end in a star, as parts.panel.*, naming a group in braces; the rule fires once for each entry of that group whose value is quoted text, at the line of the entry's key. One more star stands for any group's key, which a template names group. Its id is a non-empty {template: ...}, with an optional normalize, or from annotation_key, and an edge may run to {template: ...}, with an optional normalize; a template and a normalize step name key, value and enclosing_type. A path the annotation does not hold makes nothing; an entry that is not key = value or whose value is not quoted text, and a stop in the reading of a group the path reads, are listed under skipped, and the entries read before a stop stay."
         },
         "where": {
           "type": "array",
@@ -689,14 +811,15 @@
         },
         "text": {
           "type": "string",
-          "description": "RE2 over the text of the matched construct, or of the file when no construct is named. A file is text, and some facts are easier to read as text than as a tree — a normalised signature, a version string, a shape a grammar does not give a node for. Named captures are available to the id block and to attributes. Beside `file` and `filetype`, each match in the file is one fire, in order."
+          "description": "A Python `re` pattern over the text of the matched construct, or of the file when no construct is named. A file is text, and some facts are easier to read as text than as a tree — a normalised signature, a version string, a shape a grammar does not give a node for. Named captures are available to the id block and to attributes. Beside `file` and `filetype`, each match in the file is one fire, in order."
         },
         "reads_sections": {
           "type": "array",
           "items": {"type": "string"},
           "minItems": 1,
           "description": "The sections of the file type, by name, in which a match of text still counts. A match that starts inside any other section is not a match."
-        }
+        },
+        "split": {"$ref": "#/$defs/split"}
       },
       "oneOf": [
         {
@@ -772,6 +895,36 @@
               "filetype"
             ]
           }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "declaration"
+                ]
+              },
+              {
+                "required": [
+                  "reference"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "each": {
+                "type": "object"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "each": {
+                "type": "string"
+              }
+            }
+          }
         }
       ]
     },
@@ -801,7 +954,7 @@
         },
         "id_matches": {
           "type": "string",
-          "description": "RE2. Named captures are available to the id block."
+          "description": "A Python `re` pattern. Named captures are available to the id block."
         },
         "matches": {
           "type": "string"
@@ -848,15 +1001,15 @@
         },
         "within": {
           "type": "array",
-          "items": {"type": "string", "minLength": 1},
+          "items": {"$ref": "#/$defs/withinEntry"},
           "minItems": 1,
-          "description": "Tree node types, one of which must lie between the matched node and its nearest holder, that holder included; a match with none of them there is passed. Executed on a declaration or reference rule. A tree node a closure makes, inside a method, is told apart this way."
+          "description": "Tree node types, one of which must lie between the matched node and its nearest holder, that holder included; a match with none of them there is passed. Executed on a declaration or reference rule. A tree node a closure makes, inside a method, is told apart this way. An entry {type, field} names a node of that type reached from its child in that field instead."
         },
         "not_within": {
           "type": "array",
-          "items": {"type": "string", "minLength": 1},
+          "items": {"$ref": "#/$defs/withinEntry"},
           "minItems": 1,
-          "description": "Tree node types none of which may lie between the matched node and its nearest holder, that holder included; a match with one of them there is passed. Executed on a declaration or reference rule."
+          "description": "Tree node types none of which may lie between the matched node and its nearest holder, that holder included; a match with one of them there is passed. Executed on a declaration or reference rule. An entry {type, field} reads as in within."
         },
         "has_incoming_edge": {
           "type": "string",
@@ -888,12 +1041,12 @@
                 },
                 "pattern": {
                   "type": "string",
-                  "description": "RE2 over the whole text of that child."
+                  "description": "A Python `re` pattern over the whole text of that child."
                 }
               }
             }
           ],
-          "description": "RE2 over the declared name. Executed on a tree declaration or reference rule: the whole text of the first name_child field must match, or the match is passed and is no fire. The mapping form {child, pattern} tests the named child instead, whatever its node type, and {child, nth, pattern} its nth child of that node type; a match without that child fails. The case that proves confidence belongs on the rule: `^[A-Z]` is `declared` in Go, where capitalisation is visibility the compiler enforces, and `inferred` in React, where it is a convention people can ignore. Same primitive, same character, and only the author knows which."
+          "description": "A Python `re` pattern over the declared name. Executed on a tree declaration or reference rule: the whole text of the first name_child field must match, or the match is passed and is no fire. The mapping form {child, pattern} tests the named child instead, whatever its node type, and {child, nth, pattern} its nth child of that node type; a match without that child fails. The case that proves confidence belongs on the rule: `^[A-Z]` is `declared` in Go, where capitalisation is visibility the compiler enforces, and `inferred` in React, where it is a convention people can ignore. Same primitive, same character, and only the author knows which."
         },
         "in_table": {
           "$ref": "#/$defs/tableCondition",
@@ -918,7 +1071,7 @@
             "table": {"type": "string", "minLength": 1, "description": "The table's name."},
             "capture": {"type": "string", "minLength": 1, "description": "A named capture of a pattern in the same where, or with fill, of this condition's pattern."},
             "fill": {"type": "string", "minLength": 1, "description": "A value the engine fills at the match, tested in place of the name: enclosing_type, the full name of the nearest enclosing type declaration, on a tree declaration or reference rule. Absent at a match outside a type, and then a key of no table."},
-            "pattern": {"type": "string", "minLength": 1, "description": "RE2 searched in the fill's text; the condition tests the text its capture took, and a fill the pattern does not fit is a key of no table."}
+            "pattern": {"type": "string", "minLength": 1, "description": "A Python `re` pattern searched in the fill's text; the condition tests the text its capture took, and a fill the pattern does not fit is a key of no table."}
           }
         }
       ]
@@ -949,11 +1102,11 @@
         },
         "pattern": {
           "type": "string",
-          "description": "RE2, with named captures the template may use. Executed on a tree declaration rule with one source: searched in its text, and a source it does not fit makes nothing. {name} is a path or settings value, filled as literal text; a brace after an odd number of backslashes stays literal."
+          "description": "A Python `re` pattern, with named captures the template may use. Executed on a tree declaration rule with one source: searched in its text, and a source it does not fit makes nothing. {name} is a path or settings value, filled as literal text; a brace after an odd number of backslashes stays literal."
         },
         "template": {
           "type": "string",
-          "description": "Assembles captures and sources into the final id, including its namespace prefix."
+          "description": "Assembles captures and sources into the final id, including its namespace prefix. On a text, data or tree rule it may also name {line}, the line the fire sits at, as the record's location shows it; a map rule may not. An id holding a line changes when a line above it is added or removed."
         },
         "must_be": {
           "enum": [
@@ -1012,7 +1165,7 @@
       ]
     },
     "idSource": {
-      "description": "A source of a declaration rule's id: any name. declared_name, namespace, qualified_name, enclosing_type and enclosing_method are filled by the engine, a path value of the rule's file type or a settings value by its name, and any other name is the field of the matched node of that name, read as name_child reads it. enclosing_method is the declared name of the member of the enclosing type that holds the match, at which a rule of the pack or of a pack it depends on mints a node. In a from list, {qualified: <field>} reads that field and resolves its text through the file's imports and namespace, as a written name at a reference rule's end is; a text that resolves to nothing is used as written, and the template names it by the field name. The five engine names, then path values and settings values, shadow a node field of the same name, so such a field cannot be named. A name that is none of these and no field of the grammar is refused at load. A source absent for a match makes nothing, and the rule's report lists it once per file under skipped. Every other rule kind, and every other place a source is named, takes a listed source only.",
+      "description": "A source of a declaration rule's id: any name. declared_name, namespace, qualified_name, enclosing_type and enclosing_method are filled by the engine, a path value of the rule's file type or a settings value by its name, and any other name is the field of the matched node of that name, read as name_child reads it. enclosing_method is the declared name of the member of the enclosing type that holds the match, at which a rule of the pack or of a pack it depends on mints a node. In a from list, {qualified: <field>} reads that field and resolves its text through the file's imports and namespace, as a written name at a reference rule's end is; a text that resolves to nothing is used as written, and the template names it by the field name. The five engine names, then path values and settings values, shadow a node field of the same name, so such a field cannot be named. line is the line the engine gives the fire, so no source is named line. A name that is none of these and no field of the grammar, or a field the grammar rules out on the matched node type, is refused at load. A source absent for a match makes nothing, and the rule's report lists it once per file under skipped. Every other rule kind, and every other place a source is named, takes a listed source only.",
       "anyOf": [
         {
           "type": "string",
@@ -1035,9 +1188,34 @@
       "properties": {
         "docblock": {
           "type": "string",
-          "description": "RE2 with exactly one named group, searched in the comment that is the matched node's previous sibling, of the type the grammar's identity.comment names. The group's name is the value the template names. A match with no such comment, or one the pattern does not fit, makes nothing and no skipped row. One per id, in a from list; the template may leave its value out, and then the source is only a condition."
-        }
+          "description": "A Python `re` pattern with exactly one named group, searched in the comment that is the matched node's previous sibling, of the type the grammar's identity.comment names, or in the comment further back that match.docblock_across reaches; with identity.comment_run, in the run of comments that ends there, each line at its own line. The group's name is the value the template names; it is not line, nor one of the five names the engine fills. A match with no such comment, or one the pattern does not fit, makes nothing and no skipped row. One per id, in a from list; the template may leave its value out, and then the source is only a condition."
+        },
+        "each": {
+          "type": "boolean",
+          "description": "true: one fire per match of the pattern in the comment, in order, each at the line where its match starts, its group's value bound as without each and index the match's number from 1. A match whose group takes no part makes nothing and still counts in index. The id and attribute templates may name {index}; no other source and no group of the pattern may be named index. Without each, only the first match is read."
+        },
+        "split": {"$ref": "#/$defs/split"}
       }
+    },
+    "split": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group", "on"],
+      "properties": {
+        "group": {
+          "type": "string",
+          "description": "The named group of the pattern whose value is a list. The template, an attribute and an edge end name each item by the group's name."
+        },
+        "on": {
+          "type": "string",
+          "description": "A Python `re` pattern for the separator between two items, such as \\s*,\\s* for commas with or without spaces around them. A pattern that matches empty text, or that never takes a character, is refused. A match of on that takes no character, as the \\b in ,|\\b, does not cut the value."
+        },
+        "item": {
+          "type": "string",
+          "description": "Only on a text rule's match: a Python `re` pattern for one item. The value is then read from its start, an item, a match of on right after it, the next item, so on inside a quoted or bracketed item does not cut it; the reading stops where no item matches, or where on does not follow. At most one named group, whose value each item gives to the templates, the line and the edge ends; an item whose group is empty or takes no part makes nothing and still counts in index. A reading that stops where text other than whitespace remains is one row under skipped. A pattern that matches empty text, or that never takes a character, is refused. The group may not be named index, file_stem, a capture of match.text, a value, or a path or settings value."
+        }
+      },
+      "description": "On a text rule's match, or a docblock source: one fire per item of the group's value, cut at each match of on, in order. index is the item's number from 1, and the templates may name {index}; no capture, value, source or group may be named index. An empty item, as between two separators or after the last one, makes nothing and still counts in index. A text rule's item sits where it starts, as a capture does; a docblock source's fire sits where it does without split. A rule takes at most one of match.each, a docblock source with each: true, and a split. Without split the value is read whole."
     },
     "listedSource": {
       "description": "A named source from the engine's list, or one of the object forms.",
@@ -1075,7 +1253,7 @@
             },
             "annotation_key": {
               "type": "string",
-              "description": "A key of an annotation's body; with dots, as api_paths.main, one entry inside a group, read as a key at the top level is. On an annotation rule's edge to end, the id that key's value names."
+              "description": "A key of an annotation's body; a whole number, as '0', the entry at that position of the body written without a key, with no sign and no leading zero, so '', '-1' and '00' are refused at load; with dots, as api_paths.main, one entry inside a group, read as a key at the top level is. On an annotation rule's edge to end, the id that key's value names. As an annotation rule's id source beside a template, the template names its value value."
             },
             "argument_key": {
               "type": "string"
@@ -1112,8 +1290,8 @@
               "type": "string"
             },
             "qualified": {
-              "type": "string",
-              "description": "Compose a value into a full id using the pack's own identity rules. An edge target naming a type must produce the same string the node rule produced, and only the identity block knows which separators go where. Executed in the from list of a tree declaration rule's id, where it names a field of the matched node."
+              "oneOf": [{"type": "string"}, {"const": true}],
+              "description": "Compose a value into a full id using the pack's own identity rules. An edge target naming a type must produce the same string the node rule produced, and only the identity block knows which separators go where. Executed in the from list of a tree declaration rule's id, where it names a field of the matched node. {argument: N, qualified: true} is executed as a call's argument at a reference rule's edge end and as a declaration rule's id: the argument is a constant access whose name the grammar's constant_access.names_scope lists, and stands for the full name of its scope, resolved as a written name is, or the enclosing class when its scope is one constant_access.enclosing lists. Any other argument makes nothing, and the rule's report lists the argument's node type under skipped. A rule whose file type's grammar declares no names_scope is not executed."
             }
           }
         }
@@ -1167,7 +1345,7 @@
             },
             "attributes": {
               "type": "object",
-              "description": "Values written on the edge, not on either endpoint, by name, in the form the rule kind's node attributes take. A text or map rule fills a template from its captures, values and settings values; a declaration rule a template from the sources its id names; a reference rule a template from enclosing_type, enclosing_method and its name_matches groups; an attribute rule reads from.attribute_argument, an annotation rule from.annotation_key, and a data rule from.key, a key path with a star read inside the list item the edge's end comes from. A value the rule does not find sets nothing. One edge found at several places keeps each place's value, as a node attribute does. literal, pattern and normalize are accepted and not executed.",
+              "description": "Values written on the edge, not on either endpoint, by name, in the form the rule kind's node attributes take. A text or map rule fills a template from its captures, values and settings values, and a text rule also from line; a declaration rule a template from the sources its id names and line; a reference rule a template from enclosing_type, enclosing_method, line and its name_matches groups; an attribute rule reads from.attribute_argument, an annotation rule from.annotation_key, and a data rule from.key, a key path with a star read inside the list item the edge's end comes from. A value the rule does not find sets nothing. One edge found at several places keeps each place's value, as a node attribute does. literal, pattern and normalize are accepted and not executed.",
               "propertyNames": {
                 "pattern": "^[a-z][a-z0-9_]*$"
               },
@@ -1305,7 +1483,7 @@
                 },
                 {
                   "type": "array",
-                  "description": "The list form: one template over the sources. An empty list with a template alone gives one end per file, filled from the file's path values.",
+                  "description": "The list form: one template over the sources. An empty list with a template alone gives one end per fire. On a data rule, any end's template may name what the rule's id may name: path values, settings values, file_stem, line, key under match.each and the rule's values; in the list form, an each part's key fills key in place of the fire's; a value with the template {key} names the fire's key there. An end may also name its pattern's captures and the last segment of a key part or key it reads, and an each part fills key alone; any other name is refused at load, and so is a rule value, path value or settings value of a name the end fills.",
                   "items": {
                     "$ref": "#/$defs/listedSource"
                   }
@@ -1341,7 +1519,7 @@
             },
             "pattern": {
               "type": "string",
-              "description": "RE2, with named captures the template may use. Present for the same reason the id block has it: the description above says from and template ARE the id block, and an endpoint that has to reshape a raw match needs somewhere to put the expression. Its absence is what made a pack invent an undeclared source key to smuggle a regex in."
+              "description": "A Python `re` pattern, with named captures the template may use. Present for the same reason the id block has it: the description above says from and template ARE the id block, and an endpoint that has to reshape a raw match needs somewhere to put the expression. Its absence is what made a pack invent an undeclared source key to smuggle a regex in."
             },
             "resolve": {
               "type": "array",
@@ -1636,7 +1814,7 @@
         },
         "pattern": {
           "type": "string",
-          "description": "RE2, with named captures the template may use."
+          "description": "A Python `re` pattern, with named captures the template may use."
         },
         "template": {
           "type": "string"

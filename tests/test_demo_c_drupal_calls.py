@@ -166,7 +166,7 @@ def mapped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Ma
     root = tmp_path_factory.mktemp("drupal_calls")
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.5.0\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.0\n"
     )
     for name, text in FILES.items():
         path = root / MODULE / name

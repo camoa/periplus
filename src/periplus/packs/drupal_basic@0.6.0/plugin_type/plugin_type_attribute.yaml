@@ -1,0 +1,68 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The attribute form: an attribute class that extends Drupal\Component\Plugin\Attribute\Plugin,
+# directly or through mapped classes, is a plugin type, and a class that carries it is one of its
+# plugins. Order 3: the map rules read the inherits and has_attribute edges. Drupal's discovery
+# loads the class a file below src/Plugin is named for, so another class of that file is none.
+#
+# Limits: a second class of a file outside src/Plugin, as below src/Element, still gets the type.
+
+node_types:
+- name: drupal.plugin_folder_other_class
+  description: "Internal: a class of a file below src/Plugin that is not the class the file is named for"
+  id_namespace: drupal.plugin_folder_other_class
+  internal: true
+
+rules:
+- rule: plugin_folder_other_class
+  reads: file
+  in: [plugin_classes]
+  match: {file: '**', filetype: php_text, text: '(?m)^(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+)'}
+  values:
+    other:
+      template: '{psr4_class}|{cls}'
+      normalize:
+      - {replace: '^(?:[\w\\]*\\)?(\w+)\|\1$', with: ''}
+      - {replace: '\\\w+\|', with: '\'}
+  id: {template: '{other}'}
+  line: {capture: cls}
+  emits: [{node: {type: drupal.plugin_folder_other_class}}]
+  confidence: declared
+
+- rule: plugin_type_from_attribute_class
+  reads: map
+  match:
+    node_type: php.class
+    where: [{id_matches: '^php\.type::(?<attr>.+)$'}]
+    follow: &extends_attribute_plugin
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::Drupal\\Component\\Plugin\\Attribute\\Plugin$'
+  id: {template: '{attr}'}
+  emits: [{node: {type: drupal.plugin_type}}]
+  confidence: declared
+
+- rule: plugin_type_attribute_class
+  reads: map
+  match:
+    node_type: php.class
+    where: [{id_matches: '^php\.type::(?<attr>.+)$'}]
+    follow: *extends_attribute_plugin
+  emits: [{edge: {kind: plugin_type_attribute, from: {template: '{attr}', type: drupal.plugin_type}, to: this_node}}]
+  confidence: declared
+
+- rule: plugin_of_type_by_attribute
+  reads: map
+  match:
+    node_type: php.class
+    where: [{id_matches: '^php\.type::(?<class>.+)$'}]
+    unless: [[{node: 'drupal.plugin_folder_other_class::{class}'}]]
+    follow:
+    - edge: has_attribute
+    - place: edge
+    - id_matches: '^php\.type::(?<attr>.+)$'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::Drupal\\Component\\Plugin\\Attribute\\Plugin$'
+  emits: [{edge: {kind: plugin_of_type, from: this_node, to: {template: '{attr}', types: [drupal.plugin_type]}}}]
+  confidence: declared

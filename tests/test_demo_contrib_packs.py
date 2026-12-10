@@ -27,7 +27,7 @@ MODULE_INFO = {
 def _map(root: Path, pack: str, files: dict[str, str | bytes]) -> tuple[Any, dict[str, Any]]:
     plant(root, {**MODULE_INFO, **files})
     (bundled,) = (Path(periplus.__file__).parent / "packs").glob(f"{pack}@*")
-    pin(root, "drupal_basic@0.5.0", bundled.name)
+    pin(root, "drupal_basic@0.6.0", bundled.name)
     report, document = map_project(root)
     assert report.problems == () and report.not_executed == (), report
     return report, document
@@ -308,8 +308,18 @@ def test_advancedqueue_job_type_from_attribute_and_annotation_but_not_a_constant
         cls + "OldJob": ("php.class", "mapped"),
         base: ("php.class_like", "referenced"),
         attribute: ("php.class_like", "referenced"),
+        # OldJob's @AdvancedQueueJobType joins the type the rutter's own table rows name.
+        "drupal.plugin_type::Drupal\\advancedqueue\\Annotation\\AdvancedQueueJobType": (
+            "drupal.plugin_type",
+            "referenced",
+        ),
     }
     assert edges(document) == {
+        (
+            "plugin_of_type",
+            cls + "OldJob",
+            "drupal.plugin_type::Drupal\\advancedqueue\\Annotation\\AdvancedQueueJobType",
+        ),
         ("plugin_class", "drupal.plugin.advancedqueue_job_type::my_job", cls + "MyJob"),
         ("plugin_class", "drupal.plugin.advancedqueue_job_type::my_old_job", cls + "OldJob"),
         ("inherits", cls + "MyJob", base),
@@ -558,6 +568,8 @@ def test_salesforce_mapping_config_field_plugin_and_event_subscriber(tmp_path: P
         sub_class: ("drupal.event_subscriber_class", "mapped"),
         field_class: ("php.class", "mapped"),
         field_base: ("php.class_like", "referenced"),
+        # @Plugin names no type: MyField is a plugin of whichever manager discovers its folder.
+        "drupal.plugin_type::Plugin/SalesforceMappingField": ("drupal.plugin_type", "unresolved"),
         interface: ("php.interface", "boundary"),
         "salesforce.event::SalesforceEvents::PULL_PRESAVE": ("salesforce.event", "referenced"),
         "salesforce.event::SalesforceEvents::PUSH_PARAMS": ("salesforce.event", "referenced"),
@@ -579,6 +591,7 @@ def test_salesforce_mapping_config_field_plugin_and_event_subscriber(tmp_path: P
         ("config_depends", mapping, "drupal.config::node.type.my_type"),
         ("config_provided_by", mapping, "drupal.module::salesforce_mapping"),
         ("plugin_class", "drupal.plugin.salesforce_mapping_field::my_field", field_class),
+        ("plugin_of_type", field_class, "drupal.plugin_type::Plugin/SalesforceMappingField"),
         ("inherits", field_class, field_base),
         (
             "subscribes_to_salesforce_event",

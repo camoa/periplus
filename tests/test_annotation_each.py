@@ -36,6 +36,15 @@ identity:
   - bound_first_segment
   - prefix_with: namespace
   comment: comment
+  annotation:
+    line_prefix: '[ \\t]*(?:/\\*+|\\*)?[ \\t]*'
+    sigil: '@'
+    arguments: '()'
+    groups: '{}'
+    quote: '"'
+    key_value: '='
+    entry_separator: ','
+    margin: " \\t\\r\\n*"
 """
 
 TYPES = """\
@@ -322,7 +331,7 @@ _EACH_REFUSED = (
             each_rule("no_group", "parts.panel.*", "{enclosing_type}|{group}|{key}"),
             "a template or normalize step of an annotation rule with match.each names group, "
             "which is not key, "
-            "value, enclosing_type, or group with a star before the last one",
+            "value, enclosing_type, line, or group with a star before the last one",
         ),
         (
             each_rule("empty", "parts.*", ""),
@@ -335,18 +344,19 @@ _EACH_REFUSED = (
                 "      to: {template: '{value}', normalize: [{replace: x, with: '{nothing}'}]}\n",
             ),
             "a template or normalize step of an annotation rule with match.each names nothing, "
-            "which is not key, value, enclosing_type, or group with a star before the last one",
+            "which is not key, value, enclosing_type, line, or group with a star before the "
+            "last one",
         ),
         (
             each_rule("unknown", "parts.*.*", "{enclosing_type}|{owner}"),
             "a template or normalize step of an annotation rule with match.each names owner, "
             "which is not key, "
-            "value, enclosing_type, or group with a star before the last one",
+            "value, enclosing_type, line, or group with a star before the last one",
         ),
         (
             each_rule("plain", "parts.*").replace("    each: 'parts.*'\n", ""),
             "the id block of an annotation rule is not from one annotation_key, or a template "
-            "with match.each",
+            "with match.each or around one annotation_key",
         ),
         (
             """\
