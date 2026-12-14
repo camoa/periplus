@@ -400,3 +400,41 @@ def test_a_short_name_starts_after_any_punctuation_and_never_inside_a_word(tmp_p
     assert show.run(site, {}, "bar", 50, None).id == "rb.method::Foo#bar"
     assert show.run(site, {}, "ar", 50, None).exit_code == ExitCode.NODE_NOT_FOUND
     assert show.run(site, {}, "o#bar", 50, None).exit_code == ExitCode.NODE_NOT_FOUND
+
+
+# --- a space does not start a short name -----------------------------------------------------
+
+SPACED = "t.pattern::joined query"
+USER = "t.task::fetch"
+
+
+def test_a_name_with_spaces_resolves_whole_and_not_from_after_a_space(tmp_path: Path) -> None:
+    site = _project(
+        tmp_path, [_node(SPACED, "t.pattern"), _node(USER, "t.task", line=1, file=FILE)], []
+    )
+
+    assert show.run(site, {}, "joined query", 50, None).id == SPACED
+    assert show.run(site, {}, "query", 50, None).exit_code == ExitCode.NODE_NOT_FOUND
+
+
+def test_a_row_prints_a_name_with_spaces_whole(tmp_path: Path) -> None:
+    site = _project(
+        tmp_path,
+        [_node(SPACED, "t.pattern"), _node(USER, "t.task", line=1, file=FILE)],
+        [_edge("uses", USER, SPACED, 1, file=FILE)],
+    )
+    map_file = site / ".periplus" / "map.json"
+    document = json.loads(map_file.read_text(encoding="utf-8"))
+    map_file.write_text(json.dumps({**document, "cause_from_kinds": ["uses"]}), encoding="utf-8")
+
+    text = walk.render_text(walk.run_cause(site, {}, [USER], "off", None, [], None, None))
+
+    assert "  joined query  t.pattern" in text
+    assert "  query  t.pattern" not in text
+
+
+def test_punctuation_after_a_space_still_starts_a_short_name(tmp_path: Path) -> None:
+    site = _project(tmp_path, [_node("t.x::a b.c", line=1, file=FILE)], [])
+
+    assert show.run(site, {}, "c", 50, None).id == "t.x::a b.c"
+    assert show.run(site, {}, "b.c", 50, None).exit_code == ExitCode.NODE_NOT_FOUND

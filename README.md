@@ -11,7 +11,7 @@ A deterministic, framework-aware semantic code graph, for people and AI agents.
 [![Latest tag](https://img.shields.io/github/v/tag/camoa/periplus)](https://github.com/camoa/periplus/tags)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)](pyproject.toml)
 
-Status: **beta**, version 0.13.0.
+Status: **beta**, version 0.14.0.
 
 </div>
 
@@ -171,7 +171,7 @@ periplus --version
 To install a tagged version from the repository:
 
 ```
-uv tool install git+https://github.com/camoa/periplus@v0.13.0
+uv tool install git+https://github.com/camoa/periplus@v0.14.0
 ```
 
 To install from a local copy of this repository:
@@ -187,8 +187,8 @@ ships into `~/.claude/skills`. Run it again after an upgrade to replace the olde
 
 The skills follow the [Agent Skills](https://agentskills.io) format: a folder with a `SKILL.md`
 file. After `periplus skills install`, the folders `periplus-setup`, `periplus-map`,
-`periplus-analyze`, `periplus-describe`, `periplus-document`, `periplus-gaps` and
-`periplus-rutter` are in `~/.claude/skills`. Copy them to the folder the agent reads, and copy them
+`periplus-analyze`, `periplus-describe`, `periplus-document`, `periplus-gaps`,
+`periplus-modernize` and `periplus-rutter` are in `~/.claude/skills`. Copy them to the folder the agent reads, and copy them
 again after each upgrade. The folder `~/.agents/skills` serves four agents at once:
 
 ```
@@ -244,7 +244,8 @@ periplus init
 ```
 
 The settings file, `.periplus/settings.yml`, names the rutters to load, each pinned to an exact
-version:
+version. A pin such as `drupal_basic@latest` follows the installed version instead, as
+[Exact pins and latest](docs/rutters.md#exact-pins-and-latest) explains:
 
 ```yaml
 periplus_version: 0

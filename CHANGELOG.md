@@ -3,6 +3,22 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-14
+
+### Added
+
+- A pin may be written `name@latest` under `packs`. It loads the highest version, compared as numbers, in the first folder of the search path that holds the rutter, so a project's own copy wins as it does for `periplus update`. Only a version of three numbers counts. The map, its inputs record, `validate` and a rutter's `depends` use the version it loads, and the map is the same as one built from the exact pin. `periplus status` shows the pin and its version, `periplus update` leaves the pin as it is, and `periplus validate name@latest` checks the copy such a pin loads. With no version installed, `map` exits 5 and says so.
+- A skill, `periplus-modernize`, marks deprecated code, bad practice and old code with small rules in the project's own rutter, then plans each fix by what reaches the marked code: what holds it, what calls it, and which entrances reach it. It takes the pattern names from the user, the framework's change records or a linter's report, and does not replace a linter or an upgrade tool. Its reference holds worked examples for Drupal, Go, and TypeScript with React, and its evals carry the fixture projects they run on. Periplus itself does not change.
+- The rutter author guide has a section, "Mark old code", with three standard marks: `deprecated`, for a pattern its owner has marked deprecated or will remove; `bad practice`, for one that was never right; and `old code`, for one that was fine when written and has a better way now. A team may add its own. It gives the names to use (a `<pack>.pattern` node, a `uses_deprecated`, `uses_bad_practice` or `uses_old_pattern` edge, a `deprecated`, `bad_practice` or `old_code` attribute, and `instead` and `removed_in` on the pattern node) and a complete example in a made-up language.
+- `periplus fresh` names each rutter whose version differs from the map, with the version in the map and the version now, under "rutter versions changed". JSON key `versions`. When only a `latest` rutter moved, it says `settings same`.
+
+- `periplus spec <pack>` lists each name a rule of that rutter may use, under "Names a rule may use": folders, file types, path values, spans with their captures, values, tables, node types, edge kinds, and attributes with their marks. Each line names the rutter that declares it, the rutter itself or one it depends on. The list is sorted, and `--format json` carries it as `names`. The inherited vocabulary of a rutter that depends on others is now read, where before it said "not read".
+
+### Changed
+
+- A space no longer starts a short name. A name with spaces, such as the permission `access content` or a pattern `joined query`, prints whole in every row and is named whole: `content` alone no longer names it. Every other separator starts a short name as before.
+- `periplus fresh` no longer lists a rutter whose version moved as one rutter added and one removed. It lists it under "rutter versions changed", for a changed exact pin and a `latest` pin alike.
+
 ## [0.13.0] - 2026-12-10
 
 ### Added

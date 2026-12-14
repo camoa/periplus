@@ -1,0 +1,48 @@
+attributes:
+- {name: deprecated, on: [php.callable], description: The code uses a pattern its owner will remove., mark: deprecated}
+- {name: instead, on: [shop_old.pattern], description: What to write in place of the pattern.}
+- {name: removed_in, on: [shop_old.pattern], description: The version that removes the pattern.}
+
+edge_kinds:
+- kind: uses_deprecated
+  cause: from
+  description: the method or function uses a pattern its owner will remove
+  from: php.callable
+  to: shop_old.pattern
+
+rules:
+- rule: user_roles_call
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: 'user_roles'}]
+  emits:
+  - edge:
+      kind: uses_deprecated
+      from: enclosing_declaration
+      to: {template: 'user_roles call', type: shop_old.pattern}
+  confidence: declared
+- rule: mark_deprecated
+  reads: map
+  match:
+    node_type: php.callable
+    follow: [{edge: uses_deprecated}]
+  emits: [{attribute: {name: deprecated, template: 'yes'}}]
+  confidence: declared
+- rule: user_roles_advice
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: 'user_roles'}]
+  id: {from: declared_name, normalize: [{replace: '$', with: ' call'}]}
+  emits:
+  - node: {type: shop_old.pattern}
+  - attribute: {name: instead, template: 'Role::loadMultiple()'}
+  - attribute: {name: removed_in, template: 'drupal:11.0.0'}
+  confidence: declared

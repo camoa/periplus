@@ -6,7 +6,8 @@ root in ``resolve_pack_roots`` order that holds it supplies the version: project
 bundled, then ``pack_paths``. That is this module's rule, stated here; the resolver's order never
 decides an outcome. A name the project root holds is kept, because the project copy is what is
 installed for that project. A pin moves downward as well as upward, and the report says so, because
-a pin nothing on the search path ships cannot be mapped at all.
+a pin nothing on the search path ships cannot be mapped at all. A ``<name>@latest`` pin already
+follows the installed version, so it is kept and the report names the version it resolves to.
 
 ``resolve`` reports a stale pin as ``PIN_UNMATCHED``, the case this command serves, so that code
 is not carried into its report. Every other resolution problem is, ``PIN_DUPLICATED`` included, and
@@ -29,7 +30,7 @@ from ruamel.yaml.error import YAMLError
 
 from periplus.errors import ExitCode, Problem
 from periplus.layout import PROJECT_MARKER, SETTINGS_FILENAME
-from periplus.packs import parse_pack_name
+from periplus.packs import LATEST, parse_pack_name, version_key
 from periplus.preflight import DependencyStatus
 from periplus.report import _escape, _json_problem
 from periplus.resolution import resolve
@@ -127,8 +128,12 @@ def update_pins(
 
     changed: list[Change] = []
     kept: list[Kept] = []
+    followed = {match.pin: match.name.version for match in resolution.packs}
     for index, item in enumerate(pins):
         name = parse_pack_name(str(item))
+        if name is not None and name.version == LATEST and str(item) in followed:
+            kept.append(Kept(str(item), f"follows the latest installed, {followed[str(item)]}"))
+            continue
         holders = [
             (candidate.root.kind, candidate.name.version)
             for candidate in resolution.candidates
@@ -156,10 +161,7 @@ def update_pins(
 
 
 def _newer(change: Change) -> bool:
-    def numbers(version: str) -> tuple[int, ...]:
-        return tuple(int(part) for part in re.findall(r"\d+", version))
-
-    return numbers(change.new) >= numbers(change.old)
+    return version_key(change.new) >= version_key(change.old)
 
 
 def render_text(report: UpdateReport) -> str:

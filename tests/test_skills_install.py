@@ -19,6 +19,7 @@ SKILLS = (
     "periplus-analyze",
     "periplus-setup",
     "periplus-document",
+    "periplus-modernize",
 )
 
 

@@ -3,7 +3,7 @@
 `periplus status` lists every rutter on disk under Candidates, with the version to pin. A pinned
 rutter loads the rutters it depends on, so pin only the one you want. Depth: **deep** maps a
 whole stack in detail, **start** maps the main things only, **add-on** is one module or one link
-between stacks. [Bundled rutters](https://github.com/camoa/periplus/blob/v0.13.0/docs/rutters.md)
+between stacks. [Bundled rutters](https://github.com/camoa/periplus/blob/v0.14.0/docs/rutters.md)
 says in full what each maps.
 
 ## Languages and file types

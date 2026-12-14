@@ -1,0 +1,36 @@
+attributes:
+- {name: old_code, on: [php.callable], description: The code uses a pattern marked for change., mark: old code}
+
+node_types:
+- {name: shop_old.pattern, id_namespace: shop_old.pattern, description: A way of writing code that is marked for change.}
+
+edge_kinds:
+- kind: uses_old_pattern
+  cause: from
+  description: the method or function is written with that pattern
+  from: php.callable
+  to: shop_old.pattern
+
+rules:
+- rule: static_drupal_call
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: [scope, name]
+    filetype: php
+    where:
+    - name_matches: {child: scope, pattern: '\\?Drupal'}
+  emits:
+  - edge:
+      kind: uses_old_pattern
+      from: enclosing_declaration
+      to: {template: 'static Drupal call', type: shop_old.pattern}
+  confidence: declared
+- rule: mark_old_code
+  reads: map
+  match:
+    node_type: php.callable
+    follow: [{edge: uses_old_pattern}]
+  emits: [{attribute: {name: old_code, template: 'yes'}}]
+  confidence: declared

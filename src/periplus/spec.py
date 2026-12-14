@@ -14,14 +14,12 @@ command work from a wheel, a zip install and a source checkout alike, and it is 
 
 Two things this module deliberately does not do.
 
-It does **not** read a pack's node types and edge kinds. ``periplus spec <pack>`` reports what that
-pack's manifest declares and what it inherits *from*; the vocabulary itself needs a reader that
-walks a pack's rule files, and that reader does not exist. Where the answer is knowable without one
-it is given: a pack whose manifest declares no ``depends`` has an empty dependency closure, so the
-union of what it inherits is empty by arithmetic rather than by a stub. Where it is not knowable,
-``SpecReport.inherited`` is ``None`` and the renderers say the vocabulary has not been read. A
-tuple of nothing and "nothing has been read" are different facts and this module refuses to print
-the first when it means the second.
+``periplus spec <pack>`` reads the pack and the packs it depends on through the loader
+``periplus map`` uses, and lists each name a rule of that pack may use, with the rutter that
+declares it. When the rules cannot be loaded, ``SpecReport.inherited`` and ``SpecReport.names``
+are ``None`` and the renderers say the names were not read. A tuple of nothing and "nothing has
+been read" are different facts and this module refuses to print the first when it means the
+second.
 
 It does **not** validate anything. A manifest that names itself something other than its directory,
 a ``depends`` that is a string rather than a list — all of that loads exactly as ``manifest.py``
@@ -75,6 +73,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import periplus
 from periplus.errors import ExitCode, Problem
@@ -85,6 +84,9 @@ from periplus.preflight import DependencyStatus
 from periplus.report import _escape, _json_problem
 from periplus.resolution import resolve
 
+if TYPE_CHECKING:
+    from periplus.engine.packload import RuleSet
+
 __all__ = [
     "CONTRACT_DIRECTORY",
     "RENDERERS",
@@ -92,6 +94,7 @@ __all__ = [
     "ContractDocument",
     "Gap",
     "InheritedVocabulary",
+    "NameEntry",
     "PackSubject",
     "SpecReport",
     "contract_root",
@@ -174,14 +177,36 @@ class InheritedVocabulary:
     ``SpecReport.inherited`` being ``None``, which means it was not worked out at all — the record
     exists so a consumer has to branch on the difference instead of reading an absence as a zero.
 
-    **This is the seam the next unit fills.** Resolving a non-empty ``depends`` chain into names
-    needs a reader that opens a pack's rule files, and there is none. When there is, it produces
-    one of these and the ``None`` branch in ``_describe_pack`` goes away; nothing else in this
-    module, and nothing in either renderer, has to change shape.
+    ``SpecReport.inherited`` is ``None`` when the pack's rules could not be loaded.
     """
 
     node_types: tuple[str, ...]
     edge_kinds: tuple[str, ...]
+
+
+#: The kinds of name a rule may use, in the order ``spec`` lists them.
+NAME_KINDS = (
+    "folder",
+    "file type",
+    "path value",
+    "span",
+    "value",
+    "table",
+    "node type",
+    "edge kind",
+    "attribute",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class NameEntry:
+    """One name a rule of the pack may use: its kind, one of ``NAME_KINDS``; the name; a short
+    detail, ``""`` for none; and the rutter that declares it."""
+
+    kind: str
+    name: str
+    detail: str
+    pack: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +252,9 @@ class SpecReport:
     pack: PackSubject | None
     inherited: InheritedVocabulary | None
     problems: tuple[Problem, ...]
+    names: tuple[NameEntry, ...] | None = ()
+    #: Why ``inherited`` and ``names`` are ``None``; ``""`` when they were read.
+    unread: str = ""
 
     @property
     def exit_code(self) -> ExitCode:
@@ -377,14 +405,18 @@ def describe_contract(
     found: list[Problem] = list(problems)
     subject: PackSubject | None = None
     inherited: InheritedVocabulary | None = InheritedVocabulary(node_types=(), edge_kinds=())
+    names: tuple[NameEntry, ...] | None = ()
+    unread = ""
     if requested is not None:
-        subject, inherited = _describe_pack(requested, candidates, found)
+        subject, inherited, names, unread = _describe_pack(requested, candidates, found)
     return SpecReport(
         tool_version=tool_version,
         documents=documents,
         gaps=gaps,
         pack=subject,
         inherited=inherited,
+        names=names,
+        unread=unread,
         # Sorted by code then message, once, at the end — the same key ``resolve()`` sorts its own
         # problems by, so a problem reads the same wherever a person meets it.
         problems=tuple(sorted(found, key=lambda problem: (int(problem.code), problem.message))),
@@ -395,8 +427,9 @@ def _describe_pack(
     requested: str,
     candidates: Sequence[PackCandidate],
     problems: list[Problem],
-) -> tuple[PackSubject, InheritedVocabulary | None]:
-    """One pack name resolved to a directory, its manifest, and what it inherits.
+) -> tuple[PackSubject, InheritedVocabulary | None, tuple[NameEntry, ...] | None, str]:
+    """One pack name resolved to a directory, its manifest, what it inherits, the names its
+    rules may use, and why those two are ``None`` when they are.
 
     A name and not a ``<pack>@<version>`` pin: a person authoring a pack knows what their pack is
     called and need not know which version of a dependency is installed. Every ``named`` candidate
@@ -429,7 +462,7 @@ def _describe_pack(
     )
     if not entries:
         problems.append(_unknown_pack(requested, candidates))
-        return absent, None
+        return absent, None, None, f"no rutter on the pack search path is named {requested!r}"
 
     matches, pin_problems = match_pins(entries, candidates)
     order, walk_problems = resolve_pack_order(matches, candidates)
@@ -441,7 +474,7 @@ def _describe_pack(
         # Every reason the walk could not produce it — a duplicated name, an unreadable manifest —
         # has already appended its own problem, so this branch adds none and would be lying if it
         # invented one.
-        return absent, None
+        return absent, None, None, f"{requested} did not load; see Problems"
     subject = PackSubject(
         requested=requested,
         directory=loaded.path,
@@ -452,27 +485,79 @@ def _describe_pack(
             sorted({pack.name.pack for pack in order if pack.name.pack != requested})
         ),
     )
-    return subject, _inherited(loaded)
+    if pin_problems or walk_problems:
+        # The packs it depends on did not all load, so what they declare is not known.
+        return subject, None, None, f"the rutters {requested} depends on did not all load"
+    # Imported here: ``validate`` imports this module, and ``engine.check`` imports ``validate``.
+    from periplus.engine.check import checked
+
+    rule_set, found = checked(order, require_values=False)
+    # A rutter that fails its schema is left out of the rule set, and its manifest may not have
+    # the shape ``_names`` reads. The other problems are ``periplus validate``'s to report.
+    schema = [problem for problem in found if problem.code is ExitCode.SCHEMA_INVALID]
+    if rule_set is None or schema:
+        problems.extend(schema if rule_set is not None else found)
+        why = "fails its schema" if schema else "has rules that cannot be read"
+        return (
+            subject,
+            None,
+            None,
+            f"{requested} or a rutter it depends on {why}; run periplus validate {requested}",
+        )
+    inherited = InheritedVocabulary(
+        node_types=tuple(sorted(n for n, t in rule_set.types.items() if t.pack != requested)),
+        edge_kinds=tuple(sorted(n for n, k in rule_set.edge_kinds.items() if k.pack != requested)),
+    )
+    return subject, inherited, _names(order, rule_set), ""
 
 
-def _inherited(loaded: LoadedPack) -> InheritedVocabulary | None:
-    """The empty vocabulary for a pack that depends on nothing, and ``None`` for every other pack.
+def _names(packs: Sequence[LoadedPack], rule_set: RuleSet) -> tuple[NameEntry, ...]:
+    """Each name a rule of the last pack may use, from the packs' manifests and loaded rules,
+    sorted by kind, name, detail and rutter. A span the rutter writes more than once, for more
+    forms of one thing, is one entry with the captures of all its forms."""
+    found: set[NameEntry] = set()
+    for pack in packs:
+        name, document = pack.name.pack, pack.manifest.document
+        folders = document.get("folders")
+        for folder, value in folders.items() if isinstance(folders, Mapping) else ():
+            shown = ", ".join(value) if isinstance(value, list) else str(value)
+            found.add(NameEntry("folder", str(folder), shown, name))
+        files = document.get("files")
+        types = files.get("types") if isinstance(files, Mapping) else None
+        for file_type, spec in types.items() if isinstance(types, Mapping) else ():
+            for path_value in spec.get("path_values", {}):
+                found.add(NameEntry("path value", f"{file_type}  {path_value}", "", name))
+        values = document.get("values")
+        for value, text in values.items() if isinstance(values, Mapping) else ():
+            found.add(NameEntry("value", str(value), str(text), name))
+        tables = document.get("tables")
+        for table, rows in tables.items() if isinstance(tables, Mapping) else ():
+            count = len(rows) if isinstance(rows, Mapping) else 0
+            found.add(NameEntry("table", str(table), f"{count} rows", name))
+    # Imported here for the reason ``_describe_pack`` gives.
+    from periplus.engine.select import FileTypes
 
-    A pack whose manifest declares no ``depends`` has an empty dependency closure, so the union of
-    the node types and edge kinds it inherits is empty. That is arithmetic over an empty set and
-    needs no reader, which is why this one answer can be given today and the other cannot.
-
-    The question is asked of the **raw** ``depends`` value and not of ``PackManifest.depends``,
-    and the difference is the difference between a true and a false statement.
-    ``manifest.py`` deliberately parses ``depends: "php"`` to ``()`` — dropping a mistyped value
-    rather than reading it as three dependencies named ``p``, ``h`` and ``p`` — so its empty tuple
-    covers two files: one that declares no dependencies, and one whose declaration could not be
-    read. Only the first inherits nothing. The second is unknown, and unknown is ``None``.
-    """
-    declared = loaded.manifest.document.get("depends")
-    if declared is None or (isinstance(declared, list | tuple) and not declared):
-        return InheritedVocabulary(node_types=(), edge_kinds=())
-    return None
+    for file_type in FileTypes.build(packs, {}).types:
+        claims = ", ".join(sorted(file_type.endings | file_type.whole))
+        detail = f"{claims}  {file_type.reader}"
+        for type_name in file_type.names:
+            found.add(NameEntry("file type", type_name, detail, file_type.pack))
+    captures: dict[tuple[str, str, str], set[str]] = {}
+    for file_type, info in rule_set.files.items():
+        for pack_name, span, opening, _, _ in info.spans:
+            captures.setdefault((file_type, span, pack_name), set()).update(opening.groupindex)
+    for (file_type, span, pack_name), groups in captures.items():
+        detail = f"captures {', '.join(sorted(groups))}" if groups else ""
+        found.add(NameEntry("span", f"{file_type}  {span}", detail, pack_name))
+    for type_name, declared in rule_set.types.items():
+        detail = f"parent {declared.parent}" if declared.parent else ""
+        found.add(NameEntry("node type", type_name, detail, declared.pack))
+    for kind_name, kind in rule_set.edge_kinds.items():
+        found.add(NameEntry("edge kind", kind_name, "", kind.pack))
+    for attribute_name, attribute in rule_set.attributes.items():
+        detail = f"mark {attribute.mark}" if attribute.mark else ""
+        found.add(NameEntry("attribute", attribute_name, detail, attribute.pack))
+    return tuple(sorted(found, key=lambda e: (NAME_KINDS.index(e.kind), e.name, e.detail, e.pack)))
 
 
 def _unknown_pack(requested: str, candidates: Sequence[PackCandidate]) -> Problem:
@@ -577,7 +662,9 @@ def render_text_summary(report: SpecReport) -> str:
     lines: list[str] = [f"periplus {_escape(report.tool_version)} pack contract"]
     lines += _section("Contract documents", [document.path for document in report.documents])
     lines += _section("Pack", _pack_lines(report.pack))
-    lines += _section("Inherited vocabulary", _vocabulary_lines(report.inherited))
+    lines += _section("Inherited vocabulary", _vocabulary_lines(report.inherited, report.unread))
+    if report.pack is not None:
+        lines += _section("Names a rule may use", _name_lines(report.names, report.unread))
     lines += _section("Not yet expressible", _gap_lines(report.gaps))
     lines += _section("Problems", _problem_lines(report.problems))
     return "\n".join(lines) + "\n"
@@ -609,17 +696,30 @@ def _pack_lines(pack: PackSubject | None) -> list[str]:
     ]
 
 
-def _vocabulary_lines(inherited: InheritedVocabulary | None) -> list[str]:
+def _vocabulary_lines(inherited: InheritedVocabulary | None, unread: str) -> list[str]:
     """What the pack may name because a dependency declares it, or that nobody has read it.
 
     The ``None`` case says which reader is missing rather than printing an empty list. An empty
     list would be a claim, and the claim would be false.
     """
     if inherited is None:
-        return ["not read - no reader opens a pack's rule files for its node types and edge kinds"]
+        return [f"not read - {_escape(unread)}"]
     return [
         _labelled("node types", _joined(inherited.node_types) or "none"),
         _labelled("edge kinds", _joined(inherited.edge_kinds) or "none"),
+    ]
+
+
+def _name_lines(names: Sequence[NameEntry] | None, unread: str) -> list[str]:
+    """One line per name: its kind padded, the name, its detail, and the rutter that declares it."""
+    if names is None:
+        return [f"not read - {_escape(unread)}"]
+    return [
+        _labelled(
+            entry.kind, "  ".join(_escape(part) for part in (entry.name, entry.detail) if part)
+        )
+        + f"  from {_escape(entry.pack)}"
+        for entry in names
     ]
 
 
@@ -706,6 +806,16 @@ def _json(report: SpecReport, documents: list[dict[str, str]]) -> str:
         "inherited": _json_vocabulary(report.inherited),
         "problems": [_json_problem(problem) for problem in report.problems],
     }
+    # Only a run that names a pack has names, as only its text prints the section.
+    if report.pack is not None:
+        payload["names"] = (
+            None
+            if report.names is None
+            else [
+                {"kind": e.kind, "name": e.name, "detail": e.detail, "pack": e.pack}
+                for e in report.names
+            ]
+        )
     return json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
 
 

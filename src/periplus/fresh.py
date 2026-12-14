@@ -9,14 +9,21 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import periplus
 from periplus.engine.rules import file_rule_matches
 from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.layout import PROJECT_MARKER, SETTINGS_FILENAME
-from periplus.map import Prepared, inputs_of, inputs_path, prepare, short_digest
+from periplus.map import (
+    Prepared,
+    inputs_of,
+    inputs_path,
+    prepare,
+    settings_digest,
+    short_digest,
+)
 from periplus.navigate.mapfile import _locate
 from periplus.preflight import DependencyStatus
 from periplus.report import _escape, _json_problem, amount
@@ -27,6 +34,9 @@ __all__ = ["RENDERERS", "FreshReport", "render_json", "render_text", "run"]
 Changes = tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]
 
 _NONE: Changes = ((), (), ())
+
+#: Each rutter whose version moved: its name, the version the map names and the version now.
+Versions = tuple[tuple[str, str, str], ...]
 
 #: What to do when the state is unknown.
 _UNKNOWN = (
@@ -42,6 +52,8 @@ class FreshReport:
     ``state`` is ``fresh``, ``stale`` or ``unknown``, and ``reason`` says why a state is unknown.
     ``made_by`` is the tool the record names, ``None`` with no record. ``counts`` holds the number
     of files and of rutters the record holds. ``remedy`` says what to do when the state is unknown.
+    ``versions`` holds each rutter the map names at one version and the pins resolve to at
+    another; such a rutter is not also in ``packs``.
     """
 
     map_path: str | None
@@ -50,6 +62,7 @@ class FreshReport:
     made_by: str | None = None
     settings_changed: bool = False
     packs: Changes = _NONE
+    versions: Versions = ()
     files: Changes = _NONE
     counts: tuple[int, int] = (0, 0)
     problems: tuple[Problem, ...] = ()
@@ -155,14 +168,18 @@ def run(
         _compared(record["files"], now["files"]),
         _compared(record["packs"], now["packs"]),
     )
-    settings_changed = record["settings"] != now["settings"]
-    same = files == _NONE and packs == _NONE and not settings_changed
+    packs, versions = _moved(packs)
+    built = record["settings"]
+    moved_back = _before_latest_moved(prepared, versions)
+    settings_changed = built != now["settings"] and built != moved_back
+    same = files == _NONE and packs == _NONE and not versions and not settings_changed
     return FreshReport(
         str(path),
         "fresh" if same and made_by == f"periplus {periplus.__version__}" else "stale",
         made_by=made_by,
         settings_changed=settings_changed,
         packs=packs,
+        versions=versions,
         files=files,
         counts=(len(record["files"]), len(record["packs"])),
     )
@@ -175,6 +192,35 @@ def _compared(then: Mapping[str, object], now: Mapping[str, object]) -> Changes:
         tuple(sorted(now.keys() - then.keys())),
         tuple(sorted(then.keys() - now.keys())),
     )
+
+
+def _before_latest_moved(prepared: Prepared, versions: Versions) -> str | None:
+    """The settings digest with each ``@latest`` rutter that moved set back to its map version,
+    so a move is reported once, as a version, and not also as changed settings."""
+    back = {f"{n}@{now}": f"{n}@{then}" for n, then, now in versions if n in prepared.latest}
+    pins = prepared.settings.packs
+    if not back or pins is None:
+        return None
+    value = tuple(back.get(pin, pin) for pin in pins.value)
+    return settings_digest(replace(prepared.settings, packs=replace(pins, value=value)))
+
+
+def _moved(packs: Changes) -> tuple[Changes, Versions]:
+    """The rutters added and removed at another version, taken out of ``packs`` as moves."""
+    changed, added, removed = packs
+    now = {name.rpartition("@")[0]: name for name in added}
+    then = {name.rpartition("@")[0]: name for name in removed}
+    both = sorted(now.keys() & then.keys())
+    versions = tuple(
+        (name, then[name].rpartition("@")[2], now[name].rpartition("@")[2]) for name in both
+    )
+    moved = {*(now[name] for name in both), *(then[name] for name in both)}
+    kept = (
+        changed,
+        tuple(name for name in added if name not in moved),
+        tuple(name for name in removed if name not in moved),
+    )
+    return kept, versions
 
 
 def _summary(noun: str, changes: Changes) -> str:
@@ -214,10 +260,20 @@ def render_text(report: FreshReport) -> str:
         else f"tool changed: {_escape(report.made_by or '')} then, {report.tool} now"
     )
     settings = "settings changed" if report.settings_changed else "settings same"
+    rutters = []
+    if report.packs != _NONE or not report.versions:
+        rutters.append(_summary("rutter", report.packs))
+    if report.versions:
+        rutters.append(f"{amount(len(report.versions), 'rutter version')} changed")
     lines.append(
-        f"stale: {_summary('file', report.files)}; {settings}; "
-        f"{_summary('rutter', report.packs)}; {tool}"
+        f"stale: {_summary('file', report.files)}; {settings}; {'; '.join(rutters)}; {tool}"
     )
+    if report.versions:
+        lines.append("rutter versions changed:")
+        lines += [
+            f"  {_escape(name)}: {_escape(then)} in the map, {_escape(now)} now"
+            for name, then, now in report.versions
+        ]
     for noun, changes in (("files", report.files), ("rutters", report.packs)):
         for names, verb in zip(changes, ("changed", "added", "removed"), strict=True):
             if names:
@@ -244,6 +300,11 @@ def render_json(report: FreshReport) -> str:
         "tool": {"then": report.made_by, "now": report.tool},
         "settings": ("changed" if report.settings_changed else "same") if known else None,
         "packs": listed(report.packs),
+        "versions": (
+            [{"name": n, "map": then, "now": now} for n, then, now in report.versions]
+            if known
+            else None
+        ),
         "files": listed(report.files),
         "problems": [_json_problem(p) for p in report.problems],
     }

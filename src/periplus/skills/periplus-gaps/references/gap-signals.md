@@ -5,7 +5,7 @@ the headings below. Each part says what a row means and where its fix belongs: a
 rule, or a change to one, in the rutter that covers the stack), a **rutter** (a stack no rutter
 covers), the **settings**, the **code**, or the **engine**. No part below is the engine's by
 itself; claim an engine gap only as the skill's "Where a rule belongs" says.
-[Reading the map report](https://github.com/camoa/periplus/blob/v0.13.0/docs/map-report-guide.md)
+[Reading the map report](https://github.com/camoa/periplus/blob/v0.14.0/docs/map-report-guide.md)
 explains every part.
 
 ## Files the rules did not read

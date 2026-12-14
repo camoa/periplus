@@ -33,7 +33,7 @@ Write a rutter. Start with the first page, then open the one that fits the rule 
 
 - [Writing a rutter](rutter-author-guide.md): the files of a rutter, grammar keys added to a
   rutter you extend, one rule of each shape, the exit 21 and 22 messages, how to check a rutter,
-  and which ability to reach for before a workaround.
+  code marked as old with what reaches it, and which ability to reach for before a workaround.
 - [Text spans](rutter-author-guide-text.md): rules on text files. Spans, values from enclosing
   spans, the line of a node, a path below a folder, a project that is one unit at its root, and
   which data-rule values list a skipped row.
@@ -75,7 +75,8 @@ Look these up while you work.
 - [Size, time and memory](scalability.md): how long a map takes to build and to ask as a project
   grows, from one set of runs, and what to do with a large map.
 - `periplus spec`: the contract, printed by the tool. The schemas, the rule format, the engine,
-  and what the format cannot say yet.
+  and what the format cannot say yet. `periplus spec <pack>` also lists each name a rule of that
+  rutter may use.
 - [Changelog](../CHANGELOG.md): what each release added and changed.
 - [Contributing](../CONTRIBUTING.md): how to propose a rutter, run the tests and report a wrong
   map.

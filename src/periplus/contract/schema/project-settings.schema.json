@@ -14,8 +14,8 @@
     "packs": {
       "type": "array",
       "minItems": 1,
-      "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*@\\d+\\.\\d+\\.\\d+$"},
-      "description": "Named, not implied by what happens to be on disk. A pack shipped inside a downloaded module loads because this list names it, not because it is present — which is also the whole of the trust story for third-party packs. Not required: a project nobody has configured has no `packs` key at all, which is the file `periplus init` writes and the state `periplus status` exits 0 on. `minItems` is what keeps the other case refused — a key present and empty is a claim that no pack applies, which is a different statement and one no run should accept quietly."
+      "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*@(\\d+\\.\\d+\\.\\d+|latest)$"},
+      "description": "Named, not implied by what happens to be on disk. A pin is `<pack>@<version>`, or `<pack>@latest` to follow the highest version of that pack on the pack search path. A pack shipped inside a downloaded module loads because this list names it, not because it is present — which is also the whole of the trust story for third-party packs. Not required: a project nobody has configured has no `packs` key at all, which is the file `periplus init` writes and the state `periplus status` exits 0 on. `minItems` is what keeps the other case refused — a key present and empty is a claim that no pack applies, which is a different statement and one no run should accept quietly."
     },
 
     "pack_paths": {

@@ -10,8 +10,9 @@ shapes read it:
   makes an edge for each use, such as a call. It has no `id`; its edge starts at
   `enclosing_declaration`, and its end resolves the written name through the file's imports.
 
-Both take a `where` list of conditions. Read a bundled tree rutter, as `php_basic` or `go_basic`,
-through `periplus spec <pack>` before writing one.
+Both take a `where` list of conditions. Before writing one, run `periplus spec <pack>` on a
+bundled tree rutter, as `php_basic` or `go_basic`. It lists the rutter's file types, node types
+and edge kinds, and prints the directory that holds its rules.
 
 ## Find the names of the grammar
 

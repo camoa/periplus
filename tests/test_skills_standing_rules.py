@@ -15,6 +15,7 @@ OTHER_SKILLS = (
     "periplus-analyze",
     "periplus-setup",
     "periplus-document",
+    "periplus-modernize",
 )
 PHRASES = (
     "split by rule file inside one rutter, never by adding rutters",

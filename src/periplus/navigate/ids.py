@@ -33,7 +33,7 @@ def _unescape(text: str) -> str:
 
 def _short(node_id: str, text: str) -> bool:
     """Whether ``text``, case-folded, is the id's name or a tail of it that starts after a
-    character other than a letter, digit or underscore.
+    character other than a letter, digit, underscore or whitespace.
 
     The name is the id after its first ``::``, so an id ending in ``.MyForm::build`` has the short
     names ``MyForm::build`` and ``build``, and the type before the ``::`` names nothing. No
@@ -45,7 +45,7 @@ def _short(node_id: str, text: str) -> bool:
     before = len(name) - len(text) - 1
     if before < 0 or not name.endswith(text):
         return False
-    return not (name[before].isalnum() or name[before] == "_")
+    return not (name[before].isalnum() or name[before] == "_" or name[before].isspace())
 
 
 def resolve(

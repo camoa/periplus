@@ -256,7 +256,8 @@ def _candidate_rows(candidates: Sequence[PackCandidate]) -> list[list[str]]:
 
 
 def _match_rows(report: ResolutionReport, matches: Sequence[MatchedPack]) -> list[list[str]]:
-    """One row per matched pin, in the order the settings file wrote its pins.
+    """One row per matched pin, in the order the settings file wrote its pins. An ``@latest`` pin
+    shows the version it resolved to.
 
     Not sorted: the declared key is the order the person chose, which is input and therefore stable
     across runs. A name matched under two roots appears twice, because reporting it once would
@@ -266,7 +267,16 @@ def _match_rows(report: ResolutionReport, matches: Sequence[MatchedPack]) -> lis
         return [[f"skipped - {_escape(report.skipped['packs'])}"]]
     if not matches:
         return [["none"]]
-    return [[_escape(match.pin), match.root.kind, _escape(match.path)] for match in matches]
+    return [
+        [
+            _escape(match.pin)
+            if match.pin == match.entry
+            else _escape(f"{match.pin} -> {match.name.version}"),
+            match.root.kind,
+            _escape(match.path),
+        ]
+        for match in matches
+    ]
 
 
 def _problem_rows(problems: Sequence[Problem]) -> list[list[str]]:

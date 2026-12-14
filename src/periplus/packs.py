@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.resources
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from importlib.resources.abc import Traversable
@@ -59,7 +60,15 @@ __all__ = [
     "folder_digest",
     "match_pins",
     "resolve_pack_roots",
+    "resolve_pin",
+    "version_key",
 ]
+
+#: The version half of a pin that follows the highest version on the pack search path.
+LATEST = "latest"
+
+#: A version a ``@latest`` pin may pick: the pattern of ``version`` in the pack manifest schema.
+_VERSION = re.compile(r"\d+\.\d+\.\d+", re.ASCII)
 
 #: The directory segment that holds packs, at the project root, at the user level and inside the
 #: install. One name because it is one convention: a person who knows where their packs go at one
@@ -150,6 +159,11 @@ class MatchedPack:
     name: PackName
     root: PackRoot
     path: str
+
+    @property
+    def entry(self) -> str:
+        """The directory name the pin matched, which is the pin unless the pin is ``@latest``."""
+        return f"{self.name.pack}@{self.name.version}"
 
 
 def resolve_pack_roots(
@@ -339,6 +353,35 @@ def parse_pack_name(entry: str) -> PackName | None:
     return PackName(pack=pack, version=version)
 
 
+def version_key(version: str) -> tuple[int, ...]:
+    """A version as its numbers, part by part, so ``0.10.0`` sorts above ``0.9.0``."""
+    return tuple(int(part) for part in re.findall(r"\d+", version))
+
+
+def resolve_pin(pin: str, candidates: Sequence[PackCandidate]) -> str:
+    """The directory name a pin names: ``<pack>@latest`` becomes the folder ``_latest`` picks, and
+    any other pin is itself. A ``@latest`` pin with no such folder comes back unchanged."""
+    name = parse_pack_name(pin)
+    found = _latest(name, candidates) if name is not None and name.version == LATEST else None
+    return found.entry if found is not None else pin
+
+
+def _latest(name: PackName, candidates: Sequence[PackCandidate]) -> PackCandidate | None:
+    """The folder of the pack with the highest version, inside the first root in search order
+    that holds a version of it, as ``periplus update`` reads the installed version. Only a
+    version of three numbers takes part."""
+    held = [
+        c
+        for c in candidates
+        if c.status == "named"
+        and c.name is not None
+        and c.name.pack == name.pack
+        and _VERSION.fullmatch(c.name.version)
+    ]
+    first = [c for c in held if c.root == held[0].root] if held else []
+    return max(first, key=lambda c: version_key(c.name.version if c.name else ""), default=None)
+
+
 def match_pins(
     pins: Sequence[str],
     candidates: Sequence[PackCandidate],
@@ -347,7 +390,8 @@ def match_pins(
 
     A name matches a pin when the candidate's status is ``named`` and its entry string equals the
     pin, byte for byte — no case folding, no Unicode normalisation, no whitespace stripping, no
-    version comparison. ``drupal@0.1.0`` matches ``drupal@0.1.0`` and nothing else.
+    version comparison. ``drupal@0.1.0`` matches ``drupal@0.1.0`` and nothing else. The one
+    exception is ``<pack>@latest``, which ``resolve_pin`` turns into a directory name first.
 
     Three outcomes and no fourth:
 
@@ -373,14 +417,21 @@ def match_pins(
     matches: list[MatchedPack] = []
     problems: list[Problem] = []
     for pin in pins:
+        entry = resolve_pin(pin, candidates)
         # The walrus binds the parsed name the candidate already carries, so a match never
         # re-parses a directory name that discovery has parsed once. A candidate carries a name
         # exactly when its status is `named`, which is how `_candidate` builds it.
         found = [
             (candidate, name)
             for candidate in candidates
-            if (name := candidate.name) is not None and candidate.entry == pin
+            if (name := candidate.name) is not None and candidate.entry == entry
         ]
+        parsed = parse_pack_name(pin)
+        if parsed is not None and parsed.version == LATEST:
+            # `_latest` chose the first root holding the pack, which is the first match, so a
+            # `@latest` pin never matches under two roots; with no choice it matches nothing,
+            # not even a folder named `<pack>@latest`.
+            found = found[:1] if entry != pin else []
         matches.extend(_matched(pin, candidate, name) for candidate, name in found)
         if not found:
             problems.append(_unmatched(pin, candidates))
@@ -411,6 +462,11 @@ def _unmatched(pin: str, candidates: Sequence[PackCandidate]) -> Problem:
     full list; this detail is the near-at-hand half of it.
     """
     pack = parse_pack_name(pin)
+    message = (
+        f"no version of {pack.pack!r} is installed on the pack search path"
+        if pack is not None and pack.version == LATEST
+        else f"no pack directory is named {pin!r} on the pack search path"
+    )
     near = [
         candidate.entry
         for candidate in candidates
@@ -422,7 +478,7 @@ def _unmatched(pin: str, candidates: Sequence[PackCandidate]) -> Problem:
     ]
     return Problem(
         code=ExitCode.PIN_UNMATCHED,
-        message=f"no pack directory is named {pin!r} on the pack search path",
+        message=message,
         detail={
             "pin": pin,
             "searched": _joined(dict.fromkeys(c.root.display for c in candidates)),

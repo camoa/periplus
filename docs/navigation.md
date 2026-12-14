@@ -98,8 +98,9 @@ takes `--report text|json` for the warnings and problems it writes to standard e
 
 **Ids and short names.** An `ID` argument is a node id or a short name. A short name is the id's
 name after its first `::`, or a tail of that name that starts after a character other than a
-letter, digit or underscore, compared without case. So `helper` and `tools.helper` both name
-`python.function::shop.tools.helper`.
+letter, digit, underscore or space, compared without case. So `helper` and `tools.helper` both
+name `python.function::shop.tools.helper`. A space starts no short name, so a name with spaces,
+such as `access content`, prints whole and is named whole.
 
 - A short name that fits one node is used, with the warning
   `resolved 'helper' to python.function::shop.tools.helper`.
@@ -1213,7 +1214,9 @@ from. A settings or rutter problem keeps the code `map` gives it, a file or fold
 read exits 20 as it does for `map`, and 29 means no map. In JSON:
 `command`, `state` (`fresh`, `stale` or `unknown`), `reason`, `map`, `made_by`, `tool` (`then` and
 `now`), `settings` (`same` or `changed`), `packs` and `files` (each `changed`, `added` and
-`removed`), and `problems`.
+`removed`), `versions`, and `problems`. Each entry of `versions` is a rutter whose version differs
+from the map, with `name`, `map` and `now`. Such a rutter is not also listed under `packs` as added
+and removed.
 
 ## A worked example
 

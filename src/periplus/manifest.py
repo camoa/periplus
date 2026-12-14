@@ -292,9 +292,10 @@ def resolve_pack_order(
 def _pinned_directories(pinned: Sequence[MatchedPack]) -> dict[str, tuple[_Directory, ...]]:
     """The pinned packs grouped by the pack half of their name, each group in directory order.
 
-    A pin needs no search: ``match_pins`` matches a candidate when ``candidate.entry == pin`` and
-    only when its status is ``named``, so the pin *is* the entry, the parsed name comes with the
-    record, and the directory is that entry under the root the match names.
+    A pin needs no search: ``match_pins`` matches a candidate when ``candidate.entry`` is the
+    directory name the pin resolves to and only when its status is ``named``, so ``match.entry``
+    is the entry, the parsed name comes with the record, and the directory is that entry under the
+    root the match names.
 
     A group holds more than one entry when two pins share a pack half, and also when one pin
     matched under two roots — which ``match_pins`` has already reported at ``PIN_DUPLICATED``. The
@@ -304,7 +305,7 @@ def _pinned_directories(pinned: Sequence[MatchedPack]) -> dict[str, tuple[_Direc
     grouped: dict[str, list[_Directory]] = {}
     for match in pinned:
         grouped.setdefault(match.name.pack, []).append(
-            _directory(match.root.traversable, match.root.display, match.pin, match.name)
+            _directory(match.root.traversable, match.root.display, match.entry, match.name)
         )
     return {name: _sorted_directories(group) for name, group in grouped.items()}
 

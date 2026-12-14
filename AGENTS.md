@@ -42,6 +42,7 @@ project's rutter.
 | Review or analyse code with a map | The `periplus-analyze` skill |
 | Say what things do | The `periplus-describe` skill |
 | Connect the project's docs to the code, and find pages that name what no longer exists | The `periplus-document` skill |
+| Mark old or deprecated code, and plan its fix by what reaches it | The `periplus-modernize` skill, and [Mark old code](docs/rutter-author-guide.md#mark-old-code) |
 | Find what a map lacks | The `periplus-gaps` skill, and [Reading the map report](docs/map-report-guide.md) |
 | Write or change a rule | The `periplus-rutter` skill, `periplus spec`, and [Writing a rutter](docs/rutter-author-guide.md) |
 | Choose a rule, a rutter or an engine change | [Extending Periplus](docs/extending-periplus.md) |

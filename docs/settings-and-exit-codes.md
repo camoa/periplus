@@ -15,7 +15,7 @@ relative to the folder that holds `.periplus/`. Patterns are globs: `*` stays in
 | Key | Set it when | Example |
 |---|---|---|
 | `periplus_version` | Always. `init` writes it. | `periplus_version: 0` |
-| `packs` | Always: the rutters this project loads, each as `name@version`. A rutter's dependencies load with it, so pin only the one you want. [Bundled rutters](rutters.md) lists them. | `packs: [drupal_basic@0.6.0]` |
+| `packs` | Always: the rutters this project loads, each as `name@version`, or as `name@latest` to load the highest version in the first folder of the search path that holds the rutter. A rutter's dependencies load with it, so pin only the one you want. [Bundled rutters](rutters.md) lists them, and [Exact pins and latest](rutters.md#exact-pins-and-latest) says when to use each form. | `packs: [drupal_basic@0.6.0]` |
 | `folders` | The code is not where a rutter's default says. `init` writes the folders it found elsewhere. | `folders: {config: config/default}` |
 | `values` | A rutter needs a text value it cannot find, such as Go's `go_module` or `typescript_alias_root`. Without it, the map stops at exit 26 and names the value. | `values: {go_module: example.com/app}` |
 | `exclude` | Files are not the project's code: generated output, vendored copies, build folders. It adds to what the rutters exclude. | `exclude: ['web/sites/*/files/**']` |
@@ -126,7 +126,7 @@ was. Fix what the message names, then run the command again.
 | 2 | A bad option, or options that do not go together. | `periplus COMMAND --help` lists the options. [Navigating the map](navigation.md#exit-codes) lists the pairs the read commands refuse. |
 | 3 | A settings file named with `--settings` is not there. | Fix the path. |
 | 4 | The settings file cannot be read, such as a key written twice. | Open the file the message names; write each key once. |
-| 5 | A pin names no rutter folder on the search path. This is the usual state after `periplus upgrade`: the pins still name the old versions. A misspelled pin does the same. | Run `periplus update`, which moves each pin to the installed version. For a misspelled pin, take the name and version from `periplus status`, under Candidates. |
+| 5 | A pin names no rutter folder on the search path. This is the usual state after `periplus upgrade`: the pins still name the old versions. A misspelled pin does the same. A `name@latest` pin exits 5 when no version of that rutter is installed. | Run `periplus update`, which moves each pin to the installed version. For a misspelled pin, take the name and version from `periplus status`, under Candidates. For a `name@latest` pin, `update` does nothing: install the rutter, or fix the name. |
 | 6 | A pinned rutter is found in two places, such as a copy of a bundled rutter in `.periplus/packs` with the same name and version. | Remove the copy, or give it another version and pin that. |
 | 9 | A Python package that Periplus needs is not installed. | Install the package the message names. |
 | 10 | `init` found a settings file, or a file where its folders belong. | Read the file and go on from it. `init` overwrites nothing. |
@@ -163,6 +163,13 @@ A pin of a version that is not installed ends `periplus map` with:
 ```
 Problems:
   5 no pack directory is named 'laravel_basic@0.0.5' on the pack search path
+```
+
+A `name@latest` pin of a rutter that is not installed ends it with:
+
+```
+Problems:
+  5 no version of 'nope' is installed on the pack search path
 ```
 
 Two rutters that cannot load together end it. Here a rutter of the project's own, `mine`, declares

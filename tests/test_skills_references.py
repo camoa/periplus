@@ -23,6 +23,7 @@ SKILLS = (
     "periplus-analyze",
     "periplus-setup",
     "periplus-document",
+    "periplus-modernize",
 )
 RAW = {
     s: (ROOT / "src/periplus/skills" / s / "SKILL.md").read_text(encoding="utf-8") for s in SKILLS

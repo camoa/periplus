@@ -125,8 +125,8 @@ config value or a global. Writers and readers both point at it, so a walk off en
 ### skill
 
 A folder of instructions that tells an AI agent how to use Periplus for one kind of work.
-Periplus ships seven: `periplus-setup`, `periplus-map`, `periplus-analyze`, `periplus-describe`,
-`periplus-document`, `periplus-gaps` and `periplus-rutter`.
+Periplus ships eight: `periplus-setup`, `periplus-map`, `periplus-analyze`, `periplus-describe`,
+`periplus-document`, `periplus-gaps`, `periplus-modernize` and `periplus-rutter`.
 
 ### slice
 

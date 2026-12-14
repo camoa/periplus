@@ -103,6 +103,48 @@ only the custom modules and themes, the two values add up to every folder, Drupa
 contributed code included. A project that pins both sets `source` under `folders`, as
 [Settings and exit codes](settings-and-exit-codes.md#the-settings-file) shows.
 
+## Exact pins and latest
+
+A pin such as `drupal_basic@0.6.0` names one version. After `periplus upgrade` installs a new
+version, `periplus map` exits 5 until `periplus update` moves the pin. A pin such as
+`drupal_basic@latest` follows each upgrade. It looks in the folders of the search path in this
+order: the project's `.periplus/packs`, the user configuration folder, the bundled rutters, then
+each `pack_paths` entry. In the first folder that holds a version of the rutter, it loads the
+highest one. So a project's own copy of a rutter wins over a higher bundled version, as it does for
+`periplus update`. Versions compare as numbers, so `0.10.0` is higher than `0.9.0`. Only a version
+of three numbers counts: a folder such as `kit@1.0.0-rc1` or `kit@1.1` is never picked.
+
+The map records the version that loaded, never the word `latest`. A map built from
+`drupal_basic@latest` is the same map as one built from the exact pin of that version.
+`periplus status` shows the pin and the version it loads:
+
+```
+Matched packs:
+  kit@latest -> 0.10.0  project  /path/to/project/.periplus/packs/kit@0.10.0
+```
+
+`periplus update` leaves a `latest` pin as it is:
+
+```
+kept kit@latest: follows the latest installed, 0.10.0
+```
+
+Prefer exact pins when several people map one project. With `latest`, two teammates on different
+Periplus versions load different rutter versions and build different maps. Run `periplus fresh` in
+CI to catch it. It exits 34 and names each rutter whose version differs from the committed map:
+
+```
+periplus fresh
+map: /path/to/project/.periplus/map.json
+stale: files same; settings same; 1 rutter version changed; tool same
+rutter versions changed:
+  kit: 0.9.0 in the map, 0.10.0 now
+run periplus map to rebuild
+```
+
+An exact pin that changed reads the same way, and also says `settings changed`, since the file changed. A rutter's own `depends` names no version: a
+dependency that is also pinned loads at the version its pin resolves to.
+
 ## Which rutters load together
 
 Every bundled rutter loads in one project with all the others. So `laravel_basic` and

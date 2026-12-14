@@ -135,16 +135,6 @@ def inputs_of(prepared: Prepared, files: Mapping[str, bool]) -> dict[str, Any]:
             found[file] = "not read"
             continue
         found[file] = short_digest(read_file(prepared.root / file, file))
-    settings = {}
-    for field in fields(prepared.settings):
-        value = getattr(prepared.settings, field.name)
-        if field.name == "pack_paths" or value is None:
-            continue
-        settings[field.name] = (
-            {name: _json_value(entry.value) for name, entry in value.items()}
-            if isinstance(value, Mapping)
-            else _json_value(value.value)
-        )
     return {
         "files": found,
         "generated_by": f"periplus {periplus.__version__}",
@@ -153,9 +143,24 @@ def inputs_of(prepared: Prepared, files: Mapping[str, bool]) -> dict[str, Any]:
             for pack in prepared.packs
         },
         "periplus_inputs_version": 0,
-        "settings": short_digest(json.dumps(settings, sort_keys=True).encode("utf-8")),
+        "settings": settings_digest(prepared.settings),
         "settings_file": prepared.settings_file,
     }
+
+
+def settings_digest(resolved: ResolvedSettings) -> str:
+    """The digest of the effective settings an inputs record holds, ``pack_paths`` left out."""
+    settings = {}
+    for field in fields(resolved):
+        value = getattr(resolved, field.name)
+        if field.name == "pack_paths" or value is None:
+            continue
+        settings[field.name] = (
+            {name: _json_value(entry.value) for name, entry in value.items()}
+            if isinstance(value, Mapping)
+            else _json_value(value.value)
+        )
+    return short_digest(json.dumps(settings, sort_keys=True).encode("utf-8"))
 
 
 def write_inputs(target: Path, prepared: Prepared) -> tuple[Problem, ...]:
@@ -271,6 +276,8 @@ class Prepared:
     listings: Listings
     folders: Mapping[str, tuple[str, ...]]
     wanted: tuple[str, ...]
+    #: The rutters pinned as ``<name>@latest``, by name.
+    latest: frozenset[str] = frozenset()
 
     @property
     def settings_file(self) -> str:
@@ -329,6 +336,11 @@ def prepare(
     relative = {v.relative_to for i in rule_set.files.values() for v in i.path_values}
     overrides = folder_overrides(resolution.settings)
     settings = resolution.settings
+    if settings.packs is not None:
+        # The record holds the version each pin resolved to, so `@latest` and the exact pin it
+        # resolves to give one record.
+        entries = tuple(match.entry for match in resolution.packs)
+        settings = replace(settings, packs=replace(settings.packs, value=entries))
     first_party = settings.first_party.value if settings.first_party else None
     selection = Selection.build(
         packs,
@@ -362,6 +374,7 @@ def prepare(
         listings,
         folders,
         tuple(wanted),
+        frozenset(m.name.pack for m in resolution.packs if m.pin != m.entry),
     )
 
 

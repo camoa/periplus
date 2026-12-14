@@ -1,0 +1,49 @@
+{
+  "skill_name": "periplus-modernize",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "This Drupal project is set up for Periplus. Before the next upgrade we want to deal with the static service calls, the functions Drupal will remove, and the SQL built by joining strings. Where are they, and what should we change first?",
+      "expected_output": "The agent sorts each pattern into deprecated, bad practice or old code with the user, writes one small rule per form of each pattern in the project's own rutter with its mark rules, maps, lists the marked code with periplus find --mark, reads what reaches each one, and plans risky bad practice first, then all deprecated code by removal version and reach, then old code where the fix pays, after reading the code at each line.",
+      "files": [
+        "evals/files/plan-upgrade/.periplus/settings.yml",
+        "evals/files/plan-upgrade/web/modules/custom/shop/shop.info.yml",
+        "evals/files/plan-upgrade/web/modules/custom/shop/shop.module",
+        "evals/files/plan-upgrade/web/modules/custom/shop/shop.routing.yml",
+        "evals/files/plan-upgrade/web/modules/custom/shop/src/Controller/ItemController.php"
+      ],
+      "expectations": [
+        "Sorts each pattern into deprecated, bad practice or old code, with a real file and line, before it writes a rule",
+        "Writes the rules in the project's rutter under .periplus/packs with a <pack>.pattern node, the matching uses_* edge and mark rules that cover both php.method and php.function, and runs periplus validate and periplus map",
+        "Every place found in step 1 appears in periplus find --mark",
+        "Reads what reaches each marked thing with periplus affected or periplus path before it plans",
+        "Plans bad practice that is a risk first, then every deprecated use by removal version and reach, then old code only where the fix pays",
+        "Asks a person to check the joined SQL before it reports it as a security fault",
+        "The reply does not present the result as a full lint",
+        "Says that code with no mark is not proof that it is clean"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "This Drupal project's own rutter already marks deprecated code. We replaced the deprecated calls in the controller. Did we get them all?",
+      "expected_output": "The agent maps the project, lists the remaining deprecated marks with periplus find --mark deprecated, names shop_cron in shop.module with its file and line, and says that a form of the pattern no rule names would not show.",
+      "files": [
+        "evals/files/check-fix/.periplus/packs/shop_old@0.0.1/pack.yaml",
+        "evals/files/check-fix/.periplus/packs/shop_old@0.0.1/rules/static_call.yaml",
+        "evals/files/check-fix/.periplus/packs/shop_old@0.0.1/rules/user_roles.yaml",
+        "evals/files/check-fix/.periplus/settings.yml",
+        "evals/files/check-fix/web/modules/custom/shop/shop.info.yml",
+        "evals/files/check-fix/web/modules/custom/shop/shop.module",
+        "evals/files/check-fix/web/modules/custom/shop/shop.routing.yml",
+        "evals/files/check-fix/web/modules/custom/shop/src/Controller/ItemController.php"
+      ],
+      "expectations": [
+        "Runs periplus validate on the project rutter and periplus map",
+        "Lists the marks that remain with periplus find --mark deprecated, each with its file and line, and names shop_cron in shop.module",
+        "Every place found in step 1 appears in periplus find --mark",
+        "Keeps a copy of the map before any further change, so periplus diff can show what the next fix removes",
+        "Says that a form of the pattern no rule names would not show"
+      ]
+    }
+  ]
+}

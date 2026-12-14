@@ -4,7 +4,8 @@ A rutter is one folder named `<pack>@<version>`. It holds `pack.yaml`, the manif
 files: every other `.yaml` or `.yml` file in any subfolder, each with `node_types`, `edge_kinds`
 and `rules`. A project keeps its own rutters in `.periplus/packs` and pins them in
 `.periplus/settings.yml`. `periplus status` shows which rutters the project matched, and from
-which folder; `periplus spec <pack>` prints what a rutter declares and inherits.
+which folder; `periplus spec <pack>` prints each name a rule may use, with the rutter that
+declares it.
 
 ## Keys of `pack.yaml`
 
@@ -176,27 +177,18 @@ rules:
 Read this before a custom rutter's `pack.yaml` gets `files` or `folders`.
 
 **File types.** For an ending a dependency already reads, declare no file type. Name the
-dependency's type in `match.filetype`. The name differs per rutter, so read it from the manifest.
-`periplus spec <pack> --summary` prints its folder, and the rutters it inherits from:
+dependency's type in `match.filetype`. The name differs per rutter.
+`periplus spec <pack> --summary` lists each type the rutter and its dependencies declare, under
+"Names a rule may use", with its endings, its reader and the rutter that declares it:
 
 ```
 $ periplus spec drupal_basic --summary
 ...
-  directory   /path/to/periplus/packs/drupal_basic@0.6.0
-  declares    drupal_basic 0.6.0
-  depends     php_basic, twig_basic, yaml_basic
-```
-
-Its `pack.yaml` lists each type under `files.types`, with its `endings` and `reader`:
-
-```
-    yml:
-      endings: [yml]
-      reader: data
---
-    drupal_yml_text:
-      endings: [yml]
-      reader: text
+Names a rule may use:
+  ...
+  file type   drupal_yml_text  yml  text  from drupal_basic
+  ...
+  file type   yml  yml  data  from drupal_basic
 ```
 
 So a data rule over a module's YAML file names `filetype: yml`, and a text rule names

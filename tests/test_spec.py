@@ -30,6 +30,7 @@ from periplus.spec import (
     describe_contract,
     read_contract,
     render_json,
+    render_json_summary,
     render_text,
     render_text_summary,
     spec,
@@ -39,8 +40,8 @@ SRC = PROJECT_ROOT / "src"
 SHIPPED_CONTRACT = SRC / "periplus" / "contract"
 
 #: Four bundled rutters whose manifests declare ``depends: []``. ``laravel_basic`` is the
-#: counter-case: it declares a dependency, so it is the pack whose inherited vocabulary must come
-#: back unread rather than empty.
+#: counter-case: it declares a dependency, so it is the pack whose inherited vocabulary must hold
+#: what that dependency declares.
 INDEPENDENT_PACKS = ("go_basic", "php_basic", "twig_basic", "yaml_basic")
 
 #: A settings file that will not parse. ``ruamel.yaml`` at ``typ='safe'`` is YAML 1.2 and refuses a
@@ -190,14 +191,14 @@ def test_a_pack_that_depends_on_nothing_inherits_an_empty_vocabulary_and_exits_z
     assert report.documents, "the contract was not published"
 
 
-def test_a_pack_that_declares_dependencies_reports_them_and_refuses_to_claim_it_read_them(
+def test_a_pack_that_declares_dependencies_reports_them_and_what_it_inherits_from_them(
     elsewhere: tuple[Path, dict[str, str]],
 ) -> None:
-    """``laravel_basic`` depends on a pack, so its inherited vocabulary is unread rather than empty.
+    """``laravel_basic`` depends on a pack, so its inherited vocabulary holds that pack's names.
 
-    This is the counter-case that keeps the test above honest. Without it, ``_inherited`` could
-    return the empty vocabulary unconditionally — a stub that says every pack inherits nothing —
-    and every assertion above would still pass.
+    This is the counter-case that keeps the test above honest. Without it, the vocabulary could be
+    empty unconditionally — a stub that says every pack inherits nothing — and every assertion
+    above would still pass.
 
     ``depends`` and ``inherits_from`` are asserted separately because they are different facts:
     the first is what the manifest declares, the second is what the walk actually reached.
@@ -210,10 +211,10 @@ def test_a_pack_that_declares_dependencies_reports_them_and_refuses_to_claim_it_
     assert report.pack is not None
     assert report.pack.depends == ("php_basic",)
     assert report.pack.inherits_from == ("php_basic",)
-    assert report.inherited is None, (
-        "no reader opens a pack's rule files, so a non-empty dependency closure cannot yet be "
-        "resolved into node types and edge kinds, and claiming it is empty would be false"
-    )
+    assert report.inherited is not None
+    assert "php.method" in report.inherited.node_types
+    assert "calls" in report.inherited.edge_kinds
+    assert not [name for name in report.inherited.node_types if name.startswith("laravel.")]
 
 
 def test_a_fifth_open_question_added_to_a_shipped_document_is_published_with_no_code_change(
@@ -337,17 +338,19 @@ def test_the_json_form_carries_the_documents_and_keeps_unread_apart_from_empty(
     """A consumer parsing ``--format json`` reads the documents whole, and can tell the two apart.
 
     ``null`` and an object of empty arrays are different facts and this is where a consumer meets
-    them: ``php_basic`` inherits nothing and says so with a value, ``laravel_basic``'s vocabulary
-    has not been read and says so with an absence. A single shape for both would make a consumer
-    read "unread" as "empty", which is the failure this whole record is arranged to prevent.
+    them: ``php_basic`` inherits nothing and says so with a value, ``twigg`` names no pack, so its
+    vocabulary was not read and says so with an absence. A single shape for both would make a
+    consumer read "unread" as "empty", which is the failure this whole record is arranged to
+    prevent.
     """
     start, env = elsewhere
 
     independent = json.loads(render_json(spec(start, env, (), "php_basic")))
-    dependent = json.loads(render_json(spec(start, env, (), "laravel_basic")))
+    unknown = json.loads(render_json(spec(start, env, (), "twigg")))
 
     assert independent["inherited"] == {"node_types": [], "edge_kinds": []}
-    assert dependent["inherited"] is None
+    assert unknown["inherited"] is None
+    assert unknown["names"] is None
     assert {document["path"] for document in independent["documents"]} == {
         "schema/descriptions.schema.json",
         "schema/map.schema.json",
@@ -590,3 +593,141 @@ def test_summary_drops_the_documents_bytes_and_nothing_else_in_either_format(
     }
     assert summary_json["gaps"], "the summary form carries no gaps, which is what it exists for"
     assert len(summary_text) < len(whole_text) // 10
+
+
+# --- what a rule author must name ---------------------------------------------------------------
+
+
+def _names(text: str) -> list[str]:
+    """The rows under the summary's ``Names a rule may use`` heading."""
+    lines = text.split("\n")
+    start = lines.index("Names a rule may use:") + 1
+    end = lines.index("", start)
+    return [line.strip() for line in lines[start:end]]
+
+
+def test_a_pack_prints_its_folders_file_types_spans_path_values_values_and_types(
+    elsewhere: tuple[Path, dict[str, str]],
+) -> None:
+    start, env = elsewhere
+
+    rows = _names(render_text_summary(spec(start, env, (), "typescript")))
+
+    assert "folder      typescript_source  ./**  from typescript" in rows
+    assert "file type   typescript  ts, tsx  text  from typescript" in rows
+    assert "path value  typescript  module  from typescript" in rows
+    assert "span        typescript  function_body  captures name  from typescript" in rows
+    assert (
+        "value       typescript_alias_root  The folder the @/ import alias points at."
+        "  from typescript"
+    ) in rows
+    assert "node type   typescript.function  parent typescript.callable  from typescript" in rows
+    assert sum(row.startswith("span        typescript  function_body") for row in rows) == 1
+
+
+def test_a_pack_that_depends_on_others_names_what_it_inherits_and_which_rutter_declares_it(
+    elsewhere: tuple[Path, dict[str, str]],
+) -> None:
+    start, env = elsewhere
+
+    report = spec(start, env, (), "drupal_basic")
+    rows = _names(render_text_summary(report))
+
+    assert report.exit_code is ExitCode.OK, [problem.message for problem in report.problems]
+    assert "folder      source  ./**  from php_basic" in rows
+    assert "attribute   hook_known  mark hook by name only  from drupal_basic" in rows
+    assert any(row.startswith("table       shortcut_services  ") for row in rows)
+    assert any(row.startswith("edge kind   ") and row.endswith("from php_basic") for row in rows)
+    assert report.inherited is not None
+    assert "php.method" in report.inherited.node_types
+    assert not {"drupal.hook_name"} & set(report.inherited.node_types)
+
+
+def test_the_names_are_sorted_and_the_json_form_carries_the_same_rows(
+    elsewhere: tuple[Path, dict[str, str]],
+) -> None:
+    start, env = elsewhere
+
+    report = spec(start, env, (), "drupal_basic")
+    rows = _names(render_text_summary(report))
+    order = [
+        "folder",
+        "file type",
+        "path value",
+        "span",
+        "value",
+        "table",
+        "node type",
+        "edge kind",
+        "attribute",
+    ]
+
+    def kind(row: str) -> int:
+        return next(index for index, name in enumerate(order) if row.startswith(f"{name} "))
+
+    assert rows == sorted(rows, key=lambda row: (kind(row), row))
+    assert {kind(row) for row in rows} == set(range(len(order)))
+    named = json.loads(render_json_summary(report))["names"]
+    assert len(named) == len(rows)
+    assert {
+        "kind": "attribute",
+        "name": "hook_known",
+        "detail": "mark hook by name only",
+        "pack": "drupal_basic",
+    } in named
+
+
+def _bad_rutter(root: Path, manifest_tail: str) -> Path:
+    """A project pinning one rutter, ``acme``, whose manifest ends with ``manifest_tail``."""
+    pack = root / ".periplus" / "packs" / "acme@0.1.0"
+    pack.mkdir(parents=True)
+    (root / ".periplus" / "settings.yml").write_text('packs: ["acme@0.1.0"]\n', encoding="utf-8")
+    (pack / "pack.yaml").write_text(
+        f"pack: acme\nversion: 0.1.0\ndepends: [yaml_basic]\n{manifest_tail}", encoding="utf-8"
+    )
+    return root
+
+
+@pytest.mark.parametrize(
+    "tail",
+    ['files:\n  types:\n    x: "notamap"\n', "bogus_key: 1\n"],
+    ids=["file type not a mapping", "unknown manifest key"],
+)
+def test_a_rutter_that_fails_its_schema_says_its_names_were_not_read_and_why(
+    tail: str, tmp_path: Path, elsewhere: tuple[Path, dict[str, str]]
+) -> None:
+    _, env = elsewhere
+    root = _bad_rutter(tmp_path / "project", tail)
+
+    report = spec(root, env, (), "acme")
+    text = render_text_summary(report)
+
+    assert report.exit_code is ExitCode.SCHEMA_INVALID
+    assert report.names is None
+    assert report.inherited is None
+    assert _names(text) == [
+        "not read - acme or a rutter it depends on fails its schema; run periplus validate acme"
+    ]
+    assert "\n  16  " in text
+    assert json.loads(render_json_summary(report))["names"] is None
+
+
+def test_a_name_no_rutter_carries_says_so_where_the_names_would_be(
+    elsewhere: tuple[Path, dict[str, str]],
+) -> None:
+    start, env = elsewhere
+
+    text = render_text_summary(spec(start, env, (), "nosuch"))
+
+    assert _names(text) == ["not read - no rutter on the pack search path is named 'nosuch'"]
+
+
+def test_with_no_pack_named_the_json_form_has_no_names_key_as_the_text_has_no_section(
+    elsewhere: tuple[Path, dict[str, str]],
+) -> None:
+    start, env = elsewhere
+
+    report = spec(start, env, ())
+
+    assert "Names a rule may use" not in render_text_summary(report)
+    assert "names" not in json.loads(render_json_summary(report))

@@ -34,6 +34,8 @@ without an engine change is the measure. A rule can:
   of that node (`{type, field, with: {field, kind, text}}`).
 - Read the class a call names by a constant, as `Name::class` (`{argument: N, qualified: true}`).
 - Mark each node where an expected edge was not found, with a mark a reader sees and searches.
+- Mark code written in an old way the project wants to change, so the map shows what reaches it
+  ([Mark old code](rutter-author-guide.md#mark-old-code)).
 - Keep both values when one place gives two, under `differs`, each with its line.
 - Name a data rule's own values, the file's stem or the entry's key at an edge end.
 - Give a record with no key of its own an id from its line (`{line}`).

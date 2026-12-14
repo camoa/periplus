@@ -1,0 +1,3 @@
+pack: shop_old
+version: 0.0.1
+depends: [drupal_basic]

@@ -40,7 +40,7 @@ references/find-a-feature.md: what the work holds, a worked example, and how to 
 ## The tools
 
 `periplus --help` prints this list; `periplus find --help` prints one command's options. Every
-option, output and exit code is in [Navigation](https://github.com/camoa/periplus/blob/v0.13.0/docs/navigation.md).
+option, output and exit code is in [Navigation](https://github.com/camoa/periplus/blob/v0.14.0/docs/navigation.md).
 
 <!-- periplus-help -->
 ```text
@@ -174,7 +174,7 @@ Defaults that bound a result:
 - A lookup: `periplus find` on the words, then `periplus reach` or `periplus show`.
 - Across stacks: an edge kind's declared cause lets a walk cross from a front end to the back end.
   `periplus path` runs from a front-end call to the route and its controller in one chain.
-  A plain relative `fetch` call goes to the Next.js server, not to Drupal; [Which call shapes `drupal_next` joins](https://github.com/camoa/periplus/blob/v0.13.0/docs/joining-two-stacks.md#which-call-shapes-drupal_next-joins).
+  A plain relative `fetch` call goes to the Next.js server, not to Drupal; [Which call shapes `drupal_next` joins](https://github.com/camoa/periplus/blob/v0.14.0/docs/joining-two-stacks.md#which-call-shapes-drupal_next-joins).
 - What a change did to how things connect: `periplus diff OLD NEW` on two maps.
 - The steps from A to B: `periplus path A B`, one step a line, each with its file and line. A
   chain holds only the steps that lead to B. For what a method does after that step, run

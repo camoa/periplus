@@ -12,7 +12,7 @@ are in the periplus-map skill and in Navigation.
 |---|---|---|
 | 3 | A settings file named with `--settings` is not there. | Fix the path. |
 | 4 | The settings file cannot be read, such as a key written twice. | Open the file named; each key once. |
-| 5 | A pin names no rutter folder on the search path. It is the usual state after `periplus upgrade`: the pins still name the old versions. Also a misspelled pin. | Run `periplus update`, which moves each pin to the installed version. For a misspelled pin, take the name and version from `periplus status`, under Candidates. |
+| 5 | A pin names no rutter folder on the search path. It is the usual state after `periplus upgrade`: the pins still name the old versions. Also a misspelled pin, and a `name@latest` pin of a rutter that is not installed. | Run `periplus update`, which moves each pin to the installed version. For a misspelled pin, take the name and version from `periplus status`, under Candidates. For a `name@latest` pin, `update` does nothing: install the rutter, or fix the name. |
 | 6 | A pinned rutter is found in two places, such as a copy of a bundled rutter in `.periplus/packs` with the same name and version. | Remove the copy, or give it another version and pin that. |
 | 9 | A Python package Periplus needs is not installed. | Install the package the message names. |
 | 10 | `init` found a settings file already. | Read the file and go on from it. Never delete it. |
@@ -44,7 +44,13 @@ Problems:
   5 no pack directory is named 'drupal_next@0.1.1' on the pack search path
 ```
 
-and `periplus update` then prints `drupal_next: 0.1.1 -> 0.1.2`.
+and `periplus update` then prints `drupal_next: 0.1.1 -> 0.1.2`. A `name@latest` pin of a rutter
+that is not installed ends:
+
+```
+Problems:
+  5 no version of 'nope' is installed on the pack search path
+```
 
 A folder value that leaves the project ends:
 

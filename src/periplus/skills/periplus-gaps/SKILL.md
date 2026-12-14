@@ -7,11 +7,11 @@ description: Reads a Periplus map and the code behind it, lists what the map lac
 
 ## Where the detail lives
 
-- [Navigation](https://github.com/camoa/periplus/blob/v0.13.0/docs/navigation.md) holds the signature, output rows and exit codes of each command used here.
-- [Where a rule belongs](https://github.com/camoa/periplus/blob/v0.13.0/docs/map-report-guide.md#where-a-rule-belongs) and
-  [When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.13.0/docs/map-report-guide.md#when-a-gap-is-the-engines) hold the full choice of destination.
-- [The rutter author guide](https://github.com/camoa/periplus/blob/v0.13.0/docs/rutter-author-guide.md) and the rutter skill hold how a rule is written and a rutter started.
-- [Bundled rutters](https://github.com/camoa/periplus/blob/v0.13.0/docs/rutters.md) lists every rutter that ships with Periplus.
+- [Navigation](https://github.com/camoa/periplus/blob/v0.14.0/docs/navigation.md) holds the signature, output rows and exit codes of each command used here.
+- [Where a rule belongs](https://github.com/camoa/periplus/blob/v0.14.0/docs/map-report-guide.md#where-a-rule-belongs) and
+  [When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.14.0/docs/map-report-guide.md#when-a-gap-is-the-engines) hold the full choice of destination.
+- [The rutter author guide](https://github.com/camoa/periplus/blob/v0.14.0/docs/rutter-author-guide.md) and the rutter skill hold how a rule is written and a rutter started.
+- [Bundled rutters](https://github.com/camoa/periplus/blob/v0.14.0/docs/rutters.md) lists every rutter that ships with Periplus.
 
 ## Find the gaps
 
@@ -197,7 +197,7 @@ language rutter's rule to change one list.
 A gap is the engine's when the engine refuses the rule you wrote and no other rule can state the
 shape. Claim it only after two formulations were written, run and refused, quoting the engine's
 message for each. The test is in
-[When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.13.0/docs/map-report-guide.md#when-a-gap-is-the-engines).
+[When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.14.0/docs/map-report-guide.md#when-a-gap-is-the-engines).
 These shapes are rules, not engine gaps: a fact at the line of an edge a map rule walked
 (`place: edge`), one join per table row (`in_table` with `value`, and an end typed from the
 table), a place marked as decided at run time by a map rule (`resolution: runtime`), every entry
@@ -213,7 +213,7 @@ rutters, declares one node type both sides name, and gives its kinds `cause: fro
 rutter already exists, as `drupal_next` does, an unmatched call may reach code outside the map,
 reach nothing, or reach a route written in a form no rule reads. Read the call and the back end
 before writing a rule. The periplus-rutter skill's joining reference
-and [Joining two stacks](https://github.com/camoa/periplus/blob/v0.13.0/docs/joining-two-stacks.md)
+and [Joining two stacks](https://github.com/camoa/periplus/blob/v0.14.0/docs/joining-two-stacks.md)
 say how to write one.
 
 ## Run it again

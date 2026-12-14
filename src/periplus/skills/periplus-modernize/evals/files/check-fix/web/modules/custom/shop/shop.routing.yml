@@ -1,0 +1,12 @@
+shop.items:
+  path: '/shop/items'
+  defaults:
+    _controller: '\Drupal\shop\Controller\ItemController::list'
+  requirements:
+    _permission: 'access content'
+shop.roles:
+  path: '/shop/roles'
+  defaults:
+    _controller: '\Drupal\shop\Controller\ItemController::roles'
+  requirements:
+    _permission: 'administer users'

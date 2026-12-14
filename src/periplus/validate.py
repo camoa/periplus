@@ -58,7 +58,7 @@ from periplus.engine.select import folder_problems, reachable
 from periplus.errors import ExitCode, Problem
 from periplus.manifest import MANIFEST_FILENAME, LoadedPack, resolve_pack_order
 from periplus.mapshared import _section
-from periplus.packs import PackCandidate, match_pins
+from periplus.packs import PackCandidate, match_pins, resolve_pin
 from periplus.preflight import DependencyStatus
 from periplus.report import _escape, _json_problem
 from periplus.resolution import folder_overrides, resolve, settings_values
@@ -186,9 +186,8 @@ def validate(
     """
     resolution = resolve(start=start, env=env, dependencies=dependencies)
     problems: list[Problem] = list(resolution.problems)
-    pins = (
-        resolution.settings.packs.value if resolution.settings and resolution.settings.packs else ()
-    )
+    # The directory each pin resolved to, so an `@latest` pin names the copy it follows.
+    pins = tuple(match.entry for match in resolution.packs)
     pinned, unresolved = resolve_pack_order(resolution.packs, resolution.candidates)
     pack, path, version, order = _locate(requested, resolution.candidates, pins, pinned, problems)
     if pack is None:
@@ -287,6 +286,8 @@ def _locate(
     the walk could not produce the pack — a duplicated name, an unreadable manifest — has reported
     itself, and inventing a second would be describing one fault twice.
     """
+    # `name@latest` names the copy a pin of it would load.
+    requested = resolve_pin(requested, candidates)
     name, _, version = requested.partition("@")
     copies = [
         candidate

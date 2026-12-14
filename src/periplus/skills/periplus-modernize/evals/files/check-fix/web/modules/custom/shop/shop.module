@@ -1,0 +1,9 @@
+<?php
+
+/**
+ * Implements hook_cron().
+ */
+function shop_cron() {
+  $roles = user_roles(TRUE);
+  \Drupal::logger('shop')->notice(count($roles));
+}

@@ -9,8 +9,9 @@ from periplus.navigate.mapfile import MapIndex, as_text
 
 __all__ = ["Names"]
 
-#: A character other than a letter, digit or underscore, before one: a short name starts after it.
-_CUT = re.compile(r"\W(?=\w)")
+#: A character other than a letter, digit, underscore or whitespace, before one of the first three:
+#: a short name starts after it. A name with spaces is one phrase, so a space starts none.
+_CUT = re.compile(r"[^\w\s](?=\w)")
 
 #: Each closing bracket and its opening one.
 _BRACKETS = {"}": "{", ")": "(", "]": "["}
@@ -45,8 +46,9 @@ def _inside_brackets(name: str) -> list[bool]:
 
 class Names:
     """The shortest name ``resolve`` takes back to each node: the tail of its id after its first
-    ``::``, starting after a character other than a letter, digit or underscore, that no other
-    node's id ends with in the same way; the full id when none is unique. Also each node's owner
+    ``::``, starting after a character other than a letter, digit, underscore or whitespace, that
+    no other node's id ends with in the same way; the full id when none is unique. Also each
+    node's owner
     and the node it nests inside.
     Each table is built once a run, on first use."""
 

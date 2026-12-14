@@ -1,0 +1,4 @@
+periplus_version: 0
+packs:
+  - drupal_basic@latest
+  - shop_old@0.0.1

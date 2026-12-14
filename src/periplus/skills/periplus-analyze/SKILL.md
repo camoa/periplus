@@ -25,7 +25,7 @@ So the map says where to read, and the code is what you judge.
 
 The periplus-map skill says how to use the map: the commands, what each shows, and how to follow
 nodes and edges. This skill names no commands; take them from there, and every option from
-[Navigation](https://github.com/camoa/periplus/blob/v0.13.0/docs/navigation.md). Use the map to
+[Navigation](https://github.com/camoa/periplus/blob/v0.14.0/docs/navigation.md). Use the map to
 name, before you open any code:
 
 - the target, the thing the question is about;
@@ -71,6 +71,8 @@ gaps. You notice them because you read around the line.
   the map what is tied to the things on the path by a link no walk follows.
 - **Split a large reading by entrance.** Give each reader its steps with their files and lines,
   not a topic.
+- **Mark old code with rules.** For deprecated or old patterns, the periplus-modernize skill marks
+  every place a rule can name, so the map lists them all.
 
 ## Ask the same questions at every entrance
 

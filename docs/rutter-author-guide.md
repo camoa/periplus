@@ -656,8 +656,10 @@ place give one error. With `--format json`, each schema error holds `file`, `poi
 `boundary` block, where it gives the shape to write, as
 `write boundary: {<group>: {type: <node type>, ancestry: [<edge kind>], names: {<name>: <node type or ~>}}}`;
 `status` shows which rutters the
-project matched, and from where; `periplus spec <pack>` prints the schemas and what the rutter's
-manifest declares and inherits. In the map report, `not_executed` lists the rules the engine cannot
+project matched, and from where; `periplus spec <pack>` prints the schemas, what the rutter's
+manifest declares and inherits, and each name a rule may use: folders, file types, path values,
+spans with their captures, values, tables, node types, edge kinds and attributes with their
+marks, each with the rutter that declares it. In the map report, `not_executed` lists the rules the engine cannot
 run and why, `problems` what the run could not do, `unlisted` the folders it could not list: each
 should be empty. `unread` lists the files in the rules' folders that no rule read. No rule reads a
 file under `.periplus` or under a `.git` folder, so none is listed. A
@@ -863,6 +865,142 @@ kind is in none of them, and `periplus legend` ends a declared kind's line with 
 `periplus validate` refuses, with exit 19, a grouping kind that declares a cause other than
 `none`, and, with exit 16, any value other than `from`, `to`, `none` or `touch`. Two rutters that declare
 one kind must agree on `cause`.
+
+## Mark old code
+
+A rule can mark code written in a way the project wants to change. The map then shows what holds
+that code, what uses it, and which entrances reach it, so a fix is planned by its reach, not line
+by line. This adds the reach to what a linter or an upgrade tool finds; it replaces neither.
+Periplus ships no such rules: whoever knows the stack writes them in the project's own rutter.
+
+Three marks are the standard set, so skills and people share the words:
+
+| Mark | Means | Edge kind | Attribute |
+|---|---|---|---|
+| `deprecated` | its owner will remove it or marks it deprecated; a removal version, where one exists, sets the priority | `uses_deprecated` | `deprecated` |
+| `bad practice` | it was never right, such as a query joined from strings; the risk sets the priority | `uses_bad_practice` | `bad_practice` |
+| `old code` | it was fine when written, and a better way exists now; fixing it is a choice | `uses_old_pattern` | `old_code` |
+
+Sort a pattern in this order. Its owner announced removal or deprecation, with or without a date:
+`deprecated`; if it is also a risk, add a `uses_bad_practice` edge to the same pattern node. It was
+never right: `bad practice`. Otherwise: `old code`. A team may sort a style rule, such as a static
+service call, another way; record the choice in a comment above the rule. A team may also add
+its own mark the same way.
+
+Each pattern is one `<pack>.pattern` node, named in plain words. Each edge kind has `cause: from`
+and runs from the code that uses the pattern (a tree rule's `enclosing_declaration`) to the
+pattern node. A map rule writes the attribute, with its `mark`, on each node with that edge. Write
+one mark rule per node type the edge can start at, or one on a parent type, as `php.callable`,
+when the edge kind and the attribute name that parent. A second file rule with the same match
+emits the pattern node with `instead` and `removed_in`; a map rule cannot, as an edge only names
+that node. On a tree reader that rule is a declaration match on the same node, its id from one
+source, as `{from: declared_name, normalize: [{replace: '$', with: ' call'}]}`. A mark is a
+pointer, not a verdict: a rule sees a shape, not the intent.
+
+In this made-up language a task runs other tasks. The runner removes `shell_old` in 3.0, and it
+hands its text to a shell, a risk. A joined query was never right. A fixed `wait` has a better way.
+
+<!-- example old-code: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs: [job@0.0.1]
+```
+
+<!-- example old-code: .periplus/packs/job@0.0.1/pack.yaml -->
+```yaml
+pack: job
+version: 0.0.1
+depends: []
+folders: {jobs: ./jobs}
+files: {types: {job: {endings: [job], reader: text,
+  spans: [{name: task, open: '(?m)^task (?<name>\w+)(?=\s*\{)', balance: ['{', '}']}]}}}
+```
+
+<!-- example old-code: .periplus/packs/job@0.0.1/rules/tasks.yaml -->
+```yaml
+node_types:
+- {name: job.task, id_namespace: job.task}
+edge_kinds:
+- {kind: runs, cause: from, from: job.task, to: job.task, description: the task runs the other task}
+rules:
+- {rule: task, reads: file, in: [jobs], confidence: declared,
+   match: {file: '*', filetype: job, text: '(?m)^task (?<name>\w+)'},
+   id: {from: {capture: name}}, emits: [{node: {type: job.task}}]}
+- {rule: runs, reads: file, in: [jobs], confidence: declared,
+   match: {file: '*', filetype: job, text: '\brun (?<callee>\w+)'},
+   values: {task: {from: {enclosing: task, capture: name}}}, id: {template: '{task}'},
+   emits: [{edge: {kind: runs, from: this_node, to: {from: {capture: callee}}}}]}
+```
+
+<!-- example old-code: .periplus/packs/job@0.0.1/rules/marks.yaml -->
+```yaml
+node_types:
+- {name: job.pattern, id_namespace: job.pattern, description: A way of writing code marked for change.}
+edge_kinds:
+- {kind: uses_deprecated, cause: from, from: job.task, to: job.pattern, description: the task uses a pattern its owner will remove}
+- {kind: uses_bad_practice, cause: from, from: job.task, to: job.pattern, description: the task uses a pattern that was never right}
+- {kind: uses_old_pattern, cause: from, from: job.task, to: job.pattern, description: the task uses a pattern that has a better way}
+attributes:
+- {name: deprecated, on: [job.task], mark: deprecated, description: The task uses a pattern its owner will remove.}
+- {name: bad_practice, on: [job.task], mark: bad practice, description: The task uses a pattern that was never right.}
+- {name: old_code, on: [job.task], mark: old code, description: The task uses a pattern that has a better way.}
+- {name: instead, on: [job.pattern], description: What to write in place of the pattern.}
+- {name: removed_in, on: [job.pattern], description: The version that removes the pattern.}
+rules:
+- {rule: shell_old, reads: file, in: [jobs], confidence: declared,
+   match: &shell_old {file: '*', filetype: job, text: '\bshell_old\b'},
+   values: &task {task: {from: {enclosing: task, capture: name}}}, id: {template: '{task}'},
+   emits: [{edge: {kind: uses_deprecated, from: this_node, to: {template: shell_old, type: job.pattern}}}]}
+- {rule: shell_old_risk, reads: file, in: [jobs], confidence: declared, match: *shell_old, values: *task,
+   id: {template: '{task}'},
+   emits: [{edge: {kind: uses_bad_practice, from: this_node, to: {template: shell_old, type: job.pattern}}}]}
+- {rule: shell_old_advice, reads: file, in: [jobs], confidence: declared, match: *shell_old,
+   id: {template: shell_old}, emits: [{node: {type: job.pattern}},
+     {attribute: {name: instead, template: run with a list of arguments}}, {attribute: {name: removed_in, template: '3.0'}}]}
+- {rule: joined_query, reads: file, in: [jobs], confidence: declared,
+   match: {file: '*', filetype: job, text: '\bquery "[^"]*" \+'}, values: *task, id: {template: '{task}'},
+   emits: [{edge: {kind: uses_bad_practice, from: this_node, to: {template: joined query, type: job.pattern}}}]}
+- {rule: fixed_wait, reads: file, in: [jobs], confidence: declared,
+   match: {file: '*', filetype: job, text: '\bwait \d'}, values: *task, id: {template: '{task}'},
+   emits: [{edge: {kind: uses_old_pattern, from: this_node, to: {template: fixed wait, type: job.pattern}}}]}
+- {rule: mark_deprecated, reads: map, confidence: declared,
+   match: {node_type: job.task, follow: [{edge: uses_deprecated}]}, emits: [{attribute: {name: deprecated, template: 'yes'}}]}
+- {rule: mark_bad_practice, reads: map, confidence: declared,
+   match: {node_type: job.task, follow: [{edge: uses_bad_practice}]}, emits: [{attribute: {name: bad_practice, template: 'yes'}}]}
+- {rule: mark_old_code, reads: map, confidence: declared,
+   match: {node_type: job.task, follow: [{edge: uses_old_pattern}]}, emits: [{attribute: {name: old_code, template: 'yes'}}]}
+```
+
+<!-- example old-code: jobs/report.job -->
+```text
+task nightly { run send_report }
+task send_report { run fetch_rows; shell_old "mail " + to }
+task fetch_rows { wait 5; query "select * from rows where day=" + day }
+```
+
+`periplus validate job` reports no problem. After `periplus map`, the mark lists both tasks,
+`send_report` with its two marks, and `affected` shows what reaches the old shell call:
+
+```text
+$ periplus find --mark 'bad practice'
+periplus find: 2 things (2 main), 0 matching edges
+main by type: job.task 2
+
+job.task::fetch_rows  job.task  mapped  jobs/report.job:3  [bad practice]  [old code]
+      | task fetch_rows { wait 5; query "select * from rows where day=" + day }
+job.task::send_report  job.task  mapped  jobs/report.job:2  [bad practice]  [deprecated]
+      | task send_report { run fetch_rows; shell_old "mail " + to }
+$ periplus affected job.pattern::shell_old --depth all
+periplus affected job.pattern::shell_old
+set off by:   2 hops, 2 things; 0 hubs stopped
+shell_old  job.pattern  mapped  start  jobs/report.job:2
+  send_report  job.task  mapped  uses_bad_practice (rev)  :2  [bad practice]  [deprecated]
+    nightly  job.task  mapped  runs (rev)  :1
+```
+
+`periplus show job.pattern::shell_old` prints `attribute removed_in: "3.0"`. After a fix,
+`periplus diff` of the old and new maps lists the edges to the pattern as removed. A pattern no
+rule names is not marked, so no mark is no proof that the code is clean.
 
 ## What the format cannot say today
 
