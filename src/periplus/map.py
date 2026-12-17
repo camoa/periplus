@@ -594,7 +594,7 @@ def _unknown(document: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
 
 
 #: The marks at either end of a name, such as a leading backslash.
-_END_MARKS = re.compile(r"^\W+|\W+$")
+_END_MARKS = re.compile(r"(?:^\W+)|(?:(?<!\W)\W+$)")
 
 
 def _near_misses(document: Mapping[str, Any]) -> tuple[tuple[str, str, str, str], ...]:

@@ -3840,7 +3840,7 @@ def _build_attribute(pack: str, item: Mapping[str, Any]) -> Rule:
     odd = sorted(
         k
         for k in set(keys)
-        if k is not None and re.fullmatch(r"|-?\d+", k) and not re.fullmatch(r"0|[1-9]\d*", k)
+        if k is not None and re.fullmatch(r"(?:-?\d+)?", k) and not re.fullmatch(r"0|[1-9]\d*", k)
     )
     if shape == "annotation" and odd:
         raise _Unsupported(

@@ -2131,19 +2131,19 @@ def _annotations(
         if docblock is None:
             continue
         comment, text = docblock
-        for line, as_written, entries, groups in _annotation(
+        for start_line, as_written, entries, groups in _annotation(
             text, line_of(comment), rule.annotation, syntax, read_groups
         ):
             if entries is None:
                 if not rule.twin_type:
-                    skipped.append((file, line, rule.name, "the annotation never closes"))
+                    skipped.append((file, start_line, rule.name, "the annotation never closes"))
                 continue
             if groups is not None and dotted:
                 entries = {**entries, **_dotted(groups[0], dotted)}
-            places: list[tuple[int, dict[str, str]]] = [(line, {})]
+            places: list[tuple[int, dict[str, str]]] = [(start_line, {})]
             if rule.id_template and rule.each is None:
                 owner = _holder(match.children[0], holders, rule_set, grammar, parsed)
-                places = [(line, {"enclosing_type": owner[0]} if owner else {})]
+                places = [(start_line, {"enclosing_type": owner[0]} if owner else {})]
             if groups is not None and rule.each is not None:
                 places, wanted = [], tuple(rule.each.split("."))[:-1]
                 reached, broken = groups
