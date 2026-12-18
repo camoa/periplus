@@ -192,7 +192,8 @@ def split_item(path: str) -> tuple[str, str] | None:
 
 def _step(value: Any, segment: str) -> Sequence[Hit]:
     if isinstance(value, dict):
-        keys = list(value) if segment == "*" else [segment] if segment in value else []
+        named = [segment] if segment in value else []
+        keys = list(value) if segment == "*" else named
         return [Hit(value[key].value, value[key].line, key) for key in keys]
     if isinstance(value, list) and segment == "*":
         return [Hit(item.value, item.line, None) for item in value]

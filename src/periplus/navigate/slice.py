@@ -348,6 +348,7 @@ def run(
     """
     walking = _Walking(direction, depth, tuple(kinds), hub, tuple(through), touch)
     printed = out is None
+    most = ROW_LIMIT if limit is None else limit
     try:
         path, document = load_document(start, env, map_path)
         target = None if out is None else start / out
@@ -365,7 +366,7 @@ def run(
                 from_ids or ids,
                 prefixes,
                 walking,
-                (ROW_LIMIT if limit is None else limit) if printed else 0,
+                most if printed else 0,
                 map_path,
                 types,
                 START_LIMIT if starts is None else starts,
@@ -707,7 +708,8 @@ def _starts_command(
     """The ``slice --depth 0 --ids`` command that prints this slice's starts and their members,
     without the map."""
     words = ["periplus", "slice"]
-    words += [*given] if searching else ["--from", *(["-"] if piped else given)]
+    ids = ["-"] if piped else given
+    words += [*given] if searching else ["--from", *ids]
     words += [f for prefix in prefixes for f in ("--path", prefix)]
     words += [f for kind in types for f in ("--type", kind)]
     words += ["--starts", str(most)] if most != START_LIMIT else []
@@ -1346,13 +1348,12 @@ def _walk_lines(report: SliceReport) -> list[str]:
             continue
         line = summary(label, walked.rows, False)
         if walked.held < len(walked.rows):
-            hops = (
-                "no hop"
-                if report.depth == 0
-                else "hop 1"
-                if report.depth == 1
-                else (f"hops 1-{report.depth}")
-            )
+            if report.depth == 0:
+                hops = "no hop"
+            elif report.depth == 1:
+                hops = "hop 1"
+            else:
+                hops = f"hops 1-{report.depth}"
             line += f"; this slice holds {hops}: {walked.held}; all: {_escape(walked.whole)}"
         lines.append(line)
     undeclared = sorted({k for w in report.walks for k in w.undeclared})

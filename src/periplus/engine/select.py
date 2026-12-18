@@ -516,13 +516,9 @@ def _bare(ending: str) -> str:
 def extended(files: Mapping[str, object]) -> set[str]:
     """The packs a ``files`` block's ``extends`` names: one string, or a list of them."""
     extends = files.get("extends")
-    return (
-        {extends}
-        if isinstance(extends, str)
-        else set(extends)
-        if isinstance(extends, list)
-        else set()
-    )
+    if isinstance(extends, str):
+        return {extends}
+    return set(extends) if isinstance(extends, list) else set()
 
 
 def _glob(pattern: str) -> re.Pattern[str]:

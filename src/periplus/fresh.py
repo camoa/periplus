@@ -291,6 +291,7 @@ def render_json(report: FreshReport) -> str:
         names = dict(zip(("changed", "added", "removed"), changes, strict=True))
         return {verb: list(found) for verb, found in names.items()} if known else None
 
+    settings = "changed" if report.settings_changed else "same"
     payload = {
         "command": "fresh",
         "state": report.state,
@@ -298,7 +299,7 @@ def render_json(report: FreshReport) -> str:
         "map": report.map_path,
         "made_by": report.made_by,
         "tool": {"then": report.made_by, "now": report.tool},
-        "settings": ("changed" if report.settings_changed else "same") if known else None,
+        "settings": settings if known else None,
         "packs": listed(report.packs),
         "versions": (
             [{"name": n, "map": then, "now": now} for n, then, now in report.versions]

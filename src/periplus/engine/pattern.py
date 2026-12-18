@@ -144,4 +144,6 @@ def reshape(
         if named:
             replacement = fill_values(replacement, known.__getitem__)
         value = step.sub(replacement.replace("\\", "\\\\"), value)
-    return value.lower() if case == "lower" else value.upper() if case == "upper" else value
+    if case == "lower":
+        return value.lower()
+    return value.upper() if case == "upper" else value

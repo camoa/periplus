@@ -686,6 +686,10 @@ def withhold_found(
 
 #: What a step of the map rules runs on, in place of a file.
 _ON_THE_MAP = "the map"
+#: What a skipped row says of a fire that made nothing, and of a value a rule cannot read.
+_EMITTED_NOTHING = "fired and emitted nothing"
+_MISSING = "is missing"
+_NOT_QUOTED = "is not quoted text"
 
 _READ_ONLY = "a map rule reads only nodes whose ids the file rules found"
 _DEPENDS = (
@@ -1432,7 +1436,7 @@ def _texts(
     starts on, or the line its ``line`` capture starts on. With a split, the match fires once per
     item, and the split capture is the item, starting where the item does.
     """
-    text, paths, sections, spans = read_from
+    text, paths, _, spans = read_from
     types = rule_set.types
     fired = 0
     names = {name: target for _, name, target in sorted(bound, key=lambda one: one[0])}
@@ -1553,7 +1557,7 @@ def _texts(
             and len(skipped) == written
             and silent < len(rule.edges)
         ):
-            skipped.append((file, line, rule.name, "fired and emitted nothing"))
+            skipped.append((file, line, rule.name, _EMITTED_NOTHING))
     for at, count in stops:
         row = (
             f"the items before item {count} are read; item {count} is not read, or is read only "
@@ -1951,7 +1955,7 @@ def _declarations(
             and len(skipped) == written
             and silent < len(rule.edges)
         ):
-            skipped.append((file, line, rule.name, "fired and emitted nothing"))
+            skipped.append((file, line, rule.name, _EMITTED_NOTHING))
     return fired
 
 
@@ -2083,7 +2087,7 @@ def _attributes(
             and len(skipped) == skipped_before
             and silent < len(rule.edges)
         ):
-            skipped.append((file, line, rule.name, "fired and emitted nothing"))
+            skipped.append((file, line, rule.name, _EMITTED_NOTHING))
     return fired
 
 
@@ -2187,7 +2191,7 @@ def _annotations(
                         absent = rule.id_argument not in entries
                         # Of any name, an annotation the rule cannot read is not the rule's.
                         if not rule.twin_type and not any_name:
-                            state = "is missing" if absent else "is not quoted text"
+                            state = _MISSING if absent else _NOT_QUOTED
                             row = f"key {rule.id_argument} {state}"
                             skipped.append((file, line, rule.name, row))
                         continue
@@ -2207,7 +2211,7 @@ def _annotations(
                     value = entries.get(rule.id_argument, (None, line))[0]
                     if value is None:
                         absent = rule.id_argument not in entries
-                        state = "is missing" if absent else "is not quoted text"
+                        state = _MISSING if absent else _NOT_QUOTED
                         if not rule.twin_type and not any_name:
                             row = f"key {rule.id_argument} {state}"
                             skipped.append((file, line, rule.name, row))
@@ -2253,7 +2257,7 @@ def _annotations(
                             ends.append(None if named_id is None else f"{namespace}::{named_id}")
                             # A twin node rule reads no such key, so the edge rule lists it.
                             if named_id is None and not any_name:
-                                state = "is missing" if absent else "is not quoted text"
+                                state = _MISSING if absent else _NOT_QUOTED
                                 skipped.append((file, line, rule.name, f"key {spec.key} {state}"))
                             continue
                         elif end == "template":
@@ -2288,7 +2292,7 @@ def _annotations(
                             )
                         )
                 if len(nodes) + len(edges) == before and len(skipped) == written:
-                    skipped.append((file, line, rule.name, "fired and emitted nothing"))
+                    skipped.append((file, line, rule.name, _EMITTED_NOTHING))
     return fired
 
 
@@ -2631,27 +2635,26 @@ def _argument(
     its text, as ``_literal`` reads it, or with ``qualified`` the full name of the scope its
     constant names, ``None`` when it has none; and the skipped row for no text."""
     value = argument_of(node, key, grammar, call)
+    state: str | None
     if qualified:
         scope = _scope(value, grammar, parsed, holder) if value is not None else None
         name = scope[0] if scope is not None and scope[1] in grammar.constant_names_scope else None
-        state = (
-            "is missing"
-            if value is None
-            else _unscoped(value, grammar, parsed, holder)
-            if value.type == grammar.constant_access
-            else f"is a {value.type}, not a constant naming its scope"
-        )
+        if value is None:
+            state = _MISSING
+        elif value.type == grammar.constant_access:
+            state = _unscoped(value, grammar, parsed, holder)
+        else:
+            state = f"is a {value.type}, not a constant naming its scope"
         return value, name, f"argument {key} {state}"
     literal = _literal(value, grammar, parsed, holder, call) if value is not None else None
-    state = (
-        "is missing"
-        if value is None
-        else "is empty"
-        if literal == ""
-        else "is a class constant with no declared text"
-        if value.type == grammar.constant_access
-        else "is not a text literal"
-    )
+    if value is None:
+        state = _MISSING
+    elif literal == "":
+        state = "is empty"
+    elif value.type == grammar.constant_access:
+        state = "is a class constant with no declared text"
+    else:
+        state = "is not a text literal"
     return value, literal, f"argument {key} {state}"
 
 
@@ -3054,7 +3057,8 @@ def _docblock_reads(
     before, text = docblock
     [group] = rule.docblock.groupindex
     first = None if rule.docblock_each else rule.docblock.search(text)
-    matches = rule.docblock.finditer(text) if rule.docblock_each else [first] if first else []
+    only = [first] if first else []
+    matches = rule.docblock.finditer(text) if rule.docblock_each else only
     reads = []
     for index, found in enumerate(matches, 1):
         written = found.group(group)
@@ -3279,7 +3283,7 @@ def _found(
         for end, at, held in ends:
             edges.extend(_edges(rule, rule_set, spec, file, node_id, [(end, at)], None, held))
     if stated and len(edges) == before and len(skipped) == written:
-        skipped.append((file, line, rule.name, "fired and emitted nothing"))
+        skipped.append((file, line, rule.name, _EMITTED_NOTHING))
     return removed and len(edges) == before and len(skipped) == written
 
 
@@ -3305,18 +3309,19 @@ def _edges(
     flipped = not spec.start
     near, far = (kind.to_types, kind.from_types) if flipped else (kind.from_types, kind.to_types)
     types = rule_set.types
-    own = (
-        ""
-        if whole
-        else namespace_of(types, rule.twin_type)
-        if rule.twin_type
-        else next(iter(namespaces(types, near)))
-    )
+    own: str | None
+    if whole:
+        own = ""
+    elif rule.twin_type:
+        own = namespace_of(types, rule.twin_type)
+    else:
+        own = next(iter(namespaces(types, near)))
     other = (
         namespace_of(types, spec.to_type)
         if spec.to_type
         else next(iter(namespaces(types, far)), None)
     )
+    far_end = "source" if flipped else "target"
     found = []
     for end, at in ends:
         candidates = () if spec.full_id else _candidates(spec, types, end, fallback, other)
@@ -3337,7 +3342,7 @@ def _edges(
                 confidence=rule.confidence,
                 target_type="" if flipped else spec.to_type,
                 source_type=spec.to_type if flipped else "",
-                on_miss=("source" if flipped else "target") if spec.on_miss or spec.into else "",
+                on_miss=far_end if spec.on_miss or spec.into else "",
                 searched_for=end.partition("::")[2] if spec.full_id else searched,
                 miss=spec.on_miss,
                 into=_into(spec, types),
@@ -3377,7 +3382,8 @@ def _candidates(
     if fallback is None or fallback == end:
         return tuple(f"{space}::{end}" for space in spaces)
     if not spaces:
-        spaces = [namespace_of(types, spec.to_type)] if spec.to_type else [far] if far else []
+        untyped: list[str | None] = [far] if far else []
+        spaces = [namespace_of(types, spec.to_type)] if spec.to_type else untyped
     return tuple(f"{space}::{name}" for name in (end, fallback) for space in spaces)
 
 
@@ -3589,15 +3595,17 @@ def _references(
             miss_at, searched = _missed(spec, candidates, name, fallback)
             if spec.from_template is not None:
                 start = f"{next(iter(namespaces(rule_set.types, kind.from_types)))}::{start}"
+            if spec.full_id:
+                target_id = name
+            elif candidates:
+                target_id = candidates[miss_at]
+            else:
+                target_id = f"{far}::{name}"
             edges.append(
                 FoundEdge(
                     kind=spec.kind,
                     source=start,
-                    target=name
-                    if spec.full_id
-                    else candidates[miss_at]
-                    if candidates
-                    else f"{far}::{name}",
+                    target=target_id,
                     file=file,
                     line=line,
                     pack=rule.pack,

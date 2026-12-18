@@ -329,7 +329,7 @@ def _spread(
     rows and each grouping edge, a node's rows and an edge's rows each counted at their strongest,
     and the weakest of several nearest holders.
     """
-    toward = {kind: end for kind, end in attribute.along}
+    toward = dict(attribute.along)
     members: dict[str, list[tuple[str, str]]] = {}
     for edge in edges:
         end = "from" if edge_kinds[edge["kind"]].groups else toward.get(edge["kind"])

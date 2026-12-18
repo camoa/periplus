@@ -210,6 +210,10 @@ class _CatalogueFormatter(argparse.RawDescriptionHelpFormatter):
         super().__init__(prog, width=100)
 
 
+#: The help of options that several commands share.
+FORMAT_HELP = "how to print the report (default: text)"
+SETTINGS_HELP = "the project settings file to read, instead of the one the project root implies"
+MAP_HELP = "the map file to read"
 #: The help of an ID argument that may be ``-``.
 IDS_HELP = "a node id or short name; - reads ids from standard input, one a line"
 
@@ -220,7 +224,7 @@ def add_format(parser: argparse.ArgumentParser) -> None:
         "--format",
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
 
 
@@ -326,7 +330,7 @@ def build_parser() -> argparse.ArgumentParser:
         # A literal for the reason `validate`'s is: `periplus.update` reaches `ruamel.yaml`.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
     extract = subcommands.add_parser(
         "map",
@@ -339,14 +343,14 @@ def build_parser() -> argparse.ArgumentParser:
         # imports `jsonschema`. A test asserts these two names equal `tuple(map.RENDERERS)`.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
     extract.add_argument(
         "--settings",
         type=Path,
         default=None,
         metavar="PATH",
-        help="the project settings file to read, instead of the one the project root implies",
+        help=SETTINGS_HELP,
     )
     extract.add_argument(
         "--output",
@@ -374,9 +378,9 @@ def build_parser() -> argparse.ArgumentParser:
         # asserts these names equal `tuple(types.RENDERERS)`.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
-    add_map(types, "the map file to read")
+    add_map(types, MAP_HELP)
     legend = subcommands.add_parser(
         "legend",
         help="say what each edge kind and node type in the written map means",
@@ -407,9 +411,9 @@ def build_parser() -> argparse.ArgumentParser:
         # A literal for the reason `types`' is; a test asserts it equals `tuple(legend.RENDERERS)`.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
-    add_map(legend, "the map file to read")
+    add_map(legend, MAP_HELP)
     check = subcommands.add_parser(
         "check-map",
         help="check the written map against the map schema",
@@ -421,7 +425,7 @@ def build_parser() -> argparse.ArgumentParser:
         # asserts these names equal `tuple(checkmap.RENDERERS)`.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
     add_map(check, "the map file to check")
     fresh = subcommands.add_parser(
@@ -437,7 +441,7 @@ def build_parser() -> argparse.ArgumentParser:
         # asserts these names equal `tuple(fresh.RENDERERS)`.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
     add_map(fresh, "the map file to check")
     fresh.add_argument(
@@ -445,7 +449,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         metavar="PATH",
-        help="the project settings file to read, instead of the one the project root implies",
+        help=SETTINGS_HELP,
     )
     find = subcommands.add_parser(
         "find",
@@ -530,13 +534,13 @@ def build_parser() -> argparse.ArgumentParser:
         f"counts and then rows are cut (default: {FIND_BUDGET}); 0 for no limit",
     )
     add_ids(find)
-    add_map(find, "the map file to read")
+    add_map(find, MAP_HELP)
     find.add_argument(
         "--format",
         # A literal for the reason `types`' is; a test asserts it equals `tuple(find.RENDERERS)`.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
     show = subcommands.add_parser(
         "show",
@@ -546,13 +550,13 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
     add_limit(show, 50, "rows")
     add_ids(show)
-    add_map(show, "the map file to read")
+    add_map(show, MAP_HELP)
     show.add_argument(
         "--format",
         # A literal for the reason `types`' is; a test asserts it equals `tuple(show.RENDERERS)`.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
     depth = subcommands.add_parser(
         "depth",
@@ -568,7 +572,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     depth.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
     add_hub(depth)
-    add_map(depth, "the map file to read")
+    add_map(depth, MAP_HELP)
     depth.add_argument(
         "--entrances",
         action="store_true",
@@ -581,7 +585,7 @@ def build_parser() -> argparse.ArgumentParser:
         # A literal for the reason `types`' is; a test asserts it equals `tuple(depth.RENDERERS)`.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
     reach = subcommands.add_parser(
         "reach",
@@ -625,7 +629,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"characters the text may hold before the farthest hops become counts (default: "
         f"{BUDGET}); 0 for no limit",
     )
-    add_map(reach, "the map file to read")
+    add_map(reach, MAP_HELP)
     add_format(reach)
     for name, helptext in (
         ("neighbors", "list what an item sets off, hop by hop"),
@@ -672,13 +676,13 @@ def build_parser() -> argparse.ArgumentParser:
             help="characters the text may hold before the farthest hops become counts "
             f"(default: {BUDGET}), or with --raw the rows to show (default: 50); 0 for no limit",
         )
-        add_map(walking, "the map file to read")
+        add_map(walking, MAP_HELP)
         walking.add_argument(
             "--format",
             # A literal for the reason `types`' is; a test asserts it equals the RENDERERS.
             choices=("text", "json"),
             default="text",
-            help="how to print the report (default: text)",
+            help=FORMAT_HELP,
         )
     only = subcommands.add_parser(
         "only",
@@ -689,7 +693,7 @@ def build_parser() -> argparse.ArgumentParser:
     only.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
     add_hub(only)
     add_ids(only)
-    add_map(only, "the map file to read")
+    add_map(only, MAP_HELP)
     add_format(only)
     hubs = subcommands.add_parser(
         "hubs",
@@ -730,7 +734,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="walk from this hub all the same; repeat for several",
     )
     add_ids(hubs)
-    add_map(hubs, "the map file to read")
+    add_map(hubs, MAP_HELP)
     add_format(hubs)
     held = subcommands.add_parser(
         "members",
@@ -746,7 +750,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="keep members of type T and its subtypes; repeat for several",
     )
     add_ids(held)
-    add_map(held, "the map file to read")
+    add_map(held, MAP_HELP)
     add_format(held)
     pieces = subcommands.add_parser(
         "pieces",
@@ -759,7 +763,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pieces.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
     add_ids(pieces)
-    add_map(pieces, "the map file to read")
+    add_map(pieces, MAP_HELP)
     add_format(pieces)
     count = subcommands.add_parser(
         "count",
@@ -770,7 +774,7 @@ def build_parser() -> argparse.ArgumentParser:
         "or is a short name that fits several, so fix it before you walk from it.",
     )
     count.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
-    add_map(count, "the map file to read")
+    add_map(count, MAP_HELP)
     add_format(count)
     held_in = subcommands.add_parser(
         "in",
@@ -786,7 +790,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="keep things of type T and its subtypes; repeat for several",
     )
     add_ids(held_in)
-    add_map(held_in, "the map file to read")
+    add_map(held_in, MAP_HELP)
     add_format(held_in)
     placed = subcommands.add_parser(
         "at",
@@ -798,7 +802,7 @@ def build_parser() -> argparse.ArgumentParser:
         "place", metavar="FILE:LINE", nargs="+", type=_place, help="a file and a line number"
     )
     add_ids(placed)
-    add_map(placed, "the map file to read")
+    add_map(placed, MAP_HELP)
     add_format(placed)
     holding = subcommands.add_parser(
         "files",
@@ -808,7 +812,7 @@ def build_parser() -> argparse.ArgumentParser:
         "so read those first; no location counts the things the map places in no file.",
     )
     holding.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
-    add_map(holding, "the map file to read")
+    add_map(holding, MAP_HELP)
     add_format(holding)
     bare = subcommands.add_parser(
         "undescribed",
@@ -829,7 +833,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="count the things of part types as main things too",
     )
     add_ids(bare)
-    add_map(bare, "the map file to read")
+    add_map(bare, MAP_HELP)
     add_format(bare)
     stamp = subcommands.add_parser(
         "stamp",
@@ -840,7 +844,7 @@ def build_parser() -> argparse.ArgumentParser:
     stamp.add_argument(
         "--all", action="store_true", help="write a fresh fingerprint into every node entry"
     )
-    add_map(stamp, "the map file to read")
+    add_map(stamp, MAP_HELP)
     add_format(stamp)
     stale = subcommands.add_parser(
         "stale",
@@ -850,7 +854,7 @@ def build_parser() -> argparse.ArgumentParser:
         "map no longer holds, and stop.",
     )
     add_ids(stale)
-    add_map(stale, "the map file to read")
+    add_map(stale, MAP_HELP)
     add_format(stale)
     order = subcommands.add_parser(
         "order",
@@ -860,7 +864,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     order.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
     add_ids(order)
-    add_map(order, "the map file to read")
+    add_map(order, MAP_HELP)
     add_format(order)
     path = subcommands.add_parser(
         "path",
@@ -877,13 +881,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="follow only edges of kind K; repeat for several",
     )
     add_limit(path, 10, "chains")
-    add_map(path, "the map file to read")
+    add_map(path, MAP_HELP)
     path.add_argument(
         "--format",
         # A literal for the reason `types`' is; a test asserts it equals `tuple(path.RENDERERS)`.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
     cut = subcommands.add_parser(
         "slice",
@@ -986,13 +990,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="most things past the starts to print (default: 50), or with --out the most things "
         "the slice may hold (default: 500); 0 for no limit",
     )
-    add_map(cut, "the map file to read")
+    add_map(cut, MAP_HELP)
     cut.add_argument(
         "--format",
         # A literal for the reason `types`' is; a test asserts it equals `tuple(slice.RENDERERS)`.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
     taken = subcommands.add_parser(
         "extract",
@@ -1004,7 +1008,7 @@ def build_parser() -> argparse.ArgumentParser:
     taken.add_argument(
         "--out", type=Path, required=True, metavar="FILE", help="the map file to write"
     )
-    add_map(taken, "the map file to read")
+    add_map(taken, MAP_HELP)
     add_format(taken)
     for name, helptext in (
         ("join", "the things and edges in any of the maps"),
@@ -1065,7 +1069,7 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="the format to print",
     )
-    add_map(export, "the map file to read")
+    add_map(export, MAP_HELP)
     export.add_argument(
         "--report",
         # A literal for the reason `types`' is; a test asserts it equals `tuple(export.RENDERERS)`.
@@ -1088,14 +1092,14 @@ def build_parser() -> argparse.ArgumentParser:
         # names equal `tuple(RENDERERS)`, which is the tie that a duplicated constant needs.
         choices=("text", "json"),
         default="text",
-        help="how to print the report (default: text)",
+        help=FORMAT_HELP,
     )
     status.add_argument(
         "--settings",
         type=Path,
         default=None,
         metavar="PATH",
-        help="the project settings file to read, instead of the one the project root implies",
+        help=SETTINGS_HELP,
     )
     skills = subcommands.add_parser(
         "skills",
@@ -1490,6 +1494,7 @@ def _dispatch(argv: Sequence[str] | None = None) -> int:
                 parser.error("--hub, --through, --touch and --full walk by cause; --raw takes none")
             if len(args.id) != 1:
                 parser.error("--raw walks from one ID")
+            limit = 50 if args.limit is None else args.limit
             walked = run_walk(
                 start=Path.cwd(),
                 env=os.environ,
@@ -1497,7 +1502,7 @@ def _dispatch(argv: Sequence[str] | None = None) -> int:
                 direction="out" if args.command == "neighbors" else "in",
                 depth=args.depth,
                 kinds=args.kind,
-                limit=0 if args.ids else 50 if args.limit is None else args.limit,
+                limit=0 if args.ids else limit,
                 map_path=args.map,
             )
         else:

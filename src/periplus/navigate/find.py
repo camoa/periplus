@@ -617,8 +617,10 @@ def _term_lines(terms: Sequence[TermMatch]) -> list[str]:
     for term in terms:
         said = [word for word in term.matched if word in term.words]
         old = [word for word in term.matched if word not in term.words]
-        parts = [f"word{'s' if len(said) > 1 else ''}: {', '.join(said)}"] if said else []
-        parts += [f"old name{'s' if len(old) > 1 else ''}: {', '.join(old)}"] if old else []
+        words = "words" if len(said) > 1 else "word"
+        old_names = "old names" if len(old) > 1 else "old name"
+        parts = [f"{words}: {', '.join(said)}"] if said else []
+        parts += [f"{old_names}: {', '.join(old)}"] if old else []
         parts += [f"origin: {term.origin}"] if term.origin else []
         parts.append(f"ids: {', '.join(term.ids)}")
         lines += [

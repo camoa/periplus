@@ -553,10 +553,10 @@ def _json_settings(settings: ResolvedSettings | None) -> dict[str, object] | Non
     """
     if settings is None:
         return None
-    return {key: _json_setting(key, getattr(settings, key)) for key in SETTINGS_KEYS}
+    return {key: _json_setting(getattr(settings, key)) for key in SETTINGS_KEYS}
 
 
-def _json_setting(key: str, value: object) -> object:
+def _json_setting(value: object) -> object:
     """One settings key: a mapping of settings, one setting, or ``null``."""
     if isinstance(value, Mapping):
         return {name: _json_one(entry) for name, entry in value.items()}

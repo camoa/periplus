@@ -58,6 +58,12 @@ __all__ = [
 #: The prefix of a rule's key paths.
 _RULE = "file.rules.*."
 
+#: Key paths a message names, of a rule and of a rutter's manifest.
+_NAME_CHILD = "match.name_child"
+_EACH_CHILD = "match.each.child"
+_NAMESPACE = "identity.namespace"
+_ATTRIBUTE = "identity.attribute"
+
 #: The key paths, below their holder, of resolution steps and the separator beside them.
 _RESOLVE = (
     *(".resolve", ".resolve.*.full_if_prefixed", ".resolve.*.prefix_with"),
@@ -1431,13 +1437,11 @@ def _check_map_names(rule: Rule, values: Mapping[str, str]) -> Rule:
         place, its captures known to the steps after it. ``tabled`` holds the names in ``known``
         an in_table step gave."""
         for name, value in steps:
-            taken = (
-                set(value[1].groupindex)
-                if name == "id_matches"
-                else {value}
-                if name == "edge_attribute"
-                else set()
-            )
+            taken: set[str] = set()
+            if name == "id_matches":
+                taken = set(value[1].groupindex)
+            elif name == "edge_attribute":
+                taken = {value}
             if taken & tabled:
                 shown = value[0] if name == "id_matches" else value
                 return (
@@ -1622,8 +1626,8 @@ def _unknown_kinds(rule: Rule, grammars: Mapping[str, Grammar]) -> str:
         ("match.declaration", [rule.declaration] if rule.declaration else [], _TYPE),
         ("match.reference", [rule.reference] if rule.reference else [], _TYPE),
         ("match.holder", [rule.holder] if rule.holder else [], _TYPE),
-        ("match.name_child", [child for child in children if child], _EITHER),
-        ("match.name_child", field, _FIELD),
+        (_NAME_CHILD, [child for child in children if child], _EITHER),
+        (_NAME_CHILD, field, _FIELD),
         # A field here names no node type, so the holder's body ends no walk: used on purpose.
         ("match.body_child", [rule.body_child] if rule.body_child else [], _EITHER),
         ("has_child", rule.has_child, _TYPE),
@@ -1632,8 +1636,8 @@ def _unknown_kinds(rule: Rule, grammars: Mapping[str, Grammar]) -> str:
         ("name_matches", [child for child, _, nth in rule.name_matches if nth], _TYPE),
         ("name_matches", plain, _EITHER),
         ("match.each.of", sorted(rule.each_of), _TYPE),
-        ("match.each.child", list(rule.each_path), _EITHER),
-        ("match.each.child", [rule.each_child] if rule.each_child else [], _FIELD),
+        (_EACH_CHILD, list(rule.each_path), _EITHER),
+        (_EACH_CHILD, [rule.each_child] if rule.each_child else [], _FIELD),
         *(
             (key, sorted(t if isinstance(t, str) else t[0] for t in kinds), _TYPE)
             for key, kinds in ancestry
@@ -1647,9 +1651,9 @@ def _unknown_kinds(rule: Rule, grammars: Mapping[str, Grammar]) -> str:
     ]
     language = grammars[rule.filetype].language
     placed = [
-        *(("match.name_child", rule.declaration, name) for name in field),
+        *((_NAME_CHILD, rule.declaration, name) for name in field),
         *(
-            [("match.each.child", rule.declaration or rule.reference, rule.each_child)]
+            [(_EACH_CHILD, rule.declaration or rule.reference, rule.each_child)]
             if rule.each_child
             else []
         ),
@@ -1755,9 +1759,9 @@ def _unknown_grammar_kinds(
         blocks = [
             ("grammar.constant_access", access, ("node", "scope", "name")),
             ("grammar.constant_declaration", declared, ("node", "name", "value")),
-            ("identity.namespace", identity.get("namespace"), ("declaration",)),
-            ("identity.attribute", attribute, ("node", "list", "argument", "literals")),
-            ("identity.attribute", attribute, ("literal_content",)),
+            (_NAMESPACE, identity.get("namespace"), ("declaration",)),
+            (_ATTRIBUTE, attribute, ("node", "list", "argument", "literals")),
+            (_ATTRIBUTE, attribute, ("literal_content",)),
             ("identity", identity, ("written_names", "comment", "call_argument", "call_literals")),
             ("identity", identity, ("call_literal_content", "call_literal_delimiters")),
         ]
@@ -1769,18 +1773,18 @@ def _unknown_grammar_kinds(
         # A call's arguments are its child in that field, else of that node type.
         keys.append(("identity.call_arguments", _names(identity, "call_arguments"), _EITHER))
         fields = [
-            ("identity.namespace", identity.get("namespace"), "name_child"),
-            ("identity.attribute", attribute, "arguments"),
-            ("identity.attribute", attribute, "argument_name"),
+            (_NAMESPACE, identity.get("namespace"), "name_child"),
+            (_ATTRIBUTE, attribute, "arguments"),
+            (_ATTRIBUTE, attribute, "argument_name"),
             ("identity", identity, "call_argument_name"),
         ]
         keys += [(f"{prefix}.{key}", _names(block, key), _FIELD) for prefix, block, key in fields]
         language = str(grammar["language"])
         # Each field read on a node type the block names; a key with no such type is left out.
         typed = [
-            ("identity.namespace", "namespace", "name_child", "declaration"),
-            ("identity.attribute", "attribute", "arguments", "node"),
-            ("identity.attribute", "attribute", "argument_name", "argument"),
+            (_NAMESPACE, "namespace", "name_child", "declaration"),
+            (_ATTRIBUTE, "attribute", "arguments", "node"),
+            (_ATTRIBUTE, "attribute", "argument_name", "argument"),
             ("identity", "", "call_argument_name", "call_argument"),
         ]
         ruled_out = [
@@ -2017,7 +2021,7 @@ def _check_ending(rule: Rule, types: FileTypes) -> Rule:
 _WHOLE_LISTS = frozenset({"identity.qualified_name.parts"})
 
 #: The mappings of which only one form is read, each form the keys that give it.
-_ALTERNATIVES = {"identity.namespace": (("path_value",), ("declaration", "name_child"))}
+_ALTERNATIVES = {_NAMESPACE: (("path_value",), ("declaration", "name_child"))}
 
 #: The keys the engine reads with a default when the first pack that holds their mapping leaves
 #: them out: the default, and how a message names it. A later pack may set only that value.
@@ -3093,7 +3097,9 @@ def _build_declaration(
         raise _Unsupported("match.encloses_for needs a rule that emits a node")
     block = item.get("id", {})
     source = block.get("from") if isinstance(block, Mapping) and "pattern" not in block else None
-    listed = [source] if isinstance(source, str) else source if isinstance(source, list) else []
+    listed = source if isinstance(source, list) else []
+    if isinstance(source, str):
+        listed = [source]
     written = attributes or any(edge.attributes for edge in edges)
     found = [d for s in listed if isinstance(s, Mapping) and (d := _docblock(s)) is not None]
     each = any(d[2] for d in found)
@@ -3555,7 +3561,9 @@ def _build_reference(
     nearest enclosing declaration was given to the name its ``name_child`` writes."""
     match, emits = item["match"], item["emits"]
     child = match.get("name_child")
-    fields = [child] if isinstance(child, str) else child if isinstance(child, list) else []
+    fields = child if isinstance(child, list) else []
+    if isinstance(child, str):
+        fields = [child]
     if (
         set(item) != _RULE_KEYS - {"id"}
         or item["reads"] != "file"
@@ -4114,13 +4122,11 @@ def _tree_id(block: Mapping[str, Any], each: set[str] | None = None) -> str:
     source, template = block.get("from"), block.get("template")
     if "pattern" in block and set(block) <= {"from", "pattern", "template", "normalize"}:
         if not (isinstance(source, str) and PLACEHOLDER.fullmatch(f"{{{source}}}")):
-            raise _Unsupported(
-                "an id pattern reads one source, a name and not a list"
-                if isinstance(source, list)
-                else "an id pattern has no `from` naming the one source it reads"
-                if source is None
-                else "an id pattern reads one source, and its `from` is not a name"
-            )
+            if isinstance(source, list):
+                raise _Unsupported("an id pattern reads one source, a name and not a list")
+            if source is None:
+                raise _Unsupported("an id pattern has no `from` naming the one source it reads")
+            raise _Unsupported("an id pattern reads one source, and its `from` is not a name")
         return f"{{{source}}}" if template is None else str(template)
     if set(block) <= {"from", "template", "normalize"}:
         if isinstance(source, str) and PLACEHOLDER.fullmatch(f"{{{source}}}") and template is None:
@@ -4326,7 +4332,9 @@ def _read_tree_edge(edge: Mapping[str, Any]) -> EdgeSpec:
     start, end = edge["from"], edge["to"]
     declared = (_declared(start), _declared(end))
     start = "declared" if declared[0] else start
-    finish = "declared" if declared[1] else end if isinstance(end, str) else ""
+    finish = end if isinstance(end, str) else ""
+    if declared[1]:
+        finish = "declared"
     if end == {"from": "qualified_name"}:
         finish = "qualified_name"
     if (
@@ -4379,7 +4387,9 @@ def _id_template(block: Mapping[str, Any], entries: bool) -> str:
         return "{file_stem}"
     if source == "key" and template is None and entries:
         return "{key}"
-    named = [source] if isinstance(source, str) else source if source is not None else []
+    named = source if source is not None else []
+    if isinstance(source, str):
+        named = [source]
     allowed = {"file_stem", "key"} if entries else {"file_stem"}
     # A placeholder beyond the sources must be a path value, checked once the file types are read.
     if (
@@ -4505,7 +4515,9 @@ def _read_attribute(attribute: object) -> tuple[str, str]:
 def _read_edge(edge: object) -> EdgeSpec:
     """An edge of a data rule: between this_node and a composed end, in either direction."""
     flipped = isinstance(edge, dict) and edge.get("to") == "this_node" != edge.get("from")
-    end = (edge.get("from") if flipped else edge.get("to")) if isinstance(edge, dict) else None
+    end = None
+    if isinstance(edge, dict):
+        end = edge.get("from") if flipped else edge.get("to")
     marks = end if isinstance(end, dict) else {}
     if isinstance(edge, dict) and isinstance(end, dict):
         end = {key: value for key, value in end.items() if key not in ("on_miss", "boundary")}
