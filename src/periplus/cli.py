@@ -23,12 +23,12 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import periplus
 from periplus.engine.slow import DEFAULT_SLOW_AFTER
 from periplus.errors import ExitCode
-from periplus.preflight import check_runtime_dependencies
+from periplus.preflight import DependencyStatus, check_runtime_dependencies
 
 __all__ = ["build_parser", "main"]
 
@@ -1149,6 +1149,718 @@ def main(argv: Sequence[str] | None = None) -> int:
     return code
 
 
+class _Call(NamedTuple):
+    """What a command is run with: its parsed arguments, the parser, to refuse a combination of
+    them, and the status of each runtime distribution."""
+
+    args: argparse.Namespace
+    parser: argparse.ArgumentParser
+    dependencies: tuple[DependencyStatus, ...]
+
+
+def _run_skills(call: _Call) -> int:
+    """Run ``periplus skills``."""
+    parser = call.parser
+    from periplus.skills_install import SkillsUnwritable, install_skills
+
+    try:
+        installed = install_skills(home=Path.home())
+    except SkillsUnwritable as error:
+        print(f"{parser.prog}: {error}", file=sys.stderr)
+        return error.problem().code
+    for folder in installed:
+        print(folder)
+    return ExitCode.OK
+
+
+def _run_upgrade(call: _Call) -> int:
+    """Run ``periplus upgrade``."""
+    args = call.args
+    from periplus.upgrade import upgrade
+
+    return upgrade(check=args.check, home=Path.home())
+
+
+# This lazy import is load-bearing, not tidiness. `init.py` imports `_escape`
+# from `periplus.report`, which pulls `resolution`, `settings` and `packs` behind it, so
+# `import periplus.init` reaches both runtime distributions. At module level that would put
+# `ruamel.yaml` and `platformdirs` on this file's import path and the run would die of an
+# `ImportError` before the check above ever executed — the exact failure "a missing dependency
+# fails at startup, named" exists to stop. Measured, not reasoned: with a module-level import
+# reaching a runtime distribution planted here,
+# `test_a_missing_dependency_ends_the_run_at_exit_9_naming_every_one` fails on its
+# `ImportError` assertion.
+#
+# `periplus init` therefore exits 9 on an install missing either distribution: one startup order
+# for the whole tool rather than a branch deciding which subcommand is exempt, and `--version`
+# above remains the question answered before any check.
+def _run_init(call: _Call) -> int:
+    """Run ``periplus init``."""
+    dependencies = call.dependencies
+    from periplus.detect import detect, place, root_names_in
+    from periplus.init import initialise_project, render_text
+
+    # Detection runs here rather than inside `initialise_project`, so that the command that
+    # creates a directory is not also the command that reads every pack manifest on the search
+    # path. `detect` never raises and reports nothing: a repository it recognises nothing in is
+    # the ordinary case, and `periplus status` is what reports on the search path.
+    here = Path.cwd()
+    detected = detect(here, os.environ, dependencies)
+    # Named apart from the resolution report below. One `report` for both is a type error
+    # under strict, and it would read as one thing being two.
+    # The detections, not their pins. `initialise_project` derives what to write from what was
+    # found, so the pins in the file and the evidence in the report cannot disagree.
+    created = initialise_project(
+        here,
+        detected=detected,
+        placed=place(here, os.environ, dependencies, detected),
+        root_names=root_names_in(here, os.environ, dependencies, detected),
+    )
+    sys.stdout.write(render_text(created))
+    return created.exit_code
+
+
+# Imported here for the same reason `init` is, and dispatched here rather than below because
+# `spec` is not a resolution report and shares no rendering with one. Whether this run touches
+# the filesystem outside the package at all is `spec()`'s decision and not a branch in this
+# file: with no pack named there is nothing to look up, and the module states that as a
+# property with a test behind it.
+def _run_spec(call: _Call) -> int:
+    """Run ``periplus spec``."""
+    args = call.args
+    dependencies = call.dependencies
+    from periplus.spec import RENDERERS as SPEC_RENDERERS
+    from periplus.spec import SUMMARY_RENDERERS as SPEC_SUMMARY_RENDERERS
+    from periplus.spec import spec
+
+    contract = spec(
+        start=Path.cwd(),
+        env=os.environ,
+        dependencies=dependencies,
+        requested=args.pack,
+    )
+    # `--summary` picks the table and `--format` picks the entry in it, so the flag is one
+    # lookup here rather than an argument threaded through two renderers. Whole documents stay
+    # the default: the consumer is a model, and making it run the command twice to reach the
+    # schemas it came for costs more than the bytes it saves.
+    renderers = SPEC_SUMMARY_RENDERERS if args.summary else SPEC_RENDERERS
+    sys.stdout.write(renderers[args.format](contract))
+    return contract.exit_code
+
+
+# Imported here for the same reason `init` and `spec` are, and more sharply: `periplus.validate`
+# imports `jsonschema` at its module level. That is the third runtime distribution, it arrived
+# after this file's arrangement was settled, and a module-level import of this module here would
+# break the startup property for it exactly as one reaching `ruamel.yaml` broke it for the
+# first two. No test guards this now: after `import periplus.cli`, neither
+# `periplus.validate` nor `jsonschema` may be in `sys.modules`.
+def _run_validate(call: _Call) -> int:
+    """Run ``periplus validate``."""
+    args = call.args
+    dependencies = call.dependencies
+    from periplus.validate import RENDERERS as VALIDATE_RENDERERS
+    from periplus.validate import validate
+
+    findings = validate(
+        start=Path.cwd(),
+        env=os.environ,
+        dependencies=dependencies,
+        requested=args.pack,
+    )
+    sys.stdout.write(VALIDATE_RENDERERS[args.format](findings))
+    return findings.exit_code
+
+
+# Imported here because `periplus.update` imports `ruamel.yaml`.
+def _run_update(call: _Call) -> int:
+    """Run ``periplus update``."""
+    args = call.args
+    dependencies = call.dependencies
+    from periplus.update import RENDERERS as UPDATE_RENDERERS
+    from periplus.update import update_pins
+
+    updated = update_pins(start=Path.cwd(), env=os.environ, dependencies=dependencies)
+    sys.stdout.write(UPDATE_RENDERERS[args.format](updated))
+    return updated.exit_code
+
+
+# Imported here for the reason `validate` is: `periplus.map` imports `jsonschema`.
+def _run_map(call: _Call) -> int:
+    """Run ``periplus map``."""
+    args = call.args
+    dependencies = call.dependencies
+    from periplus.map import RENDERERS as MAP_RENDERERS
+    from periplus.map import run
+
+    written = run(
+        start=Path.cwd(),
+        env=os.environ,
+        dependencies=dependencies,
+        settings_path=args.settings,
+        output=args.output,
+        slow_after=args.slow_after,
+    )
+    sys.stdout.write(MAP_RENDERERS[args.format](written))
+    return written.exit_code
+
+
+# Imported here for the reason `map` is: `periplus.navigate` imports `jsonschema`.
+def _run_types(call: _Call) -> int:
+    """Run ``periplus types``."""
+    args = call.args
+    from periplus.navigate.types import RENDERERS as TYPES_RENDERERS
+    from periplus.navigate.types import run as run_types
+
+    listed = run_types(start=Path.cwd(), env=os.environ, map_path=args.map)
+    sys.stdout.write(TYPES_RENDERERS[args.format](listed))
+    return listed.exit_code
+
+
+def _run_legend(call: _Call) -> int:
+    """Run ``periplus legend``."""
+    args = call.args
+    from periplus.navigate.legend import RENDERERS as LEGEND_RENDERERS
+    from periplus.navigate.legend import run as run_legend
+
+    told = run_legend(
+        start=Path.cwd(),
+        env=os.environ,
+        map_path=args.map,
+        kinds=args.kind,
+        types=args.type,
+        everything=args.all,
+    )
+    sys.stdout.write(LEGEND_RENDERERS[args.format](told))
+    return told.exit_code
+
+
+def _run_check_map(call: _Call) -> int:
+    """Run ``periplus check-map``."""
+    args = call.args
+    from periplus.checkmap import RENDERERS as CHECK_RENDERERS
+    from periplus.checkmap import run as run_check
+
+    checked = run_check(start=Path.cwd(), env=os.environ, map_path=args.map)
+    sys.stdout.write(CHECK_RENDERERS[args.format](checked))
+    return checked.exit_code
+
+
+def _run_fresh(call: _Call) -> int:
+    """Run ``periplus fresh``."""
+    args = call.args
+    dependencies = call.dependencies
+    from periplus.fresh import RENDERERS as FRESH_RENDERERS
+    from periplus.fresh import run as run_fresh
+
+    freshness = run_fresh(
+        start=Path.cwd(),
+        env=os.environ,
+        dependencies=dependencies,
+        map_path=args.map,
+        settings_path=args.settings,
+    )
+    sys.stdout.write(FRESH_RENDERERS[args.format](freshness))
+    return freshness.exit_code
+
+
+def _run_find(call: _Call) -> int:
+    """Run ``periplus find``."""
+    args = call.args
+    from periplus.navigate.find import RENDERERS as FIND_RENDERERS
+    from periplus.navigate.find import listed as find_listed
+    from periplus.navigate.find import run as run_find
+
+    found = run_find(
+        start=Path.cwd(),
+        env=os.environ,
+        text=" ".join(args.text),
+        types=args.type,
+        limit=0 if args.ids else args.limit,
+        map_path=args.map,
+        paths=args.path,
+        marks=args.mark,
+        states=args.state,
+        any_word=args.any,
+        parts=args.parts,
+        edges=args.edges,
+        kinds=args.kinds,
+        source=args.source,
+    )
+    return _emit(args, FIND_RENDERERS, found, find_listed)
+
+
+def _run_show(call: _Call) -> int:
+    """Run ``periplus show``."""
+    args = call.args
+    from periplus.navigate.show import MANY_RENDERERS as SHOW_RENDERERS
+    from periplus.navigate.show import listed as show_listed
+    from periplus.navigate.show import run_many as run_show
+
+    shown = run_show(
+        start=Path.cwd(),
+        env=os.environ,
+        ids=args.id,
+        limit=0 if args.ids else args.limit,
+        map_path=args.map,
+    )
+    return _emit(args, SHOW_RENDERERS, shown, show_listed)
+
+
+def _run_depth(call: _Call) -> int:
+    """Run ``periplus depth``."""
+    args = call.args
+    parser = call.parser
+    from periplus.navigate.depth import RENDERERS as DEPTH_RENDERERS
+    from periplus.navigate.depth import listed as depth_listed
+    from periplus.navigate.depth import run as run_depth
+
+    if args.ids and not args.entrances:
+        parser.error("--ids prints the entrances; give --entrances too")
+    measured = run_depth(
+        start=Path.cwd(),
+        env=os.environ,
+        ids=args.id,
+        map_path=args.map,
+        hub=HUB if args.hub is None else args.hub,
+        through=args.through,
+        piped=args.piped,
+        entrances=args.entrances,
+    )
+    return _emit(args, DEPTH_RENDERERS, measured, depth_listed)
+
+
+def _run_reach(call: _Call) -> int:
+    """Run ``periplus reach``."""
+    args = call.args
+    from periplus.navigate.reach import RENDERERS as REACH_RENDERERS
+    from periplus.navigate.reach import listed as reach_listed
+    from periplus.navigate.reach import run as run_reach
+
+    reached = run_reach(
+        start=Path.cwd(),
+        env=os.environ,
+        ids=args.id,
+        map_path=args.map,
+        direction=args.direction,
+        depth=args.depth,
+        hub=HUB if args.hub is None else args.hub,
+        through=args.through,
+        touch=args.touch,
+        full=args.full,
+        limit=0 if args.ids else args.limit,
+        piped=args.piped,
+    )
+    return _emit(args, REACH_RENDERERS, reached, reach_listed)
+
+
+def _raw_walk(call: _Call) -> Any:
+    """The raw walk of ``periplus neighbors --raw`` and ``periplus affected --raw``."""
+    args, parser = call.args, call.parser
+    from periplus.navigate.walk import run as run_walk
+
+    if args.hub is not None or args.through or args.touch or args.full:
+        parser.error("--hub, --through, --touch and --full walk by cause; --raw takes none")
+    if len(args.id) != 1:
+        parser.error("--raw walks from one ID")
+    limit = 50 if args.limit is None else args.limit
+    return run_walk(
+        start=Path.cwd(),
+        env=os.environ,
+        node_id=args.id[0],
+        direction="out" if args.command == "neighbors" else "in",
+        depth=args.depth,
+        kinds=args.kind,
+        limit=0 if args.ids else limit,
+        map_path=args.map,
+    )
+
+
+def _run_neighbors(call: _Call) -> int:
+    """Run ``periplus neighbors`` and ``periplus affected``."""
+    args = call.args
+    from periplus.navigate.walk import RENDERERS as WALK_RENDERERS
+    from periplus.navigate.walk import listed as walk_listed
+    from periplus.navigate.walk import run_cause
+
+    if args.raw:
+        return _emit(args, WALK_RENDERERS, _raw_walk(call), walk_listed)
+    walked = run_cause(
+        start=Path.cwd(),
+        env=os.environ,
+        ids=args.id,
+        toward="off" if args.command == "neighbors" else "by",
+        depth=args.depth,
+        kinds=args.kind,
+        limit=0 if args.ids else args.limit,
+        map_path=args.map,
+        hub=HUB if args.hub is None else args.hub,
+        through=args.through,
+        touch=args.touch,
+        full=args.full,
+        piped=args.piped,
+    )
+    return _emit(args, WALK_RENDERERS, walked, walk_listed)
+
+
+def _run_only(call: _Call) -> int:
+    """Run ``periplus only``."""
+    args = call.args
+    from periplus.navigate.only import RENDERERS as ONLY_RENDERERS
+    from periplus.navigate.only import listed as only_listed
+    from periplus.navigate.only import run as run_only
+
+    kept = run_only(
+        start=Path.cwd(),
+        env=os.environ,
+        ids=args.id,
+        map_path=args.map,
+        hub=HUB if args.hub is None else args.hub,
+        through=args.through,
+    )
+    return _emit(args, ONLY_RENDERERS, kept, only_listed)
+
+
+def _run_hubs(call: _Call) -> int:
+    """Run ``periplus hubs``."""
+    args = call.args
+    from periplus.navigate.hubs import RENDERERS as HUBS_RENDERERS
+    from periplus.navigate.hubs import listed as hubs_listed
+    from periplus.navigate.hubs import run as run_hubs
+
+    stopped = run_hubs(
+        start=Path.cwd(),
+        env=os.environ,
+        ids=args.id,
+        toward=args.direction,
+        depth=args.depth,
+        hub=HUB if args.hub is None else args.hub,
+        map_path=args.map,
+        through=args.through,
+    )
+    return _emit(args, HUBS_RENDERERS, stopped, hubs_listed)
+
+
+def _run_members(call: _Call) -> int:
+    """Run ``periplus members``."""
+    args = call.args
+    from periplus.navigate.members import RENDERERS as MEMBERS_RENDERERS
+    from periplus.navigate.members import listed as members_listed
+    from periplus.navigate.members import run as run_members
+
+    held = run_members(
+        start=Path.cwd(), env=os.environ, ids=args.id, types=args.type, map_path=args.map
+    )
+    return _emit(args, MEMBERS_RENDERERS, held, members_listed)
+
+
+def _run_pieces(call: _Call) -> int:
+    """Run ``periplus pieces``."""
+    args = call.args
+    from periplus.navigate.pieces import RENDERERS as PIECES_RENDERERS
+    from periplus.navigate.pieces import listed as pieces_listed
+    from periplus.navigate.pieces import run as run_pieces
+
+    split = run_pieces(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
+    return _emit(args, PIECES_RENDERERS, split, pieces_listed, grouped=True)
+
+
+def _run_count(call: _Call) -> int:
+    """Run ``periplus count``."""
+    args = call.args
+    from periplus.navigate.count import RENDERERS as COUNT_RENDERERS
+    from periplus.navigate.count import run as run_count
+
+    counted = run_count(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
+    sys.stdout.write(COUNT_RENDERERS[args.format](counted))
+    return counted.exit_code
+
+
+def _run_in(call: _Call) -> int:
+    """Run ``periplus in``."""
+    args = call.args
+    from periplus.navigate.inside import RENDERERS as IN_RENDERERS
+    from periplus.navigate.inside import listed as in_listed
+    from periplus.navigate.inside import run as run_in
+
+    found_in = run_in(
+        start=Path.cwd(), env=os.environ, paths=args.file, types=args.type, map_path=args.map
+    )
+    return _emit(args, IN_RENDERERS, found_in, in_listed)
+
+
+def _run_at(call: _Call) -> int:
+    """Run ``periplus at``."""
+    args = call.args
+    from periplus.navigate.at import RENDERERS as AT_RENDERERS
+    from periplus.navigate.at import listed as at_listed
+    from periplus.navigate.at import run as run_at
+
+    found_at = run_at(start=Path.cwd(), env=os.environ, places=args.place, map_path=args.map)
+    return _emit(args, AT_RENDERERS, found_at, at_listed)
+
+
+def _run_files(call: _Call) -> int:
+    """Run ``periplus files``."""
+    args = call.args
+    from periplus.navigate.files import RENDERERS as FILES_RENDERERS
+    from periplus.navigate.files import run as run_files
+
+    holding = run_files(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
+    sys.stdout.write(FILES_RENDERERS[args.format](holding))
+    return holding.exit_code
+
+
+def _run_undescribed(call: _Call) -> int:
+    """Run ``periplus undescribed``."""
+    args = call.args
+    from periplus.navigate.undescribed import RENDERERS as BARE_RENDERERS
+    from periplus.navigate.undescribed import listed as bare_listed
+    from periplus.navigate.undescribed import run as run_bare
+
+    bare = run_bare(
+        start=Path.cwd(),
+        env=os.environ,
+        ids=args.id,
+        by=args.by,
+        map_path=args.map,
+        parts_too=args.parts_too,
+    )
+    return _emit(args, BARE_RENDERERS, bare, bare_listed)
+
+
+def _run_stamp(call: _Call) -> int:
+    """Run ``periplus stamp``."""
+    args = call.args
+    from periplus.navigate.fingerprint import STAMP_RENDERERS
+    from periplus.navigate.fingerprint import stamp as run_stamp
+
+    stamped = run_stamp(start=Path.cwd(), env=os.environ, every=args.all, map_path=args.map)
+    sys.stdout.write(STAMP_RENDERERS[args.format](stamped))
+    return stamped.exit_code
+
+
+def _run_stale(call: _Call) -> int:
+    """Run ``periplus stale``."""
+    args = call.args
+    from periplus.navigate.fingerprint import STALE_RENDERERS
+    from periplus.navigate.fingerprint import listed as stale_listed
+    from periplus.navigate.fingerprint import stale as run_stale
+
+    aged = run_stale(start=Path.cwd(), env=os.environ, map_path=args.map)
+    return _emit(args, STALE_RENDERERS, aged, stale_listed)
+
+
+def _run_order(call: _Call) -> int:
+    """Run ``periplus order``."""
+    args = call.args
+    from periplus.navigate.order import RENDERERS as ORDER_RENDERERS
+    from periplus.navigate.order import listed as order_listed
+    from periplus.navigate.order import run as run_order
+
+    ordered = run_order(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
+    return _emit(args, ORDER_RENDERERS, ordered, order_listed)
+
+
+def _run_slice(call: _Call) -> int:
+    """Run ``periplus slice``."""
+    args = call.args
+    parser = call.parser
+    from periplus.navigate.slice import RENDERERS as SLICE_RENDERERS
+    from periplus.navigate.slice import listed as slice_listed
+    from periplus.navigate.slice import run as run_slice
+
+    if args.start and args.id:
+        parser.error("--from takes the starts; give no WORDS with it")
+    if args.direction in ("out", "in"):
+        parser.error(
+            "--direction out and in followed raw edges; slice now walks by cause: "
+            "--direction off for what the starts set off, by for what sets them off"
+        )
+    if args.ids and args.out is not None:
+        parser.error("--ids prints the ids --out would write; give one of them")
+    sliced = run_slice(
+        start=Path.cwd(),
+        env=os.environ,
+        ids=args.id,
+        prefixes=args.path,
+        direction=args.direction,
+        depth=args.depth,
+        kinds=args.kind,
+        limit=0 if args.ids else args.limit,
+        out=args.out,
+        map_path=args.map,
+        types=args.type,
+        starts=args.starts,
+        support=args.support,
+        from_ids=args.start or (),
+        piped=args.piped,
+        hub=HUB if args.hub is None else args.hub,
+        through=args.through,
+        touch=args.touch,
+    )
+    return _emit(args, SLICE_RENDERERS, sliced, slice_listed)
+
+
+def _run_extract(call: _Call) -> int:
+    """Run ``periplus extract``."""
+    args = call.args
+    from periplus.navigate.extract import RENDERERS as EXTRACT_RENDERERS
+    from periplus.navigate.extract import run as run_extract
+
+    taken = run_extract(
+        start=Path.cwd(), env=os.environ, ids=args.id, out=args.out, map_path=args.map
+    )
+    sys.stdout.write(EXTRACT_RENDERERS[args.format](taken))
+    return taken.exit_code
+
+
+def _run_join(call: _Call) -> int:
+    """Run ``periplus join``, ``periplus common`` and ``periplus minus``."""
+    args = call.args
+    from periplus.navigate.sets import RENDERERS as SETS_RENDERERS
+    from periplus.navigate.sets import listed as sets_listed
+    from periplus.navigate.sets import run as run_sets
+
+    combined = run_sets(
+        start=Path.cwd(), env=os.environ, command=args.command, paths=args.maps, out=args.out
+    )
+    return _emit(args, SETS_RENDERERS, combined, sets_listed)
+
+
+def _run_diff(call: _Call) -> int:
+    """Run ``periplus diff``."""
+    args = call.args
+    parser = call.parser
+    from periplus.navigate.diff import CHANGES
+    from periplus.navigate.diff import RENDERERS as DIFF_RENDERERS
+    from periplus.navigate.diff import listed as diff_listed
+    from periplus.navigate.diff import run as run_diff
+
+    if args.change and not args.ids:
+        parser.error("--change picks what --ids prints; give --ids too")
+    if args.by_rule and args.ids:
+        parser.error("--by-rule groups the report; --ids prints ids only, so give one")
+    compared = run_diff(
+        start=Path.cwd(),
+        env=os.environ,
+        old=args.old,
+        new=args.new,
+        limit=0 if args.ids else args.limit,
+        changes=args.change or CHANGES,
+        by_rule=args.by_rule,
+    )
+    return _emit(args, DIFF_RENDERERS, compared, diff_listed)
+
+
+def _run_export(call: _Call) -> int:
+    """Run ``periplus export``."""
+    args = call.args
+    from periplus.navigate.export import RENDERERS as EXPORT_RENDERERS
+    from periplus.navigate.export import run as run_export
+
+    exported = run_export(start=Path.cwd(), env=os.environ, format=args.format, map_path=args.map)
+    sys.stdout.write(exported.text)
+    sys.stderr.write(EXPORT_RENDERERS[args.report](exported))
+    return exported.exit_code
+
+
+def _run_path(call: _Call) -> int:
+    """Run ``periplus path``."""
+    args = call.args
+    from periplus.navigate.path import RENDERERS as PATH_RENDERERS
+    from periplus.navigate.path import run as run_path
+
+    chained = run_path(
+        start=Path.cwd(),
+        env=os.environ,
+        from_id=args.source,
+        to_id=args.target,
+        kinds=args.kind,
+        limit=args.limit,
+        map_path=args.map,
+    )
+    sys.stdout.write(PATH_RENDERERS[args.format](chained))
+    return chained.exit_code
+
+
+#: The commands answered before the options the map commands share are checked.
+_FIRST_COMMANDS: dict[str, Callable[[_Call], int]] = {
+    "skills": _run_skills,
+    "upgrade": _run_upgrade,
+    "init": _run_init,
+    "spec": _run_spec,
+    "validate": _run_validate,
+    "update": _run_update,
+    "map": _run_map,
+}
+
+
+#: The commands that read a map and take no ``--hub``.
+_MAP_COMMANDS: dict[str, Callable[[_Call], int]] = {
+    "types": _run_types,
+    "legend": _run_legend,
+    "check-map": _run_check_map,
+    "fresh": _run_fresh,
+    "find": _run_find,
+    "show": _run_show,
+}
+
+
+#: The commands answered after ``--hub`` is checked.
+_WALK_COMMANDS: dict[str, Callable[[_Call], int]] = {
+    "depth": _run_depth,
+    "reach": _run_reach,
+    "neighbors": _run_neighbors,
+    "affected": _run_neighbors,
+    "only": _run_only,
+    "hubs": _run_hubs,
+    "members": _run_members,
+    "pieces": _run_pieces,
+    "count": _run_count,
+    "in": _run_in,
+    "at": _run_at,
+    "files": _run_files,
+    "undescribed": _run_undescribed,
+    "stamp": _run_stamp,
+    "stale": _run_stale,
+    "order": _run_order,
+    "slice": _run_slice,
+    "extract": _run_extract,
+    "join": _run_join,
+    "common": _run_join,
+    "minus": _run_join,
+    "diff": _run_diff,
+    "export": _run_export,
+    "path": _run_path,
+}
+
+
+def _check_shared_options(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    """Refuse the option values no map command takes, and read the ids piped in for ``-``."""
+    if getattr(args, "ids", False) and getattr(args, "format", "text") != "text":
+        parser.error("--ids prints ids; it takes no --format")
+    # slice searches its arguments as words, so a - there is a word; its --from takes ids.
+    field = "start" if args.command == "slice" else "id"
+    given = getattr(args, field, None)
+    args.piped = isinstance(given, list) and "-" in given
+    given = given or []
+    if args.piped:
+        from periplus.navigate.ids import read_ids
+
+        setattr(args, field, read_ids(given, sys.stdin))
+        if not getattr(args, field):
+            parser.error("- read no ids from standard input")
+    if (getattr(args, "limit", 0) or 0) < 0:
+        parser.error("--limit must be 0 or more")
+    # None is --depth all.
+    # slice takes --depth 0: its starts and their members alone.
+    least = 0 if args.command == "slice" else 1
+    if (depth := getattr(args, "depth", 1)) is not None and depth < least:
+        parser.error(f"--depth must be {least} or more")
+    if (starts := getattr(args, "starts", 1)) is not None and starts < 1:
+        parser.error("--starts must be 1 or more")
+
+
 def _dispatch(argv: Sequence[str] | None = None) -> int:
     """Parse arguments, dispatch, and return the process status.
 
@@ -1212,543 +1924,16 @@ def _dispatch(argv: Sequence[str] | None = None) -> int:
             )
         return ExitCode.MISSING_DEPENDENCY
 
-    if args.command == "skills":
-        from periplus.skills_install import SkillsUnwritable, install_skills
-
-        try:
-            installed = install_skills(home=Path.home())
-        except SkillsUnwritable as error:
-            print(f"{parser.prog}: {error}", file=sys.stderr)
-            return error.problem().code
-        for folder in installed:
-            print(folder)
-        return ExitCode.OK
-
-    if args.command == "upgrade":
-        from periplus.upgrade import upgrade
-
-        return upgrade(check=args.check, home=Path.home())
-
-    # This lazy import is load-bearing, not tidiness. `init.py` imports `_escape`
-    # from `periplus.report`, which pulls `resolution`, `settings` and `packs` behind it, so
-    # `import periplus.init` reaches both runtime distributions. At module level that would put
-    # `ruamel.yaml` and `platformdirs` on this file's import path and the run would die of an
-    # `ImportError` before the check above ever executed — the exact failure "a missing dependency
-    # fails at startup, named" exists to stop. Measured, not reasoned: with a module-level import
-    # reaching a runtime distribution planted here,
-    # `test_a_missing_dependency_ends_the_run_at_exit_9_naming_every_one` fails on its
-    # `ImportError` assertion.
-    #
-    # `periplus init` therefore exits 9 on an install missing either distribution: one startup order
-    # for the whole tool rather than a branch deciding which subcommand is exempt, and `--version`
-    # above remains the question answered before any check.
-    if args.command == "init":
-        from periplus.detect import detect, place, root_names_in
-        from periplus.init import initialise_project, render_text
-
-        # Detection runs here rather than inside `initialise_project`, so that the command that
-        # creates a directory is not also the command that reads every pack manifest on the search
-        # path. `detect` never raises and reports nothing: a repository it recognises nothing in is
-        # the ordinary case, and `periplus status` is what reports on the search path.
-        here = Path.cwd()
-        detected = detect(here, os.environ, dependencies)
-        # Named apart from the resolution report below. One `report` for both is a type error
-        # under strict, and it would read as one thing being two.
-        # The detections, not their pins. `initialise_project` derives what to write from what was
-        # found, so the pins in the file and the evidence in the report cannot disagree.
-        created = initialise_project(
-            here,
-            detected=detected,
-            placed=place(here, os.environ, dependencies, detected),
-            root_names=root_names_in(here, os.environ, dependencies, detected),
-        )
-        sys.stdout.write(render_text(created))
-        return created.exit_code
-
-    # Imported here for the same reason `init` is, and dispatched here rather than below because
-    # `spec` is not a resolution report and shares no rendering with one. Whether this run touches
-    # the filesystem outside the package at all is `spec()`'s decision and not a branch in this
-    # file: with no pack named there is nothing to look up, and the module states that as a
-    # property with a test behind it.
-    if args.command == "spec":
-        from periplus.spec import RENDERERS as SPEC_RENDERERS
-        from periplus.spec import SUMMARY_RENDERERS as SPEC_SUMMARY_RENDERERS
-        from periplus.spec import spec
-
-        contract = spec(
-            start=Path.cwd(),
-            env=os.environ,
-            dependencies=dependencies,
-            requested=args.pack,
-        )
-        # `--summary` picks the table and `--format` picks the entry in it, so the flag is one
-        # lookup here rather than an argument threaded through two renderers. Whole documents stay
-        # the default: the consumer is a model, and making it run the command twice to reach the
-        # schemas it came for costs more than the bytes it saves.
-        renderers = SPEC_SUMMARY_RENDERERS if args.summary else SPEC_RENDERERS
-        sys.stdout.write(renderers[args.format](contract))
-        return contract.exit_code
-
-    # Imported here for the same reason `init` and `spec` are, and more sharply: `periplus.validate`
-    # imports `jsonschema` at its module level. That is the third runtime distribution, it arrived
-    # after this file's arrangement was settled, and a module-level import of this module here would
-    # break the startup property for it exactly as one reaching `ruamel.yaml` broke it for the
-    # first two. No test guards this now: after `import periplus.cli`, neither
-    # `periplus.validate` nor `jsonschema` may be in `sys.modules`.
-    if args.command == "validate":
-        from periplus.validate import RENDERERS as VALIDATE_RENDERERS
-        from periplus.validate import validate
-
-        findings = validate(
-            start=Path.cwd(),
-            env=os.environ,
-            dependencies=dependencies,
-            requested=args.pack,
-        )
-        sys.stdout.write(VALIDATE_RENDERERS[args.format](findings))
-        return findings.exit_code
-
-    # Imported here because `periplus.update` imports `ruamel.yaml`.
-    if args.command == "update":
-        from periplus.update import RENDERERS as UPDATE_RENDERERS
-        from periplus.update import update_pins
-
-        updated = update_pins(start=Path.cwd(), env=os.environ, dependencies=dependencies)
-        sys.stdout.write(UPDATE_RENDERERS[args.format](updated))
-        return updated.exit_code
-
-    # Imported here for the reason `validate` is: `periplus.map` imports `jsonschema`.
-    if args.command == "map":
-        from periplus.map import RENDERERS as MAP_RENDERERS
-        from periplus.map import run
-
-        written = run(
-            start=Path.cwd(),
-            env=os.environ,
-            dependencies=dependencies,
-            settings_path=args.settings,
-            output=args.output,
-            slow_after=args.slow_after,
-        )
-        sys.stdout.write(MAP_RENDERERS[args.format](written))
-        return written.exit_code
-
-    if getattr(args, "ids", False) and getattr(args, "format", "text") != "text":
-        parser.error("--ids prints ids; it takes no --format")
-    # slice searches its arguments as words, so a - there is a word; its --from takes ids.
-    field = "start" if args.command == "slice" else "id"
-    given = getattr(args, field, None)
-    args.piped = isinstance(given, list) and "-" in given
-    given = given or []
-    if args.piped:
-        from periplus.navigate.ids import read_ids
-
-        setattr(args, field, read_ids(given, sys.stdin))
-        if not getattr(args, field):
-            parser.error("- read no ids from standard input")
-    if (getattr(args, "limit", 0) or 0) < 0:
-        parser.error("--limit must be 0 or more")
-    # None is --depth all.
-    # slice takes --depth 0: its starts and their members alone.
-    least = 0 if args.command == "slice" else 1
-    if (depth := getattr(args, "depth", 1)) is not None and depth < least:
-        parser.error(f"--depth must be {least} or more")
-    if (starts := getattr(args, "starts", 1)) is not None and starts < 1:
-        parser.error("--starts must be 1 or more")
-
-    # Imported here for the reason `map` is: `periplus.navigate` imports `jsonschema`.
-    if args.command == "types":
-        from periplus.navigate.types import RENDERERS as TYPES_RENDERERS
-        from periplus.navigate.types import run as run_types
-
-        listed = run_types(start=Path.cwd(), env=os.environ, map_path=args.map)
-        sys.stdout.write(TYPES_RENDERERS[args.format](listed))
-        return listed.exit_code
-
-    if args.command == "legend":
-        from periplus.navigate.legend import RENDERERS as LEGEND_RENDERERS
-        from periplus.navigate.legend import run as run_legend
-
-        told = run_legend(
-            start=Path.cwd(),
-            env=os.environ,
-            map_path=args.map,
-            kinds=args.kind,
-            types=args.type,
-            everything=args.all,
-        )
-        sys.stdout.write(LEGEND_RENDERERS[args.format](told))
-        return told.exit_code
-
-    if args.command == "check-map":
-        from periplus.checkmap import RENDERERS as CHECK_RENDERERS
-        from periplus.checkmap import run as run_check
-
-        checked = run_check(start=Path.cwd(), env=os.environ, map_path=args.map)
-        sys.stdout.write(CHECK_RENDERERS[args.format](checked))
-        return checked.exit_code
-
-    if args.command == "fresh":
-        from periplus.fresh import RENDERERS as FRESH_RENDERERS
-        from periplus.fresh import run as run_fresh
-
-        freshness = run_fresh(
-            start=Path.cwd(),
-            env=os.environ,
-            dependencies=dependencies,
-            map_path=args.map,
-            settings_path=args.settings,
-        )
-        sys.stdout.write(FRESH_RENDERERS[args.format](freshness))
-        return freshness.exit_code
-
-    if args.command == "find":
-        from periplus.navigate.find import RENDERERS as FIND_RENDERERS
-        from periplus.navigate.find import listed as find_listed
-        from periplus.navigate.find import run as run_find
-
-        found = run_find(
-            start=Path.cwd(),
-            env=os.environ,
-            text=" ".join(args.text),
-            types=args.type,
-            limit=0 if args.ids else args.limit,
-            map_path=args.map,
-            paths=args.path,
-            marks=args.mark,
-            states=args.state,
-            any_word=args.any,
-            parts=args.parts,
-            edges=args.edges,
-            kinds=args.kinds,
-            source=args.source,
-        )
-        return _emit(args, FIND_RENDERERS, found, find_listed)
-
-    if args.command == "show":
-        from periplus.navigate.show import MANY_RENDERERS as SHOW_RENDERERS
-        from periplus.navigate.show import listed as show_listed
-        from periplus.navigate.show import run_many as run_show
-
-        shown = run_show(
-            start=Path.cwd(),
-            env=os.environ,
-            ids=args.id,
-            limit=0 if args.ids else args.limit,
-            map_path=args.map,
-        )
-        return _emit(args, SHOW_RENDERERS, shown, show_listed)
-
+    call = _Call(args, parser, dependencies)
+    if args.command in _FIRST_COMMANDS:
+        return _FIRST_COMMANDS[args.command](call)
+    _check_shared_options(args, parser)
+    if args.command in _MAP_COMMANDS:
+        return _MAP_COMMANDS[args.command](call)
     if (getattr(args, "hub", None) or 0) < 0:
         parser.error("--hub must be 0 or more")
-
-    if args.command == "depth":
-        from periplus.navigate.depth import RENDERERS as DEPTH_RENDERERS
-        from periplus.navigate.depth import listed as depth_listed
-        from periplus.navigate.depth import run as run_depth
-
-        if args.ids and not args.entrances:
-            parser.error("--ids prints the entrances; give --entrances too")
-        measured = run_depth(
-            start=Path.cwd(),
-            env=os.environ,
-            ids=args.id,
-            map_path=args.map,
-            hub=HUB if args.hub is None else args.hub,
-            through=args.through,
-            piped=args.piped,
-            entrances=args.entrances,
-        )
-        return _emit(args, DEPTH_RENDERERS, measured, depth_listed)
-
-    if args.command == "reach":
-        from periplus.navigate.reach import RENDERERS as REACH_RENDERERS
-        from periplus.navigate.reach import listed as reach_listed
-        from periplus.navigate.reach import run as run_reach
-
-        reached = run_reach(
-            start=Path.cwd(),
-            env=os.environ,
-            ids=args.id,
-            map_path=args.map,
-            direction=args.direction,
-            depth=args.depth,
-            hub=HUB if args.hub is None else args.hub,
-            through=args.through,
-            touch=args.touch,
-            full=args.full,
-            limit=0 if args.ids else args.limit,
-            piped=args.piped,
-        )
-        return _emit(args, REACH_RENDERERS, reached, reach_listed)
-
-    if args.command in ("neighbors", "affected"):
-        from periplus.navigate.walk import RENDERERS as WALK_RENDERERS
-        from periplus.navigate.walk import CauseReport, WalkReport, run_cause
-        from periplus.navigate.walk import listed as walk_listed
-        from periplus.navigate.walk import run as run_walk
-
-        walked: WalkReport | CauseReport
-        if args.raw:
-            if args.hub is not None or args.through or args.touch or args.full:
-                parser.error("--hub, --through, --touch and --full walk by cause; --raw takes none")
-            if len(args.id) != 1:
-                parser.error("--raw walks from one ID")
-            limit = 50 if args.limit is None else args.limit
-            walked = run_walk(
-                start=Path.cwd(),
-                env=os.environ,
-                node_id=args.id[0],
-                direction="out" if args.command == "neighbors" else "in",
-                depth=args.depth,
-                kinds=args.kind,
-                limit=0 if args.ids else limit,
-                map_path=args.map,
-            )
-        else:
-            walked = run_cause(
-                start=Path.cwd(),
-                env=os.environ,
-                ids=args.id,
-                toward="off" if args.command == "neighbors" else "by",
-                depth=args.depth,
-                kinds=args.kind,
-                limit=0 if args.ids else args.limit,
-                map_path=args.map,
-                hub=HUB if args.hub is None else args.hub,
-                through=args.through,
-                touch=args.touch,
-                full=args.full,
-                piped=args.piped,
-            )
-        return _emit(args, WALK_RENDERERS, walked, walk_listed)
-
-    if args.command == "only":
-        from periplus.navigate.only import RENDERERS as ONLY_RENDERERS
-        from periplus.navigate.only import listed as only_listed
-        from periplus.navigate.only import run as run_only
-
-        kept = run_only(
-            start=Path.cwd(),
-            env=os.environ,
-            ids=args.id,
-            map_path=args.map,
-            hub=HUB if args.hub is None else args.hub,
-            through=args.through,
-        )
-        return _emit(args, ONLY_RENDERERS, kept, only_listed)
-
-    if args.command == "hubs":
-        from periplus.navigate.hubs import RENDERERS as HUBS_RENDERERS
-        from periplus.navigate.hubs import listed as hubs_listed
-        from periplus.navigate.hubs import run as run_hubs
-
-        stopped = run_hubs(
-            start=Path.cwd(),
-            env=os.environ,
-            ids=args.id,
-            toward=args.direction,
-            depth=args.depth,
-            hub=HUB if args.hub is None else args.hub,
-            map_path=args.map,
-            through=args.through,
-        )
-        return _emit(args, HUBS_RENDERERS, stopped, hubs_listed)
-
-    if args.command == "members":
-        from periplus.navigate.members import RENDERERS as MEMBERS_RENDERERS
-        from periplus.navigate.members import listed as members_listed
-        from periplus.navigate.members import run as run_members
-
-        held = run_members(
-            start=Path.cwd(), env=os.environ, ids=args.id, types=args.type, map_path=args.map
-        )
-        return _emit(args, MEMBERS_RENDERERS, held, members_listed)
-
-    if args.command == "pieces":
-        from periplus.navigate.pieces import RENDERERS as PIECES_RENDERERS
-        from periplus.navigate.pieces import listed as pieces_listed
-        from periplus.navigate.pieces import run as run_pieces
-
-        split = run_pieces(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
-        return _emit(args, PIECES_RENDERERS, split, pieces_listed, grouped=True)
-
-    if args.command == "count":
-        from periplus.navigate.count import RENDERERS as COUNT_RENDERERS
-        from periplus.navigate.count import run as run_count
-
-        counted = run_count(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
-        sys.stdout.write(COUNT_RENDERERS[args.format](counted))
-        return counted.exit_code
-
-    if args.command == "in":
-        from periplus.navigate.inside import RENDERERS as IN_RENDERERS
-        from periplus.navigate.inside import listed as in_listed
-        from periplus.navigate.inside import run as run_in
-
-        found_in = run_in(
-            start=Path.cwd(), env=os.environ, paths=args.file, types=args.type, map_path=args.map
-        )
-        return _emit(args, IN_RENDERERS, found_in, in_listed)
-
-    if args.command == "at":
-        from periplus.navigate.at import RENDERERS as AT_RENDERERS
-        from periplus.navigate.at import listed as at_listed
-        from periplus.navigate.at import run as run_at
-
-        found_at = run_at(start=Path.cwd(), env=os.environ, places=args.place, map_path=args.map)
-        return _emit(args, AT_RENDERERS, found_at, at_listed)
-
-    if args.command == "files":
-        from periplus.navigate.files import RENDERERS as FILES_RENDERERS
-        from periplus.navigate.files import run as run_files
-
-        holding = run_files(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
-        sys.stdout.write(FILES_RENDERERS[args.format](holding))
-        return holding.exit_code
-
-    if args.command == "undescribed":
-        from periplus.navigate.undescribed import RENDERERS as BARE_RENDERERS
-        from periplus.navigate.undescribed import listed as bare_listed
-        from periplus.navigate.undescribed import run as run_bare
-
-        bare = run_bare(
-            start=Path.cwd(),
-            env=os.environ,
-            ids=args.id,
-            by=args.by,
-            map_path=args.map,
-            parts_too=args.parts_too,
-        )
-        return _emit(args, BARE_RENDERERS, bare, bare_listed)
-
-    if args.command == "stamp":
-        from periplus.navigate.fingerprint import STAMP_RENDERERS
-        from periplus.navigate.fingerprint import stamp as run_stamp
-
-        stamped = run_stamp(start=Path.cwd(), env=os.environ, every=args.all, map_path=args.map)
-        sys.stdout.write(STAMP_RENDERERS[args.format](stamped))
-        return stamped.exit_code
-
-    if args.command == "stale":
-        from periplus.navigate.fingerprint import STALE_RENDERERS
-        from periplus.navigate.fingerprint import listed as stale_listed
-        from periplus.navigate.fingerprint import stale as run_stale
-
-        aged = run_stale(start=Path.cwd(), env=os.environ, map_path=args.map)
-        return _emit(args, STALE_RENDERERS, aged, stale_listed)
-
-    if args.command == "order":
-        from periplus.navigate.order import RENDERERS as ORDER_RENDERERS
-        from periplus.navigate.order import listed as order_listed
-        from periplus.navigate.order import run as run_order
-
-        ordered = run_order(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
-        return _emit(args, ORDER_RENDERERS, ordered, order_listed)
-
-    if args.command == "slice":
-        from periplus.navigate.slice import RENDERERS as SLICE_RENDERERS
-        from periplus.navigate.slice import listed as slice_listed
-        from periplus.navigate.slice import run as run_slice
-
-        if args.start and args.id:
-            parser.error("--from takes the starts; give no WORDS with it")
-        if args.direction in ("out", "in"):
-            parser.error(
-                "--direction out and in followed raw edges; slice now walks by cause: "
-                "--direction off for what the starts set off, by for what sets them off"
-            )
-        if args.ids and args.out is not None:
-            parser.error("--ids prints the ids --out would write; give one of them")
-        sliced = run_slice(
-            start=Path.cwd(),
-            env=os.environ,
-            ids=args.id,
-            prefixes=args.path,
-            direction=args.direction,
-            depth=args.depth,
-            kinds=args.kind,
-            limit=0 if args.ids else args.limit,
-            out=args.out,
-            map_path=args.map,
-            types=args.type,
-            starts=args.starts,
-            support=args.support,
-            from_ids=args.start or (),
-            piped=args.piped,
-            hub=HUB if args.hub is None else args.hub,
-            through=args.through,
-            touch=args.touch,
-        )
-        return _emit(args, SLICE_RENDERERS, sliced, slice_listed)
-
-    if args.command == "extract":
-        from periplus.navigate.extract import RENDERERS as EXTRACT_RENDERERS
-        from periplus.navigate.extract import run as run_extract
-
-        taken = run_extract(
-            start=Path.cwd(), env=os.environ, ids=args.id, out=args.out, map_path=args.map
-        )
-        sys.stdout.write(EXTRACT_RENDERERS[args.format](taken))
-        return taken.exit_code
-
-    if args.command in ("join", "common", "minus"):
-        from periplus.navigate.sets import RENDERERS as SETS_RENDERERS
-        from periplus.navigate.sets import listed as sets_listed
-        from periplus.navigate.sets import run as run_sets
-
-        combined = run_sets(
-            start=Path.cwd(), env=os.environ, command=args.command, paths=args.maps, out=args.out
-        )
-        return _emit(args, SETS_RENDERERS, combined, sets_listed)
-
-    if args.command == "diff":
-        from periplus.navigate.diff import CHANGES
-        from periplus.navigate.diff import RENDERERS as DIFF_RENDERERS
-        from periplus.navigate.diff import listed as diff_listed
-        from periplus.navigate.diff import run as run_diff
-
-        if args.change and not args.ids:
-            parser.error("--change picks what --ids prints; give --ids too")
-        if args.by_rule and args.ids:
-            parser.error("--by-rule groups the report; --ids prints ids only, so give one")
-        compared = run_diff(
-            start=Path.cwd(),
-            env=os.environ,
-            old=args.old,
-            new=args.new,
-            limit=0 if args.ids else args.limit,
-            changes=args.change or CHANGES,
-            by_rule=args.by_rule,
-        )
-        return _emit(args, DIFF_RENDERERS, compared, diff_listed)
-
-    if args.command == "export":
-        from periplus.navigate.export import RENDERERS as EXPORT_RENDERERS
-        from periplus.navigate.export import run as run_export
-
-        exported = run_export(
-            start=Path.cwd(), env=os.environ, format=args.format, map_path=args.map
-        )
-        sys.stdout.write(exported.text)
-        sys.stderr.write(EXPORT_RENDERERS[args.report](exported))
-        return exported.exit_code
-
-    if args.command == "path":
-        from periplus.navigate.path import RENDERERS as PATH_RENDERERS
-        from periplus.navigate.path import run as run_path
-
-        chained = run_path(
-            start=Path.cwd(),
-            env=os.environ,
-            from_id=args.source,
-            to_id=args.target,
-            kinds=args.kind,
-            limit=args.limit,
-            map_path=args.map,
-        )
-        sys.stdout.write(PATH_RENDERERS[args.format](chained))
-        return chained.exit_code
+    if args.command in _WALK_COMMANDS:
+        return _WALK_COMMANDS[args.command](call)
 
     # Startup step 3. Imported here and never at module level: everything below this line reaches
     # `ruamel.yaml` and `platformdirs`, and the check above is what makes reaching them safe.

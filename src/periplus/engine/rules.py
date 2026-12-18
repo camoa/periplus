@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from dataclasses import field as _field
 from fnmatch import fnmatchcase
 from functools import partial
 from itertools import chain, islice, product
@@ -170,6 +171,220 @@ class FoundEdge:
     attributes: tuple[tuple[str, Any], ...] = ()
 
 
+
+@dataclass(slots=True)
+class _FileRun:
+    """What one run of the file rules holds: its inputs, what it found, and each file's text,
+    tree, data, path values, sections, spans and searches, read once."""
+
+    listings: Listings
+    rule_set: RuleSet
+    packs: Sequence[LoadedPack]
+    folders: Mapping[str, tuple[str, ...]]
+    watch: SlowWatch
+    file_types: FileTypes
+    picking: tuple[Any, ...]
+    nodes: list[FoundNode] = _field(default_factory=list)
+    edges: list[FoundEdge] = _field(default_factory=list)
+    skipped: list[Skipped] = _field(default_factory=list)
+    filtered: set[tuple[str, str]] = _field(default_factory=set)
+    contents: dict[str, dict[str, Entry]] = _field(default_factory=dict)
+    trees: dict[str, ParsedFile] = _field(default_factory=dict)
+    texts: dict[str, str] = _field(default_factory=dict)
+    paths: dict[tuple[str, str], dict[str, str]] = _field(default_factory=dict)
+    sections: dict[tuple[str, str], list[tuple[str, int, int]]] = _field(default_factory=dict)
+    spans: dict[tuple[str, str], list[Span]] = _field(default_factory=dict)
+    matched: dict[tuple[tuple[str, str], str, int, tuple[str, ...]], list[re.Match[str]]] = _field(
+        default_factory=dict
+    )
+    bound: dict[str, list[tuple[int, str, str]]] = _field(default_factory=dict)
+    selected: dict[tuple[str, str], set[str]] = _field(default_factory=dict)
+    constants: dict[tuple[str, str], str] = _field(default_factory=dict)
+    # The reference rule whose enclosing rules were last worked out, with them.
+    enclosing: tuple[Rule, list[tuple[Rule, bool]]] | None = None
+
+
+def _paths_of(run: _FileRun, file: str, filetype: str, info: FileInfo) -> dict[str, str]:
+    """The settings values and the file's path values for its type, worked out once."""
+    own = (file, filetype)
+    if own not in run.paths:
+        given = _path_values(file, info, run.rule_set, run.folders)
+        run.paths[own] = {**run.rule_set.values, **given}
+    return run.paths[own]
+
+
+def _parse_constants(
+    run: _FileRun,
+    rule: Rule,
+    grammar: Grammar,
+    info: FileInfo,
+    holders: Mapping[str, tuple[Rule, ...]],
+    file: str,
+) -> None:
+    """Parse the file, when it is not parsed yet, and collect the constants it declares."""
+    if (file, rule.filetype) not in run.paths or file not in run.trees:
+        run.watch.begin(f"the parse of file type {rule.filetype}", file)
+    paths = _paths_of(run, file, rule.filetype, info)
+    if file not in run.trees:
+        source = read_file(run.listings.root / file, file)
+        run.trees[file] = parse_file(source, grammar, paths, run.constants)
+        _collect(run.trees[file], grammar, holders, run.rule_set, run.constants)
+
+
+def _collect_constants(run: _FileRun) -> None:
+    """Parse every file a tree rule reads and collect its constants before any rule runs, so a
+    constant declared in a file read after its use is found."""
+    rule_set = run.rule_set
+    for rule in rule_set.rules:
+        grammar = rule_set.grammars.get(rule.filetype)
+        tree_rule = rule.declaration or rule.attribute or rule.annotation or rule.reference
+        if not (rule.supported and rule.text is None and tree_rule and grammar):
+            continue
+        if not grammar.constant_declaration:
+            continue
+        info = rule_set.files.get(rule.filetype, FileInfo())
+        everyone = frozenset(p.name.pack for p in run.packs)
+        holders = _holder_rules(rule_set, rule.filetype, everyone)
+        for file, _, _ in _matches(run.listings, rule, *run.picking):
+            _parse_constants(run, rule, grammar, info, holders, file)
+    run.watch.end()
+
+
+def _file_text_rule(
+    run: _FileRun,
+    rule: Rule,
+    pattern: re.Pattern[str],
+    info: FileInfo,
+    file: str,
+    stem: str,
+    timed: str,
+) -> int:
+    """Run a text rule on one file; the number of fires."""
+    own, watch = (file, rule.filetype), run.watch
+    if file not in run.texts:
+        run.texts[file] = load_text(run.listings.root / file, file)
+    text = run.texts[file]
+    if own not in run.sections:
+        watch.begin(f"the sections of file type {rule.filetype}", file)
+        run.sections[own] = _sections(text, info.sections)
+        begins = partial(_span_begins, watch, file)
+        run.spans[own] = _spans(text, info.spans, run.sections[own], begins)
+        watch.begin(timed, file)
+    # Rules that share a pattern, as anchored rules do, search the file once.
+    searched = (own, pattern.pattern, pattern.flags, rule.reads_sections)
+    if searched not in run.matched:
+        found = _outside(pattern, text, run.sections[own], rule.reads_sections)
+        run.matched[searched] = list(found)
+    stemmed = {**run.paths[own], "file_stem": stem}
+    read_from = (text, stemmed, run.sections[own], run.spans[own])
+    made = (run.nodes, run.edges, run.bound.setdefault(file, []), run.skipped)
+    return _texts(rule, run.matched[searched], run.rule_set, file, read_from, *made)
+
+
+def _reference_scope(
+    run: _FileRun, rule: Rule
+) -> tuple[Mapping[tuple[str, str], set[str]], list[tuple[Rule, bool]]]:
+    """The files each declaration rule reads, and the rules that may enclose a reference of the
+    rule, each worked out once."""
+    for other in run.rule_set.rules:
+        owner = (other.pack, other.name)
+        if other.supported and other.declaration and owner not in run.selected:
+            hits = _matches(run.listings, other, *run.picking)
+            run.selected[owner] = {found[0] for found in hits}
+    if run.enclosing is None or run.enclosing[0] is not rule:
+        run.enclosing = (rule, _enclosers(rule, run.rule_set, run.packs))
+    return run.selected, run.enclosing[1]
+
+
+def _file_tree_rule(run: _FileRun, rule: Rule, file: str, within: frozenset[str]) -> int:
+    """Run a tree rule on one file, parsed once; the number of fires."""
+    rule_set = run.rule_set
+    grammar = rule_set.grammars[rule.filetype]
+    if file not in run.trees:
+        source = read_file(run.listings.root / file, file)
+        paths = run.paths[(file, rule.filetype)]
+        run.trees[file] = parse_file(source, grammar, paths, run.constants)
+    parsed = run.trees[file]
+    if rule.reference:
+        selected, enclosing = _reference_scope(run, rule)
+        found_in = (selected, enclosing, run.edges, run.skipped)
+        return _references(rule, rule_set, grammar, file, parsed, run.packs, *found_in)
+    tree = (grammar, file, parsed, within)
+    found = (run.nodes, run.edges, run.skipped)
+    if rule.annotation:
+        return _annotations(rule, rule_set, *tree, *found)
+    if rule.attribute:
+        return _attributes(rule, rule_set, *tree, *found)
+    return _declarations(rule, rule_set, *tree, run.nodes, run.edges, run.skipped)
+
+
+def _data_of(run: _FileRun, rule: Rule, file: str) -> dict[str, Entry]:
+    """The file's content as data, read once, when the rule reads content; else nothing."""
+    if not (rule.where or rule.attributes or rule.edges or rule.each is not None):
+        return {}
+    if file not in run.contents:
+        named = run.file_types.named(rule.filetype)
+        form = min((k.format for k in named if k.reader == "data"), default=None)
+        reader = DATA_READERS[form or SHORT_FORM_FORMAT]
+        run.contents[file] = reader(run.listings.root / file, file)
+    return run.contents[file]
+
+
+def _entry_fires(rule: Rule, scope: Any, name: str, mapping: Any) -> bool:
+    """Whether every ``where`` condition of a data rule holds for the entry."""
+    if not all(_holds(scope, name, mapping, c) for c in rule.where if not isinstance(c, InTable)):
+        return False
+    return not (rule.where and _captured(rule.where, name, {}) is None)
+
+
+def _entry_values(
+    rule: Rule, paths: Mapping[str, str], stem: str, key: str | None, line: int
+) -> dict[str, str]:
+    """The names a data rule's fire may name: the path values, the file stem, the line, the
+    entry's key, and each value the rule declares."""
+    values = {**paths, "file_stem": stem, FIRE_LINE: str(line)}
+    values.update({} if key is None else {"key": key})
+    for value in rule.values:
+        given = _value(value, values)
+        if given is not None:
+            values[value.name] = given
+    return values
+
+
+def _file_data_rule(run: _FileRun, rule: Rule, file: str, stem: str) -> int:
+    """Run a data rule on one file; the number of fires."""
+    paths = run.paths[(file, rule.filetype)]
+    fired = 0
+    for key, line, scope, mapping in _entries(rule.each, _data_of(run, rule, file)):
+        if not _entry_fires(rule, scope, key or stem, mapping):
+            continue
+        fired += 1
+        values = _entry_values(rule, paths, stem, key, line)
+        node_id = _fill(rule.id_template, values)
+        # Only the entry's own empty key is a row: an empty value is a filter.
+        empty = key == "" and "key" in PLACEHOLDER.findall(rule.id_template or "")
+        if empty:
+            run.skipped.append((file, line, rule.name, "id: no value for key"))
+        if node_id is None or empty:
+            continue
+        node_id = _reshape(node_id, rule.normalize, values=values)
+        lists = (run.nodes, run.edges, run.skipped)
+        if _found(rule, run.rule_set, file, node_id, (key, line), scope, *lists, values):
+            run.filtered.add((rule.pack, rule.name))
+    return fired
+
+
+def _unfilled_rows(
+    rule: Rule, unfilled: Sequence[tuple[str, list[str], int]], fired: int
+) -> Iterator[Skipped]:
+    """A row for each pattern that does not compile once filled, on each file the rule fired on:
+    a step runs only where the rule fires, so a file it fired nothing on lists no row."""
+    ends = [start for _, _, start in unfilled[1:]] + [fired] if unfilled else []
+    for (file, patterns, start), end in zip(unfilled, ends, strict=True):
+        if end > start:
+            yield from ((file, 1, rule.name, _UNFILLED.format(p)) for p in patterns)
+
+
 def run_file_rules(
     listings: Listings,
     rule_set: RuleSet,
@@ -210,50 +425,14 @@ def run_file_rules(
 
     ``watch`` times each rule on each file, and a file's sections and each of its spans apart.
     """
-    root = listings.root
-    nodes: list[FoundNode] = []
-    edges: list[FoundEdge] = []
-    fires: dict[tuple[str, str], int] = {}
-    contents: dict[str, dict[str, Entry]] = {}
-    trees: dict[str, ParsedFile] = {}
-    texts: dict[str, str] = {}
-    paths: dict[tuple[str, str], dict[str, str]] = {}
-    sections: dict[tuple[str, str], list[tuple[str, int, int]]] = {}
-    spans: dict[tuple[str, str], list[Span]] = {}
-    matched: dict[tuple[tuple[str, str], str, int, tuple[str, ...]], list[re.Match[str]]] = {}
-    bound: dict[str, list[tuple[int, str, str]]] = {}
     read: set[str] = set()
     removed: set[str] = set()
-    filtered: set[tuple[str, str]] = set()
-    skipped: list[Skipped] = []
-    selected: dict[tuple[str, str], set[str]] = {}
     file_types = FileTypes.build(packs, selection.extensions)
     picked: dict[_PickKey, _Picked] = {}
     picking = (file_types, folders, selection, read, removed, picked)
-    constants: dict[tuple[str, str], str] = {}
-    # Every file a tree rule reads is parsed and its constants collected before any rule runs, so
-    # a constant declared in a file read after its use is found.
-    for rule in rule_set.rules:
-        grammar = rule_set.grammars.get(rule.filetype)
-        tree_rule = rule.declaration or rule.attribute or rule.annotation or rule.reference
-        if not (rule.supported and rule.text is None and tree_rule and grammar):
-            continue
-        if not grammar.constant_declaration:
-            continue
-        info = rule_set.files.get(rule.filetype, FileInfo())
-        holders = _holder_rules(rule_set, rule.filetype, frozenset(p.name.pack for p in packs))
-        for file, _, _ in _matches(listings, rule, *picking):
-            own = (file, rule.filetype)
-            if own not in paths or file not in trees:
-                watch.begin(f"the parse of file type {rule.filetype}", file)
-            if own not in paths:
-                paths[own] = {**rule_set.values, **_path_values(file, info, rule_set, folders)}
-            if file not in trees:
-                trees[file] = parse_file(
-                    read_file(root / file, file), grammar, paths[own], constants
-                )
-                _collect(trees[file], grammar, holders, rule_set, constants)
-    watch.end()
+    run = _FileRun(listings, rule_set, packs, folders, watch, file_types, picking)
+    _collect_constants(run)
+    fires: dict[tuple[str, str], int] = {}
     for rule in sorted(rule_set.rules, key=lambda one: not one.bindings):
         if not rule.supported or rule.matches_type:
             continue
@@ -261,110 +440,278 @@ def run_file_rules(
         info = rule_set.files.get(rule.filetype, FileInfo())
         # Each file's patterns that do not compile once filled, and the fires before the file.
         unfilled: list[tuple[str, list[str], int]] = []
-        enclosing: list[tuple[Rule, bool]] | None = None
         within = _within(rule.pack, packs)
         timed = f"rule {rule.name} of rutter {rule.pack}"
         for file, stem, _ in _matches(listings, rule, *picking):
             watch.begin(timed, file)
-            own = (file, rule.filetype)
-            if own not in paths:
-                paths[own] = {**rule_set.values, **_path_values(file, info, rule_set, folders)}
-            unfilled.append((file, _uncompiled(rule, rule_set, info, paths[own]), fired))
+            paths = _paths_of(run, file, rule.filetype, info)
+            unfilled.append((file, _uncompiled(rule, rule_set, info, paths), fired))
             if rule.text is not None:
-                if file not in texts:
-                    texts[file] = load_text(root / file, file)
-                if own not in sections:
-                    watch.begin(f"the sections of file type {rule.filetype}", file)
-                    sections[own] = _sections(texts[file], info.sections)
-                    spans[own] = _spans(
-                        texts[file],
-                        info.spans,
-                        sections[own],
-                        partial(_span_begins, watch, file),
-                    )
-                    watch.begin(timed, file)
-                # Rules that share a pattern, as anchored rules do, search the file once.
-                searched = (own, rule.text.pattern, rule.text.flags, rule.reads_sections)
-                if searched not in matched:
-                    reads = rule.reads_sections
-                    matched[searched] = list(_outside(rule.text, texts[file], sections[own], reads))
-                stemmed = {**paths[own], "file_stem": stem}
-                read_from = (texts[file], stemmed, sections[own], spans[own])
-                made = (nodes, edges, bound.setdefault(file, []), skipped)
-                fired += _texts(rule, matched[searched], rule_set, file, read_from, *made)
-                continue
-            if rule.declaration or rule.attribute or rule.annotation or rule.reference:
-                grammar = rule_set.grammars[rule.filetype]
-                if file not in trees:
-                    source = read_file(root / file, file)
-                    trees[file] = parse_file(source, grammar, paths[own], constants)
-                tree = (grammar, file, trees[file], within)
-                if rule.reference:
-                    for other in rule_set.rules:
-                        owner = (other.pack, other.name)
-                        if other.supported and other.declaration and owner not in selected:
-                            hits = _matches(listings, other, *picking)
-                            selected[owner] = {found[0] for found in hits}
-                    if enclosing is None:
-                        enclosing = _enclosers(rule, rule_set, packs)
-                    found_in = (selected, enclosing, edges, skipped)
-                    fired += _references(
-                        rule, rule_set, grammar, file, trees[file], packs, *found_in
-                    )
-                elif rule.annotation:
-                    found = (nodes, edges, skipped)
-                    fired += _annotations(rule, rule_set, *tree, *found)
-                elif rule.attribute:
-                    found = (nodes, edges, skipped)
-                    fired += _attributes(rule, rule_set, *tree, *found)
-                else:
-                    fired += _declarations(rule, rule_set, *tree, nodes, edges, skipped)
-                continue
-            data: dict[str, Entry] = {}
-            if rule.where or rule.attributes or rule.edges or rule.each is not None:
-                if file not in contents:
-                    named = file_types.named(rule.filetype)
-                    form = min((k.format for k in named if k.reader == "data"), default=None)
-                    contents[file] = DATA_READERS[form or SHORT_FORM_FORMAT](root / file, file)
-                data = contents[file]
-            for key, line, scope, mapping in _entries(rule.each, data):
-                if not all(
-                    _holds(scope, key or stem, mapping, c)
-                    for c in rule.where
-                    if not isinstance(c, InTable)
-                ) or (rule.where and _captured(rule.where, key or stem, {}) is None):
-                    continue
-                fired += 1
-                values = {**paths[own], "file_stem": stem, FIRE_LINE: str(line)}
-                values.update({} if key is None else {"key": key})
-                for value in rule.values:
-                    given = _value(value, values)
-                    if given is not None:
-                        values[value.name] = given
-                node_id = _fill(rule.id_template, values)
-                # Only the entry's own empty key is a row: an empty value is a filter.
-                in_id = set(PLACEHOLDER.findall(rule.id_template or ""))
-                empty = ["key"] if key == "" and "key" in in_id else []
-                if node_id is None or empty:
-                    if empty:
-                        row = f"id: no value for {', '.join(empty)}"
-                        skipped.append((file, line, rule.name, row))
-                    continue
-                node_id = _reshape(node_id, rule.normalize, values=values)
-                fire = (key, line)
-                lists = (nodes, edges, skipped)
-                if _found(rule, rule_set, file, node_id, fire, scope, *lists, values):
-                    filtered.add((rule.pack, rule.name))
+                fired += _file_text_rule(run, rule, rule.text, info, file, stem, timed)
+            elif rule.declaration or rule.attribute or rule.annotation or rule.reference:
+                fired += _file_tree_rule(run, rule, file, within)
+            else:
+                fired += _file_data_rule(run, rule, file, stem)
         watch.end()
-        # A step runs only where the rule fires, so a file it fired nothing on lists no row.
-        ends = [start for _, _, start in unfilled[1:]] + [fired] if unfilled else []
-        for (file, patterns, start), end in zip(unfilled, ends, strict=True):
-            if end > start:
-                skipped.extend((file, 1, rule.name, _UNFILLED.format(p)) for p in patterns)
+        run.skipped.extend(_unfilled_rows(rule, unfilled, fired))
         fires[(rule.pack, rule.name)] = fired
-    broken = sorted(file for file, parsed in trees.items() if parsed.broken)
-    opened = sorted({*contents, *trees, *texts})
-    return nodes, edges, fires, opened, read, removed, broken, sorted(skipped), filtered
+    broken = sorted(file for file, parsed in run.trees.items() if parsed.broken)
+    opened = sorted({*run.contents, *run.trees, *run.texts})
+    found = (run.nodes, run.edges, fires, opened, read, removed, broken)
+    return *found, sorted(run.skipped), run.filtered
+
+
+
+
+
+
+@dataclass(slots=True)
+class _MapRun:
+    """What one run of the map rules holds: what the file rules found, and what the passes made
+    and noted so far."""
+
+    rule_set: RuleSet
+    nodes: Sequence[FoundNode]
+    ends: list[FoundEdge]
+    known: set[str]
+    # Only the file rules' values: a value a map rule wrote, read back, could grow every pass.
+    held: _EdgeValues
+    placing: bool
+    seed: frozenset[str]
+    withheld: Mapping[str, str] | None
+    watch: SlowWatch | None
+    fires: dict[tuple[str, str], int]
+    made_nodes: list[FoundNode] = _field(default_factory=list)
+    made_edges: list[FoundEdge] = _field(default_factory=list)
+    seen: set[_Record] = _field(default_factory=set)
+    passes: list[MapPass] = _field(default_factory=list)
+    missed: set[tuple[str, str, str]] = _field(default_factory=set)
+    # Each rule's pack and name, matched id, and the withheld id its follow named.
+    hits: set[tuple[str, str, str, str]] = _field(default_factory=set)
+    # Each rule, matched id, and the id a prefixes walk without every stopped at, or passed over.
+    crossed: set[tuple[str, str, bool, str]] = _field(default_factory=set)
+    skips: set[Skipped] = _field(default_factory=set)
+    # Each record a pass made, with that pass and the id its rule matched; each rule's last pass.
+    made_in: dict[_Record, tuple[int, str]] = _field(default_factory=dict)
+    ran: dict[tuple[str, str], int] = _field(default_factory=dict)
+    # What each rule gave in the pass, new or not, by the id it matched.
+    gave: dict[tuple[str, str], dict[_Record, str]] = _field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _PassIndex:
+    """The map as one pass reads it, as of the pass start: the types and places of each id, the
+    ids map rules made that no file rule found, the ids an edge step reaches, the places of each
+    edge a step walks, and the ids of each matched type, filled as rules ask."""
+
+    typed: dict[str, set[str]]
+    places: dict[str, set[tuple[str, int]]]
+    unread: frozenset[str]
+    out: dict[tuple[str, str, str], set[str]]
+    walked: dict[tuple[str, str, str], set[tuple[str, int]]]
+    by_type: dict[str, set[str]]
+    candidates: dict[str, list[str]]
+
+
+def _map_rules(rule_set: RuleSet) -> tuple[list[Rule], list[Rule]]:
+    """The supported map rules that withhold nothing, and those of them that only mark: they
+    emit no node and no edge, or set ``resolution``."""
+    rules = [
+        rule
+        for rule in rule_set.rules
+        if rule.supported and rule.matches_type and not rule.withholds
+    ]
+    marking = [
+        rule
+        for rule in rules
+        if not (rule.edges or rule.node_type)
+        or any(name == "resolution" for name, _ in rule.templates)
+    ]
+    return rules, marking
+
+
+def _pass_index(run: _MapRun) -> _PassIndex:
+    """Index the map for one pass."""
+    known = run.known
+    typed: dict[str, set[str]] = {}
+    places: dict[str, set[tuple[str, int]]] = {}
+    for node in (*run.nodes, *run.made_nodes):
+        if node.id in known and not node.attribute_only:
+            typed.setdefault(node.id, set()).add(node.type)
+            places.setdefault(node.id, set()).add((node.file, node.line))
+    found = set(typed)
+    # The ids map rules made that no file rule found: a walk stops there, as it reads none.
+    unread = run.seed | (frozenset(node.id for node in run.made_nodes) - known)
+    out: dict[tuple[str, str, str], set[str]] = {}
+    # The places of each edge a step walks, by kind, from and to, for a place step.
+    walked: dict[tuple[str, str, str], set[tuple[str, int]]] = {}
+    for edge in (*run.ends, *(_landed_end(edge, found) for edge in run.made_edges)):
+        if edge.source not in known or edge.target not in known:
+            continue
+        out.setdefault(("edge", edge.kind, edge.source), set()).add(edge.target)
+        out.setdefault(("incoming_edge", edge.kind, edge.target), set()).add(edge.source)
+        if run.placing:
+            at = (edge.file, edge.line)
+            walked.setdefault((edge.kind, edge.source, edge.target), set()).add(at)
+    by_type: dict[str, set[str]] = {}
+    for node_id, names in typed.items():
+        for name in names:
+            by_type.setdefault(name, set()).add(node_id)
+    return _PassIndex(typed, places, unread, out, walked, by_type, {})
+
+
+def _map_node(
+    run: _MapRun,
+    index: _PassIndex,
+    rule: Rule,
+    node_id: str,
+    given: dict[_Record, str],
+    added: list[_Record],
+) -> int:
+    """Run a map rule on one id it matches; how many of its walks made a new record."""
+    values = _captured(rule.where, node_id, dict(run.rule_set.values))
+    if values is None:
+        return 0
+    walk: set[tuple[bool, str]] = set()
+    more = (run.known, index.out, None, run.held, index.unread, walk)
+    if any(_follow(chain, node_id, dict(values), *more) for chain in rule.unless):
+        run.crossed.update((rule.name, node_id, *step) for step in walk)
+        return 0
+    misses: set[str] = set()
+    followed = _follow(
+        rule.follow, node_id, values, run.known, index.out, misses, run.held, index.unread, walk
+    )
+    run.missed.update((rule.name, node_id, miss) for miss in misses)
+    withheld = run.withheld
+    if withheld:
+        run.hits.update(
+            (rule.pack, rule.name, node_id, miss)
+            for miss in misses
+            if miss in withheld and withheld[miss] not in rule.yields_to
+        )
+    count = 0
+    for reached, captured, placed in followed:
+        if any(_follow(chain, reached, dict(captured), *more) for chain in rule.unless_matched):
+            continue
+        made = [
+            record
+            for place in sorted(index.walked[placed] if placed else index.places[node_id])
+            for record in _made(
+                rule, run.rule_set, node_id, reached, captured, place, index.typed, run.skips
+            )
+        ]
+        for record in made:
+            given.setdefault(record, node_id)
+        new = [record for record in made if record not in run.seen]
+        run.seen.update(new)
+        added.extend(new)
+        run.made_in.update((record, (len(run.passes) + 1, node_id)) for record in new)
+        count += bool(new)
+    run.crossed.update((rule.name, node_id, *step) for step in walk)
+    return count
+
+
+def _map_rule(run: _MapRun, index: _PassIndex, rule: Rule, added: list[_Record]) -> int:
+    """Run a map rule on each id of its type and the types below it, in id order; how many of
+    its walks made a new record."""
+    if run.watch is not None:
+        run.watch.begin(f"rule {rule.name} of rutter {rule.pack}", _ON_THE_MAP)
+    run.ran[(rule.pack, rule.name)] = len(run.passes) + 1
+    given = run.gave[(rule.pack, rule.name)] = {}
+    by_type = index.by_type
+    if rule.matches_type not in index.candidates:
+        allowed = (t for t in by_type if _allows(run.rule_set, t, (rule.matches_type,)))
+        ids = set[str]().union(*(by_type[t] for t in allowed))
+        index.candidates[rule.matches_type] = sorted(ids)
+    return sum(
+        _map_node(run, index, rule, node_id, given, added)
+        for node_id in index.candidates[rule.matches_type]
+    )
+
+
+def _map_pass(run: _MapRun, index: _PassIndex, active: Sequence[Rule]) -> list[_Record]:
+    """Run one pass of the rules and note it; the records it made that no pass made before."""
+    added: list[_Record] = []
+    fired: list[tuple[str, str, int]] = []
+    for rule in active:
+        count = _map_rule(run, index, rule, added)
+        if count:
+            fired.append((rule.pack, rule.name, count))
+            run.fires[(rule.pack, rule.name)] += count
+    run.passes.append((len(run.passes) + 1, tuple(fired)))
+    run.made_nodes.extend(record for record in added if isinstance(record, FoundNode))
+    run.made_edges.extend(record for record in added if isinstance(record, FoundEdge))
+    return added
+
+
+def _made_unread(run: _MapRun, index: _PassIndex, added: Sequence[_Record]) -> bool:
+    """Whether the pass made a node it did not read: a type or place of a found id, or an id it
+    cannot read."""
+    typed, places = index.typed, index.places
+    return any(
+        isinstance(r, FoundNode)
+        and not r.attribute_only
+        and (
+            r.type not in typed.get(r.id, ()) or (r.file, r.line) not in places.get(r.id, ())
+            if r.id in run.known
+            else r.id not in index.unread
+        )
+        for r in added
+    )
+
+
+def _map_result(
+    run: _MapRun,
+    places: Mapping[str, set[tuple[str, int]]],
+    rules: Sequence[Rule],
+    made_ids: frozenset[str],
+    ended: dict[tuple[str, str], dict[_Record, str]] | None,
+) -> tuple[
+    list[FoundNode],
+    list[FoundEdge],
+    dict[tuple[str, str], int],
+    list[MapPass],
+    list[Skipped],
+    list[ReadEarly],
+    list[WithheldWalks],
+]:
+    """What ``run_map_rules`` returns once the passes are over."""
+    rule_set, known, seed = run.rule_set, run.known, run.seed
+    if run.watch is not None:
+        run.watch.begin("the rows of the map rules", _ON_THE_MAP)
+    # A seed this run did not make again exists only while the walk's own edge did.
+    gone = seed - made_ids
+    depends = {
+        (file, line, name, _DEPENDS.format(to))
+        for name, start, stopped, to in run.crossed
+        if stopped and to in gone
+        for file, line in places[start]
+    }
+    unread = _unread(rules, rule_set, run.made_nodes, known, run.missed, places)
+    early: list[ReadEarly] = []
+    if run.made_in:
+        finished = _Finished(
+            run.nodes, run.ends, run.made_nodes, run.made_edges, known, run.placing
+        )
+        early = _read_early(
+            rules,
+            rule_set,
+            finished,
+            run.held,
+            seed | (made_ids - known),
+            run.made_in,
+            run.ran,
+            ended,
+        )
+    return (
+        run.made_nodes,
+        run.made_edges,
+        run.fires,
+        run.passes,
+        sorted({*unread, *run.skips, *depends}),
+        early,
+        _walks_to_withheld(run.hits, run.fires, run.withheld or {}),
+    )
 
 
 def run_map_rules(
@@ -427,189 +774,45 @@ def run_map_rules(
 
     ``watch`` times each rule in each pass, on ``the map``.
     """
-    rules = [
-        rule
-        for rule in rule_set.rules
-        if rule.supported and rule.matches_type and not rule.withholds
-    ]
+    rules, marking = _map_rules(rule_set)
     if not rules:
         return [], [], {}, [], [], [], []
-    marking = [
-        rule
-        for rule in rules
-        if not (rule.edges or rule.node_type)
-        or any(name == "resolution" for name, _ in rule.templates)
-    ]
     active, last = [rule for rule in rules if rule not in marking], False
     found = {node.id for node in nodes}
     ends = [_landed_end(edge, found) for edge in edges]
     known = found | {end for edge in ends for end in (edge.source, edge.target)}
-    # Only the file rules' values: a value a map rule wrote, read back, could grow every pass.
-    held = _edge_values_of(ends)
-    placing = any(_places(rule.follow) for rule in rules)
-    made_nodes: list[FoundNode] = []
-    made_edges: list[FoundEdge] = []
-    seen: set[FoundNode | FoundEdge] = set()
-    fires = {(rule.pack, rule.name): 0 for rule in rules}
-    passes: list[MapPass] = []
-    missed: set[tuple[str, str, str]] = set()
-    # Each rule's pack and name, matched id, and the withheld id its follow named.
-    hits: set[tuple[str, str, str, str]] = set()
-    # Each rule, matched id, and the id a prefixes walk without every stopped at, or passed over.
-    crossed: set[tuple[str, str, bool, str]] = set()
-    skips: set[Skipped] = set()
-    # Each record a pass made, with that pass and the id its rule matched; each rule's last pass.
-    made_in: dict[FoundNode | FoundEdge, tuple[int, str]] = {}
-    ran: dict[tuple[str, str], int] = {}
-    # What each rule gave in the pass, new or not, by the id it matched; and as of the end.
-    gave: dict[tuple[str, str], dict[FoundNode | FoundEdge, str]] = {}
-    ended: dict[tuple[str, str], dict[FoundNode | FoundEdge, str]] | None = {}
+    run = _MapRun(
+        rule_set=rule_set,
+        nodes=nodes,
+        ends=ends,
+        known=known,
+        held=_edge_values_of(ends),
+        placing=any(_places(rule.follow) for rule in rules),
+        seed=seed,
+        withheld=withheld,
+        watch=watch,
+        fires={(rule.pack, rule.name): 0 for rule in rules},
+    )
+    # What each rule gave as of the end of the passes.
+    ended: dict[tuple[str, str], dict[_Record, str]] | None = {}
     while True:
-        typed: dict[str, set[str]] = {}
-        places: dict[str, set[tuple[str, int]]] = {}
-        for node in (*nodes, *made_nodes):
-            if node.id in known and not node.attribute_only:
-                typed.setdefault(node.id, set()).add(node.type)
-                places.setdefault(node.id, set()).add((node.file, node.line))
-        found = set(typed)
-        # The ids map rules made that no file rule found: a walk stops there, as it reads none.
-        unread = seed | (frozenset(node.id for node in made_nodes) - known)
-        out: dict[tuple[str, str, str], set[str]] = {}
-        # The places of each edge a step walks, by kind, from and to, for a place step.
-        walked: dict[tuple[str, str, str], set[tuple[str, int]]] = {}
-        for edge in (*ends, *(_landed_end(edge, found) for edge in made_edges)):
-            if edge.source in known and edge.target in known:
-                out.setdefault(("edge", edge.kind, edge.source), set()).add(edge.target)
-                out.setdefault(("incoming_edge", edge.kind, edge.target), set()).add(edge.source)
-                if placing:
-                    walked.setdefault((edge.kind, edge.source, edge.target), set()).add(
-                        (edge.file, edge.line)
-                    )
-        by_type: dict[str, set[str]] = {}
-        for node_id, names in typed.items():
-            for name in names:
-                by_type.setdefault(name, set()).add(node_id)
-        # The ids of each matched type and the types below it, in id order, as of the pass start.
-        candidates: dict[str, list[str]] = {}
-        added: list[FoundNode | FoundEdge] = []
-        fired: list[tuple[str, str, int]] = []
-        for rule in active:
-            if watch is not None:
-                watch.begin(f"rule {rule.name} of rutter {rule.pack}", _ON_THE_MAP)
-            count = 0
-            ran[(rule.pack, rule.name)] = len(passes) + 1
-            given = gave[(rule.pack, rule.name)] = {}
-            if rule.matches_type not in candidates:
-                allowed = (t for t in by_type if _allows(rule_set, t, (rule.matches_type,)))
-                ids = set[str]().union(*(by_type[t] for t in allowed))
-                candidates[rule.matches_type] = sorted(ids)
-            for node_id in candidates[rule.matches_type]:
-                values = _captured(rule.where, node_id, dict(rule_set.values))
-                if values is None:
-                    continue
-                walk: set[tuple[bool, str]] = set()
-                more = (known, out, None, held, unread, walk)
-                if any(_follow(chain, node_id, dict(values), *more) for chain in rule.unless):
-                    crossed.update((rule.name, node_id, *step) for step in walk)
-                    continue
-                misses: set[str] = set()
-                followed = _follow(
-                    rule.follow, node_id, values, known, out, misses, held, unread, walk
-                )
-                missed.update((rule.name, node_id, miss) for miss in misses)
-                if withheld:
-                    hits.update(
-                        (rule.pack, rule.name, node_id, miss)
-                        for miss in misses
-                        if miss in withheld and withheld[miss] not in rule.yields_to
-                    )
-                for reached, captured, placed in followed:
-                    if any(
-                        _follow(chain, reached, dict(captured), *more)
-                        for chain in rule.unless_matched
-                    ):
-                        continue
-                    made = [
-                        record
-                        for place in sorted(walked[placed] if placed else places[node_id])
-                        for record in _made(
-                            rule, rule_set, node_id, reached, captured, place, typed, skips
-                        )
-                    ]
-                    for record in made:
-                        given.setdefault(record, node_id)
-                    new = [record for record in made if record not in seen]
-                    seen.update(new)
-                    added.extend(new)
-                    made_in.update((record, (len(passes) + 1, node_id)) for record in new)
-                    count += bool(new)
-                crossed.update((rule.name, node_id, *step) for step in walk)
-            if count:
-                fired.append((rule.pack, rule.name, count))
-                fires[(rule.pack, rule.name)] += count
-        passes.append((len(passes) + 1, tuple(fired)))
-        made_nodes.extend(record for record in added if isinstance(record, FoundNode))
-        made_edges.extend(record for record in added if isinstance(record, FoundEdge))
+        index = _pass_index(run)
+        added = _map_pass(run, index, active)
         if added and not last:
             continue
         # A pass that added nothing read the finished map; the last pass read it too, unless it
-        # made a node the pass did not read: a type or place of a found id, or an id it cannot read.
-        made_node = any(
-            isinstance(r, FoundNode)
-            and not r.attribute_only
-            and (
-                r.type not in typed.get(r.id, ())
-                or (r.file, r.line) not in places.get(r.id, ())
-                if r.id in known
-                else r.id not in unread
-            )
-            for r in added
-        )
-        ended = None if ended is None or made_node else {**ended, **gave}
+        # made a node the pass did not read.
+        if ended is not None:
+            ended = None if _made_unread(run, index, added) else {**ended, **run.gave}
         if marking and not last:
             active, last = marking, True
             continue
-        made_ids = frozenset(node.id for node in made_nodes)
-        passed = {to for _, _, stopped, to in crossed if not stopped}
+        made_ids = frozenset(node.id for node in run.made_nodes)
+        passed = {to for _, _, stopped, to in run.crossed if not stopped}
         late = (made_ids - known - seed) & passed
         if late:
             return run_map_rules(rule_set, nodes, edges, seed | late, withheld, watch)
-        if watch is not None:
-            watch.begin("the rows of the map rules", _ON_THE_MAP)
-        # A seed this run did not make again exists only while the walk's own edge did.
-        gone = seed - made_ids
-        depends = {
-            (file, line, name, _DEPENDS.format(to))
-            for name, start, stopped, to in crossed
-            if stopped and to in gone
-            for file, line in places[start]
-        }
-        return (
-            made_nodes,
-            made_edges,
-            fires,
-            passes,
-            sorted(
-                {
-                    *_unread(rules, rule_set, made_nodes, known, missed, places),
-                    *skips,
-                    *depends,
-                }
-            ),
-            _read_early(
-                rules,
-                rule_set,
-                _Finished(nodes, ends, made_nodes, made_edges, known, placing),
-                held,
-                seed | (made_ids - known),
-                made_in,
-                ran,
-                ended,
-            )
-            if made_in
-            else [],
-            _walks_to_withheld(hits, fires, withheld or {}),
-        )
+        return _map_result(run, index.places, rules, made_ids, ended)
 
 
 def withhold_found(
@@ -1404,6 +1607,193 @@ def _made(
     return made
 
 
+@dataclass(frozen=True, slots=True)
+class _TextReading:
+    """What every fire of one text rule on one file shares: the rule, the loaded rules, the file,
+    its type's settings, the rule's pack's tables, and the names bound in the file."""
+
+    rule: Rule
+    rule_set: RuleSet
+    file: str
+    info: FileInfo
+    tables: Mapping[str, Mapping[str, str]]
+    names: Mapping[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class _TextFire:
+    """One fire of a text rule: its line, the line of each capture, its values, those of them
+    that are not empty, and the match's captures."""
+
+    line: int
+    lines: Mapping[str, int]
+    values: dict[str, str]
+    present: Mapping[str, str]
+    captures: Mapping[str, str | None]
+
+
+def _text_values(
+    rule: Rule,
+    spans: list[Span],
+    start: int,
+    values: dict[str, str],
+    captures: Mapping[str, str | None],
+) -> None:
+    """Add each value the rule declares to ``values``, in order: the spans that enclose the
+    match at ``start``, or what ``_value`` makes."""
+    for value in rule.values:
+        if value.enclosing is not None:
+            held = _held(spans, value.enclosing, start, value.excluding_own)
+            joined = value.join.join(held)
+            values[value.name] = _reshape(joined, value.normalize, value.case, values)
+            continue
+        made = _value(value, values, captures)
+        if made is not None:
+            values[value.name] = made
+
+
+def _text_bindings(
+    rule: Rule, fire: _TextFire, start: int, bound: list[tuple[int, str, str]]
+) -> int:
+    """Append each name the rule binds at the match to ``bound``; how many it bound."""
+    count = 0
+    for name_template, target_template in rule.bindings:
+        name = _fill(name_template, fire.present, fire.captures)
+        target = _fill(target_template, fire.present, fire.captures)
+        if name and target:
+            bound.append((start, name, target))
+            count += 1
+    return count
+
+
+def _text_id(reading: _TextReading, fire: _TextFire, skipped: list[Skipped]) -> str | None:
+    """The id of one fire, resolved; when it has none, its empty captures are listed in
+    ``skipped``."""
+    rule, values, captures = reading.rule, fire.values, fire.captures
+    node_id: str | None
+    if rule.id_capture:
+        node_id = values.get(rule.id_capture)
+        empty = [f"capture {rule.id_capture}"] if captures.get(rule.id_capture) == "" else []
+        empty = empty if node_id == "" else []
+    else:
+        node_id = _fill(rule.id_template, fire.present, captures)
+        # Only the match's own empty capture is a row: an empty value is a filter.
+        named = set(PLACEHOLDER.findall(rule.id_template or ""))
+        empty = sorted(n for n in named if captures.get(n) == "" == values.get(n))
+        empty = empty if node_id is None else []
+    if node_id and rule.id_resolve:
+        node_id = resolve_name(
+            node_id,
+            rule.id_resolve,
+            rule.id_separator,
+            reading.names,
+            fire.present,
+            tables=reading.tables,
+        )
+    if not node_id and empty:
+        row = f"id: no value for {', '.join(empty)}"
+        skipped.append((reading.file, fire.line, rule.name, row))
+    return node_id
+
+
+def _text_node(reading: _TextReading, fire: _TextFire, node_id: str) -> FoundNode:
+    """The node a text rule makes, with the attributes its captures and templates give."""
+    rule, line = reading.rule, fire.line
+    read = [
+        (name, fire.values[source], fire.lines.get(source, line))
+        for name, source in rule.attributes
+        if source in fire.values
+    ]
+    for name, template in rule.templates:
+        filled = _fill(template, fire.present, fire.captures)
+        read += [(name, filled, line)] if filled is not None else []
+    return FoundNode(
+        id=f"{namespace_of(reading.rule_set.types, rule.node_type)}::{node_id}",
+        type=rule.node_type,
+        file=reading.file,
+        line=line,
+        pack=rule.pack,
+        rule=rule.name,
+        confidence=rule.confidence,
+        attributes=tuple(read),
+    )
+
+
+def _text_end(
+    reading: _TextReading, fire: _TextFire, spec: EdgeSpec, skipped: list[Skipped]
+) -> tuple[str | None, bool]:
+    """The end a text rule's edge reads, before it is resolved, or ``None`` with its skipped row
+    listed; and whether a capture or value it reads is not there at all."""
+    rule, values, line = reading.rule, fire.values, fire.line
+    if spec.key and not values.get(spec.key):
+        if spec.key in values:
+            row = f"edge {spec.kind}: no value for capture {spec.key}"
+            skipped.append((reading.file, line, rule.name, row))
+        return None, spec.key not in values
+    if spec.template is None:
+        return values[spec.key], False
+    end = _fill(spec.template, fire.present, fire.captures)
+    if end is not None:
+        return end, False
+    empty = sorted(set(PLACEHOLDER.findall(spec.template or "")) - set(fire.present))
+    if all(name in values for name in empty):
+        row = f"edge {spec.kind}: no value for {', '.join(empty)}"
+        skipped.append((reading.file, line, rule.name, row))
+    return None, any(name not in values for name in empty)
+
+
+def _text_edges(
+    reading: _TextReading,
+    fire: _TextFire,
+    node_id: str,
+    spec: EdgeSpec,
+    edges: list[FoundEdge],
+    skipped: list[Skipped],
+) -> bool:
+    """Append the edges the spec gives the fire, or list its skipped row; whether the end reads a
+    capture or value that is not there at all."""
+    rule, file, line = reading.rule, reading.file, fire.line
+    end, silent = _text_end(reading, fire, spec, skipped)
+    if end is None:
+        return silent
+    steps = spec if spec.resolve else reading.info
+    fallback = None
+    if spec.fallback:
+        fallback = resolve_name(
+            end, spec.fallback, steps.separator, reading.names, fire.present, tables=reading.tables
+        )
+    resolved: str | None = end
+    if steps.resolve:
+        resolved = resolve_name(
+            end, steps.resolve, steps.separator, reading.names, fire.present, tables=reading.tables
+        )
+    if not resolved:
+        lacking = f"capture {spec.key}" if spec.key else ""
+        reason = f"no resolution step holds for {lacking or spec.template}"
+        skipped.append((file, line, rule.name, f"edge {spec.kind}: {reason}"))
+        return False
+    at = fire.lines[spec.key] if spec.key else line
+    given = _filled(spec.attributes, fire.present, fire.captures)
+    edges.extend(
+        _edges(rule, reading.rule_set, spec, file, node_id, [(resolved, at)], fallback, given)
+    )
+    return False
+
+
+def _stop_rows(
+    rule: Rule, file: str, text: str, stops: Sequence[tuple[int, int]]
+) -> Iterator[Skipped]:
+    """A row for each place a split stopped reading its list."""
+    for at, count in stops:
+        row = "no item of the list is read; it does not start with an item"
+        if count:
+            row = (
+                f"the items before item {count} are read; item {count} is not read, or is read "
+                "only in part"
+            )
+        yield (file, text.count("\n", 0, at) + 1, rule.name, row)
+
+
 def _texts(
     rule: Rule,
     matches: Sequence[re.Match[str]],
@@ -1437,11 +1827,11 @@ def _texts(
     item, and the split capture is the item, starting where the item does.
     """
     text, paths, _, spans = read_from
-    types = rule_set.types
     fired = 0
     names = {name: target for _, name, target in sorted(bound, key=lambda one: one[0])}
     info = rule_set.files.get(rule.filetype, FileInfo())
     tables = rule_set.tables.get(rule.pack, {})
+    reading = _TextReading(rule, rule_set, file, info, tables, names)
     stops: list[tuple[int, int]] = []
     # The offset of each line break, so a line is a search, not a count from the file's start.
     breaks = [at.start() for at in re.finditer("\n", text)] if matches else []
@@ -1450,122 +1840,26 @@ def _texts(
         lines = {name: bisect_left(breaks, starts[name]) + 1 for name in taken}
         line = lines.get(rule.line_capture) or bisect_left(breaks, found.start()) + 1
         values = {**paths, FIRE_LINE: str(line), **taken}
-        for value in rule.values:
-            if value.enclosing is not None:
-                held = _held(spans, value.enclosing, found.start(), value.excluding_own)
-                values[value.name] = _reshape(
-                    value.join.join(held), value.normalize, value.case, values
-                )
-                continue
-            made = _value(value, values, captures)
-            if made is not None:
-                values[value.name] = made
+        _text_values(rule, spans, found.start(), values, captures)
         present = {name: value for name, value in values.items() if value}
+        fire = _TextFire(line, lines, values, present, captures)
         if rule.bindings:
-            for name_template, target_template in rule.bindings:
-                name = _fill(name_template, present, captures)
-                target = _fill(target_template, present, captures)
-                if name and target:
-                    bound.append((found.start(), name, target))
-                    fired += 1
+            fired += _text_bindings(rule, fire, found.start(), bound)
             continue
-        if rule.id_capture:
-            node_id = values.get(rule.id_capture)
-            empty = [f"capture {rule.id_capture}"] if captures.get(rule.id_capture) == "" else []
-            empty = empty if node_id == "" else []
-        else:
-            node_id = _fill(rule.id_template, present, captures)
-            # Only the match's own empty capture is a row: an empty value is a filter.
-            named = set(PLACEHOLDER.findall(rule.id_template or ""))
-            empty = sorted(n for n in named if captures.get(n) == "" == values.get(n))
-            empty = empty if node_id is None else []
-        if node_id and rule.id_resolve:
-            node_id = resolve_name(
-                node_id, rule.id_resolve, rule.id_separator, names, present, tables=tables
-            )
+        node_id = _text_id(reading, fire, skipped)
         if not node_id:
-            if empty:
-                row = f"id: no value for {', '.join(empty)}"
-                skipped.append((file, line, rule.name, row))
             continue
         node_id = _reshape(node_id, rule.normalize, values=values)
         fired += 1
         before = len(nodes) + len(edges)
         if rule.node_type:
-            read = [
-                (name, values[source], lines.get(source, line))
-                for name, source in rule.attributes
-                if source in values
-            ]
-            for name, template in rule.templates:
-                filled = _fill(template, present, captures)
-                read += [(name, filled, line)] if filled is not None else []
-            nodes.append(
-                FoundNode(
-                    id=f"{namespace_of(types, rule.node_type)}::{node_id}",
-                    type=rule.node_type,
-                    file=file,
-                    line=line,
-                    pack=rule.pack,
-                    rule=rule.name,
-                    confidence=rule.confidence,
-                    attributes=tuple(read),
-                )
-            )
+            nodes.append(_text_node(reading, fire, node_id))
         silent, written = 0, len(skipped)
         for spec in rule.edges:
-            lacking = f"capture {spec.key}" if spec.key else ""
-            if spec.key and not values.get(spec.key):
-                silent += spec.key not in values
-                if spec.key in values:
-                    row = f"edge {spec.kind}: no value for {lacking}"
-                    skipped.append((file, line, rule.name, row))
-                continue
-            end = (
-                _fill(spec.template, present, captures)
-                if spec.template is not None
-                else values[spec.key]
-            )
-            if end is None:
-                empty = sorted(set(PLACEHOLDER.findall(spec.template or "")) - set(present))
-                silent += any(name not in values for name in empty)
-                if all(name in values for name in empty):
-                    row = f"edge {spec.kind}: no value for {', '.join(empty)}"
-                    skipped.append((file, line, rule.name, row))
-                continue
-            steps = spec if spec.resolve else info
-            fallback = None
-            if spec.fallback:
-                fallback = resolve_name(
-                    end, spec.fallback, steps.separator, names, present, tables=tables
-                )
-            if steps.resolve:
-                end = resolve_name(
-                    end, steps.resolve, steps.separator, names, present, tables=tables
-                )
-            if not end:
-                reason = f"no resolution step holds for {lacking or spec.template}"
-                skipped.append((file, line, rule.name, f"edge {spec.kind}: {reason}"))
-                continue
-            at = lines[spec.key] if spec.key else line
-            given = _filled(spec.attributes, present, captures)
-            edges.extend(
-                _edges(rule, rule_set, spec, file, node_id, [(end, at)], fallback, given)
-            )
-        if (
-            len(nodes) + len(edges) == before
-            and len(skipped) == written
-            and silent < len(rule.edges)
-        ):
+            silent += _text_edges(reading, fire, node_id, spec, edges, skipped)
+        if _made_nothing(rule, nodes, edges, skipped, before, written, silent):
             skipped.append((file, line, rule.name, _EMITTED_NOTHING))
-    for at, count in stops:
-        row = (
-            f"the items before item {count} are read; item {count} is not read, or is read only "
-            "in part"
-            if count
-            else "no item of the list is read; it does not start with an item"
-        )
-        skipped.append((file, text.count("\n", 0, at) + 1, rule.name, row))
+    skipped.extend(_stop_rows(rule, file, text, stops))
     return fired
 
 
@@ -1764,6 +2058,300 @@ def _below(file: str, directory: str) -> bool:
     return directory in ("", ".") or file.startswith(f"{directory.rstrip('/')}/")
 
 
+@dataclass(frozen=True, slots=True)
+class _Reading:
+    """What every fire of one tree rule on one file shares: the rule, the loaded rules, the file's
+    grammar, path and parsed tree, the packs the rule sees, and the holder rules among them."""
+
+    rule: Rule
+    rule_set: RuleSet
+    grammar: Grammar
+    file: str
+    parsed: ParsedFile
+    within: frozenset[str]
+    holders: Mapping[str, tuple[Rule, ...]]
+
+
+def _made_nothing(
+    rule: Rule,
+    nodes: list[FoundNode],
+    edges: list[FoundEdge],
+    skipped: list[Skipped],
+    before: int,
+    written: int,
+    silent: int,
+) -> bool:
+    """Whether a fire made no node, no edge and no skipped row since the counts ``before`` and
+    ``written``, though not every edge of the rule lacks what it reads."""
+    return (
+        len(nodes) + len(edges) == before and len(skipped) == written and silent < len(rule.edges)
+    )
+
+
+@dataclass(slots=True)
+class _IdRows:
+    """The id rows a declaration rule has listed for one file: each absent source, once, and
+    whether the unfilled pattern was listed."""
+
+    absent: set[str]
+    unfilled: bool = False
+
+
+def _declaration_fires(reading: _Reading) -> Iterator[tuple[Node, dict[str, Any]]]:
+    """Each fire of a declaration rule on the file: the matched node and the fire's values. The
+    fires of one match come together."""
+    rule, grammar, parsed = reading.rule, reading.grammar, reading.parsed
+    for match in parsed.by_type.get(rule.declaration, ()):
+        if not _fires(rule, match, reading.holders, reading.rule_set, grammar, parsed):
+            continue
+        reads = _docblock_reads(match, rule, grammar, parsed)
+        values = _names(match, rule, grammar, parsed, reads)
+        if values is None:
+            continue
+        if not (rule.docblock_each or rule.split):
+            reads = _children_reads(match, rule) if rule.each_pattern else [{}]
+        for read in reads:
+            yield match, {**values, **read}
+
+
+def _declaration_place(
+    reading: _Reading, match: Node, needs_method: bool
+) -> tuple[tuple[str, str, str] | None, tuple[str, str | None] | None]:
+    """What depends on the match alone: its holder, and its enclosing method when a fire names
+    one."""
+    rule, rule_set = reading.rule, reading.rule_set
+    grammar, parsed = reading.grammar, reading.parsed
+    holder = _holder(match, reading.holders, rule_set, grammar, parsed)
+    method = None
+    if needs_method:
+        enclosing = holder[0] if holder else None
+        method = _method(
+            match, enclosing, reading.holders, rule, rule_set, reading.within, grammar, parsed
+        )
+    return holder, method
+
+
+def _declaration_id(
+    reading: _Reading,
+    match: Node,
+    values: dict[str, Any],
+    holder: tuple[str, str, str] | None,
+    line: int,
+    rows: _IdRows,
+    skipped: list[Skipped],
+    templated: str | None,
+) -> str | None:
+    """The id of a declaration rule's fire, or ``None`` with its skipped rows listed;
+    ``templated`` is what the rule's id template gives."""
+    rule, grammar, file = reading.rule, reading.grammar, reading.file
+    if rule.id_argument:
+        enclosing = holder[0] if holder else None
+        node_id, row = _call_id(match, rule, grammar, reading.parsed, enclosing)
+        if node_id is None:
+            skipped.append((file, line, rule.name, row))
+        return node_id
+    if not rule.id_template:
+        return _reshape("", rule.normalize, values=values)
+    if templated is None:
+        if not rows.unfilled and _unfilled_id_pattern(rule, values):
+            rows.unfilled = True
+            skipped.append((file, line, rule.name, _UNFILLED.format(rule.id_pattern)))
+        for name in _lacking(rule, grammar, values) - rows.absent:
+            rows.absent.add(name)
+            skipped.append((file, line, rule.name, f"the id source {name} is absent"))
+    return templated
+
+
+def _file_end(
+    reading: _Reading, match: Node, line: int, allowed: Sequence[str]
+) -> list[tuple[str, int]]:
+    """The node a rule of one of the allowed types mints on the root of the match's tree."""
+    root = match
+    while root.parent is not None:
+        root = root.parent
+    minted = (
+        _minted(
+            root,
+            None,
+            reading.rule.filetype,
+            reading.rule_set,
+            reading.within,
+            reading.grammar,
+            reading.parsed,
+            t,
+        )
+        for t in allowed
+    )
+    found = next(filter(None, minted), None)
+    return [(found[0], line)] if found else []
+
+
+def _written_ends(
+    reading: _Reading, match: Node, namespace: str | None
+) -> list[tuple[str, int]]:
+    """The id of each written name among the match's children that resolves, with its line."""
+    grammar = reading.grammar
+    return [
+        (f"{namespace}::{name}", line_of(child))
+        for child in match.children
+        if child.type in grammar.written
+        for name in [reading.parsed.resolve(child, grammar)]
+        if name is not None
+    ]
+
+
+def _writes_name(match: Node, grammar: Grammar) -> bool:
+    """Whether a child of the match is a written name."""
+    return any(child.type in grammar.written for child in match.children)
+
+
+def _declaration_end(
+    reading: _Reading,
+    match: Node,
+    holder: tuple[str, str, str] | None,
+    method: tuple[str, str | None] | None,
+    node_id: str,
+    line: int,
+    end: str,
+    allowed: Sequence[str],
+    declared: str,
+) -> tuple[list[tuple[str, int]], str, bool]:
+    """One end of a declaration rule's edge: each id it gives with its line, the name a skipped
+    row gives the end, and whether nothing is written for the end to read."""
+    rule, rule_set = reading.rule, reading.rule_set
+    grammar, parsed = reading.grammar, reading.parsed
+    holders, within, types = reading.holders, reading.within, rule_set.types
+    namespace = next(iter(namespaces(types, allowed)), None)
+    enclosing = holder[0] if holder else None
+    if end == "this_node":
+        twin = namespace_of(types, rule.twin_type) if rule.twin_type else namespace
+        return [(f"{twin}::{node_id}", line)], end, False
+    if end == "enclosing_class":
+        held = _holder(match, holders, rule_set, grammar, parsed, allowed)
+        return ([(held[1], line)] if held else []), end, False
+    if end == "enclosing_method":
+        member = _method(
+            match, enclosing, holders, rule, rule_set, within, grammar, parsed, allowed
+        )
+        return ([(member[0], line)] if member else []), end, method is None
+    if end == "enclosing_file":
+        return _file_end(reading, match, line, allowed), end, False
+    if declared:
+        found = _minted(
+            match, enclosing, rule.filetype, rule_set, within, grammar, parsed, declared
+        )
+        return ([(found[0], line)] if found else []), f"{{declared: {declared}}}", False
+    return _written_ends(reading, match, namespace), end, not _writes_name(match, grammar)
+
+
+def _declaration_edges(
+    reading: _Reading,
+    match: Node,
+    holder: tuple[str, str, str] | None,
+    method: tuple[str, str | None] | None,
+    node_id: str,
+    line: int,
+    values: dict[str, Any],
+    spec: EdgeSpec,
+    edges: list[FoundEdge],
+    skipped: list[Skipped],
+) -> int:
+    """Append the edges the spec gives the fire, one per pair of its ends, and a skipped row for
+    each end without a value; the number of ends with nothing written to read."""
+    rule, file = reading.rule, reading.file
+    kind = reading.rule_set.edge_kinds[spec.kind]
+    ends: list[list[tuple[str, int]]] = []
+    silent = 0
+    for end, allowed, declared in (
+        (spec.start, kind.from_types, spec.declared[0]),
+        (spec.finish, kind.to_types, spec.declared[1]),
+    ):
+        found, named, unwritten = _declaration_end(
+            reading, match, holder, method, node_id, line, end, allowed, declared
+        )
+        ends.append(found)
+        silent += unwritten
+        if not found and not unwritten:
+            skipped.append((file, line, rule.name, f"edge {spec.kind}: no value for {named}"))
+    marks = tuple((n, v) for n, v, _ in _read_attributes(spec.attributes, values, line))
+    edges.extend(
+        FoundEdge(
+            spec.kind,
+            source,
+            target,
+            file,
+            at,
+            rule.pack,
+            rule.name,
+            rule.confidence,
+            target_type=spec.declared[1],
+            source_type=spec.declared[0],
+            declared_ends=tuple(
+                side
+                for side, named in zip(("source", "target"), spec.declared, strict=True)
+                if named
+            ),
+            attributes=marks,
+        )
+        for (source, _), (target, at) in product(*ends)
+    )
+    return silent
+
+
+def _enclosed(
+    rule: Rule,
+    values: dict[str, Any],
+    holder: tuple[str, str, str] | None,
+    method: tuple[str, str | None] | None,
+) -> bool:
+    """Whether the match sits in the holder the rule asks for; the enclosing type and method are
+    added to ``values`` when it does."""
+    if rule.holder and (holder is None or holder[2] != rule.holder):
+        return False
+    if holder is not None:
+        values["enclosing_type"] = holder[0]
+    if method is not None and method[1] is not None:
+        values["enclosing_method"] = method[1]
+    return True
+
+
+def _declaration_emit(
+    reading: _Reading,
+    match: Node,
+    holder: tuple[str, str, str] | None,
+    method: tuple[str, str | None] | None,
+    node_id: str,
+    line: int,
+    values: dict[str, Any],
+    nodes: list[FoundNode],
+    edges: list[FoundEdge],
+    skipped: list[Skipped],
+) -> None:
+    """Append the node and the edges of one fire of a declaration rule, or the row that says it
+    made nothing."""
+    rule, file = reading.rule, reading.file
+    before, silent, written = len(nodes) + len(edges), 0, len(skipped)
+    if rule.node_type:
+        nodes.append(
+            FoundNode(
+                id=f"{namespace_of(reading.rule_set.types, rule.node_type)}::{node_id}",
+                type=rule.node_type,
+                file=file,
+                line=line,
+                pack=rule.pack,
+                rule=rule.name,
+                confidence=rule.confidence,
+                attributes=_read_attributes(rule.templates, values, line),
+            )
+        )
+    for spec in rule.edges:
+        silent += _declaration_edges(
+            reading, match, holder, method, node_id, line, values, spec, edges, skipped
+        )
+    if _made_nothing(rule, nodes, edges, skipped, before, written, silent):
+        skipped.append((file, line, rule.name, _EMITTED_NOTHING))
+
+
 def _declarations(
     rule: Rule,
     rule_set: RuleSet,
@@ -1787,176 +2375,196 @@ def _declarations(
     pattern, and the match's line stands for the name's.
     """
     holders = _holder_rules(rule_set, rule.filetype, within)
-    types = rule_set.types
+    reading = _Reading(rule, rule_set, grammar, file, parsed, within, holders)
     fired = 0
-    absent: set[str] = set()
-    unfilled = False
+    rows = _IdRows(set())
     needs_method = "enclosing_method" in PLACEHOLDER.findall(rule.id_template) or any(
         "enclosing_method" in (spec.start, spec.finish) for spec in rule.edges
     )
-    fires = (
-        (match, {**values, **read})
-        for match in parsed.by_type.get(rule.declaration, ())
-        if _fires(rule, match, holders, rule_set, grammar, parsed)
-        for reads in [_docblock_reads(match, rule, grammar, parsed)]
-        for values in [_names(match, rule, grammar, parsed, reads)]
-        if values is not None
-        for read in (
-            reads
-            if rule.docblock_each or rule.split
-            else _children_reads(match, rule)
-            if rule.each_pattern
-            else [{}]
-        )
-    )
     # The fires of one match come together; what depends on the match alone is found once.
     placed: tuple[Node, Any, Any] | None = None
-    for match, values in fires:
+    for match, values in _declaration_fires(reading):
         line = int(values[FIRE_LINE])
         values[FIRE_LINE] = str(line)
         if placed is None or placed[0] is not match:
-            holder = _holder(match, holders, rule_set, grammar, parsed)
-            method = None
-            if needs_method:
-                enclosing = holder[0] if holder else None
-                method = _method(match, enclosing, holders, rule, rule_set, within, grammar, parsed)
-            placed = (match, holder, method)
+            placed = (match, *_declaration_place(reading, match, needs_method))
         _, holder, method = placed
-        if rule.holder and (holder is None or holder[2] != rule.holder):
+        if not _enclosed(rule, values, holder, method):
             continue
-        if holder is not None:
-            values["enclosing_type"] = holder[0]
-        if method is not None and method[1] is not None:
-            values["enclosing_method"] = method[1]
-        node_id: str | None
-        if rule.id_argument:
-            node_id, row = _call_id(match, rule, grammar, parsed, holder[0] if holder else None)
-            if node_id is None:
-                skipped.append((file, line, rule.name, row))
-                continue
-        elif rule.id_template:
-            node_id = _node_id(rule, values)
-            if node_id is None:
-                if not unfilled and _unfilled_id_pattern(rule, values):
-                    unfilled = True
-                    skipped.append((file, line, rule.name, _UNFILLED.format(rule.id_pattern)))
-                for name in _lacking(rule, grammar, values) - absent:
-                    absent.add(name)
-                    skipped.append((file, line, rule.name, f"the id source {name} is absent"))
-                continue
-        else:
-            node_id = _reshape("", rule.normalize, values=values)
+        templated = None
+        if rule.id_template and not rule.id_argument:
+            templated = _node_id(rule, values)
+        node_id = _declaration_id(reading, match, values, holder, line, rows, skipped, templated)
+        if node_id is None:
+            continue
         fired += 1
-        before, silent, written = len(nodes) + len(edges), 0, len(skipped)
-        if rule.node_type:
-            nodes.append(
-                FoundNode(
-                    id=f"{namespace_of(types, rule.node_type)}::{node_id}",
-                    type=rule.node_type,
-                    file=file,
-                    line=line,
-                    pack=rule.pack,
-                    rule=rule.name,
-                    confidence=rule.confidence,
-                    attributes=_read_attributes(rule.templates, values, line),
-                )
-            )
-        for spec in rule.edges:
-            kind = rule_set.edge_kinds[spec.kind]
-            ends: list[list[tuple[str, int]]] = []
-            for end, allowed, declared in (
-                (spec.start, kind.from_types, spec.declared[0]),
-                (spec.finish, kind.to_types, spec.declared[1]),
-            ):
-                namespace = next(iter(namespaces(types, allowed)), None)
-                unwritten = False
-                if end == "this_node":
-                    twin = namespace_of(types, rule.twin_type) if rule.twin_type else namespace
-                    ends.append([(f"{twin}::{node_id}", line)])
-                elif end == "enclosing_class":
-                    held = _holder(match, holders, rule_set, grammar, parsed, allowed)
-                    ends.append([(held[1], line)] if held else [])
-                elif end == "enclosing_method":
-                    enclosing = holder[0] if holder else None
-                    member = _method(
-                        match, enclosing, holders, rule, rule_set, within, grammar, parsed, allowed
-                    )
-                    ends.append([(member[0], line)] if member else [])
-                    unwritten = method is None
-                elif end == "enclosing_file":
-                    root = match
-                    while root.parent is not None:
-                        root = root.parent
-                    found = next(
-                        filter(
-                            None,
-                            (
-                                _minted(
-                                    root, None, rule.filetype, rule_set, within, grammar, parsed, t
-                                )
-                                for t in allowed
-                            ),
-                        ),
-                        None,
-                    )
-                    ends.append([(found[0], line)] if found else [])
-                elif declared:
-                    found = _minted(
-                        match,
-                        holder[0] if holder else None,
-                        rule.filetype,
-                        rule_set,
-                        within,
-                        grammar,
-                        parsed,
-                        declared,
-                    )
-                    ends.append([(found[0], line)] if found else [])
-                    end = f"{{declared: {declared}}}"
-                else:
-                    ends.append(
-                        [
-                            (f"{namespace}::{name}", line_of(child))
-                            for child in match.children
-                            if child.type in grammar.written
-                            for name in [parsed.resolve(child, grammar)]
-                            if name is not None
-                        ]
-                    )
-                    unwritten = not any(child.type in grammar.written for child in match.children)
-                silent += unwritten
-                if not ends[-1] and not unwritten:
-                    lacking = f"edge {spec.kind}: no value for {end}"
-                    skipped.append((file, line, rule.name, lacking))
-            marks = tuple((n, v) for n, v, _ in _read_attributes(spec.attributes, values, line))
-            edges.extend(
-                FoundEdge(
-                    spec.kind,
-                    source,
-                    target,
-                    file,
-                    at,
-                    rule.pack,
-                    rule.name,
-                    rule.confidence,
-                    target_type=spec.declared[1],
-                    source_type=spec.declared[0],
-                    declared_ends=tuple(
-                        side
-                        for side, named in zip(("source", "target"), spec.declared, strict=True)
-                        if named
-                    ),
-                    attributes=marks,
-                )
-                for (source, _), (target, at) in product(*ends)
-            )
-        if (
-            len(nodes) + len(edges) == before
-            and len(skipped) == written
-            and silent < len(rule.edges)
-        ):
-            skipped.append((file, line, rule.name, _EMITTED_NOTHING))
+        _declaration_emit(
+            reading, match, holder, method, node_id, line, values, nodes, edges, skipped
+        )
     return fired
+
+
+def _attribute_owner(reading: _Reading, match: Node) -> Node | None:
+    """The node the attribute is written on, when the rule's attribute is this one and applies to
+    that node; ``None`` otherwise."""
+    rule, grammar = reading.rule, reading.grammar
+    written = next((c for c in match.children if c.type in grammar.written), None)
+    owner = match.parent
+    while owner is not None and owner.type != grammar.attribute_list:
+        owner = owner.parent
+    owner = owner.parent if owner is not None else None
+    if (
+        written is None
+        or owner is None
+        or owner.type != rule.applies_to
+        or reading.parsed.resolve(written, grammar) != rule.attribute
+    ):
+        return None
+    return owner
+
+
+def _attribute_id(reading: _Reading, match: Node, enclosing: str | None) -> tuple[str | None, str]:
+    """The id the rule's id argument gives the attribute, or ``None`` and the skipped row."""
+    rule, grammar = reading.rule, reading.grammar
+    value, text, row = _argument(match, rule.id_argument, grammar, reading.parsed, enclosing)
+    if value is not None and text is None and not rule.must_be_literal:
+        text = text_of(value)
+    return text or None, row
+
+
+def _attribute_end(
+    reading: _Reading,
+    match: Node,
+    owner: Node,
+    holder: tuple[str, str, str] | None,
+    node_id: str,
+    spec: EdgeSpec,
+    end: str,
+    allowed: Sequence[str],
+) -> tuple[str | None, str, bool]:
+    """One end of an attribute rule's edge: its id or ``None``, the name a skipped row gives the
+    end, and whether the end reads an argument the attribute does not have."""
+    rule, rule_set = reading.rule, reading.rule_set
+    grammar, parsed = reading.grammar, reading.parsed
+    namespace = next(iter(namespaces(rule_set.types, allowed)), None)
+    if end == "this_node":
+        twin = namespace_of(rule_set.types, rule.twin_type) if rule.twin_type else namespace
+        return f"{twin}::{node_id}", end, False
+    if end == "enclosing_class":
+        held = _holder(match, reading.holders, rule_set, grammar, parsed, allowed)
+        return (held[1] if held else None), end, False
+    if end == "enclosing_method":
+        if owner.type in reading.holders or holder is None:
+            return None, end, False
+        minted = _minted(
+            owner,
+            holder[0],
+            rule.filetype,
+            rule_set,
+            reading.within,
+            grammar,
+            parsed,
+            keep=partial(_allows, rule_set, allowed=allowed),
+        )
+        return (minted[0] if minted else None), end, False
+    value = argument_of(match, spec.key, grammar)
+    enclosing = holder[0] if holder else None
+    text = _literal(value, grammar, parsed, enclosing) if value is not None else None
+    found = f"{namespace}::{text}" if text is not None else None
+    return found, f"argument {spec.key}", value is None
+
+
+def _attribute_edge(
+    reading: _Reading,
+    match: Node,
+    owner: Node,
+    holder: tuple[str, str, str] | None,
+    node_id: str,
+    line: int,
+    spec: EdgeSpec,
+    edges: list[FoundEdge],
+    skipped: list[Skipped],
+) -> int:
+    """Append the edge the spec gives the attribute, or a skipped row for each end without a
+    value; the number of ends that read an argument the attribute does not have."""
+    rule, grammar, file = reading.rule, reading.grammar, reading.file
+    kind = reading.rule_set.edge_kinds[spec.kind]
+    ends: list[str | None] = []
+    silent = 0
+    for end, allowed in ((spec.start, kind.from_types), (spec.finish, kind.to_types)):
+        found, named, absent = _attribute_end(
+            reading, match, owner, holder, node_id, spec, end, allowed
+        )
+        ends.append(found)
+        silent += absent
+        if not found and not absent:
+            skipped.append((file, line, rule.name, f"edge {spec.kind}: no value for {named}"))
+    source, target = ends
+    if source and target:
+        enclosing = holder[0] if holder else None
+        args = ((name, argument_of(match, key, grammar)) for name, key in spec.attributes)
+        texts = ((name, _literal(v, grammar, reading.parsed, enclosing)) for name, v in args if v)
+        edges.append(
+            FoundEdge(
+                spec.kind,
+                source,
+                target,
+                file,
+                line,
+                rule.pack,
+                rule.name,
+                rule.confidence,
+                attributes=tuple((name, v) for name, v in texts if v is not None),
+            )
+        )
+    return silent
+
+
+def _attribute_node(
+    reading: _Reading, match: Node, node_id: str, line: int, enclosing: str | None
+) -> FoundNode:
+    """The node an attribute rule makes, with each attribute its arguments give as text."""
+    rule, grammar = reading.rule, reading.grammar
+    read = ((name, argument_of(match, key, grammar)) for name, key in rule.attributes)
+    found = (
+        (name, _literal(v, grammar, reading.parsed, enclosing), line_of(v)) for name, v in read if v
+    )
+    return FoundNode(
+        id=f"{namespace_of(reading.rule_set.types, rule.node_type)}::{node_id}",
+        type=rule.node_type,
+        file=reading.file,
+        line=line,
+        pack=rule.pack,
+        rule=rule.name,
+        confidence=rule.confidence,
+        attributes=tuple(a for a in found if a[1] is not None),
+    )
+
+
+def _attribute_emit(
+    reading: _Reading,
+    match: Node,
+    owner: Node,
+    holder: tuple[str, str, str] | None,
+    node_id: str,
+    line: int,
+    nodes: list[FoundNode],
+    edges: list[FoundEdge],
+    skipped: list[Skipped],
+) -> None:
+    """Append the node and the edges of one fire of an attribute rule, or the row that says it
+    made nothing."""
+    rule = reading.rule
+    before, silent, written = len(nodes) + len(edges), 0, len(skipped)
+    if rule.node_type:
+        enclosing = holder[0] if holder else None
+        nodes.append(_attribute_node(reading, match, node_id, line, enclosing))
+    for spec in rule.edges:
+        silent += _attribute_edge(
+            reading, match, owner, holder, node_id, line, spec, edges, skipped
+        )
+    if _made_nothing(rule, nodes, edges, skipped, before, written, silent):
+        skipped.append((reading.file, line, rule.name, _EMITTED_NOTHING))
 
 
 def _attributes(
@@ -1980,114 +2588,339 @@ def _attributes(
     edge sits at the line of the attribute.
     """
     holders = _holder_rules(rule_set, rule.filetype, within)
-    types = rule_set.types
+    reading = _Reading(rule, rule_set, grammar, file, parsed, within, holders)
     fired = 0
     for match in parsed.by_type.get(grammar.attribute, ()):
-        written = next((c for c in match.children if c.type in grammar.written), None)
-        owner = match.parent
-        while owner is not None and owner.type != grammar.attribute_list:
-            owner = owner.parent
-        owner = owner.parent if owner is not None else None
-        if (
-            written is None
-            or owner is None
-            or owner.type != rule.applies_to
-            or parsed.resolve(written, grammar) != rule.attribute
-        ):
+        owner = _attribute_owner(reading, match)
+        if owner is None:
             continue
         line = line_of(match)
-        node_id = ""
         holder = _holder(match, holders, rule_set, grammar, parsed)
         enclosing = holder[0] if holder else None
-        if rule.id_argument:
-            value, text, row = _argument(match, rule.id_argument, grammar, parsed, enclosing)
-            if value is not None and text is None and not rule.must_be_literal:
-                text = text_of(value)
-            if not text:
-                if not rule.twin_type:
-                    skipped.append((file, line, rule.name, row))
-                continue
-            node_id = text
+        text, row = _attribute_id(reading, match, enclosing) if rule.id_argument else ("", "")
+        if text is None:
+            if not rule.twin_type:
+                skipped.append((file, line, rule.name, row))
+            continue
         fired += 1
-        before, silent, skipped_before = len(nodes) + len(edges), 0, len(skipped)
-        if rule.node_type:
-            read = ((name, argument_of(match, key, grammar)) for name, key in rule.attributes)
-            found = (
-                (name, _literal(v, grammar, parsed, enclosing), line_of(v)) for name, v in read if v
+        _attribute_emit(reading, match, owner, holder, text, line, nodes, edges, skipped)
+    return fired
+
+
+#: The keys at the top level of an annotation's body: each with its value, ``None`` when it is
+#: not read, and its line.
+_Entries = Mapping[str, tuple[str | None, int]]
+#: Where an annotation rule fires: the line, and the names its templates may name there.
+_Place = tuple[int, dict[str, str]]
+
+
+def _group_places(
+    rule: Rule,
+    file: str,
+    reached: Mapping[tuple[str, ...], list[GroupEntry]],
+    paths: Sequence[tuple[str, ...]],
+    wanted: tuple[str, ...],
+    skipped: list[Skipped],
+) -> list[_Place]:
+    """A place for each entry, of the groups at ``paths``, whose value is quoted text; an entry
+    that is not key = value, or whose value is not quoted text, is listed in ``skipped``."""
+    places: list[_Place] = []
+    for path in paths:
+        star = {"group": path[wanted.index("*")]} if "*" in wanted else {}
+        group = ".".join(path)
+        for key, value, at, nested_group in reached[path]:
+            if key is not None and value is not None:
+                places.append((at, {"key": key, "value": value, **star}))
+            elif rule.twin_type or nested_group:
+                continue
+            elif key is None:
+                bad = f"group {group} holds an entry that is not key = value"
+                skipped.append((file, at, rule.name, bad))
+            else:
+                bad = f"entry {key} of group {group} is not quoted text"
+                skipped.append((file, at, rule.name, bad))
+    return places
+
+
+def _stopped_row(
+    broken: tuple[tuple[tuple[str, ...], ...], int],
+    wanted: tuple[str, ...],
+    found: bool,
+) -> tuple[int, str] | None:
+    """The line and the row for where reading the groups stopped, when it stopped inside a group
+    the path reads, or one above it, or before any group the path fits; ``None`` otherwise."""
+    open_paths, at = broken
+    reading = any(
+        p and len(p) <= len(wanted) and _fits(p, wanted[: len(p)]) for p in open_paths
+    )
+    if not reading and found:
+        return None
+    inner = next((p for p in reversed(open_paths) if p), ())
+    state = f"group {'.'.join(inner)} does not close" if inner else ""
+    return at, state or "the annotation never closes"
+
+
+def _each_places(
+    reading: _Reading, match: Node, each: str, groups: Groups, skipped: list[Skipped]
+) -> list[_Place]:
+    """The places of a rule with ``each``: one per entry of the groups its key path fits, each
+    with the enclosing type when there is one."""
+    rule, file = reading.rule, reading.file
+    wanted = tuple(each.split("."))[:-1]
+    reached, broken = groups
+    paths = [p for p in reached if _fits(p, wanted)]
+    places = _group_places(rule, file, reached, paths, wanted, skipped)
+    stopped = _stopped_row(broken, wanted, bool(paths)) if broken is not None else None
+    if stopped is not None and not rule.twin_type:
+        skipped.append((file, stopped[0], rule.name, stopped[1]))
+    owner = _holder(
+        match.children[0], reading.holders, reading.rule_set, reading.grammar, reading.parsed
+    )
+    if places and owner is not None:
+        places = [(at, {**names, "enclosing_type": owner[0]}) for at, names in places]
+    return places
+
+
+def _annotation_places(
+    reading: _Reading,
+    match: Node,
+    start_line: int,
+    as_written: str,
+    groups: Groups | None,
+    skipped: list[Skipped],
+) -> list[_Place]:
+    """Where the rule fires on one annotation: at its name, or with ``each`` at each entry."""
+    rule = reading.rule
+    places: list[_Place] = [(start_line, {})]
+    if rule.id_template and rule.each is None:
+        owner = _holder(
+            match.children[0], reading.holders, reading.rule_set, reading.grammar, reading.parsed
+        )
+        places = [(start_line, {"enclosing_type": owner[0]} if owner else {})]
+    if groups is not None and rule.each is not None:
+        places = _each_places(reading, match, rule.each, groups, skipped)
+    if rule.annotation == "*":
+        places = [(at, {**names, "annotation": as_written}) for at, names in places]
+    return places
+
+
+def _annotation_key(
+    reading: _Reading, entries: _Entries, line: int, skipped: list[Skipped]
+) -> str | None:
+    """The value of the rule's id key, or ``None`` with its skipped row listed."""
+    rule = reading.rule
+    value = entries.get(rule.id_argument, (None, line))[0]
+    # Of any name, an annotation the rule cannot read is not the rule's.
+    if value is None and not rule.twin_type and rule.annotation != "*":
+        state = _MISSING if rule.id_argument not in entries else _NOT_QUOTED
+        skipped.append((reading.file, line, rule.name, f"key {rule.id_argument} {state}"))
+    return value
+
+
+def _annotation_id(
+    reading: _Reading,
+    entries: _Entries,
+    names: dict[str, str],
+    line: int,
+    skipped: list[Skipped],
+) -> tuple[str | None, dict[str, str]]:
+    """The id of one fire, ``None`` with its skipped row listed when it has none, and the names
+    with the id key's value."""
+    rule = reading.rule
+    if rule.id_argument:
+        value = _annotation_key(reading, entries, line, skipped)
+        if value is None or not rule.id_template:
+            return value, names
+        names = {**names, "value": value}
+    if not rule.id_template:
+        return "", names
+    filled = _fill(rule.id_template, names)
+    filled = _reshape(filled, rule.normalize, values=names) if filled else filled
+    if filled:
+        return filled, names
+    given = {name for name, value in names.items() if value}
+    lacking = ", ".join(sorted(set(PLACEHOLDER.findall(rule.id_template)) - given))
+    if not rule.twin_type:
+        skipped.append((reading.file, line, rule.name, f"id: no value for {lacking}"))
+    return None, names
+
+
+def _key_end(
+    reading: _Reading,
+    entries: _Entries,
+    line: int,
+    spec: EdgeSpec,
+    namespace: str | None,
+    skipped: list[Skipped],
+) -> str | None:
+    """The edge end the annotation's key names, or ``None`` with its skipped row listed."""
+    rule = reading.rule
+    named_id = entries.get(spec.key, (None, 0))[0]
+    if named_id is not None:
+        return f"{namespace}::{named_id}"
+    # A twin node rule reads no such key, so the edge rule lists it.
+    if rule.annotation != "*":
+        state = _MISSING if spec.key not in entries else _NOT_QUOTED
+        skipped.append((reading.file, line, rule.name, f"key {spec.key} {state}"))
+    return None
+
+
+def _template_end(spec: EdgeSpec, names: Mapping[str, str], namespace: str | None) -> str | None:
+    """The edge end the spec's template gives, reshaped, or ``None`` when it fills nothing."""
+    filled = _fill(spec.template, names)
+    if not filled:
+        return None
+    filled = _reshape(filled, spec.normalize, values=names)
+    if not filled:
+        return None
+    return filled if spec.full_id else f"{namespace}::{filled}"
+
+
+def _annotation_end(
+    reading: _Reading,
+    match: Node,
+    entries: _Entries,
+    names: dict[str, str],
+    node_id: str,
+    line: int,
+    spec: EdgeSpec,
+    end: str,
+    allowed: Sequence[str],
+    skipped: list[Skipped],
+) -> str | None:
+    """One end of an annotation rule's edge, or ``None`` with its skipped row listed."""
+    rule, rule_set, file = reading.rule, reading.rule_set, reading.file
+    types = rule_set.types
+    namespace = next(iter(namespaces(types, allowed)), None)
+    if end == "annotation_key":
+        return _key_end(reading, entries, line, spec, namespace, skipped)
+    found: str | None
+    if end == "this_node":
+        twin = (rule.twin_type,) if rule.twin_type else allowed
+        found = f"{next(iter(namespaces(types, twin)), None)}::{node_id}"
+    elif end == "template":
+        found = _template_end(spec, names, namespace)
+    else:
+        # The declaration's first child has the declaration itself as its nearest enclosing type.
+        first = match.children[0]
+        held = _holder(first, reading.holders, rule_set, reading.grammar, reading.parsed, allowed)
+        found = held[1] if held else None
+    if not found:
+        skipped.append((file, line, rule.name, f"edge {spec.kind}: no value for {end}"))
+    return found
+
+
+def _annotation_edge(
+    reading: _Reading,
+    match: Node,
+    entries: _Entries,
+    names: dict[str, str],
+    node_id: str,
+    line: int,
+    spec: EdgeSpec,
+    edges: list[FoundEdge],
+    skipped: list[Skipped],
+) -> None:
+    """Append the edge the spec gives the fire, when both its ends have a value."""
+    rule = reading.rule
+    kind = reading.rule_set.edge_kinds[spec.kind]
+    source, target = (
+        _annotation_end(
+            reading, match, entries, names, node_id, line, spec, end, allowed, skipped
+        )
+        for end, allowed in ((spec.start, kind.from_types), (spec.finish, kind.to_types))
+    )
+    if source and target:
+        keyed = ((n, entries.get(key, (None, 0))[0]) for n, key in spec.attributes)
+        edges.append(
+            FoundEdge(
+                spec.kind,
+                source,
+                target,
+                reading.file,
+                line,
+                rule.pack,
+                rule.name,
+                rule.confidence,
+                attributes=tuple((n, v) for n, v in keyed if v is not None),
             )
-            nodes.append(
-                FoundNode(
-                    id=f"{namespace_of(types, rule.node_type)}::{node_id}",
-                    type=rule.node_type,
-                    file=file,
-                    line=line,
-                    pack=rule.pack,
-                    rule=rule.name,
-                    confidence=rule.confidence,
-                    attributes=tuple(a for a in found if a[1] is not None),
-                )
+        )
+
+
+def _lacks_end_key(rule: Rule, entries: _Entries) -> bool:
+    """Whether the annotation lacks a key an edge end of the rule reads."""
+    return any(
+        entries.get(spec.key, (None, 0))[0] is None
+        for spec in rule.edges
+        if spec.finish == "annotation_key"
+    )
+
+
+def _annotation_fire(
+    reading: _Reading,
+    match: Node,
+    entries: _Entries,
+    place: _Place,
+    nodes: list[FoundNode],
+    edges: list[FoundEdge],
+    skipped: list[Skipped],
+) -> bool:
+    """Make the node or the edges of the rule at one place of an annotation; whether it fired."""
+    rule, file = reading.rule, reading.file
+    line = place[0]
+    node_id, names = _annotation_id(
+        reading, entries, {**place[1], FIRE_LINE: str(line)}, line, skipped
+    )
+    if node_id is None:
+        return False
+    # Of any name, an annotation without the key an edge end reads is not the rule's.
+    if rule.annotation == "*" and _lacks_end_key(rule, entries):
+        return False
+    before, written = len(nodes) + len(edges), len(skipped)
+    if rule.node_type:
+        read = ((name, *entries[key]) for name, key in rule.attributes if key in entries)
+        nodes.append(
+            FoundNode(
+                id=f"{namespace_of(reading.rule_set.types, rule.node_type)}::{node_id}",
+                type=rule.node_type,
+                file=file,
+                line=line,
+                pack=rule.pack,
+                rule=rule.name,
+                confidence=rule.confidence,
+                attributes=tuple(a for a in read if a[1] is not None),
             )
-        for spec in rule.edges:
-            kind = rule_set.edge_kinds[spec.kind]
-            ends: list[str | None] = []
-            for end, allowed in ((spec.start, kind.from_types), (spec.finish, kind.to_types)):
-                namespace = next(iter(namespaces(types, allowed)), None)
-                absent = False
-                if end == "this_node":
-                    twin = namespace_of(types, rule.twin_type) if rule.twin_type else namespace
-                    ends.append(f"{twin}::{node_id}")
-                elif end == "enclosing_class":
-                    held = _holder(match, holders, rule_set, grammar, parsed, allowed)
-                    ends.append(held[1] if held else None)
-                elif end == "enclosing_method":
-                    minted = (
-                        _minted(
-                            owner,
-                            holder[0],
-                            rule.filetype,
-                            rule_set,
-                            within,
-                            grammar,
-                            parsed,
-                            keep=partial(_allows, rule_set, allowed=allowed),
-                        )
-                        if owner.type not in holders and holder is not None
-                        else None
-                    )
-                    ends.append(minted[0] if minted else None)
-                else:
-                    value = argument_of(match, spec.key, grammar)
-                    text = (
-                        _literal(value, grammar, parsed, enclosing) if value is not None else None
-                    )
-                    ends.append(f"{namespace}::{text}" if text is not None else None)
-                    end, absent = f"argument {spec.key}", value is None
-                silent += absent
-                if not ends[-1] and not absent:
-                    skipped.append((file, line, rule.name, f"edge {spec.kind}: no value for {end}"))
-            source, target = ends
-            if source and target:
-                args = ((name, argument_of(match, key, grammar)) for name, key in spec.attributes)
-                texts = ((name, _literal(v, grammar, parsed, enclosing)) for name, v in args if v)
-                edges.append(
-                    FoundEdge(
-                        spec.kind,
-                        source,
-                        target,
-                        file,
-                        line,
-                        rule.pack,
-                        rule.name,
-                        rule.confidence,
-                        attributes=tuple((name, v) for name, v in texts if v is not None),
-                    )
-                )
-        if (
-            len(nodes) + len(edges) == before
-            and len(skipped) == skipped_before
-            and silent < len(rule.edges)
-        ):
-            skipped.append((file, line, rule.name, _EMITTED_NOTHING))
+        )
+    for spec in rule.edges:
+        _annotation_edge(reading, match, entries, names, node_id, line, spec, edges, skipped)
+    if len(nodes) + len(edges) == before and len(skipped) == written:
+        skipped.append((file, line, rule.name, _EMITTED_NOTHING))
+    return True
+
+
+def _annotation_fires(
+    reading: _Reading,
+    match: Node,
+    read: tuple[int, str, dict[str, tuple[str | None, int]] | None, Groups | None],
+    dotted: Sequence[str],
+    nodes: list[FoundNode],
+    edges: list[FoundEdge],
+    skipped: list[Skipped],
+) -> int:
+    """Make what the rule makes of one annotation, as ``_annotation`` reads it; the number of
+    fires. An annotation that never closes is listed in ``skipped``."""
+    rule = reading.rule
+    start_line, as_written, entries, groups = read
+    if entries is None:
+        if not rule.twin_type:
+            row = "the annotation never closes"
+            skipped.append((reading.file, start_line, rule.name, row))
+        return 0
+    if groups is not None and dotted:
+        entries = {**entries, **_dotted(groups[0], dotted)}
+    fired = 0
+    for place in _annotation_places(reading, match, start_line, as_written, groups, skipped):
+        fired += _annotation_fire(reading, match, entries, place, nodes, edges, skipped)
     return fired
 
 
@@ -2119,14 +2952,13 @@ def _annotations(
     path the annotation does not hold makes nothing.
     """
     holders = _holder_rules(rule_set, rule.filetype, within)
-    types = rule_set.types
+    reading = _Reading(rule, rule_set, grammar, file, parsed, within, holders)
     fired = 0
     keys = {rule.id_argument, *(k for _, k in rule.attributes)}
     keys |= {k for spec in rule.edges for _, k in spec.attributes}
     keys |= {spec.key for spec in rule.edges if spec.finish == "annotation_key"}
     dotted = sorted(k for k in keys if "." in k)
     read_groups = rule.each is not None or bool(dotted)
-    any_name = rule.annotation == "*"
     syntax = grammar.annotation
     if syntax is None:  # The load refuses an annotation rule whose grammar has no syntax.
         return 0
@@ -2135,164 +2967,8 @@ def _annotations(
         if docblock is None:
             continue
         comment, text = docblock
-        for start_line, as_written, entries, groups in _annotation(
-            text, line_of(comment), rule.annotation, syntax, read_groups
-        ):
-            if entries is None:
-                if not rule.twin_type:
-                    skipped.append((file, start_line, rule.name, "the annotation never closes"))
-                continue
-            if groups is not None and dotted:
-                entries = {**entries, **_dotted(groups[0], dotted)}
-            places: list[tuple[int, dict[str, str]]] = [(start_line, {})]
-            if rule.id_template and rule.each is None:
-                owner = _holder(match.children[0], holders, rule_set, grammar, parsed)
-                places = [(start_line, {"enclosing_type": owner[0]} if owner else {})]
-            if groups is not None and rule.each is not None:
-                places, wanted = [], tuple(rule.each.split("."))[:-1]
-                reached, broken = groups
-                paths = [p for p in reached if _fits(p, wanted)]
-                for path in paths:
-                    star = {"group": path[wanted.index("*")]} if "*" in wanted else {}
-                    group = ".".join(path)
-                    for key, value, at, nested_group in reached[path]:
-                        if key is not None and value is not None:
-                            places.append((at, {"key": key, "value": value, **star}))
-                        elif rule.twin_type or nested_group:
-                            continue
-                        elif key is None:
-                            bad = f"group {group} holds an entry that is not key = value"
-                            skipped.append((file, at, rule.name, bad))
-                        else:
-                            bad = f"entry {key} of group {group} is not quoted text"
-                            skipped.append((file, at, rule.name, bad))
-                if broken is not None and not rule.twin_type:
-                    open_paths, at = broken
-                    reading = any(
-                        p and len(p) <= len(wanted) and _fits(p, wanted[: len(p)])
-                        for p in open_paths
-                    )
-                    if reading or not paths:
-                        inner = next((p for p in reversed(open_paths) if p), ())
-                        state = f"group {'.'.join(inner)} does not close" if inner else ""
-                        state = state or "the annotation never closes"
-                        skipped.append((file, at, rule.name, state))
-                owner = _holder(match.children[0], holders, rule_set, grammar, parsed)
-                if places and owner is not None:
-                    places = [(at, {**names, "enclosing_type": owner[0]}) for at, names in places]
-            if any_name:
-                places = [(at, {**names, "annotation": as_written}) for at, names in places]
-            for line, names in places:
-                names = {**names, FIRE_LINE: str(line)}
-                node_id = ""
-                if rule.id_template and rule.id_argument:
-                    value = entries.get(rule.id_argument, (None, line))[0]
-                    if value is None:
-                        absent = rule.id_argument not in entries
-                        # Of any name, an annotation the rule cannot read is not the rule's.
-                        if not rule.twin_type and not any_name:
-                            state = _MISSING if absent else _NOT_QUOTED
-                            row = f"key {rule.id_argument} {state}"
-                            skipped.append((file, line, rule.name, row))
-                        continue
-                    names = {**names, "value": value}
-                if rule.id_template:
-                    filled = _fill(rule.id_template, names)
-                    filled = _reshape(filled, rule.normalize, values=names) if filled else filled
-                    if not filled:
-                        given = {name for name, value in names.items() if value}
-                        named = set(PLACEHOLDER.findall(rule.id_template))
-                        lacking = ", ".join(sorted(named - given))
-                        if not rule.twin_type:
-                            skipped.append((file, line, rule.name, f"id: no value for {lacking}"))
-                        continue
-                    node_id = filled
-                elif rule.id_argument:
-                    value = entries.get(rule.id_argument, (None, line))[0]
-                    if value is None:
-                        absent = rule.id_argument not in entries
-                        state = _MISSING if absent else _NOT_QUOTED
-                        if not rule.twin_type and not any_name:
-                            row = f"key {rule.id_argument} {state}"
-                            skipped.append((file, line, rule.name, row))
-                        continue
-                    node_id = value
-                # Of any name, an annotation without the key an edge end reads is not the rule's.
-                if any_name and any(
-                    entries.get(spec.key, (None, 0))[0] is None
-                    for spec in rule.edges
-                    if spec.finish == "annotation_key"
-                ):
-                    continue
-                fired += 1
-                before, written = len(nodes) + len(edges), len(skipped)
-                if rule.node_type:
-                    read = (
-                        (name, *entries[key]) for name, key in rule.attributes if key in entries
-                    )
-                    nodes.append(
-                        FoundNode(
-                            id=f"{namespace_of(types, rule.node_type)}::{node_id}",
-                            type=rule.node_type,
-                            file=file,
-                            line=line,
-                            pack=rule.pack,
-                            rule=rule.name,
-                            confidence=rule.confidence,
-                            attributes=tuple(a for a in read if a[1] is not None),
-                        )
-                    )
-                for spec in rule.edges:
-                    kind = rule_set.edge_kinds[spec.kind]
-                    ends: list[str | None] = []
-                    pairs = ((spec.start, kind.from_types), (spec.finish, kind.to_types))
-                    for end, allowed in pairs:
-                        namespace = next(iter(namespaces(types, allowed)), None)
-                        if end == "this_node":
-                            twin = (rule.twin_type,) if rule.twin_type else allowed
-                            ends.append(f"{next(iter(namespaces(types, twin)), None)}::{node_id}")
-                        elif end == "annotation_key":
-                            named_id = entries.get(spec.key, (None, 0))[0]
-                            absent = spec.key not in entries
-                            ends.append(None if named_id is None else f"{namespace}::{named_id}")
-                            # A twin node rule reads no such key, so the edge rule lists it.
-                            if named_id is None and not any_name:
-                                state = _MISSING if absent else _NOT_QUOTED
-                                skipped.append((file, line, rule.name, f"key {spec.key} {state}"))
-                            continue
-                        elif end == "template":
-                            filled = _fill(spec.template, names)
-                            if filled:
-                                filled = _reshape(filled, spec.normalize, values=names)
-                            whole = filled if spec.full_id else f"{namespace}::{filled}"
-                            ends.append(whole if filled else None)
-                        else:
-                            # The declaration's first child has the declaration itself as its
-                            # nearest enclosing type.
-                            first = match.children[0]
-                            held = _holder(first, holders, rule_set, grammar, parsed, allowed)
-                            ends.append(held[1] if held else None)
-                        if not ends[-1]:
-                            lacking = f"edge {spec.kind}: no value for {end}"
-                            skipped.append((file, line, rule.name, lacking))
-                    source, target = ends
-                    if source and target:
-                        keyed = ((n, entries.get(key, (None, 0))[0]) for n, key in spec.attributes)
-                        edges.append(
-                            FoundEdge(
-                                spec.kind,
-                                source,
-                                target,
-                                file,
-                                line,
-                                rule.pack,
-                                rule.name,
-                                rule.confidence,
-                                attributes=tuple((n, v) for n, v in keyed if v is not None),
-                            )
-                        )
-                if len(nodes) + len(edges) == before and len(skipped) == written:
-                    skipped.append((file, line, rule.name, _EMITTED_NOTHING))
+        for read in _annotation(text, line_of(comment), rule.annotation, syntax, read_groups):
+            fired += _annotation_fires(reading, match, read, dotted, nodes, edges, skipped)
     return fired
 
 
@@ -3440,6 +4116,244 @@ def _enclosers(
     ]
 
 
+#: The declaration rules that may enclose a reference, by declaration type, each with the holder
+#: rules its pack sees.
+_Enclosers = Mapping[str, list[tuple[Rule, Mapping[str, tuple[Rule, ...]]]]]
+
+
+@dataclass(frozen=True, slots=True)
+class _Referring:
+    """What every fire of one reference rule on one file shares beyond its reading: the rules
+    that may enclose a reference, the pack's tables, whether an edge's to end reads the name
+    child, whether an edge names a template, and whether an edge needs an enclosing declaration."""
+
+    declared: _Enclosers
+    tables: Mapping[str, Mapping[str, str]]
+    reads_name: bool
+    templated: bool
+    needed: bool
+
+
+def _reference_enclosers(
+    reading: _Reading,
+    packs: Sequence[LoadedPack],
+    selected: Mapping[tuple[str, str], set[str]],
+    enclosers: Sequence[tuple[Rule, bool]],
+) -> _Enclosers:
+    """The enclosing rules that read the file, by declaration type: those that take the
+    reference rule's pack's place first, then the pack's own."""
+    rule, rule_set, file = reading.rule, reading.rule_set, reading.file
+    declared: dict[str, list[tuple[Rule, Mapping[str, tuple[Rule, ...]]]]] = {}
+    enclosing_rules: dict[str, list[tuple[Rule, Mapping[str, tuple[Rule, ...]]]]] = {}
+    for other, own in enclosers:
+        if file not in selected[(other.pack, other.name)]:
+            continue
+        if own:
+            declared.setdefault(other.declaration, []).append((other, reading.holders))
+        else:
+            theirs = _holder_rules(rule_set, rule.filetype, _within(other.pack, packs))
+            enclosing_rules.setdefault(other.declaration, []).append((other, theirs))
+    for declaration, taking in enclosing_rules.items():
+        declared[declaration] = [*taking, *declared.get(declaration, ())]
+    return declared
+
+
+def _reference_fires(reading: _Reading) -> Iterator[tuple[Node, dict[str, Any]]]:
+    """Each fire of a reference rule on the file: the matched node and what the fire reads of
+    its children. The fires of one match come together."""
+    rule = reading.rule
+    for match in reading.parsed.by_type.get(rule.reference, ()):
+        if not _fires(
+            rule, match, reading.holders, reading.rule_set, reading.grammar, reading.parsed
+        ):
+            continue
+        reads = _children_reads(match, rule) if rule.each_pattern else [{}]
+        for read in reads:
+            yield match, read
+
+
+def _reference_place(
+    reading: _Reading, referring: _Referring, match: Node, skipped: list[Skipped]
+) -> tuple[Any, ...] | None:
+    """What the fires of one match share, found once; ``None``, its row listed, when the match
+    makes nothing."""
+    rule, rule_set, file = reading.rule, reading.rule_set, reading.file
+    grammar, parsed = reading.grammar, reading.parsed
+    reads_name = referring.reads_name
+    line = line_of(match)
+    written = _child(match, rule.name_child)
+    if written is not None and text_of(written) in rule.skip_names:
+        return None
+    member = _child(match, rule.member_child) if rule.member_child else None
+    if (
+        written is None
+        or (reads_name and written.type not in grammar.written)
+        or (rule.member_child and member is None)
+        or (reads_name and rule.whole_written and not _all_written(written, grammar.written))
+    ):
+        skipped.append((file, line, rule.name, f"{rule.name_child} is not a written name"))
+        return None
+    source: str | None = ""
+    if referring.needed:
+        source = _enclosing(match, referring.declared, rule_set, grammar, parsed)
+    if source is None:
+        skipped.append((file, line, rule.name, "no enclosing declaration is mapped"))
+        return None
+    bindings = parsed.imports.get(parsed.block_at(match.start_byte), {})
+    known = {"namespace": parsed.namespace_at(match)}
+    values = {}
+    if referring.templated:
+        values = _template_values(
+            match, rule, reading.holders, rule_set, reading.within, grammar, parsed
+        )
+    return written, member, source, bindings, known, values
+
+
+def _reference_name(
+    reading: _Reading,
+    match: Node,
+    shared: tuple[Any, ...],
+    spec: EdgeSpec,
+    values: Mapping[str, Any],
+) -> tuple[str | None, str | None, str, str | None]:
+    """What one edge of a reference rule reads at a fire, before it is resolved: the name, the
+    name as written when the name child gives it, the reason a missing name has, and the id the
+    edge starts at, ``None`` when it has none."""
+    rule, grammar, parsed = reading.rule, reading.grammar, reading.parsed
+    written, member, source = shared[:3]
+    separator = spec.separator or grammar.separator
+    reason = f"no resolution step holds for {rule.name_child}"
+    start = source if spec.from_template is None else _fill(spec.from_template, values)
+    if spec.template is not None or start is None:
+        name = _fill(spec.template, values) if start is not None else None
+        return name, None, "no enclosing type is mapped", start
+    if spec.key:
+        holder = _holder(match, reading.holders, reading.rule_set, grammar, parsed)
+        enclosing = holder[0] if holder else None
+        _, name, row = _argument(
+            match, spec.key, grammar, parsed, enclosing, call=True, qualified=spec.qualified
+        )
+        name = name or None
+        return name, None, reason if name is not None else row, start
+    name = parsed.resolve(written, grammar)
+    as_written = text_of(written)
+    if name is not None and member is not None:
+        name = separator.join((name, text_of(member)))
+        as_written = separator.join((as_written, text_of(member)))
+    return name, as_written, reason, start
+
+
+def _reference_end(
+    reading: _Reading,
+    referring: _Referring,
+    match: Node,
+    shared: tuple[Any, ...],
+    spec: EdgeSpec,
+    values: Mapping[str, Any],
+) -> tuple[str | None, str | None, str, str | None]:
+    """What one edge of a reference rule reads at a fire: the name, resolved, a different name
+    its fallback steps give, the reason a missing name has, and the id the edge starts at."""
+    name, as_written, reason, start = _reference_name(reading, match, shared, spec, values)
+    if name is None:
+        return None, None, reason, start
+    separator = spec.separator or reading.grammar.separator
+    bindings, known, tables = shared[3], shared[4], referring.tables
+    fallback = None
+    if spec.fallback:
+        fallback = resolve_name(
+            as_written or name, spec.fallback, separator, bindings, known, tables=tables
+        )
+    if spec.resolve:
+        name = resolve_name(name, spec.resolve, separator, bindings, known, tables=tables)
+    return name, fallback, reason, start
+
+
+def _reference_edge(
+    reading: _Reading,
+    spec: EdgeSpec,
+    name: str,
+    start: str,
+    fallback: str | None,
+    line: int,
+    values: Mapping[str, Any],
+) -> FoundEdge:
+    """The edge a reference rule makes from ``start`` to the name it read."""
+    rule, types = reading.rule, reading.rule_set.types
+    kind = reading.rule_set.edge_kinds[spec.kind]
+    far = next(iter(namespaces(types, kind.to_types)), None)
+    candidates = () if spec.full_id else _candidates(spec, types, name, fallback, far)
+    miss_at, searched = _missed(spec, candidates, name, fallback)
+    if spec.from_template is not None:
+        start = f"{next(iter(namespaces(types, kind.from_types)))}::{start}"
+    if spec.full_id:
+        target_id = name
+    elif candidates:
+        target_id = candidates[miss_at]
+    else:
+        target_id = f"{far}::{name}"
+    return FoundEdge(
+        kind=spec.kind,
+        source=start,
+        target=target_id,
+        file=reading.file,
+        line=line,
+        pack=rule.pack,
+        rule=rule.name,
+        confidence=rule.confidence,
+        target_type=spec.to_type,
+        on_miss="target" if spec.on_miss or spec.into else "",
+        searched_for=searched,
+        miss=spec.on_miss,
+        into=_into(spec, types),
+        candidates=candidates,
+        miss_at=miss_at,
+        types_tried=spec.types,
+        attributes=_filled(spec.attributes, values),
+    )
+
+
+def _list_once(
+    rows: Iterable[Skipped], listed: set[Skipped], skipped: list[Skipped]
+) -> None:
+    """Append each row not yet in ``listed`` to ``skipped``, once."""
+    for once in rows:
+        if once not in listed:
+            listed.add(once)
+            skipped.append(once)
+
+
+def _reference_fire(
+    reading: _Reading,
+    referring: _Referring,
+    match: Node,
+    shared: tuple[Any, ...],
+    line: int,
+    values: Mapping[str, Any],
+    listed: set[Skipped],
+    edges: list[FoundEdge],
+    skipped: list[Skipped],
+) -> bool:
+    """Append the edges of one fire of a reference rule, and a skipped row for each edge without
+    a name or a start; whether it fired. When no edge reads a name, each reason is listed once
+    per match and the rule does not fire."""
+    rule, file = reading.rule, reading.file
+    ends = [
+        _reference_end(reading, referring, match, shared, spec, values) for spec in rule.edges
+    ]
+    if ends and not any(name for name, _, _, _ in ends):
+        # No name depends on the child: list the row once per match, at the match's line.
+        at = line_of(match) if rule.each_pattern else line
+        reasons = dict.fromkeys(reason for _, _, reason, _ in ends)
+        _list_once(((file, at, rule.name, reason) for reason in reasons), listed, skipped)
+        return False
+    for spec, (name, fallback, reason, start) in zip(rule.edges, ends, strict=True):
+        if not name or start is None:
+            skipped.append((file, line, rule.name, f"edge {spec.kind}: {reason}"))
+            continue
+        edges.append(_reference_edge(reading, spec, name, start, fallback, line, values))
+    return True
+
+
 def _references(
     rule: Rule,
     rule_set: RuleSet,
@@ -3473,155 +4387,33 @@ def _references(
     """
     within = _within(rule.pack, packs)
     holders = _holder_rules(rule_set, rule.filetype, within)
-    declared: dict[str, list[tuple[Rule, Mapping[str, tuple[Rule, ...]]]]] = {}
-    enclosing_rules: dict[str, list[tuple[Rule, Mapping[str, tuple[Rule, ...]]]]] = {}
-    for other, own in enclosers:
-        if file in selected[(other.pack, other.name)]:
-            if own:
-                declared.setdefault(other.declaration, []).append((other, holders))
-            else:
-                theirs = _holder_rules(rule_set, rule.filetype, _within(other.pack, packs))
-                enclosing_rules.setdefault(other.declaration, []).append((other, theirs))
-    for declaration, taking in enclosing_rules.items():
-        declared[declaration] = [*taking, *declared.get(declaration, ())]
-    tables = rule_set.tables.get(rule.pack, {})
-    # The name child must be a written name only when an edge's to end reads it.
-    reads_name = any(spec.template is None for spec in rule.edges)
+    reading = _Reading(rule, rule_set, grammar, file, parsed, within, holders)
     templated = any(
         s.template is not None or s.from_template is not None or s.attributes for s in rule.edges
     )
-    fired = 0
-    fires = (
-        (match, read)
-        for match in parsed.by_type.get(rule.reference, ())
-        if _fires(rule, match, holders, rule_set, grammar, parsed)
-        for read in (_children_reads(match, rule) if rule.each_pattern else [{}])
+    referring = _Referring(
+        declared=_reference_enclosers(reading, packs, selected, enclosers),
+        tables=rule_set.tables.get(rule.pack, {}),
+        # The name child must be a written name only when an edge's to end reads it.
+        reads_name=any(spec.template is None for spec in rule.edges),
+        templated=templated,
+        # An edge whose from end is a template needs no enclosing declaration.
+        needed=any(spec.from_template is None for spec in rule.edges),
     )
-    # An edge whose from end is a template needs no enclosing declaration.
-    needed = any(spec.from_template is None for spec in rule.edges)
-
-    def placed_at(match: Node) -> tuple[Any, ...] | None:
-        """What the fires of one match share, found once; ``None``, its row listed, when the match
-        makes nothing."""
-        line = line_of(match)
-        written = _child(match, rule.name_child)
-        if written is not None and text_of(written) in rule.skip_names:
-            return None
-        member = _child(match, rule.member_child) if rule.member_child else None
-        if (
-            written is None
-            or (reads_name and written.type not in grammar.written)
-            or (rule.member_child and member is None)
-            or (reads_name and rule.whole_written and not _all_written(written, grammar.written))
-        ):
-            skipped.append((file, line, rule.name, f"{rule.name_child} is not a written name"))
-            return None
-        source = _enclosing(match, declared, rule_set, grammar, parsed) if needed else ""
-        if source is None:
-            skipped.append((file, line, rule.name, "no enclosing declaration is mapped"))
-            return None
-        bindings = parsed.imports.get(parsed.block_at(match.start_byte), {})
-        known = {"namespace": parsed.namespace_at(match)}
-        values = (
-            _template_values(match, rule, holders, rule_set, within, grammar, parsed)
-            if templated
-            else {}
-        )
-        return written, member, source, bindings, known, values
-
+    fired = 0
     placed: tuple[Node, tuple[Any, ...] | None] | None = None
     listed: set[Skipped] = set()
-    for match, read in fires:
+    for match, read in _reference_fires(reading):
         line = read.pop(FIRE_LINE, None) or line_of(match)
         if placed is None or placed[0] is not match:
-            placed, listed = (match, placed_at(match)), set()
-        if placed[1] is None:
+            placed, listed = (match, _reference_place(reading, referring, match, skipped)), set()
+        shared = placed[1]
+        if shared is None:
             continue
-        written, member, source, bindings, known, shared = placed[1]
-        values = {**shared, **read, FIRE_LINE: str(line)} if templated else {}
-        names, reasons, starts, fallbacks = [], [], [], []
-        for spec in rule.edges:
-            separator = spec.separator or grammar.separator
-            reason = f"no resolution step holds for {rule.name_child}"
-            start = source if spec.from_template is None else _fill(spec.from_template, values)
-            as_written = None
-            if spec.template is not None or start is None:
-                name = _fill(spec.template, values) if start is not None else None
-                reason = "no enclosing type is mapped"
-            elif spec.key:
-                holder = _holder(match, holders, rule_set, grammar, parsed)
-                enclosing = holder[0] if holder else None
-                _, name, row = _argument(
-                    match, spec.key, grammar, parsed, enclosing, call=True, qualified=spec.qualified
-                )
-                name = name or None
-                reason = reason if name is not None else row
-            else:
-                name = parsed.resolve(written, grammar)
-                as_written = text_of(written)
-                if name is not None and member is not None:
-                    name = separator.join((name, text_of(member)))
-                    as_written = separator.join((as_written, text_of(member)))
-            fallback = None
-            if name is not None and spec.fallback:
-                fallback = resolve_name(
-                    as_written or name, spec.fallback, separator, bindings, known, tables=tables
-                )
-            if name is not None and spec.resolve:
-                name = resolve_name(name, spec.resolve, separator, bindings, known, tables=tables)
-            names.append(name)
-            fallbacks.append(fallback)
-            reasons.append(reason)
-            starts.append(start)
-        if names and not any(names):
-            # No name depends on the child: list the row once per match, at the match's line.
-            for reason in dict.fromkeys(reasons):
-                once = (file, line_of(match) if rule.each_pattern else line, rule.name, reason)
-                if once not in listed:
-                    listed.add(once)
-                    skipped.append(once)
-            continue
-        fired += 1
-        rows = zip(rule.edges, names, reasons, starts, fallbacks, strict=True)
-        for spec, name, reason, start, fallback in rows:
-            if not name or start is None:
-                skipped.append((file, line, rule.name, f"edge {spec.kind}: {reason}"))
-                continue
-            kind = rule_set.edge_kinds[spec.kind]
-            far = next(iter(namespaces(rule_set.types, kind.to_types)), None)
-            candidates = (
-                () if spec.full_id else _candidates(spec, rule_set.types, name, fallback, far)
-            )
-            miss_at, searched = _missed(spec, candidates, name, fallback)
-            if spec.from_template is not None:
-                start = f"{next(iter(namespaces(rule_set.types, kind.from_types)))}::{start}"
-            if spec.full_id:
-                target_id = name
-            elif candidates:
-                target_id = candidates[miss_at]
-            else:
-                target_id = f"{far}::{name}"
-            edges.append(
-                FoundEdge(
-                    kind=spec.kind,
-                    source=start,
-                    target=target_id,
-                    file=file,
-                    line=line,
-                    pack=rule.pack,
-                    rule=rule.name,
-                    confidence=rule.confidence,
-                    target_type=spec.to_type,
-                    on_miss="target" if spec.on_miss or spec.into else "",
-                    searched_for=searched,
-                    miss=spec.on_miss,
-                    into=_into(spec, rule_set.types),
-                    candidates=candidates,
-                    miss_at=miss_at,
-                    types_tried=spec.types,
-                    attributes=_filled(spec.attributes, values),
-                )
-            )
+        values = {**shared[5], **read, FIRE_LINE: str(line)} if templated else {}
+        fired += _reference_fire(
+            reading, referring, match, shared, line, values, listed, edges, skipped
+        )
     return fired
 
 

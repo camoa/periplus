@@ -840,6 +840,235 @@ class RuleSet:
     edge_attributes: Mapping[str, EdgeAttribute] = field(default_factory=dict)
 
 
+@dataclass(slots=True)
+class _Loading:
+    """What the rule files of the loaded packs declare, as they are read: the types, edge kinds
+    and attributes, the conflicts between them, and each rule with its item, its file and its
+    pack's other items."""
+
+    types: dict[str, TypeInfo] = field(default_factory=dict)
+    kinds: dict[str, EdgeKind] = field(default_factory=dict)
+    attributes: dict[str, Attribute] = field(default_factory=dict)
+    edge_attributes: dict[str, EdgeAttribute] = field(default_factory=dict)
+    conflicts: list[Problem] = field(default_factory=list)
+    declared_at: dict[str, tuple[str, str]] = field(default_factory=dict)
+    rules: list[Rule] = field(default_factory=list)
+    items: list[Mapping[str, Any]] = field(default_factory=list)
+    sources: list[str] = field(default_factory=list)
+    siblings: dict[str, list[Mapping[str, Any]]] = field(default_factory=dict)
+    imports: dict[str, list[tuple[str, Mapping[str, Any]]]] = field(default_factory=dict)
+
+
+def _read_rule_file(
+    name: str,
+    relative: str,
+    document: Mapping[str, Any],
+    tables: Mapping[str, Mapping[str, str]],
+    loading: _Loading,
+) -> None:
+    """Read one rule file of the pack ``name`` into ``loading``."""
+    conflicts = loading.conflicts
+    _read_types(name, document.get("node_types"), loading.types)
+    _read_kinds(
+        name, relative, document.get("edge_kinds"), loading.kinds, conflicts, loading.declared_at
+    )
+    _read_attributes(name, relative, document.get("attributes"), loading.attributes, conflicts)
+    _read_edge_attributes(
+        name, relative, document.get("edge_attributes"), loading.edge_attributes, conflicts
+    )
+    loading.imports.setdefault(name, []).extend(
+        (f"{name}/{relative}", entry) for entry in document.get("imports", [])
+    )
+    for item in document.get("rules", []):
+        loading.rules.append(_read_rule(name, item, tables))
+        loading.items.append(item)
+        loading.sources.append(relative)
+        loading.siblings.setdefault(name, []).append(item)
+
+
+def _read_rule_files(
+    packs: Sequence[LoadedPack],
+    tables: Mapping[str, Mapping[str, Mapping[str, str]]],
+    loading: _Loading,
+) -> None:
+    """Read every rule file of the packs, in load order. Raises ``PackRulesUnreadable`` for one
+    that cannot be read as a rule file."""
+    for pack in packs:
+        name = pack.name.pack
+        for relative, document, readable, _ in pack_files(pack):
+            if relative == MANIFEST_FILENAME:
+                continue
+            if not readable or not isinstance(document, Mapping):
+                raise PackRulesUnreadable(
+                    f"{name}/{relative} cannot be read as a rule file",
+                    {"pack": name, "file": relative},
+                )
+            _read_rule_file(name, relative, document, tables[name], loading)
+
+
+def _reads_call(rule: Rule) -> bool:
+    """Whether the rule reads an argument of a call."""
+    return bool(rule.declaration and rule.id_argument) or bool(
+        rule.reference and any(spec.key for spec in rule.edges)
+    )
+
+
+def _undeclared_part(rule: Rule, grammars: Mapping[str, Grammar]) -> str | None:
+    """The reason the rule cannot run, when its file type's grammar declares no part the rule
+    reads; ``None`` when it declares each."""
+    filetype = rule.filetype
+    if rule.attribute and not grammars[filetype].attribute:
+        return f"the grammar for {filetype} declares no identity.attribute block"
+    scoped = rule.id_qualified or any(spec.qualified for spec in rule.edges)
+    if scoped and not grammars[filetype].constant_names_scope:
+        return f"the grammar for {filetype} declares no constant_access.names_scope"
+    reads_comment = rule.annotation or rule.docblock is not None
+    if reads_comment and not grammars[filetype].comment:
+        return (
+            f"the grammar for {filetype} declares no identity.comment; a rutter that "
+            "depends on a pack that declares the grammar may declare it in its own identity "
+            "block"
+        )
+    if rule.annotation and grammars[filetype].annotation is None:
+        return f"the grammar for {filetype} declares no identity.annotation block"
+    if _reads_call(rule) and not grammars[filetype].call_arguments:
+        return f"the grammar for {filetype} declares no identity.call_arguments"
+    return None
+
+
+def _annotation_name_reason(rule: Rule, grammar: Grammar) -> str | None:
+    """The reason the rule's annotation name cannot be read, or ``None``."""
+    syntax = grammar.annotation
+    separator = grammar.separator if syntax else ""
+    named = rule.annotation not in ("", "*")
+    if syntax and named and not re.fullmatch(rf"[\w{re.escape(separator)}]+", rule.annotation):
+        return (
+            f"match.annotation {rule.annotation} is neither '*' nor a name of word "
+            f"characters and those of the separator {separator}"
+        )
+    return None
+
+
+def _import_names_reason(
+    rule: Rule, grammar: Grammar, files: Mapping[str, FileInfo], known: Mapping[str, str]
+) -> str | None:
+    """The reason the imports the rule reads cannot be read, when a normalize step of one names
+    what is no path value or settings value; ``None`` otherwise."""
+    paths = {value.name for value in files.get(rule.filetype, FileInfo()).path_values}
+    given = paths | set(known)
+    unknown: dict[str, set[str]] = {}
+    for entry in grammar.imports:
+        absent = set(_step_names(entry.normalize)) - given
+        if absent:
+            unknown.setdefault(entry.source, set()).update(absent)
+    if not unknown:
+        return None
+    return "; ".join(
+        f"the imports of {source} have a normalize step naming "
+        f"{', '.join(sorted(names))}, which is no path value or settings value"
+        for source, names in sorted(unknown.items())
+    )
+
+
+def _grammar_reason(
+    rule: Rule,
+    grammars: Mapping[str, Grammar],
+    files: Mapping[str, FileInfo],
+    known: Mapping[str, str],
+) -> str | None:
+    """The first reason a supported rule cannot run on its file type's grammar, or ``None``."""
+    tree = rule.declaration or rule.attribute or rule.annotation or rule.reference
+    if tree and (unknown_kinds := _unknown_kinds(rule, grammars)):
+        return unknown_kinds
+    reason = _undeclared_part(rule, grammars)
+    if reason is None and tree:
+        reason = _annotation_name_reason(rule, grammars[rule.filetype])
+    if reason is None and tree and _reads_imports(rule, grammars[rule.filetype]):
+        reason = _import_names_reason(rule, grammars[rule.filetype], files, known)
+    return reason
+
+
+def _load_grammar(
+    rule: Rule,
+    packs: Sequence[LoadedPack],
+    imports: Mapping[str, list[tuple[str, Mapping[str, Any]]]],
+    grammars: dict[str, Grammar],
+) -> str | None:
+    """Load the grammar of a tree rule's file type into ``grammars``, once; the reason, when it
+    cannot be loaded."""
+    tree = rule.declaration or rule.attribute or rule.annotation or rule.reference
+    if not tree or rule.filetype in grammars:
+        return None
+    try:
+        grammars[rule.filetype] = _grammar(rule.filetype, packs, imports)
+    except _Unsupported as unsupported:
+        return str(unsupported)
+    return None
+
+
+def _check_grammars(
+    rules: list[Rule],
+    sources: Sequence[str],
+    packs: Sequence[LoadedPack],
+    imports: Mapping[str, list[tuple[str, Mapping[str, Any]]]],
+    files: Mapping[str, FileInfo],
+    known: Mapping[str, Mapping[str, str]],
+    conflicts: list[Problem],
+) -> dict[str, Grammar]:
+    """The grammar of each file type a supported tree rule reads. A rule in ``rules`` that its
+    grammar cannot serve is replaced by one not supported, with the reason; a field a declaration
+    rule names that the grammar lacks is added to ``conflicts``."""
+    grammars: dict[str, Grammar] = {}
+    for index, rule in enumerate(rules):
+        if not rule.supported:
+            continue
+        reason = _load_grammar(rule, packs, imports, grammars)
+        if reason is None and rule.declaration:
+            conflicts.extend(_unknown_fields(rule, sources[index], grammars[rule.filetype]))
+        if reason is None:
+            reason = _grammar_reason(rule, grammars, files, known[rule.pack])
+        if reason is not None:
+            rules[index] = replace(rule, supported=False, reason=reason)
+    return grammars
+
+
+def _check_docblock_across(rules: Sequence[Rule]) -> list[Rule]:
+    """The rules, each one not supported when its ``docblock_across`` lists a node type a
+    declaration rule of its file type matches."""
+    owners: dict[str, set[str]] = {}
+    for rule in rules:
+        owners.setdefault(rule.filetype, set()).update(
+            {rule.declaration, rule.applies_to, rule.holder} - {""}
+        )
+    checked = list(rules)
+    for index, rule in enumerate(rules):
+        passed = sorted({t for t, _ in rule.docblock_across} & owners[rule.filetype])
+        if rule.supported and passed:
+            why = (
+                f"match.docblock_across lists {', '.join(passed)}, a node type a declaration rule "
+                f"of {rule.filetype} files matches; the walk back would pass that declaration and "
+                "read its docblock"
+            )
+            checked[index] = replace(rule, supported=False, reason=why)
+    return checked
+
+
+def _require_namespaces(rules: Sequence[Rule], types: Mapping[str, TypeInfo]) -> None:
+    """Raise ``PackRulesUnreadable`` for a supported rule that emits a type no loaded pack
+    declares with an id namespace."""
+    for rule in rules:
+        if (
+            rule.supported
+            and rule.node_type in types
+            and namespace_of(types, rule.node_type) is None
+        ):
+            raise PackRulesUnreadable(
+                f"rule {rule.name} of {rule.pack} emits {rule.node_type}, "
+                "which no loaded pack declares with an id_namespace",
+                {"pack": rule.pack, "rule": rule.name, "type": rule.node_type},
+            )
+
+
 def load_rules(
     packs: Sequence[LoadedPack],
     values: Mapping[str, str] | None = None,
@@ -857,49 +1086,13 @@ def load_rules(
     names the settings file of each settings value. Every pack given has passed its schema.
     """
     values = dict(values or {})
-    types: dict[str, TypeInfo] = {}
-    kinds: dict[str, EdgeKind] = {}
-    attributes: dict[str, Attribute] = {}
-    edge_attributes: dict[str, EdgeAttribute] = {}
-    conflicts: list[Problem] = []
-    declared_at: dict[str, tuple[str, str]] = {}
-    rules: list[Rule] = []
-    items: list[Mapping[str, Any]] = []
-    sources: list[str] = []
-    siblings: dict[str, list[Mapping[str, Any]]] = {}
-    imports: dict[str, list[tuple[str, Mapping[str, Any]]]] = {}
+    loading = _Loading()
+    types, kinds, conflicts = loading.types, loading.kinds, loading.conflicts
+    attributes, edge_attributes = loading.attributes, loading.edge_attributes
+    rules, items, sources = loading.rules, loading.items, loading.sources
+    siblings, imports = loading.siblings, loading.imports
     tables = _tables(packs, conflicts)
-    for pack in packs:
-        for relative, document, readable, _ in pack_files(pack):
-            if relative == MANIFEST_FILENAME:
-                continue
-            if not readable or not isinstance(document, Mapping):
-                raise PackRulesUnreadable(
-                    f"{pack.name.pack}/{relative} cannot be read as a rule file",
-                    {"pack": pack.name.pack, "file": relative},
-                )
-            _read_types(pack.name.pack, document.get("node_types"), types)
-            _read_kinds(
-                pack.name.pack, relative, document.get("edge_kinds"), kinds, conflicts, declared_at
-            )
-            _read_attributes(
-                pack.name.pack, relative, document.get("attributes"), attributes, conflicts
-            )
-            _read_edge_attributes(
-                pack.name.pack,
-                relative,
-                document.get("edge_attributes"),
-                edge_attributes,
-                conflicts,
-            )
-            imports.setdefault(pack.name.pack, []).extend(
-                (f"{pack.name.pack}/{relative}", entry) for entry in document.get("imports", [])
-            )
-            for item in document.get("rules", []):
-                rules.append(_read_rule(pack.name.pack, item, tables[pack.name.pack]))
-                items.append(item)
-                sources.append(relative)
-                siblings.setdefault(pack.name.pack, []).append(item)
+    _read_rule_files(packs, tables, loading)
     prefixes = tuple(f"{t.id_namespace}::" for t in types.values() if t.id_namespace)
     twins = {pack: node_rules(entries) for pack, entries in siblings.items()}
     rules = [
@@ -925,80 +1118,8 @@ def load_rules(
     conflicts.extend(_unknown_grammar_kinds(packs, imports))
     conflicts.extend(_grammar_clashes(packs, imports))
     conflicts.extend(_unread_grammar_keys(packs, imports))
-    grammars: dict[str, Grammar] = {}
-    for index, rule in enumerate(rules):
-        tree = rule.declaration or rule.attribute or rule.annotation or rule.reference
-        if rule.supported and tree and rule.filetype not in grammars:
-            try:
-                grammars[rule.filetype] = _grammar(rule.filetype, packs, imports)
-            except _Unsupported as reason:
-                rules[index] = replace(rule, supported=False, reason=str(reason))
-        if rules[index].supported and rule.declaration:
-            conflicts.extend(_unknown_fields(rule, sources[index], grammars[rule.filetype]))
-        if rules[index].supported and tree and (unknown_kinds := _unknown_kinds(rule, grammars)):
-            rules[index] = replace(rule, supported=False, reason=unknown_kinds)
-        if rules[index].supported and rule.attribute and not grammars[rule.filetype].attribute:
-            missing = f"the grammar for {rule.filetype} declares no identity.attribute block"
-            rules[index] = replace(rule, supported=False, reason=missing)
-        scoped = rule.id_qualified or any(spec.qualified for spec in rule.edges)
-        if rules[index].supported and scoped and not grammars[rule.filetype].constant_names_scope:
-            missing = f"the grammar for {rule.filetype} declares no constant_access.names_scope"
-            rules[index] = replace(rule, supported=False, reason=missing)
-        reads_comment = rule.annotation or rule.docblock is not None
-        if rules[index].supported and reads_comment and not grammars[rule.filetype].comment:
-            missing = (
-                f"the grammar for {rule.filetype} declares no identity.comment; a rutter that "
-                "depends on a pack that declares the grammar may declare it in its own identity "
-                "block"
-            )
-            rules[index] = replace(rule, supported=False, reason=missing)
-        syntax = grammars[rule.filetype].annotation if rules[index].supported and tree else None
-        if rules[index].supported and rule.annotation and syntax is None:
-            missing = f"the grammar for {rule.filetype} declares no identity.annotation block"
-            rules[index] = replace(rule, supported=False, reason=missing)
-        reads_call = bool(rule.declaration and rule.id_argument) or bool(
-            rule.reference and any(spec.key for spec in rule.edges)
-        )
-        if rules[index].supported and reads_call and not grammars[rule.filetype].call_arguments:
-            missing = f"the grammar for {rule.filetype} declares no identity.call_arguments"
-            rules[index] = replace(rule, supported=False, reason=missing)
-        separator = grammars[rule.filetype].separator if syntax else ""
-        named = rule.annotation not in ("", "*")
-        if syntax and named and not re.fullmatch(rf"[\w{re.escape(separator)}]+", rule.annotation):
-            unread = (
-                f"match.annotation {rule.annotation} is neither '*' nor a name of word "
-                f"characters and those of the separator {separator}"
-            )
-            rules[index] = replace(rule, supported=False, reason=unread)
-        if rules[index].supported and tree and _reads_imports(rule, grammars[rule.filetype]):
-            paths = {value.name for value in files.get(rule.filetype, FileInfo()).path_values}
-            given = paths | set(known[rule.pack])
-            unknown: dict[str, set[str]] = {}
-            for entry in grammars[rule.filetype].imports:
-                absent = set(_step_names(entry.normalize)) - given
-                if absent:
-                    unknown.setdefault(entry.source, set()).update(absent)
-            if unknown:
-                unread = "; ".join(
-                    f"the imports of {source} have a normalize step naming "
-                    f"{', '.join(sorted(names))}, which is no path value or settings value"
-                    for source, names in sorted(unknown.items())
-                )
-                rules[index] = replace(rule, supported=False, reason=unread)
-    owners: dict[str, set[str]] = {}
-    for rule in rules:
-        owners.setdefault(rule.filetype, set()).update(
-            {rule.declaration, rule.applies_to, rule.holder} - {""}
-        )
-    for index, rule in enumerate(rules):
-        passed = sorted({t for t, _ in rule.docblock_across} & owners[rule.filetype])
-        if rule.supported and passed:
-            why = (
-                f"match.docblock_across lists {', '.join(passed)}, a node type a declaration rule "
-                f"of {rule.filetype} files matches; the walk back would pass that declaration and "
-                "read its docblock"
-            )
-            rules[index] = replace(rule, supported=False, reason=why)
+    grammars = _check_grammars(rules, sources, packs, imports, files, known, conflicts)
+    rules = _check_docblock_across(rules)
     visible = _visible_packs(packs)
     rules = [
         _check_encloses(rule, rules, types, kinds, visible[rule.pack][1:])
@@ -1012,17 +1133,7 @@ def load_rules(
         else rule
         for rule in rules
     ]
-    for rule in rules:
-        if (
-            rule.supported
-            and rule.node_type in types
-            and namespace_of(types, rule.node_type) is None
-        ):
-            raise PackRulesUnreadable(
-                f"rule {rule.name} of {rule.pack} emits {rule.node_type}, "
-                "which no loaded pack declares with an id_namespace",
-                {"pack": rule.pack, "rule": rule.name, "type": rule.node_type},
-            )
+    _require_namespaces(rules, types)
     boundary = _boundary_entries(packs, types, kinds, conflicts)
     return RuleSet(
         rules=tuple(rules),

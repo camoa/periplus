@@ -16,7 +16,7 @@ import os
 import re
 import shlex
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
@@ -423,6 +423,220 @@ def _place(rank: int) -> str:
     return _PLACES[max(rank - 4, 0)]
 
 
+
+@dataclass(slots=True)
+class _Slicing:
+    """What picking the starts of a slice shares: the map, the descriptions, whether supporting
+    code prints, the starts picked so far, the warnings, and each node in supporting code that
+    was left out, with the start it was reached from and the pattern that says it supports."""
+
+    index: MapIndex
+    described: Mapping[str, Any]
+    support: bool
+    picked: dict[str, Start] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+    hidden: list[tuple[str, str, str]] = field(default_factory=list)
+
+
+def _pick_given(s: _Slicing, given: Collection[str], searching: bool) -> list[str]:
+    """Pick each given text that names a node as a start; the texts left to search as words."""
+    index = s.index
+    rest: list[str] = []
+    several = len(_WORD.findall(" ".join(given))) > 1
+    for text in given:
+        try:
+            node_id, said = resolve(index, text, prefer_main=not searching)
+        except NodeNotFound:
+            if not searching:
+                raise
+            rest.append(text)
+            continue
+        s.warnings += said
+        s.picked.setdefault(node_id, Start(_row(index, node_id, s.described), given=text))
+        if searching and several and _WORD.fullmatch(text):
+            rest.append(text)
+    return rest
+
+
+def _owned_words(
+    index: MapIndex, search: _Search, words: Sequence[str]
+) -> tuple[dict[str, set[str]], dict[str, float]]:
+    """The words each node holds in its own name, an attribute or its description, and the
+    weight of each word that matches: a word only in the id's type or in the owner part before
+    its last ``::`` is not the node's."""
+    owned: dict[str, set[str]] = {}
+    weights: dict[str, float] = {}
+    for word in words:
+        hits = search(word, None, ())
+        for match in hits:
+            if match[0] != _OUTSIDE_NAME:
+                owned.setdefault(match[1], set()).add(word)
+        if hits:
+            weights[word] = round(math.log(len(index.nodes) / len(hits)), WEIGHT_PLACES)
+    return owned, weights
+
+
+def _pick_by_words(
+    s: _Slicing,
+    queries: list[str],
+    whole: str,
+    types: Collection[str],
+    prefixes: Collection[str],
+    owned: dict[str, set[str]],
+    weights: dict[str, float],
+    most: int,
+    standing: _Standing,
+    search: _Search,
+) -> tuple[dict[str, float], int, list[str]]:
+    """Pick the starts the words match; each node's score, the number of matches not picked, and
+    the notes."""
+    index = s.index
+    wanted, narrowed, noted = find.narrowing(index, types, prefixes)
+    s.warnings += noted
+    scores = {
+        node_id: round(sum(weights[w] for w in found_), WEIGHT_PLACES)
+        for node_id, found_ in owned.items()
+    }
+    rarest = sorted(weights, key=lambda w: (-weights[w], w))
+    found, matches = _starts(
+        index,
+        queries,
+        (wanted, narrowed),
+        s.described,
+        (scores, owned, rarest),
+        most,
+        standing,
+        search,
+        s.support,
+    )
+    for node_id, chosen in found.items():
+        s.picked.setdefault(node_id, chosen)
+    unpicked = len(set(matches) - set(s.picked))
+    notes: list[str] = []
+    lone = found and queries[0] == whole and len(queries) > 1
+    if lone and not search(whole, wanted, narrowed):
+        notes.append(f"no node matches {whole!r} as a whole; started from its words")
+    return scores, unpicked, notes
+
+
+def _pick_under(s: _Slicing, prefixes: Collection[str]) -> None:
+    """Pick each node under the path prefixes, those in supporting code only when no other is."""
+    index = s.index
+    under = sorted(_under(index.nodes, prefixes))
+    not_supporting = [n for n in under if s.support or index.supporting(n) is None]
+    for node_id in not_supporting or under:
+        s.picked.setdefault(node_id, Start(_row(index, node_id, s.described)))
+
+
+def _shown(s: _Slicing, begun: str, node: str) -> bool:
+    """Whether ``node`` prints; one in supporting code is added to ``hidden`` instead."""
+    pattern = None if s.support or node in s.picked else s.index.supporting(node)
+    if pattern is not None:
+        s.hidden.append((begun, node, pattern))
+    return pattern is None
+
+
+def _held_members(
+    s: _Slicing, names: Names, order: Sequence[str], only: Any, roots: dict[str, str]
+) -> list[Members]:
+    """The members of each start that is a container, each member's root set to its container."""
+    index = s.index
+    members: list[Members] = []
+    for container in order:
+        if not any(edge["kind"] in index.grouping for edge in index.incoming(container)):
+            continue
+        holding = members_.held(index, names, container, only)
+        rows = []
+        for member in holding.members:
+            roots.setdefault(member.id, container)
+            if member.id not in s.picked and _shown(s, container, member.id):
+                rows.append(
+                    PieceRow(
+                        container,
+                        0,
+                        container,
+                        member.kind,
+                        False,
+                        member.id,
+                        member.type,
+                        member.state,
+                        "members",
+                        member.location,
+                    )
+                )
+        members.append(Members(container, len(holding.members), holding.by_type, tuple(rows)))
+    return members
+
+
+def _runnable(command: str, raw: bool, on: str, count: int, lead: tuple[str, bool] | None) -> str:
+    """``command`` with the map, after the command that lists its ids when it reads ``-``:
+    ``lead`` is that command and whether the ids were piped in."""
+    if raw:
+        return command + on + f" (for each of the {count} ids it walks from)"
+    if lead is None:
+        return command + on
+    listing, piped = lead
+    piped_note = " (with the same ids piped into the first command)" if piped else ""
+    return f"{listing} | {command}{on}{piped_note}"
+
+
+def _homes(index: MapIndex) -> dict[str, set[str]]:
+    """The ids each file's containers hold, by the file of the container's first location."""
+    homes: dict[str, set[str]] = {}
+    for edge in index.edges:
+        if edge["kind"] in index.grouping and (loc := first_location(index.nodes[edge["from"]])):
+            homes.setdefault(as_text(loc["file"]), set()).add(as_text(edge["to"]))
+    return homes
+
+
+def _cut_note(
+    budget: int, told: bool, more: bool, cap: int, cut: int, over: bool, taking: int, on: str
+) -> str:
+    """The note that says what was left out to fit the byte budget."""
+    parts = [] if told else ["legend left out"]
+    parts += [] if more else ["the +N more links lines dropped"]
+    parts += [f"at most {cap} names per link"] if cap < LINK_NAMES else []
+    parts += [f"{amount(cut, 'thing')} left out, farthest hop first"] if cut else []
+    parts += [f"the first {amount(taking, 'thing')} past the starts kept over it"] if over else []
+    cut_note = f"cut to fit {budget} bytes: {', '.join(parts)}; --limit N prints N things"
+    if not told:
+        cut_note += f"; what a kind means: periplus legend --kind K{on}"
+    if not more or cap < LINK_NAMES:
+        cut_note += f"; a node's links in full: periplus show NAME --limit 0{on}"
+    return cut_note
+
+
+def _fit(
+    assemble: Callable[[int, int, bool, tuple[str, ...], bool], SliceReport],
+    total: int,
+    limit: int,
+    budgeted: bool,
+    on: str,
+) -> SliceReport:
+    """The report ``assemble`` gives of at most ``limit`` rows, cut step by step until its text
+    fits the byte budget: the legend, the more-links lines, the names per link, then rows."""
+    taking = min(total, limit) if limit else total
+    floor = min(taking, ROW_FLOOR)
+    cap, more, told, cut, over = LINK_NAMES, True, True, 0, False
+    report = assemble(taking, cap, more, (), told)
+    budget = BYTE_LIMIT if budgeted else 0
+    while budget and not over and len(render_text(report).encode()) > budget:
+        if told and report.legend:
+            told = False
+        elif more:
+            more = False
+        elif cap > 1:
+            cap //= 2
+        elif taking > floor:
+            taking -= 1
+            cut += 1
+        else:
+            over = True
+        cut_note = _cut_note(budget, told, more, cap, cut, over, taking, on)
+        report = assemble(taking, cap, more, (cut_note,), told)
+    return report
+
+
 def _piece(
     start: Path,
     index: MapIndex,
@@ -453,72 +667,25 @@ def _piece(
     Without ``searching``, each of ``given`` must name a node, and no word is searched.
     """
     described, problems = node_descriptions(start, map_path)
-    picked: dict[str, Start] = {}
-    warnings: list[str] = []
-    rest: list[str] = []
-    several = len(_WORD.findall(" ".join(given))) > 1
-    for text in given:
-        try:
-            node_id, said = resolve(index, text, prefer_main=not searching)
-        except NodeNotFound:
-            if not searching:
-                raise
-            rest.append(text)
-            continue
-        warnings += said
-        picked.setdefault(node_id, Start(_row(index, node_id, described), given=text))
-        if searching and several and _WORD.fullmatch(text):
-            rest.append(text)
+    s = _Slicing(index, described, support)
+    picked, warnings, hidden = s.picked, s.warnings, s.hidden
+    rest = _pick_given(s, given, searching)
     words = list(dict.fromkeys(_WORD.findall(" ".join(rest).casefold())))
     words = [word for word in words if len(word) >= MIN_WORD]
     whole = " ".join(rest).casefold().strip()
     queries = list(dict.fromkeys(([whole] if whole and whole not in words else []) + words))
-    # The words a node holds in its own name, an attribute or its description: a word only in
-    # the id's type or in the owner part before its last ``::`` is not the node's.
-    owned: dict[str, set[str]] = {}
-    weights: dict[str, float] = {}
     notes: list[str] = []
     unpicked = 0
     search = _Search(index, described)
-    for word in words:
-        hits = search(word, None, ())
-        for match in hits:
-            if match[0] != _OUTSIDE_NAME:
-                owned.setdefault(match[1], set()).add(word)
-        if hits:
-            weights[word] = round(math.log(len(index.nodes) / len(hits)), WEIGHT_PLACES)
+    owned, weights = _owned_words(index, search, words)
     standing = _Standing(index)
     scores: dict[str, float] = {}
     if queries:
-        wanted, narrowed, noted = find.narrowing(index, types, prefixes)
-        warnings += noted
-        scores = {
-            node_id: round(sum(weights[w] for w in found_), WEIGHT_PLACES)
-            for node_id, found_ in owned.items()
-        }
-        rarest = sorted(weights, key=lambda w: (-weights[w], w))
-        found, matches = _starts(
-            index,
-            queries,
-            (wanted, narrowed),
-            described,
-            (scores, owned, rarest),
-            most,
-            standing,
-            search,
-            support,
+        scores, unpicked, notes = _pick_by_words(
+            s, queries, whole, types, prefixes, owned, weights, most, standing, search
         )
-        for node_id, chosen in found.items():
-            picked.setdefault(node_id, chosen)
-        unpicked = len(set(matches) - set(picked))
-        lone = found and queries[0] == whole and len(queries) > 1
-        if lone and not search(whole, wanted, narrowed):
-            notes.append(f"no node matches {whole!r} as a whole; started from its words")
     elif prefixes:
-        under = sorted(_under(index.nodes, prefixes))
-        not_supporting = [n for n in under if support or index.supporting(n) is None]
-        for node_id in not_supporting or under:
-            picked.setdefault(node_id, Start(_row(index, node_id, described)))
+        _pick_under(s, prefixes)
     elif not picked:
         message = "give some words, an id or a path prefix"
         return SliceReport(printed=True, problems=(Problem(ExitCode.USAGE, message, {}),))
@@ -526,39 +693,7 @@ def _piece(
     names = Names(index)
     only = find.narrowing(index, types, ())[0] if types and not queries else None
     roots = {s: s for s in order}
-    hidden: list[tuple[str, str, str]] = []
-
-    def shown(begun: str, node: str) -> bool:
-        """Whether ``node`` prints; one in supporting code is added to ``hidden`` instead."""
-        pattern = None if support or node in picked else index.supporting(node)
-        if pattern is not None:
-            hidden.append((begun, node, pattern))
-        return pattern is None
-
-    members: list[Members] = []
-    for container in order:
-        if not any(edge["kind"] in index.grouping for edge in index.incoming(container)):
-            continue
-        holding = members_.held(index, names, container, only)
-        rows = []
-        for member in holding.members:
-            roots.setdefault(member.id, container)
-            if member.id not in picked and shown(container, member.id):
-                rows.append(
-                    PieceRow(
-                        container,
-                        0,
-                        container,
-                        member.kind,
-                        False,
-                        member.id,
-                        member.type,
-                        member.state,
-                        "members",
-                        member.location,
-                    )
-                )
-        members.append(Members(container, len(holding.members), holding.by_type, tuple(rows)))
+    members = _held_members(s, names, order, only, roots)
     walk_from = list(roots)
     on = map_flag(map_path)
     listing = _starts_command(given, searching, prefixes, types, most, support, piped) + on
@@ -567,29 +702,21 @@ def _piece(
     if isinstance(reached, tuple):
         return SliceReport(printed=True, problems=reached)
     warnings += walked
-    raw_note = f" (for each of the {len(walk_from)} ids it walks from)"
-    piped_note = " (with the same ids piped into the first command)" if piped else ""
-
-    def runnable(command: str, raw: bool) -> str:
-        """``command`` with the map, after the command that lists its ids when it reads ``-``."""
-        if raw:
-            return command + on + raw_note
-        if named == ["-"]:
-            return f"{listing} | {command}{on}{piped_note}"
-        return command + on
-
+    lead = (listing, piped) if named == ["-"] else None
+    count = len(walk_from)
     walks = [
-        replace(w, command=runnable(w.command, w.raw), whole=runnable(w.whole, w.raw))
+        replace(
+            w,
+            command=_runnable(w.command, w.raw, on, count, lead),
+            whole=_runnable(w.whole, w.raw, on, count, lead),
+        )
         for w in walks
     ]
     held = list(dict.fromkeys([*walk_from, *(r.id for r in reached)]))
-    rows = [r for m in members for r in m.rows] + [r for r in reached if shown(r.start, r.id)]
+    rows = [r for m in members for r in m.rows] + [r for r in reached if _shown(s, r.start, r.id)]
     hubs = {r.id: r.hub for r in reached if r.hub is not None}
     lines = SourceLines(start, map_path)
-    homes: dict[str, set[str]] = {}
-    for edge in index.edges:
-        if edge["kind"] in index.grouping and (loc := first_location(index.nodes[edge["from"]])):
-            homes.setdefault(as_text(loc["file"]), set()).add(as_text(edge["to"]))
+    homes = _homes(index)
     begun = tuple(
         replace(
             s,
@@ -663,37 +790,7 @@ def _piece(
             held=tuple(held),
         )
 
-    taking = min(len(rows), limit) if limit else len(rows)
-    floor = min(taking, ROW_FLOOR)
-    cap, more, told, cut, over = LINK_NAMES, True, True, 0, False
-    report = assemble(taking, cap, more, (), told)
-    budget = BYTE_LIMIT if budgeted else 0
-    while budget and not over and len(render_text(report).encode()) > budget:
-        if told and report.legend:
-            told = False
-        elif more:
-            more = False
-        elif cap > 1:
-            cap //= 2
-        elif taking > floor:
-            taking -= 1
-            cut += 1
-        else:
-            over = True
-        parts = [] if told else ["legend left out"]
-        parts += [] if more else ["the +N more links lines dropped"]
-        parts += [f"at most {cap} names per link"] if cap < LINK_NAMES else []
-        parts += [f"{amount(cut, 'thing')} left out, farthest hop first"] if cut else []
-        parts += (
-            [f"the first {amount(taking, 'thing')} past the starts kept over it"] if over else []
-        )
-        cut_note = f"cut to fit {budget} bytes: {', '.join(parts)}; --limit N prints N things"
-        if not told:
-            cut_note += f"; what a kind means: periplus legend --kind K{on}"
-        if not more or cap < LINK_NAMES:
-            cut_note += f"; a node's links in full: periplus show NAME --limit 0{on}"
-        report = assemble(taking, cap, more, (cut_note,), told)
-    return report
+    return _fit(assemble, len(rows), limit, budgeted, on)
 
 
 def _starts_command(
