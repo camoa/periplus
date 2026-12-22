@@ -16,6 +16,7 @@ from test_demo_a_support import map_project, nodes, pin, plant, rutter
 
 from periplus.errors import ExitCode
 from periplus.map import render_json, render_text
+from periplus.navigate.find import FindOptions
 from periplus.navigate.find import run as run_find
 
 MANIFEST = """\
@@ -154,7 +155,9 @@ def test_the_node_keeps_the_shared_ancestor_and_names_each_candidate(tmp_path: P
 def test_find_reaches_the_node_by_a_candidate_type(tmp_path: Path) -> None:
     _project(tmp_path, EDIT, LIST)
     map_project(tmp_path)
-    found = run_find(tmp_path, {}, "edit_form", (), 10, tmp_path / "map.json").matches.items
+    found = run_find(
+        tmp_path, {}, FindOptions("edit_form", (), 10, tmp_path / "map.json")
+    ).matches.items
     assert [(r.id, r.matched, r.matched_attribute) for r in found] == [
         ("own.thing::gamma", "attribute", "type_conflict")
     ], found

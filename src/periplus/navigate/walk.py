@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import shlex
 from collections import Counter, defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -116,6 +116,89 @@ class WalkReport:
         return min((problem.code for problem in self.problems), default=ExitCode.OK)
 
 
+def _stand_ins(
+    index: MapIndex,
+    item: str,
+    level: int,
+    direction: str,
+    more: dict[str, int] | None,
+    seen: set[str],
+    rows: list[WalkRow],
+) -> list[str]:
+    """The nodes that stand for ``item`` and were not seen yet, each added to ``seen`` and to
+    ``rows`` at ``level``; ``more`` gets the count past the cap."""
+    found, left = index.stand_ins(item, direction == "in")
+    if left and more is not None:
+        more[item] = left
+    added = []
+    for other, edge, via in found:
+        if other in seen:
+            continue
+        seen.add(other)
+        added.append(other)
+        node = index.nodes[other]
+        rows.append(
+            WalkRow(
+                other,
+                as_text(node["type"]),
+                as_text(node["state"]),
+                level,
+                as_text(edge["kind"]),
+                via,
+                where(edge, node),
+                stands_for=True,
+                attributes=edge_attributes(edge),
+            )
+        )
+    return added
+
+
+def _layer(
+    index: MapIndex,
+    frontier: list[str],
+    level: int,
+    ways: tuple[tuple[str, Any], ...],
+    kinds: Collection[str],
+    direction: str,
+    more: dict[str, int] | None,
+    seen: set[str],
+    rows: list[WalkRow],
+) -> list[str]:
+    """The items first reached at ``level`` from ``frontier``, with their stand-ins, each added
+    to ``seen`` and to ``rows``."""
+    reached: list[str] = []
+    for item in sorted(frontier):
+        edges = [
+            (e, end)
+            for end, follow in ways
+            for e in follow(item)
+            if not kinds or e["kind"] in kinds
+        ]
+        for edge, end in sorted(edges, key=lambda p: (p[0]["kind"], p[0][p[1]])):
+            target = edge[end]
+            if target in seen:
+                continue
+            seen.add(target)
+            reached.append(target)
+            # Indexed, not index.node: a dangling end is a damaged map, not an unknown id.
+            node = index.nodes[target]
+            rows.append(
+                WalkRow(
+                    as_text(target),
+                    as_text(node["type"]),
+                    as_text(node["state"]),
+                    level,
+                    as_text(edge["kind"]),
+                    as_text(edge["from" if end == "to" else "to"]),
+                    where(edge, node),
+                    attributes=edge_attributes(edge),
+                )
+            )
+            if edge["kind"] not in index.realizing:
+                reached += _stand_ins(index, as_text(target), level, direction, more, seen, rows)
+    return reached
+
+
 def walk(
     index: MapIndex,
     start: str,
@@ -137,66 +220,9 @@ def walk(
     ways = {"out": (("to", index.outgoing),), "in": (("from", index.incoming),)}[direction]
     seen = {start}
     rows: list[WalkRow] = []
-
-    def stand(item: str, level: int) -> list[str]:
-        found, left = index.stand_ins(item, direction == "in")
-        if left and more is not None:
-            more[item] = left
-        added = []
-        for other, edge, via in found:
-            if other in seen:
-                continue
-            seen.add(other)
-            added.append(other)
-            node = index.nodes[other]
-            rows.append(
-                WalkRow(
-                    other,
-                    as_text(node["type"]),
-                    as_text(node["state"]),
-                    level,
-                    as_text(edge["kind"]),
-                    via,
-                    where(edge, node),
-                    stands_for=True,
-                    attributes=edge_attributes(edge),
-                )
-            )
-        return added
-
-    frontier = [start, *stand(start, 0)]
+    frontier = [start, *_stand_ins(index, start, 0, direction, more, seen, rows)]
     for level in range(1, depth + 1):
-        reached: list[str] = []
-        for item in sorted(frontier):
-            edges = [
-                (e, end)
-                for end, follow in ways
-                for e in follow(item)
-                if not kinds or e["kind"] in kinds
-            ]
-            for edge, end in sorted(edges, key=lambda p: (p[0]["kind"], p[0][p[1]])):
-                target = edge[end]
-                if target in seen:
-                    continue
-                seen.add(target)
-                reached.append(target)
-                # Indexed, not index.node: a dangling end is a damaged map, not an unknown id.
-                node = index.nodes[target]
-                rows.append(
-                    WalkRow(
-                        as_text(target),
-                        as_text(node["type"]),
-                        as_text(node["state"]),
-                        level,
-                        as_text(edge["kind"]),
-                        as_text(edge["from" if end == "to" else "to"]),
-                        where(edge, node),
-                        attributes=edge_attributes(edge),
-                    )
-                )
-                if edge["kind"] not in index.realizing:
-                    reached += stand(as_text(target), level)
-        frontier = reached
+        frontier = _layer(index, frontier, level, ways, kinds, direction, more, seen, rows)
         if not frontier:
             break
     return sorted(rows, key=lambda r: (r.depth, r.id))
@@ -433,6 +459,47 @@ def ways(
     return sorted([p for p in pairs if not kinds or p[0]["kind"] in kinds], key=_tie)
 
 
+def _cause_hop(
+    index: MapIndex,
+    hop: int,
+    frontier: Sequence[str],
+    follow: Callable[[str], list[tuple[dict[str, Any], str]]],
+    seen: set[str],
+    rows: list[CauseRow],
+    hub: int,
+    through: Collection[str],
+) -> list[str]:
+    """The nodes hop ``hop`` of a walk by cause reaches from ``frontier`` and walks on from; each
+    node it first reaches goes into ``seen`` and its row into ``rows``."""
+    reached: list[str] = []
+    for item in frontier:
+        for edge, end in follow(item):
+            target = as_text(edge[end])
+            if target in seen:
+                continue
+            seen.add(target)
+            fan = len(follow(target))
+            stop = 0 < hub < fan and target not in through
+            node = index.nodes[target]
+            rows.append(
+                CauseRow(
+                    hop,
+                    target,
+                    as_text(node["type"]),
+                    as_text(node["state"]),
+                    as_text(edge["kind"]),
+                    end == "from",
+                    item,
+                    where(edge, node),
+                    fan if stop else None,
+                    attributes=edge_attributes(edge),
+                )
+            )
+            if not stop:
+                reached.append(target)
+    return reached
+
+
 def cause_walk(
     index: MapIndex,
     starts: Collection[str],
@@ -461,33 +528,7 @@ def cause_walk(
     hop = 0
     while frontier:
         hop += 1
-        reached: list[str] = []
-        for item in frontier:
-            for edge, end in follow(item):
-                target = as_text(edge[end])
-                if target in seen:
-                    continue
-                seen.add(target)
-                fan = len(follow(target))
-                stop = 0 < hub < fan and target not in through
-                node = index.nodes[target]
-                rows.append(
-                    CauseRow(
-                        hop,
-                        target,
-                        as_text(node["type"]),
-                        as_text(node["state"]),
-                        as_text(edge["kind"]),
-                        end == "from",
-                        item,
-                        where(edge, node),
-                        fan if stop else None,
-                        attributes=edge_attributes(edge),
-                    )
-                )
-                if not stop:
-                    reached.append(target)
-        frontier = sorted(reached)
+        frontier = sorted(_cause_hop(index, hop, frontier, follow, seen, rows, hub, through))
     undeclared = sorted({r.kind for r in rows if index.cause(r.kind) is None})
     return CauseWalk(tuple(sorted(rows, key=lambda r: (r.hop, r.id))), tuple(undeclared))
 

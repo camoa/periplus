@@ -57,6 +57,7 @@ from periplus.navigate.source import SourceLines, description_line, source_line
 from periplus.navigate.walk import (
     HUB,
     NO_CAUSES,
+    CauseReport,
     CauseRow,
     cause_report,
     start_args,
@@ -72,6 +73,7 @@ __all__ = [
     "RENDERERS",
     "Piece",
     "PieceRow",
+    "SliceOptions",
     "SliceReport",
     "Start",
     "Walked",
@@ -317,28 +319,9 @@ class _Walking:
     touch: bool = False
 
 
-def run(
-    start: Path,
-    env: Mapping[str, str],
-    ids: Collection[str],
-    prefixes: Collection[str],
-    direction: str = "both",
-    depth: int | None = PRINT_DEPTH,
-    kinds: Collection[str] = (),
-    limit: int | None = None,
-    out: Path | None = None,
-    map_path: Path | None = None,
-    types: Collection[str] = (),
-    starts: int | None = None,
-    support: bool = False,
-    from_ids: Sequence[str] = (),
-    piped: bool = False,
-    hub: int = HUB,
-    through: Sequence[str] = (),
-    touch: bool = False,
-) -> SliceReport:
-    """Pick the starts, add the members of a container start, walk by cause from them and print
-    the result; with ``out``, write it to that map file instead.
+@dataclass(frozen=True, slots=True)
+class SliceOptions:
+    """What one slice searches and how it walks, prints or writes.
 
     ``ids`` are words or ids; ``from_ids`` are ids alone, with no word searched, and ``piped``
     says they came from standard input. ``direction`` is ``off``, ``by`` or ``both``; ``depth``
@@ -346,9 +329,31 @@ def run(
     thing: printed, the most things past the starts, with a byte aim when not given; written, the
     most things the file may hold.
     """
-    walking = _Walking(direction, depth, tuple(kinds), hub, tuple(through), touch)
+
+    ids: Collection[str]
+    prefixes: Collection[str]
+    direction: str = "both"
+    depth: int | None = PRINT_DEPTH
+    kinds: Collection[str] = ()
+    limit: int | None = None
+    out: Path | None = None
+    map_path: Path | None = None
+    types: Collection[str] = ()
+    starts: int | None = None
+    support: bool = False
+    from_ids: Sequence[str] = ()
+    piped: bool = False
+    hub: int = HUB
+    through: Sequence[str] = ()
+    touch: bool = False
+
+
+def run(start: Path, env: Mapping[str, str], options: SliceOptions) -> SliceReport:
+    """Pick the starts, add the members of a container start, walk by cause from them and print
+    the result; with ``options.out``, write it to that map file instead.
+    """
+    out, limit, map_path = options.out, options.limit, options.map_path
     printed = out is None
-    most = ROW_LIMIT if limit is None else limit
     try:
         path, document = load_document(start, env, map_path)
         target = None if out is None else start / out
@@ -363,17 +368,7 @@ def run(
                 start,
                 index,
                 document.get("legend", {}).get("edge_kinds", {}),
-                from_ids or ids,
-                prefixes,
-                walking,
-                most if printed else 0,
-                map_path,
-                types,
-                START_LIMIT if starts is None else starts,
-                printed and limit is None,
-                support,
-                not from_ids,
-                piped,
+                options,
             )
             if target is None or report.problems:
                 return report if printed else replace(report, printed=False)
@@ -637,25 +632,24 @@ def _fit(
     return report
 
 
+def _limits(options: SliceOptions) -> tuple[int, int, bool]:
+    """The most starts, the most things past them (0 for a written slice) and whether a printed
+    slice fits its text to ``BYTE_LIMIT``."""
+    printed = options.out is None
+    rows = ROW_LIMIT if options.limit is None else options.limit
+    starts = START_LIMIT if options.starts is None else options.starts
+    return starts, rows if printed else 0, printed and options.limit is None
+
+
 def _piece(
     start: Path,
     index: MapIndex,
     texts: Mapping[str, Any],
-    given: Collection[str],
-    prefixes: Collection[str],
-    walking: _Walking,
-    limit: int,
-    map_path: Path | None,
-    types: Collection[str],
-    most: int,
-    budgeted: bool = False,
-    support: bool = False,
-    searching: bool = True,
-    piped: bool = False,
+    options: SliceOptions,
 ) -> SliceReport:
-    """The slice around the start nodes; ``budgeted`` fits its text to ``BYTE_LIMIT``, leaving
-    out the legend, then the unwalked counts, then names per link, then the farthest things.
-    ``texts`` are the map's edge kind descriptions.
+    """The slice around the start nodes; a printed slice with no ``limit`` fits its text to
+    ``BYTE_LIMIT``, leaving out the legend, then the unwalked counts, then names per link, then
+    the farthest things. ``texts`` are the map's edge kind descriptions.
 
     An argument that names a node starts there. The rest is searched as ``find`` searches, as a
     whole and word by word; see ``_starts``. ``types`` and, when there are words, ``prefixes``
@@ -664,8 +658,21 @@ def _piece(
     Unless ``support``, a node in supporting code is not a start, but for one named by its id or
     when every match is there, and it is not printed: each piece counts them.
 
-    Without ``searching``, each of ``given`` must name a node, and no word is searched.
+    With ``from_ids``, each of them must name a node, and no word is searched.
     """
+    given = options.from_ids or options.ids
+    searching = not options.from_ids
+    prefixes, types, map_path = options.prefixes, options.types, options.map_path
+    support, piped = options.support, options.piped
+    most, limit, budgeted = _limits(options)
+    walking = _Walking(
+        options.direction,
+        options.depth,
+        tuple(options.kinds),
+        options.hub,
+        tuple(options.through),
+        options.touch,
+    )
     described, problems = node_descriptions(start, map_path)
     s = _Slicing(index, described, support)
     picked, warnings, hidden = s.picked, s.warnings, s.hidden
@@ -826,6 +833,80 @@ def _filled(
     )
 
 
+def _caused_rows(
+    report: CauseReport,
+    roots: dict[str, str],
+    walking: _Walking,
+    seen: set[str],
+    toward: str,
+) -> tuple[list[PieceRow], int]:
+    """The rows of ``report`` within the depth of ``walking`` not in ``seen``, which it extends,
+    each under its start by ``roots``; and how many rows lie within that depth."""
+    found: list[PieceRow] = []
+    last = max((r.hop for r in report.walked), default=0)
+    hops = last if walking.depth is None else min(walking.depth, last)
+    inside = [r for r in report.walked if r.hop <= hops]
+    inside += list(report.touching) if walking.depth != 0 else []
+    for r in sorted(inside, key=lambda r: (r.hop, r.touch, r.id)):
+        root = roots.setdefault(r.id, roots[r.via])
+        if r.id not in seen:
+            seen.add(r.id)
+            found.append(
+                PieceRow(
+                    root,
+                    r.hop,
+                    r.via,
+                    r.kind,
+                    not r.backward,
+                    r.id,
+                    r.type,
+                    r.state,
+                    toward,
+                    r.location,
+                    hub=r.hub,
+                    touch=r.touch,
+                    attributes=r.attributes,
+                )
+            )
+    return found, len(inside)
+
+
+def _raw_rows(
+    index: MapIndex,
+    walk_from: Sequence[str],
+    roots: dict[str, str],
+    walking: _Walking,
+    seen: set[str],
+    toward: str,
+) -> list[PieceRow]:
+    """The rows the raw walk ``toward`` reaches from each id of ``walk_from`` in turn, not in
+    ``seen``, which it extends, each under its start by ``roots``."""
+    found: list[PieceRow] = []
+    levels = len(index.nodes) if walking.depth is None else walking.depth
+    for item in walk_from if levels else ():
+        raw = walk(index, item, "out" if toward == "off" else "in", levels, walking.kinds)
+        for w in raw:
+            root = roots.setdefault(w.id, roots.get(w.via, roots[item]))
+            if w.id not in seen:
+                seen.add(w.id)
+                found.append(
+                    PieceRow(
+                        root,
+                        w.depth,
+                        w.via,
+                        w.kind,
+                        toward == "off" and not w.stands_for,
+                        w.id,
+                        w.type,
+                        w.state,
+                        toward,
+                        w.location,
+                        attributes=w.attributes,
+                    )
+                )
+    return found
+
+
 def _walk(
     start: Path,
     index: MapIndex,
@@ -853,7 +934,6 @@ def _walk(
     seen = set(walk_from)
     for toward in DIRECTIONS[walking.direction]:
         verb = _WALKS[toward][1]
-        found: list[PieceRow] = []
         if index.declares_causes:
             report = cause_report(
                 start,
@@ -871,64 +951,19 @@ def _walk(
             if report.problems:
                 return report.problems, [], []
             warnings += report.warnings
-            last = max((r.hop for r in report.walked), default=0)
-            hops = last if walking.depth is None else min(walking.depth, last)
-            inside = [r for r in report.walked if r.hop <= hops]
-            inside += list(report.touching) if walking.depth != 0 else []
-            for r in sorted(inside, key=lambda r: (r.hop, r.touch, r.id)):
-                root = roots.setdefault(r.id, roots[r.via])
-                if r.id not in seen:
-                    seen.add(r.id)
-                    found.append(
-                        PieceRow(
-                            root,
-                            r.hop,
-                            r.via,
-                            r.kind,
-                            not r.backward,
-                            r.id,
-                            r.type,
-                            r.state,
-                            toward,
-                            r.location,
-                            hub=r.hub,
-                            touch=r.touch,
-                            attributes=r.attributes,
-                        )
-                    )
+            found, within = _caused_rows(report, roots, walking, seen, toward)
             walks.append(
                 Walked(
                     toward,
                     report.walked,
-                    len(inside),
+                    within,
                     report.undeclared,
                     _command(verb, named, walking.depth, walking),
                     _command(verb, named, None, walking),
                 )
             )
         else:
-            levels = len(index.nodes) if walking.depth is None else walking.depth
-            for item in walk_from if levels else ():
-                raw = walk(index, item, "out" if toward == "off" else "in", levels, walking.kinds)
-                for w in raw:
-                    root = roots.setdefault(w.id, roots.get(w.via, roots[item]))
-                    if w.id not in seen:
-                        seen.add(w.id)
-                        found.append(
-                            PieceRow(
-                                root,
-                                w.depth,
-                                w.via,
-                                w.kind,
-                                toward == "off" and not w.stands_for,
-                                w.id,
-                                w.type,
-                                w.state,
-                                toward,
-                                w.location,
-                                attributes=w.attributes,
-                            )
-                        )
+            found = _raw_rows(index, walk_from, roots, walking, seen, toward)
             raw_command = _command(verb, ["ID"], walking.depth, walking, raw=True)
             walks.append(Walked(toward, (), len(found), (), raw_command, raw_command, raw=True))
             warnings.append(NO_CAUSES)
@@ -952,6 +987,162 @@ def _command(
         words += ["--touch"] if walking.touch else []
     words += ["--limit", "0"]
     return " ".join(shlex.quote(word) for word in words)
+
+
+def _link(
+    index: MapIndex,
+    names: Names,
+    cap: int,
+    named: dict[str, str],
+    kind: str,
+    outward: bool,
+    ends: list[str],
+    here: str,
+    said: Mapping[str, str],
+) -> Link:
+    """The link of ``here`` by ``kind`` and direction to ``ends``, its mapped ends folded by
+    owner and cut at ``cap``; each end it names goes into ``named`` under ``here``."""
+    owner = names.owner
+    mapped = [e for e in ends if index.nodes[e]["state"] == "mapped"]
+    outside = sorted((e for e in ends if e not in mapped), key=lambda e: names.short(e).casefold())
+    by_owner: dict[str, list[str]] = {}
+    for end in mapped:
+        if (home := owner(end)) is not None:
+            by_owner.setdefault(home, []).append(end)
+    folded = {home: len(v) for home, v in by_owner.items() if len(v) >= OWNER_FOLD}
+    loose = sorted(
+        (e for e in mapped if owner(e) not in folded), key=lambda e: names.short(e).casefold()
+    )
+    for end in [*folded, *loose[:cap], *outside[:OUTSIDE_NAMES]]:
+        named.setdefault(end, here)
+    return Link(
+        kind,
+        outward,
+        tuple(names.short(e) for e in loose[:cap]),
+        max(0, len(loose) - cap),
+        tuple(sorted((names.short(h), n) for h, n in folded.items())),
+        tuple(names.short(e) for e in outside[:OUTSIDE_NAMES]),
+        len(outside),
+        index.realized(kind, outward),
+        tuple(said.get(e, "") for e in loose[:cap]),
+        tuple(said.get(e, "") for e in outside[:OUTSIDE_NAMES]),
+    )
+
+
+def _shown_end(index: MapIndex, far: str, loc: Mapping[str, Any] | None, outward: bool) -> bool:
+    """Whether a link prints the edge to ``far``; not when it comes in from a mapped node of the
+    file at ``loc``."""
+    there = first_location(index.nodes[far])
+    same = there is not None and loc is not None and there["file"] == loc["file"]
+    return not (same and not outward and index.nodes[far]["state"] == "mapped")
+
+
+def _tally(
+    index: MapIndex,
+    node_id: str,
+    loc: Mapping[str, Any] | None,
+    outward: bool,
+    edges: list[dict[str, Any]],
+    inside: set[str],
+    grouping: Collection[str],
+    ends: dict[tuple[str, bool], list[str]],
+    said: dict[tuple[str, bool], dict[str, str]],
+    unwalked: Counter[tuple[str, bool]],
+) -> None:
+    """Adds each of ``edges`` of ``node_id`` whose far end is in the piece, ``inside``, to
+    ``ends`` and its attribute text to ``said``, and counts the rest in ``unwalked``; a loop, an
+    outward grouping edge and an inward edge from a mapped node of the same file are left out."""
+    for edge in edges:
+        far = as_text(edge["to" if outward else "from"])
+        kind = as_text(edge["kind"])
+        if far == node_id:
+            continue
+        if outward and kind in grouping:
+            continue
+        if far in inside:
+            if _shown_end(index, far, loc, outward):
+                ends.setdefault((kind, outward), []).append(far)
+                text = attribute_text(edge_attributes(edge))
+                said.setdefault((kind, outward), {})[far] = text
+        else:
+            unwalked[(kind, outward)] += 1
+
+
+def _subject(
+    index: MapIndex,
+    names: Names,
+    node_id: str,
+    piece: tuple[set[str], Collection[str]],
+    reading: tuple[SourceLines, Mapping[str, str]],
+    folding: tuple[int, bool],
+    hubs: Mapping[str, int],
+    named: dict[str, str],
+) -> tuple[str | None, Subject]:
+    """The file of the mapped node ``node_id`` and its subject, with its links to the other
+    nodes of the piece; the node and each end its links name go into ``named``."""
+    inside, grouping = piece
+    lines, described = reading
+    cap, more = folding
+    node = index.nodes[node_id]
+    named.setdefault(node_id, node_id)
+    loc = first_location(node)
+    ends: dict[tuple[str, bool], list[str]] = {}
+    said: dict[tuple[str, bool], dict[str, str]] = {}
+    unwalked: Counter[tuple[str, bool]] = Counter()
+    for outward, edges in ((True, index.outgoing(node_id)), (False, index.incoming(node_id))):
+        _tally(index, node_id, loc, outward, edges, inside, grouping, ends, said, unwalked)
+    links = tuple(
+        _link(index, names, cap, named, k, o, sorted(set(v)), node_id, said[(k, o)])
+        for (k, o), v in sorted(ends.items(), key=lambda p: (p[0][0], not p[0][1]))
+    )
+    return (
+        loc["file"] if loc else None,
+        Subject(
+            node_id,
+            names.short(node_id),
+            as_text(node["type"]),
+            loc["line"] if loc else None,
+            lines.at(place(loc)) if loc else None,
+            described.get(node_id),
+            links,
+            tuple(
+                (k, o, n)
+                for (k, o), n in sorted(
+                    unwalked.items(), key=lambda p: (-p[1], p[0][0], not p[0][1])
+                )
+            )
+            if more
+            else (),
+            index.marks(node_id),
+            more and any(k.more or k.owners or k.outside_count > len(k.outside) for k in links),
+            hubs.get(node_id),
+        ),
+    )
+
+
+def _file_groups(
+    names: Names,
+    found: list[tuple[str | None, Subject]],
+    joined: Mapping[str, str],
+    homes: Mapping[str, set[str]],
+    number: Mapping[str, int],
+) -> tuple[FileGroup, ...]:
+    """The subjects of ``found`` grouped by piece and file, by piece number, each file's header
+    naming its containers, ``homes``, and its subjects by line."""
+    groups: dict[tuple[str, str | None], list[Subject]] = {}
+    for file, subject in found:
+        groups.setdefault((joined[subject.id], file), []).append(subject)
+    return tuple(
+        FileGroup(
+            file,
+            tuple(
+                sorted(names.short(c) for c in (homes.get(file, ()) if file is not None else ()))
+            ),
+            tuple(sorted(subjects, key=lambda s: (s.line or 0, s.short))),
+            number[here],
+        )
+        for (here, file), subjects in sorted(groups.items(), key=lambda g: number[g[0][0]])
+    )
 
 
 def _layout(
@@ -984,110 +1175,22 @@ def _layout(
     out. ``hubs`` holds the fan of each node the walk did not go on from.
     """
     starts, rows, grouping, homes = piece
-    lines, described = reading
-    cap, more = folding
     held = list(dict.fromkeys([*starts, *(r.id for r in rows)]))
     inside = set(held)
     # Each node the output names, and the node it is printed under.
     named: dict[str, str] = {}
-    owner = names.owner
-
-    def link(
-        kind: str, outward: bool, ends: list[str], here: str, said: Mapping[str, str]
-    ) -> Link:
-        mapped = [e for e in ends if index.nodes[e]["state"] == "mapped"]
-        outside = sorted(
-            (e for e in ends if e not in mapped), key=lambda e: names.short(e).casefold()
-        )
-        by_owner: dict[str, list[str]] = {}
-        for end in mapped:
-            if (home := owner(end)) is not None:
-                by_owner.setdefault(home, []).append(end)
-        folded = {home: len(v) for home, v in by_owner.items() if len(v) >= OWNER_FOLD}
-        loose = sorted(
-            (e for e in mapped if owner(e) not in folded), key=lambda e: names.short(e).casefold()
-        )
-        for end in [*folded, *loose[:cap], *outside[:OUTSIDE_NAMES]]:
-            named.setdefault(end, here)
-        return Link(
-            kind,
-            outward,
-            tuple(names.short(e) for e in loose[:cap]),
-            max(0, len(loose) - cap),
-            tuple(sorted((names.short(h), n) for h, n in folded.items())),
-            tuple(names.short(e) for e in outside[:OUTSIDE_NAMES]),
-            len(outside),
-            index.realized(kind, outward),
-            tuple(said.get(e, "") for e in loose[:cap]),
-            tuple(said.get(e, "") for e in outside[:OUTSIDE_NAMES]),
-        )
-
     found: list[tuple[str | None, Subject]] = []
     for node_id in held:
-        node = index.nodes[node_id]
-        if node["state"] != "mapped":
-            continue
-        named.setdefault(node_id, node_id)
-        loc = first_location(node)
-        ends: dict[tuple[str, bool], list[str]] = {}
-        said: dict[tuple[str, bool], dict[str, str]] = {}
-        unwalked: Counter[tuple[str, bool]] = Counter()
-        for outward, edges in ((True, index.outgoing(node_id)), (False, index.incoming(node_id))):
-            for edge in edges:
-                far = as_text(edge["to" if outward else "from"])
-                kind = as_text(edge["kind"])
-                if far == node_id:
-                    continue
-                if outward and kind in grouping:
-                    continue
-                if far in inside:
-                    there = first_location(index.nodes[far])
-                    same = there is not None and loc is not None and there["file"] == loc["file"]
-                    if not (same and not outward and index.nodes[far]["state"] == "mapped"):
-                        ends.setdefault((kind, outward), []).append(far)
-                        text = attribute_text(edge_attributes(edge))
-                        said.setdefault((kind, outward), {})[far] = text
-                else:
-                    unwalked[(kind, outward)] += 1
-        links = tuple(
-            link(k, o, sorted(set(v)), node_id, said[(k, o)])
-            for (k, o), v in sorted(ends.items(), key=lambda p: (p[0][0], not p[0][1]))
-        )
-        found.append(
-            (
-                loc["file"] if loc else None,
-                Subject(
-                    node_id,
-                    names.short(node_id),
-                    as_text(node["type"]),
-                    loc["line"] if loc else None,
-                    lines.at(place(loc)) if loc else None,
-                    described.get(node_id),
-                    links,
-                    tuple(
-                        (k, o, n)
-                        for (k, o), n in sorted(
-                            unwalked.items(), key=lambda p: (-p[1], p[0][0], not p[0][1])
-                        )
-                    )
-                    if more
-                    else (),
-                    index.marks(node_id),
-                    more
-                    and any(k.more or k.owners or k.outside_count > len(k.outside) for k in links),
-                    hubs.get(node_id),
-                ),
+        if index.nodes[node_id]["state"] == "mapped":
+            found.append(
+                _subject(index, names, node_id, (inside, grouping), reading, folding, hubs, named)
             )
-        )
     for file, subject in found:
         for container in homes.get(file, ()) if file is not None else ():
             named.setdefault(container, subject.id)
     for start in starts:
         named.setdefault(start, start)
     joined = _joined(index, starts, rows, named, grouping)
-    groups: dict[tuple[str, str | None], list[Subject]] = {}
-    for file, subject in found:
-        groups.setdefault((joined[subject.id], file), []).append(subject)
     things = Counter(joined.values())
     keys = list(dict.fromkeys(joined[s] for s in starts))
     held_by = {key: tuple(s for s in starts if joined[s] == key) for key in keys}
@@ -1099,17 +1202,7 @@ def _layout(
         )
     )
     number = {key: n for n, key in enumerate(keys, 1)}
-    files = tuple(
-        FileGroup(
-            file,
-            tuple(
-                sorted(names.short(c) for c in (homes.get(file, ()) if file is not None else ()))
-            ),
-            tuple(sorted(subjects, key=lambda s: (s.line or 0, s.short))),
-            number[here],
-        )
-        for (here, file), subjects in sorted(groups.items(), key=lambda g: number[g[0][0]])
-    )
+    files = _file_groups(names, found, joined, homes, number)
     by_type: dict[str, list[tuple[str, int]]] = {}
     for node_id in named:
         by_type.setdefault(as_text(index.nodes[node_id]["type"]), []).append(
@@ -1224,6 +1317,53 @@ class _Standing:
         return self._files[node_id]
 
 
+def _matched(
+    queries: list[str],
+    wanted: set[str] | None,
+    prefixes: Collection[str],
+    search: _Search,
+) -> tuple[dict[str, list[tuple[str, str, str | None]]], dict[str, find.Match]]:
+    """What each query said of each node it found, and each node's nearest match."""
+    said: dict[str, list[tuple[str, str, str | None]]] = {}
+    nearest: dict[str, find.Match] = {}
+    for query in queries:
+        for match in search(query, wanted, prefixes):
+            place = _place(match[0])
+            said.setdefault(match[1], []).append((query, place, match[3][0] if match[3] else None))
+            if match[1] not in nearest or match[0] < nearest[match[1]][0]:
+                nearest[match[1]] = match
+    return said, nearest
+
+
+def _word_starts(
+    ranked: list[str], rarest: list[str], owned: Mapping[str, set[str]], first: int
+) -> list[str]:
+    """Up to ``first`` nodes, taking in turn from the rarest word down the best ranked node that
+    holds the word and is not yet taken."""
+    order: list[str] = []
+    while len(order) < first:
+        before = len(order)
+        for word in rarest:
+            best = next((n for n in ranked if word in owned.get(n, ()) and n not in order), None)
+            if best is not None and len(order) < first:
+                order.append(best)
+        if len(order) == before:
+            break
+    return order
+
+
+def _spread(index: MapIndex, level: list[str], taken: Counter[str]) -> list[str]:
+    """The nodes of one score, those whose type has fewer than ``TYPE_STARTS`` taken first;
+    ``taken`` counts each one."""
+    spread: list[str] = []
+    rest: list[str] = []
+    for node_id in level:
+        kind = as_text(index.nodes[node_id]["type"])
+        (spread if taken[kind] < TYPE_STARTS else rest).append(node_id)
+        taken[kind] += 1
+    return spread + rest
+
+
 def _starts(
     index: MapIndex,
     queries: list[str],
@@ -1253,14 +1393,7 @@ def _starts(
     """
     wanted, prefixes = narrowing
     scores, owned, rarest = weighed
-    said: dict[str, list[tuple[str, str, str | None]]] = {}
-    nearest: dict[str, find.Match] = {}
-    for query in queries:
-        for match in search(query, wanted, prefixes):
-            place = _place(match[0])
-            said.setdefault(match[1], []).append((query, place, match[3][0] if match[3] else None))
-            if match[1] not in nearest or match[0] < nearest[match[1]][0]:
-                nearest[match[1]] = match
+    said, nearest = _matched(queries, wanted, prefixes, search)
     if not support:
         nearest = {n: m for n, m in nearest.items() if index.supporting(n) is None} or nearest
 
@@ -1282,15 +1415,7 @@ def _starts(
 
     ranked = sorted(nearest, key=key)
     first = min(most, max(math.ceil(most * WORD_SHARE), len(rarest)))
-    order: list[str] = []
-    while len(order) < first:
-        before = len(order)
-        for word in rarest:
-            best = next((n for n in ranked if word in owned.get(n, ()) and n not in order), None)
-            if best is not None and len(order) < first:
-                order.append(best)
-        if len(order) == before:
-            break
+    order = _word_starts(ranked, rarest, owned, first)
     taken = Counter(as_text(index.nodes[node_id]["type"]) for node_id in order)
     for score in dict.fromkeys(-key(node_id)[0] for node_id in ranked):
         level = [
@@ -1298,13 +1423,7 @@ def _starts(
             for node_id in ranked
             if scores.get(node_id, 0.0) == score and node_id not in order
         ]
-        spread: list[str] = []
-        rest: list[str] = []
-        for node_id in level:
-            kind = as_text(index.nodes[node_id]["type"])
-            (spread if taken[kind] < TYPE_STARTS else rest).append(node_id)
-            taken[kind] += 1
-        order += spread + rest
+        order += _spread(index, level, taken)
     return {
         node_id: Start(find.found_row(nearest[node_id], described), words=tuple(said[node_id]))
         for node_id in order[:most]
@@ -1520,34 +1639,58 @@ def _legend_lines(legend: Sequence[tuple[str, str]], on: str) -> list[str]:
     return lines
 
 
+def _start_lines(report: SliceReport, shorts: Mapping[str, str]) -> list[str]:
+    """One line per start up to ``START_LINES``, a count of the rest, and a count of the
+    nodes the words matched but no start took; "no matches" when there is no start."""
+    lines = []
+    if not report.starts:
+        lines.append("no matches")
+    for start in report.starts[:START_LINES]:
+        short = _escape(shorts.get(start.row.id, start.row.id))
+        lines.append(
+            f"start {short}  {_escape(start.row.type)}  ({_escape(_why(start))})"
+            f"{mark_text(start.row.marks)}"
+        )
+    if len(report.starts) > START_LINES:
+        lines.append(
+            f"+{amount(len(report.starts) - START_LINES, 'more start')}; the starts and their"
+            f" members: {_escape(report.listing)}"
+        )
+    if report.unpicked:
+        words = ", ".join(_escape(w) for w in report.words)
+        on = _escape(map_flag(report.map_path))
+        lines.append(
+            f"+{report.unpicked} more"
+            f" {'node matches' if report.unpicked == 1 else 'nodes match'}"
+            f" the words: periplus find WORD --limit 0{on} for"
+            f" each of: {words}; start from any with periplus slice --from ID{on}"
+        )
+    return lines
+
+
+def _inventory_lines(report: SliceReport) -> list[str]:
+    """The inventory's count, then one line per kind with its names, each tagged with its
+    piece when the slice holds several; none when there is no inventory."""
+    if not report.inventory:
+        return []
+    count = sum(len(names) for _, names in report.inventory)
+    lines = ["", f"inventory: {amount(count, 'node')}"]
+    several = len(report.pieces) > 1
+    lines += [
+        f"  {_escape(kind)} {len(names)}: "
+        + ", ".join(_escape(n) + (f" [{piece}]" if several else "") for n, piece in names)
+        for kind, names in report.inventory
+    ]
+    return lines
+
+
 def render_text(report: SliceReport) -> str:
     """The report as lines a person reads. Every outside string goes through ``_escape``."""
     lines = ["periplus slice"]
     if report.printed and not report.problems:
         shorts = report.shorts or {}
         lines += [_escape(note) for note in report.notes]
-        if not report.starts:
-            lines.append("no matches")
-        for start in report.starts[:START_LINES]:
-            short = _escape(shorts.get(start.row.id, start.row.id))
-            lines.append(
-                f"start {short}  {_escape(start.row.type)}  ({_escape(_why(start))})"
-                f"{mark_text(start.row.marks)}"
-            )
-        if len(report.starts) > START_LINES:
-            lines.append(
-                f"+{amount(len(report.starts) - START_LINES, 'more start')}; the starts and their"
-                f" members: {_escape(report.listing)}"
-            )
-        if report.unpicked:
-            words = ", ".join(_escape(w) for w in report.words)
-            on = _escape(map_flag(report.map_path))
-            lines.append(
-                f"+{report.unpicked} more"
-                f" {'node matches' if report.unpicked == 1 else 'nodes match'}"
-                f" the words: periplus find WORD --limit 0{on} for"
-                f" each of: {words}; start from any with periplus slice --from ID{on}"
-            )
+        lines += _start_lines(report, shorts)
         lines += [
             _member_line(m, shorts.get(m.container, m.container), map_flag(report.map_path))
             for m in report.members
@@ -1556,15 +1699,7 @@ def render_text(report: SliceReport) -> str:
         under = _folder(report.files)
         lines += [f"paths under: {_escape(under)}"] if under else []
         lines += _piece_lines(report, shorts, under)
-        if report.inventory:
-            count = sum(len(names) for _, names in report.inventory)
-            lines += ["", f"inventory: {amount(count, 'node')}"]
-            several = len(report.pieces) > 1
-            lines += [
-                f"  {_escape(kind)} {len(names)}: "
-                + ", ".join(_escape(n) + (f" [{piece}]" if several else "") for n, piece in names)
-                for kind, names in report.inventory
-            ]
+        lines += _inventory_lines(report)
         lines += _left_out(report)
         lines += [_escape(cut) for cut in report.cuts]
         lines += _in_full(report)

@@ -80,6 +80,236 @@ class LeftOut:
     unclear_edges: int = 0
 
 
+def _merged_nodes(
+    nodes: Sequence[FoundNode], types: Mapping[str, TypeInfo]
+) -> tuple[dict[str, list[FoundNode]], dict[str, dict[str, Any]]]:
+    """The found nodes grouped by id, and each group merged; raises ``TypeCollision`` naming every
+    group whose types share no ancestor."""
+    groups: dict[str, list[FoundNode]] = {}
+    for found in nodes:
+        groups.setdefault(found.id, []).append(found)
+    merged: dict[str, dict[str, Any]] = {}
+    collided: list[Problem] = []
+    for node_id, records in groups.items():
+        try:
+            merged[node_id] = _merge_node(records, types)
+        except TypeCollision as error:
+            collided += error.problems
+    if collided:
+        raise TypeCollision(_shown(collided))
+    return groups, merged
+
+
+def _edge_ends(
+    source: str, target: str, allowed: EdgeKind, group: Sequence[FoundEdge]
+) -> tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...]:
+    """Each end of one merged edge: its side, its id, the types its edges claim there and the types
+    its kind allows there."""
+    named = tuple(e.target_type for e in group if e.target_type)
+    starts = tuple(e.source_type for e in group if e.source_type)
+    # An end with candidate types, or written {declared: <type>}, takes the type it names, not
+    # the kind's.
+    listed = any(e.candidates for e in group)
+    alone = {side for e in group for side in e.declared_ends}
+    return (
+        (
+            "from",
+            source,
+            starts if (listed or "source" in alone) and starts else allowed.from_types + starts,
+            allowed.from_types,
+        ),
+        (
+            "to",
+            target,
+            named if (listed or "target" in alone) and named else allowed.to_types + named,
+            allowed.to_types,
+        ),
+    )
+
+
+def _boundary_illegal(
+    key: tuple[str, str, str],
+    at: str,
+    end: str,
+    kind_types: tuple[str, ...],
+    entry: BoundaryEntry,
+    allowed: EdgeKind,
+    group: Sequence[FoundEdge],
+) -> Problem:
+    """The problem of an edge end whose kind allows no type on a chain with the type a boundary
+    group lists the end as."""
+    kind, source, target = key
+    return _made_by(
+        ExitCode.EDGE_ILLEGAL,
+        f"the edge {kind} from {source} to {target} needs its {at} end to be "
+        f"one of {', '.join(kind_types)}, and the boundary group "
+        f"{entry.group} of {entry.pack} lists {end} as {entry.type}",
+        {
+            "kind": kind,
+            "from": source,
+            "to": target,
+            "end": at,
+            "group": entry.group,
+        },
+        group,
+        f"the types the kind {kind} declares{_in(allowed)} at its {at} end "
+        "do not allow "
+        f"{entry.type}: either the rule reaches too wide, the group lists the "
+        "name as the wrong type, or the kind is declared too narrow",
+    )
+
+
+def _end_node(
+    end: str,
+    merged: dict[str, dict[str, Any]],
+    boundary: Mapping[str, Sequence[BoundaryEntry]] | None,
+) -> None:
+    """Add a node for an edge end no rule found: a boundary node when ``boundary`` lists it, else a
+    referenced one."""
+    if end not in merged and boundary and end in boundary:
+        merged[end] = _listed(end, boundary[end])
+    if end not in merged:
+        merged[end] = {"id": end, "type": "", "state": "referenced", "locations": []}
+
+
+def _claim_boundary(
+    key: tuple[str, str, str],
+    side: tuple[str, str, tuple[str, ...], tuple[str, ...]],
+    entries: Sequence[BoundaryEntry],
+    allowed: EdgeKind,
+    group: Sequence[FoundEdge],
+    types: Mapping[str, TypeInfo],
+    claimed: dict[str, set[str]],
+    illegal: list[Problem],
+) -> None:
+    """Claim for the end each boundary entry's type and the claimed types on a chain with it, and
+    add a problem for each entry whose type no type the kind allows there shares a chain with."""
+    at, end, ends, kind_types = side
+    for entry in entries:
+        chain = type_chain(types, entry.type)
+        fits = {t for t in {*kind_types, *ends} if t in chain or entry.type in type_chain(types, t)}
+        if not fits & set(kind_types):
+            illegal.append(_boundary_illegal(key, at, end, kind_types, entry, allowed, group))
+        claimed.setdefault(end, {entry.type}).update(fits & set(ends))
+
+
+def _claim_ends(
+    merged_edges: dict[tuple[str, str, str], list[FoundEdge]],
+    merged: dict[str, dict[str, Any]],
+    groups: Mapping[str, list[FoundNode]],
+    boundary: Mapping[str, Sequence[BoundaryEntry]] | None,
+    types: Mapping[str, TypeInfo],
+    edge_kinds: Mapping[str, EdgeKind],
+) -> tuple[dict[str, set[tuple[str, str, str]]], dict[str, set[str]], list[Problem]]:
+    """Add a node for each edge end no rule found, and return the rules that refer to each
+    referenced end, the types claimed for each end, and the illegal boundary ends."""
+    referring: dict[str, set[tuple[str, str, str]]] = {}
+    claimed: dict[str, set[str]] = {}
+    illegal: list[Problem] = []
+    for kind, source, target in sorted(merged_edges):
+        allowed = edge_kinds[kind]
+        group = merged_edges[(kind, source, target)]
+        for at, end, ends, kind_types in _edge_ends(source, target, allowed, group):
+            _end_node(end, merged, boundary)
+            _claim_boundary(
+                (kind, source, target),
+                (at, end, ends, kind_types),
+                boundary.get(end, ()) if boundary and end not in groups else (),
+                allowed,
+                group,
+                types,
+                claimed,
+                illegal,
+            )
+            if merged[end]["state"] == "referenced":
+                claimed.setdefault(end, set()).update(ends)
+                referring.setdefault(end, set()).update(
+                    (e.pack, e.rule, e.confidence) for e in merged_edges[(kind, source, target)]
+                )
+    return referring, claimed, illegal
+
+
+def _miss_marks(
+    edges: Sequence[FoundEdge],
+) -> dict[str, list[tuple[str, str, str, str, FoundEdge]]]:
+    """The mark rows of each end an edge declared ``on_miss`` for, in edge order."""
+    marks: dict[str, list[tuple[str, str, str, str, FoundEdge]]] = {}
+    for edge in edges:
+        if edge.on_miss:
+            end = edge.source if edge.on_miss == "source" else edge.target
+            mark = "boundary" if edge.into else edge.miss
+            marks.setdefault(end, []).append((mark, edge.pack, edge.rule, edge.searched_for, edge))
+    return marks
+
+
+def _set_states(
+    merged: dict[str, dict[str, Any]],
+    marks: Mapping[str, Sequence[tuple[str, str, str, str, FoundEdge]]],
+    types: Mapping[str, TypeInfo],
+    edge_kinds: Mapping[str, EdgeKind],
+) -> None:
+    """Mark each referenced node, and make each mapped node a rule found at runtime an unknown
+    boundary."""
+    for end, node in merged.items():
+        if node["state"] == "referenced":
+            _mark(node, marks.get(end, []), types, edge_kinds)
+        elif node["state"] == "mapped" and _runtime(node):
+            node["state"] = "unknown_boundary"
+
+
+def _legend(
+    written: Sequence[Mapping[str, Any]],
+    ordered: Sequence[Mapping[str, Any]],
+    types: Mapping[str, TypeInfo],
+    edge_kinds: Mapping[str, EdgeKind],
+) -> dict[str, dict[str, str]]:
+    """The description of each written edge kind and node type that has one, by section."""
+    texts = {
+        "edge_kinds": {str(e["kind"]): edge_kinds[e["kind"]].description for e in written},
+        "node_types": {str(n["type"]): types[n["type"]].description for n in ordered},
+    }
+    return {
+        section: dict(sorted(given.items()))
+        for section, named in texts.items()
+        if (given := {name: text for name, text in named.items() if text})
+    }
+
+
+def _add_header_kinds(
+    document: dict[str, Any],
+    written: Sequence[Mapping[str, Any]],
+    ordered: Sequence[Mapping[str, Any]],
+    types: Mapping[str, TypeInfo],
+    edge_kinds: Mapping[str, EdgeKind],
+    supporting: Sequence[str],
+    marked: Mapping[str, str],
+) -> None:
+    """Add the header entries that are present only when not empty: the grouping, realizing and
+    cause kinds, the legend, the supporting paths and the marks."""
+    grouping = sorted({str(edge["kind"]) for edge in written if edge_kinds[edge["kind"]].groups})
+    realizing, realizing_to = (
+        sorted({str(e["kind"]) for e in written if edge_kinds[e["kind"]].realizes == end})
+        for end in ("from", "to")
+    )
+    if grouping:
+        document["grouping_kinds"] = grouping
+    legend = _legend(written, ordered, types, edge_kinds)
+    if legend:
+        document["legend"] = legend
+    if realizing:
+        document["realizing_kinds"] = realizing
+    if realizing_to:
+        document["realizing_to_kinds"] = realizing_to
+    for cause in ("from", "to", "none", "touch"):
+        causing = sorted({str(e["kind"]) for e in written if edge_kinds[e["kind"]].cause == cause})
+        if causing:
+            document[f"cause_{cause}_kinds"] = causing
+    if supporting:
+        document["supporting_paths"] = sorted(set(supporting))
+    if marked:
+        document["marks"] = marked
+
+
 def build_document(
     nodes: Sequence[FoundNode],
     edges: Sequence[FoundEdge],
@@ -128,18 +358,7 @@ def build_document(
     in ``spreads_along``, as ``_spread`` says, and the header ``marks`` names the mark of each
     declared attribute a written node holds.
     """
-    groups: dict[str, list[FoundNode]] = {}
-    for found in nodes:
-        groups.setdefault(found.id, []).append(found)
-    merged: dict[str, dict[str, Any]] = {}
-    collided: list[Problem] = []
-    for node_id, records in groups.items():
-        try:
-            merged[node_id] = _merge_node(records, types)
-        except TypeCollision as error:
-            collided += error.problems
-    if collided:
-        raise TypeCollision(_shown(collided))
+    groups, merged = _merged_nodes(nodes, types)
     edges = [_landed(edge, merged) for edge in edges]
     unclear = {
         (e.kind, e.source, e.target) for e in edges if not _carried(e, merged, edge_kinds, types)
@@ -149,70 +368,9 @@ def build_document(
     merged_edges: dict[tuple[str, str, str], list[FoundEdge]] = {}
     for edge in edges:
         merged_edges.setdefault((edge.kind, edge.source, edge.target), []).append(edge)
-    referring: dict[str, set[tuple[str, str, str]]] = {}
-    claimed: dict[str, set[str]] = {}
-    illegal: list[Problem] = []
-    for kind, source, target in sorted(merged_edges):
-        allowed = edge_kinds[kind]
-        group = merged_edges[(kind, source, target)]
-        named = tuple(e.target_type for e in group if e.target_type)
-        starts = tuple(e.source_type for e in group if e.source_type)
-        # An end with candidate types, or written {declared: <type>}, takes the type it names, not
-        # the kind's.
-        listed = any(e.candidates for e in group)
-        alone = {side for e in group for side in e.declared_ends}
-        for at, end, ends, kind_types in (
-            (
-                "from",
-                source,
-                starts if (listed or "source" in alone) and starts else allowed.from_types + starts,
-                allowed.from_types,
-            ),
-            (
-                "to",
-                target,
-                named if (listed or "target" in alone) and named else allowed.to_types + named,
-                allowed.to_types,
-            ),
-        ):
-            if end not in merged and boundary and end in boundary:
-                merged[end] = _listed(end, boundary[end])
-            if end not in merged:
-                merged[end] = {"id": end, "type": "", "state": "referenced", "locations": []}
-            for entry in boundary.get(end, ()) if boundary and end not in groups else ():
-                chain = type_chain(types, entry.type)
-                fits = {
-                    t
-                    for t in {*kind_types, *ends}
-                    if t in chain or entry.type in type_chain(types, t)
-                }
-                if not fits & set(kind_types):
-                    illegal.append(
-                        _made_by(
-                            ExitCode.EDGE_ILLEGAL,
-                            f"the edge {kind} from {source} to {target} needs its {at} end to be "
-                            f"one of {', '.join(kind_types)}, and the boundary group "
-                            f"{entry.group} of {entry.pack} lists {end} as {entry.type}",
-                            {
-                                "kind": kind,
-                                "from": source,
-                                "to": target,
-                                "end": at,
-                                "group": entry.group,
-                            },
-                            group,
-                            f"the types the kind {kind} declares{_in(allowed)} at its {at} end "
-                            "do not allow "
-                            f"{entry.type}: either the rule reaches too wide, the group lists the "
-                            "name as the wrong type, or the kind is declared too narrow",
-                        )
-                    )
-                claimed.setdefault(end, {entry.type}).update(fits & set(ends))
-            if merged[end]["state"] == "referenced":
-                claimed.setdefault(end, set()).update(ends)
-                referring.setdefault(end, set()).update(
-                    (e.pack, e.rule, e.confidence) for e in merged_edges[(kind, source, target)]
-                )
+    referring, claimed, illegal = _claim_ends(
+        merged_edges, merged, groups, boundary, types, edge_kinds
+    )
     for end, names in claimed.items():
         merged[end]["type"] = _referenced_type(names, types)
     for end, rules in referring.items():
@@ -224,19 +382,10 @@ def build_document(
         rows = _classify(merged, merged_edges, boundary, types)
         if skipped is not None:
             skipped.extend(rows)
-    marks: dict[str, list[tuple[str, str, str, str, FoundEdge]]] = {}
-    for edge in edges:
-        if edge.on_miss:
-            end = edge.source if edge.on_miss == "source" else edge.target
-            mark = "boundary" if edge.into else edge.miss
-            marks.setdefault(end, []).append((mark, edge.pack, edge.rule, edge.searched_for, edge))
+    marks = _miss_marks(edges)
     found_ids = set(groups)
     _enter(marks, merged, merged_edges, found_ids)
-    for end, node in merged.items():
-        if node["state"] == "referenced":
-            _mark(node, marks.get(end, []), types, edge_kinds)
-        elif node["state"] == "mapped" and _runtime(node):
-            node["state"] = "unknown_boundary"
+    _set_states(merged, marks, types, edge_kinds)
     ordered = [merged[node_id] for node_id in sorted(merged)]
     illegal += [
         problem
@@ -258,11 +407,6 @@ def build_document(
         _spread(name, declared[name], ordered, written, edge_kinds)
     held = {name for node in ordered for name in node.get("attributes", {})}
     marked = {name: a.mark for name, a in sorted(declared.items()) if a.mark and name in held}
-    grouping = sorted({str(edge["kind"]) for edge in written if edge_kinds[edge["kind"]].groups})
-    realizing, realizing_to = (
-        sorted({str(e["kind"]) for e in written if edge_kinds[e["kind"]].realizes == end})
-        for end in ("from", "to")
-    )
     document = {
         "periplus_map_version": 0,
         "generated_by": f"periplus {tool_version}",
@@ -279,36 +423,59 @@ def build_document(
         "nodes": ordered,
         "edges": written,
     }
-    if grouping:
-        document["grouping_kinds"] = grouping
-    texts = {
-        "edge_kinds": {str(e["kind"]): edge_kinds[e["kind"]].description for e in written},
-        "node_types": {str(n["type"]): types[n["type"]].description for n in ordered},
-    }
-    legend = {
-        section: dict(sorted(given.items()))
-        for section, named in texts.items()
-        if (given := {name: text for name, text in named.items() if text})
-    }
-    if legend:
-        document["legend"] = legend
-    if realizing:
-        document["realizing_kinds"] = realizing
-    if realizing_to:
-        document["realizing_to_kinds"] = realizing_to
-    for cause in ("from", "to", "none", "touch"):
-        causing = sorted({str(e["kind"]) for e in written if edge_kinds[e["kind"]].cause == cause})
-        if causing:
-            document[f"cause_{cause}_kinds"] = causing
-    if supporting:
-        document["supporting_paths"] = sorted(set(supporting))
-    if marked:
-        document["marks"] = marked
+    _add_header_kinds(document, written, ordered, types, edge_kinds, supporting, marked)
     return document, left_out
 
 
 #: The confidences a provenance row may hold, strongest first.
 _STRENGTH = ("declared", "inferred", "mentioned")
+
+
+def _spread_members(
+    attribute: Attribute,
+    edges: Sequence[Mapping[str, Any]],
+    edge_kinds: Mapping[str, EdgeKind],
+) -> dict[str, list[tuple[str, str]]]:
+    """Each container's members, with the strongest confidence of the edge that reaches each."""
+    toward = dict(attribute.along)
+    members: dict[str, list[tuple[str, str]]] = {}
+    for edge in edges:
+        end = "from" if edge_kinds[edge["kind"]].groups else toward.get(edge["kind"])
+        if end:
+            sure = _strongest(row["confidence"] for row in edge["provenance"])
+            other = "to" if end == "from" else "from"
+            members.setdefault(edge[other], []).append((edge[end], sure))
+    return members
+
+
+def _spread_holders(
+    name: str, nodes: Sequence[dict[str, Any]]
+) -> dict[str, tuple[frozenset[tuple[str, int, str]], str]]:
+    """The nodes that hold ``name`` themselves, each with its entries and its rows' strongest."""
+    level: dict[str, tuple[frozenset[tuple[str, int, str]], str]] = {}
+    for node in nodes:
+        if name in node.get("attributes", {}):
+            rows = (r["confidence"] for r in node["provenance"] if name in r.get("sets", ()))
+            level[node["id"]] = (_holder_entries(node, name), _strongest(rows))
+    return level
+
+
+def _spread_step(
+    level: Mapping[str, tuple[frozenset[tuple[str, int, str]], str]],
+    members: Mapping[str, list[tuple[str, str]]],
+    held: set[str],
+) -> dict[str, tuple[frozenset[tuple[str, int, str]], str]]:
+    """The next level: each member not yet held, with its containers' entries and the weakest."""
+    arrivals: dict[str, list[tuple[frozenset[tuple[str, int, str]], str]]] = {}
+    for container in sorted(level):
+        entries, sure = level[container]
+        for member, edge_sure in members.get(container, ()):
+            if member not in held:
+                arrivals.setdefault(member, []).append((entries, _weakest((sure, edge_sure))))
+    return {
+        member: (frozenset().union(*(e for e, _ in came)), _weakest(c for _, c in came))
+        for member, came in arrivals.items()
+    }
 
 
 def _spread(
@@ -329,32 +496,12 @@ def _spread(
     rows and each grouping edge, a node's rows and an edge's rows each counted at their strongest,
     and the weakest of several nearest holders.
     """
-    toward = dict(attribute.along)
-    members: dict[str, list[tuple[str, str]]] = {}
-    for edge in edges:
-        end = "from" if edge_kinds[edge["kind"]].groups else toward.get(edge["kind"])
-        if end:
-            sure = _strongest(row["confidence"] for row in edge["provenance"])
-            other = "to" if end == "from" else "from"
-            members.setdefault(edge[other], []).append((edge[end], sure))
+    members = _spread_members(attribute, edges, edge_kinds)
     by_id = {node["id"]: node for node in nodes}
-    level: dict[str, tuple[frozenset[tuple[str, int, str]], str]] = {}
-    for node in nodes:
-        if name in node.get("attributes", {}):
-            rows = (r["confidence"] for r in node["provenance"] if name in r.get("sets", ()))
-            level[node["id"]] = (_holder_entries(node, name), _strongest(rows))
+    level = _spread_holders(name, nodes)
     held = set(level)
     while level:
-        arrivals: dict[str, list[tuple[frozenset[tuple[str, int, str]], str]]] = {}
-        for container in sorted(level):
-            entries, sure = level[container]
-            for member, edge_sure in members.get(container, ()):
-                if member not in held:
-                    arrivals.setdefault(member, []).append((entries, _weakest((sure, edge_sure))))
-        level = {
-            member: (frozenset().union(*(e for e, _ in came)), _weakest(c for _, c in came))
-            for member, came in arrivals.items()
-        }
+        level = _spread_step(level, members, held)
         held.update(level)
         for member, (entries, sure) in sorted(level.items()):
             node = by_id[member]
@@ -515,6 +662,89 @@ def _listed(node_id: str, entries: Sequence[BoundaryEntry]) -> dict[str, Any]:
     }
 
 
+def _walk_ancestry(
+    start: str,
+    entry: BoundaryEntry,
+    sources: Mapping[tuple[str, str], set[str]],
+    merged: Mapping[str, Mapping[str, Any]],
+    reached: dict[str, set[tuple[str, BoundaryEntry]]],
+) -> None:
+    """Add the listing to each mapped node its ancestry edges reach backwards from the start,
+    through mapped nodes only."""
+    seen, pending = {start}, [start]
+    while pending:
+        current = pending.pop(0)
+        below = {s for kind in entry.ancestry for s in sources.get((kind, current), ())}
+        for node_id in sorted(below):
+            if node_id not in seen and merged[node_id]["state"] == "mapped":
+                seen.add(node_id)
+                reached.setdefault(node_id, set()).add((start, entry))
+                pending.append(node_id)
+
+
+def _reached(
+    merged: Mapping[str, Mapping[str, Any]],
+    merged_edges: Mapping[tuple[str, str, str], Sequence[FoundEdge]],
+    boundary: Mapping[str, Sequence[BoundaryEntry]],
+) -> dict[str, set[tuple[str, BoundaryEntry]]]:
+    """Each mapped node a classifying listing of a boundary node reaches, with those listings."""
+    sources: dict[tuple[str, str], set[str]] = {}
+    for kind, source, target in merged_edges:
+        sources.setdefault((kind, target), set()).add(source)
+    reached: dict[str, set[tuple[str, BoundaryEntry]]] = {}
+    for start in sorted(boundary):
+        if start not in merged or merged[start]["state"] != "boundary":
+            continue
+        for entry in boundary[start]:
+            if not entry.classifies:
+                continue
+            _walk_ancestry(start, entry, sources, merged, reached)
+    return reached
+
+
+def _classify_node(
+    node_id: str,
+    node: dict[str, Any],
+    reaching: set[tuple[str, BoundaryEntry]],
+    types: Mapping[str, TypeInfo],
+) -> Skipped | None:
+    """Classify one reached node, or return its skipped row when its classifications do not lie
+    on one chain."""
+    starts = sorted(reaching, key=lambda s: (s[0], s[1].pack, s[1].group))
+    deepest = max(starts, key=lambda s: len(type_chain(types, str(s[1].classifies))))
+    target = str(deepest[1].classifies)
+    chain = type_chain(types, target)
+    off = [s for s in starts if s[1].classifies not in chain]
+    conflict = node.get("attributes", {}).get(TYPE_CONFLICT)
+    if conflict is not None:
+        held = type_chain(types, node["type"])
+        node["attributes"][TYPE_CONFLICT] = sorted(
+            {
+                *conflict,
+                *(
+                    f"{e.classifies} by {e.pack}/boundary.{e.group}"
+                    for _, e in starts
+                    if e.classifies not in held
+                ),
+            }
+        )
+    elif off or node["type"] not in chain and target not in type_chain(types, node["type"]):
+        start, entry = off[0] if off else deepest
+        reason = (
+            f"{node_id}: classification {entry.classifies} from {start} "
+            f"does not descend from {target if off else node['type']}"
+        )
+        place = node["locations"][0]
+        return (place["file"], place["line"], f"boundary.{entry.group}", reason)
+    elif node["type"] in chain:
+        node["type"] = target
+    node["provenance"] += [
+        {"pack": pack, "rule": f"boundary.{group}", "confidence": "inferred", "sets": ["type"]}
+        for pack, group in sorted({(e.pack, e.group) for _, e in starts})
+    ]
+    return None
+
+
 def _classify(
     merged: dict[str, dict[str, Any]],
     merged_edges: Mapping[tuple[str, str, str], Sequence[FoundEdge]],
@@ -529,61 +759,12 @@ def _classify(
     inferred provenance row per listing group. A node whose type, or whose classifications, do not
     lie on one chain keeps its type and gives one skipped row.
     """
-    sources: dict[tuple[str, str], set[str]] = {}
-    for kind, source, target in merged_edges:
-        sources.setdefault((kind, target), set()).add(source)
-    reached: dict[str, set[tuple[str, BoundaryEntry]]] = {}
-    for start in sorted(boundary):
-        if start not in merged or merged[start]["state"] != "boundary":
-            continue
-        for entry in boundary[start]:
-            if not entry.classifies:
-                continue
-            seen, pending = {start}, [start]
-            while pending:
-                current = pending.pop(0)
-                below = {s for kind in entry.ancestry for s in sources.get((kind, current), ())}
-                for node_id in sorted(below):
-                    if node_id not in seen and merged[node_id]["state"] == "mapped":
-                        seen.add(node_id)
-                        reached.setdefault(node_id, set()).add((start, entry))
-                        pending.append(node_id)
+    reached = _reached(merged, merged_edges, boundary)
     rows: list[Skipped] = []
     for node_id in sorted(reached):
-        node = merged[node_id]
-        starts = sorted(reached[node_id], key=lambda s: (s[0], s[1].pack, s[1].group))
-        deepest = max(starts, key=lambda s: len(type_chain(types, str(s[1].classifies))))
-        target = str(deepest[1].classifies)
-        chain = type_chain(types, target)
-        off = [s for s in starts if s[1].classifies not in chain]
-        conflict = node.get("attributes", {}).get(TYPE_CONFLICT)
-        if conflict is not None:
-            held = type_chain(types, node["type"])
-            node["attributes"][TYPE_CONFLICT] = sorted(
-                {
-                    *conflict,
-                    *(
-                        f"{e.classifies} by {e.pack}/boundary.{e.group}"
-                        for _, e in starts
-                        if e.classifies not in held
-                    ),
-                }
-            )
-        elif off or node["type"] not in chain and target not in type_chain(types, node["type"]):
-            start, entry = off[0] if off else deepest
-            reason = (
-                f"{node_id}: classification {entry.classifies} from {start} "
-                f"does not descend from {target if off else node['type']}"
-            )
-            place = node["locations"][0]
-            rows.append((place["file"], place["line"], f"boundary.{entry.group}", reason))
-            continue
-        elif node["type"] in chain:
-            node["type"] = target
-        node["provenance"] += [
-            {"pack": pack, "rule": f"boundary.{group}", "confidence": "inferred", "sets": ["type"]}
-            for pack, group in sorted({(e.pack, e.group) for _, e in starts})
-        ]
+        row = _classify_node(node_id, merged[node_id], reached[node_id], types)
+        if row is not None:
+            rows.append(row)
     return rows
 
 

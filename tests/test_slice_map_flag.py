@@ -60,7 +60,11 @@ def _site(root: Path) -> Path:
 
 def _lines(root: Path, *given: str, limit: int | None) -> list[str]:
     report = slicing.run(
-        _site(root), {}, given, (), "both", None, (), limit, None, root / "other/m.json", starts=1
+        _site(root),
+        {},
+        slicing.SliceOptions(
+            given, (), "both", None, (), limit, None, root / "other/m.json", starts=1
+        ),
     )
     assert not report.problems
     return slicing.render_text(report).splitlines()

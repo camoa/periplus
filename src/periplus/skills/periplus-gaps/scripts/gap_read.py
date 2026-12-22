@@ -347,8 +347,8 @@ class GapReport:
             if word in ("referenced", "unresolved"):
                 print(f"reached from first-party {sum(n['id'] in reached for n in found)}")
 
-    def print_detail(self) -> None:
-        print("Detail gaps")
+    def print_rule_groups(self) -> None:
+        """Print the gaps grouped by the rule that found them and their group."""
         groups: dict[tuple[str, str], list[Node]] = {}
         for n in self.gaps:
             groups.setdefault((n["provenance"][0]["rule"], group(n)), []).append(n)
@@ -356,6 +356,29 @@ class GapReport:
             print(f"{rule}  {d}  {len(found)}")
             print(split(found))
 
+    def print_type(
+        self,
+        parent: str,
+        children: dict[str, list[str]],
+        roots: set[str],
+        present: dict[str, list[Node]],
+    ) -> None:
+        """Print the gaps of each child type of `parent`, then those of `parent` itself."""
+        if parent in roots or children[parent]:
+            for child in sorted(children[parent]) or ["none"]:
+                found = present.get(child, [])
+                print(f"{parent}  {child}  {len(found)}")
+                if found:
+                    print(split(found))
+        own: dict[str, list[Node]] = {}
+        for n in present.get(parent, []) if children[parent] else []:
+            own.setdefault(group(n), []).append(n)
+        for d, found in sorted(own.items()):
+            print(f"{parent}  own {d}  {len(found)}")
+            print(split(found))
+
+    def print_type_tree(self) -> None:
+        """Print the gaps by type, walking the map's type hierarchy."""
         present: dict[str, list[Node]] = {}
         for n in self.gaps:
             present.setdefault(n["type"], []).append(n)
@@ -366,19 +389,10 @@ class GapReport:
             if r["parent"]:
                 children.setdefault(r["parent"], []).append(r["type"])
         for parent in sorted(children):
-            if parent in roots or children[parent]:
-                for child in sorted(children[parent]) or ["none"]:
-                    found = present.get(child, [])
-                    print(f"{parent}  {child}  {len(found)}")
-                    if found:
-                        print(split(found))
-            own: dict[str, list[Node]] = {}
-            for n in present.get(parent, []) if children[parent] else []:
-                own.setdefault(group(n), []).append(n)
-            for d, found in sorted(own.items()):
-                print(f"{parent}  own {d}  {len(found)}")
-                print(split(found))
+            self.print_type(parent, children, roots, present)
 
+    def print_leaning(self) -> None:
+        """Print each outside module the mapped code leans on, with the rutter that covers it."""
         group_of: dict[str, str | None] = {}
         for n in self.gaps:
             if n["state"] == "referenced" and n["type"] == "drupal.module":
@@ -394,6 +408,12 @@ class GapReport:
         for g in sorted(leaning, key=lambda g: (-len(leaning[g]), g)):
             pack = next((p for p in names if p == g or p.startswith(g + "_")), "none")
             print(f"{g}  {len(leaning[g])}  rutter: {pack}")
+
+    def print_detail(self) -> None:
+        print("Detail gaps")
+        self.print_rule_groups()
+        self.print_type_tree()
+        self.print_leaning()
 
     def print_site_faults(self) -> None:
         print("Site faults")

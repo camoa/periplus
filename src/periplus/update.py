@@ -30,7 +30,7 @@ from ruamel.yaml.error import YAMLError
 
 from periplus.errors import ExitCode, Problem
 from periplus.layout import PROJECT_MARKER, SETTINGS_FILENAME
-from periplus.packs import LATEST, parse_pack_name, version_key
+from periplus.packs import LATEST, PackCandidate, parse_pack_name, version_key
 from periplus.preflight import DependencyStatus
 from periplus.report import _escape, _json_problem
 from periplus.resolution import resolve
@@ -83,6 +83,33 @@ class UpdateReport:
         return min((problem.code for problem in self.problems), default=ExitCode.OK)
 
 
+def _pin_outcome(
+    pin: str, followed: Mapping[str, str], candidates: tuple[PackCandidate, ...]
+) -> Change | Kept:
+    """The move one pin makes to the installed version, or the reason it is kept as it is."""
+    name = parse_pack_name(pin)
+    if name is not None and name.version == LATEST and pin in followed:
+        return Kept(pin, f"follows the latest installed, {followed[pin]}")
+    holders = [
+        (candidate.root.kind, candidate.name.version)
+        for candidate in candidates
+        if candidate.status == "named"
+        and candidate.name is not None
+        and name is not None
+        and candidate.name.pack == name.pack
+    ]
+    if name is None or not holders:
+        return Kept(pin, "not shipped by any rutter on the search path")
+    if holders[0][0] in ("project", "configured"):
+        where = "the project's own packs" if holders[0][0] == "project" else "a pack_paths root"
+        return Kept(pin, f"shipped from {where}")
+    if holders[0][1] == name.version:
+        return Kept(pin, "already current")
+    new = holders[0][1]
+    others = tuple(sorted({version for _, version in holders[1:] if version != new}))
+    return Change(name.pack, name.version, new, others)
+
+
 def update_pins(
     start: Path, env: Mapping[str, str], dependencies: tuple[DependencyStatus, ...]
 ) -> UpdateReport:
@@ -130,30 +157,12 @@ def update_pins(
     kept: list[Kept] = []
     followed = {match.pin: match.name.version for match in resolution.packs}
     for index, item in enumerate(pins):
-        name = parse_pack_name(str(item))
-        if name is not None and name.version == LATEST and str(item) in followed:
-            kept.append(Kept(str(item), f"follows the latest installed, {followed[str(item)]}"))
-            continue
-        holders = [
-            (candidate.root.kind, candidate.name.version)
-            for candidate in resolution.candidates
-            if candidate.status == "named"
-            and candidate.name is not None
-            and name is not None
-            and candidate.name.pack == name.pack
-        ]
-        if name is None or not holders:
-            kept.append(Kept(str(item), "not shipped by any rutter on the search path"))
-        elif holders[0][0] in ("project", "configured"):
-            where = "the project's own packs" if holders[0][0] == "project" else "a pack_paths root"
-            kept.append(Kept(str(item), f"shipped from {where}"))
-        elif holders[0][1] == name.version:
-            kept.append(Kept(str(item), "already current"))
+        outcome = _pin_outcome(str(item), followed, resolution.candidates)
+        if isinstance(outcome, Change):
+            pins[index] = type(item)(f"{outcome.name}@{outcome.new}")
+            changed.append(outcome)
         else:
-            new = holders[0][1]
-            pins[index] = type(item)(f"{name.pack}@{new}")
-            others = tuple(sorted({version for _, version in holders[1:] if version != new}))
-            changed.append(Change(name.pack, name.version, new, others))
+            kept.append(outcome)
     if changed:
         with path.open("w", encoding="utf-8") as handle:
             yaml.dump(document, handle)

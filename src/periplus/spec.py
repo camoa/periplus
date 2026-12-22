@@ -69,7 +69,7 @@ from __future__ import annotations
 import importlib.resources
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path
@@ -511,6 +511,53 @@ def _describe_pack(
     return subject, inherited, _names(order, rule_set), ""
 
 
+def _layout_names(name: str, document: Mapping[str, object]) -> Iterator[NameEntry]:
+    """The folder and path value names one pack's manifest declares."""
+    folders = document.get("folders")
+    for folder, value in folders.items() if isinstance(folders, Mapping) else ():
+        shown = ", ".join(value) if isinstance(value, list) else str(value)
+        yield NameEntry("folder", str(folder), shown, name)
+    files = document.get("files")
+    types = files.get("types") if isinstance(files, Mapping) else None
+    for file_type, spec in types.items() if isinstance(types, Mapping) else ():
+        for path_value in spec.get("path_values", {}):
+            yield NameEntry("path value", f"{file_type}  {path_value}", "", name)
+
+
+def _value_names(name: str, document: Mapping[str, object]) -> Iterator[NameEntry]:
+    """The value and table names one pack's manifest declares."""
+    values = document.get("values")
+    for value, text in values.items() if isinstance(values, Mapping) else ():
+        yield NameEntry("value", str(value), str(text), name)
+    tables = document.get("tables")
+    for table, rows in tables.items() if isinstance(tables, Mapping) else ():
+        count = len(rows) if isinstance(rows, Mapping) else 0
+        yield NameEntry("table", str(table), f"{count} rows", name)
+
+
+def _span_names(rule_set: RuleSet) -> Iterator[NameEntry]:
+    """One span name per file type, span and rutter, with the captures of all its forms."""
+    captures: dict[tuple[str, str, str], set[str]] = {}
+    for file_type, info in rule_set.files.items():
+        for pack_name, span, opening, _, _ in info.spans:
+            captures.setdefault((file_type, span, pack_name), set()).update(opening.groupindex)
+    for (file_type, span, pack_name), groups in captures.items():
+        detail = f"captures {', '.join(sorted(groups))}" if groups else ""
+        yield NameEntry("span", f"{file_type}  {span}", detail, pack_name)
+
+
+def _declared_names(rule_set: RuleSet) -> Iterator[NameEntry]:
+    """The node type, edge kind and attribute names the loaded rules declare."""
+    for type_name, declared in rule_set.types.items():
+        detail = f"parent {declared.parent}" if declared.parent else ""
+        yield NameEntry("node type", type_name, detail, declared.pack)
+    for kind_name, kind in rule_set.edge_kinds.items():
+        yield NameEntry("edge kind", kind_name, "", kind.pack)
+    for attribute_name, attribute in rule_set.attributes.items():
+        detail = f"mark {attribute.mark}" if attribute.mark else ""
+        yield NameEntry("attribute", attribute_name, detail, attribute.pack)
+
+
 def _names(packs: Sequence[LoadedPack], rule_set: RuleSet) -> tuple[NameEntry, ...]:
     """Each name a rule of the last pack may use, from the packs' manifests and loaded rules,
     sorted by kind, name, detail and rutter. A span the rutter writes more than once, for more
@@ -518,22 +565,8 @@ def _names(packs: Sequence[LoadedPack], rule_set: RuleSet) -> tuple[NameEntry, .
     found: set[NameEntry] = set()
     for pack in packs:
         name, document = pack.name.pack, pack.manifest.document
-        folders = document.get("folders")
-        for folder, value in folders.items() if isinstance(folders, Mapping) else ():
-            shown = ", ".join(value) if isinstance(value, list) else str(value)
-            found.add(NameEntry("folder", str(folder), shown, name))
-        files = document.get("files")
-        types = files.get("types") if isinstance(files, Mapping) else None
-        for file_type, spec in types.items() if isinstance(types, Mapping) else ():
-            for path_value in spec.get("path_values", {}):
-                found.add(NameEntry("path value", f"{file_type}  {path_value}", "", name))
-        values = document.get("values")
-        for value, text in values.items() if isinstance(values, Mapping) else ():
-            found.add(NameEntry("value", str(value), str(text), name))
-        tables = document.get("tables")
-        for table, rows in tables.items() if isinstance(tables, Mapping) else ():
-            count = len(rows) if isinstance(rows, Mapping) else 0
-            found.add(NameEntry("table", str(table), f"{count} rows", name))
+        found.update(_layout_names(name, document))
+        found.update(_value_names(name, document))
     # Imported here for the reason ``_describe_pack`` gives.
     from periplus.engine.select import FileTypes
 
@@ -542,21 +575,8 @@ def _names(packs: Sequence[LoadedPack], rule_set: RuleSet) -> tuple[NameEntry, .
         detail = f"{claims}  {file_type.reader}"
         for type_name in file_type.names:
             found.add(NameEntry("file type", type_name, detail, file_type.pack))
-    captures: dict[tuple[str, str, str], set[str]] = {}
-    for file_type, info in rule_set.files.items():
-        for pack_name, span, opening, _, _ in info.spans:
-            captures.setdefault((file_type, span, pack_name), set()).update(opening.groupindex)
-    for (file_type, span, pack_name), groups in captures.items():
-        detail = f"captures {', '.join(sorted(groups))}" if groups else ""
-        found.add(NameEntry("span", f"{file_type}  {span}", detail, pack_name))
-    for type_name, declared in rule_set.types.items():
-        detail = f"parent {declared.parent}" if declared.parent else ""
-        found.add(NameEntry("node type", type_name, detail, declared.pack))
-    for kind_name, kind in rule_set.edge_kinds.items():
-        found.add(NameEntry("edge kind", kind_name, "", kind.pack))
-    for attribute_name, attribute in rule_set.attributes.items():
-        detail = f"mark {attribute.mark}" if attribute.mark else ""
-        found.add(NameEntry("attribute", attribute_name, detail, attribute.pack))
+    found.update(_span_names(rule_set))
+    found.update(_declared_names(rule_set))
     return tuple(sorted(found, key=lambda e: (NAME_KINDS.index(e.kind), e.name, e.detail, e.pack)))
 
 

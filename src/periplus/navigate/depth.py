@@ -222,6 +222,24 @@ def _entrance_lines(report: DepthReport) -> list[str]:
     ]
 
 
+def _touching_parts(report: DepthReport, one: bool, named: str, on: str, note: str) -> list[str]:
+    """The parts of the touching line: things pointing at the starts, then things they point at;
+    empty when neither has any."""
+    parts = []
+    if report.pointers:
+        verb = "points" if report.pointers == 1 else "point"
+        parts.append(
+            f"{amount(report.pointers, 'thing')} {verb} at {'it' if one else 'them'}"
+            f" ({_kinds(report.pointed)}); see periplus affected {named} --touch{on}{note}"
+        )
+    if report.pointees:
+        parts.append(
+            f"{'it points' if one else 'they point'} at {amount(report.pointees, 'thing')}"
+            f" ({_kinds(report.pointing)}); see periplus neighbors {named} --touch{on}{note}"
+        )
+    return parts
+
+
 def render_text(report: DepthReport) -> str:
     """One line per direction; with several starts a row per start walked alone; then the touching
     line and the undeclared line when there are any. With ``entrances``, a count line, a row per
@@ -246,18 +264,7 @@ def render_text(report: DepthReport) -> str:
                 f"  {_escape(item):<{width}}  {_alone('sets off', off)}; {_alone('set off by', by)}"
                 for item, off, by in report.alone
             ]
-        parts = []
-        if report.pointers:
-            verb = "points" if report.pointers == 1 else "point"
-            parts.append(
-                f"{amount(report.pointers, 'thing')} {verb} at {'it' if one else 'them'}"
-                f" ({_kinds(report.pointed)}); see periplus affected {named} --touch{on}{note}"
-            )
-        if report.pointees:
-            parts.append(
-                f"{'it points' if one else 'they point'} at {amount(report.pointees, 'thing')}"
-                f" ({_kinds(report.pointing)}); see periplus neighbors {named} --touch{on}{note}"
-            )
+        parts = _touching_parts(report, one, named, on, note)
         if parts:
             lines.append(f"{'touching:':<12}" + "; ".join(parts))
         if not report.declares:

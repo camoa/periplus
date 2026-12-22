@@ -68,6 +68,7 @@ dev = [
   "ruff==0.15.0",
   # jsonschema ships no py.typed, so mypy strict reports import-untyped without these stubs.
   "types-jsonschema==4.26.0.20260518",
+  "pytest-cov==7.1.0",
 ]
 
 [project.scripts]

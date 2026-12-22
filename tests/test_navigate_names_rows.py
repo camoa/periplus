@@ -145,10 +145,10 @@ def test_a_tie_of_more_than_twenty_lists_twenty_and_counts_the_rest(tmp_path: Pa
 def test_a_tie_is_the_same_bytes_on_every_run(tmp_path: Path) -> None:
     site = _site(tmp_path)
     first = slice.render_json(
-        slice.run(site, {}, (), [], out=Path("s.json"), from_ids=["submitForm"])
+        slice.run(site, {}, slice.SliceOptions((), [], out=Path("s.json"), from_ids=["submitForm"]))
     )
     second = slice.render_json(
-        slice.run(site, {}, (), [], out=Path("s.json"), from_ids=["submitForm"])
+        slice.run(site, {}, slice.SliceOptions((), [], out=Path("s.json"), from_ids=["submitForm"]))
     )
 
     assert first == second
@@ -259,7 +259,7 @@ def test_path_steps_carry_location_and_source(tmp_path: Path) -> None:
 
 
 def test_find_rows_carry_the_declaration_line(tmp_path: Path) -> None:
-    report = find.run(_site(tmp_path), {}, "MyForm", (), 0, None)
+    report = find.run(_site(tmp_path), {}, find.FindOptions("MyForm", (), 0, None))
 
     lines = find.render_text(report).splitlines()
     row = lines.index("") + 1
@@ -274,7 +274,9 @@ def test_a_map_given_by_path_reads_source_under_its_project(tmp_path: Path) -> N
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
 
-    report = find.run(elsewhere, {}, "MyForm", (), 0, site / ".periplus" / "map.json")
+    report = find.run(
+        elsewhere, {}, find.FindOptions("MyForm", (), 0, site / ".periplus" / "map.json")
+    )
 
     assert report.matches.items[0].source == "class MyForm extends FormBase {"
 
@@ -365,7 +367,7 @@ def test_a_source_line_holding_control_characters_is_escaped_in_text(tmp_path: P
         "\n".join(["x"] * 4 + ["class \x1b[2KMyForm  {"]) + "\n", encoding="utf-8"
     )
 
-    report = find.run(site, {}, "MyForm", (), 0, None)
+    report = find.run(site, {}, find.FindOptions("MyForm", (), 0, None))
 
     assert report.matches.items[0].source == "class \x1b[2KMyForm  {"
     lines = find.render_text(report).splitlines()

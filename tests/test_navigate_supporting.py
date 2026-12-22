@@ -72,7 +72,7 @@ def _piece(root: Path, *words: str, **kw: Any) -> slicing.SliceReport:
         "map_path": None,
     }
     args.update(kw)
-    return slicing.run(root, {}, words, **args)
+    return slicing.run(root, {}, slicing.SliceOptions(words, **args))
 
 
 def _valid(document: Any, name: str) -> list[Any]:
@@ -132,7 +132,7 @@ def test_the_piece_json_counts_supporting_code_and_fits_the_schema(tmp_path: Pat
 
 
 def test_find_marks_supporting_rows_and_sorts_them_last(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "send", (), 0, _map(tmp_path))
+    report = find.run(tmp_path, {}, find.FindOptions("send", (), 0, _map(tmp_path)))
     lines = find.render_text(report).splitlines()
 
     assert [row.id for row in report.matches.items] == [SEND, FAKE, SEND_TEST]

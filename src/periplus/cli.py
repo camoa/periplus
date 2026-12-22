@@ -1367,12 +1367,11 @@ def _run_find(call: _Call) -> int:
     """Run ``periplus find``."""
     args = call.args
     from periplus.navigate.find import RENDERERS as FIND_RENDERERS
+    from periplus.navigate.find import FindOptions
     from periplus.navigate.find import listed as find_listed
     from periplus.navigate.find import run as run_find
 
-    found = run_find(
-        start=Path.cwd(),
-        env=os.environ,
+    options = FindOptions(
         text=" ".join(args.text),
         types=args.type,
         limit=0 if args.ids else args.limit,
@@ -1386,6 +1385,7 @@ def _run_find(call: _Call) -> int:
         kinds=args.kinds,
         source=args.source,
     )
+    found = run_find(start=Path.cwd(), env=os.environ, options=options)
     return _emit(args, FIND_RENDERERS, found, find_listed)
 
 
@@ -1666,6 +1666,7 @@ def _run_slice(call: _Call) -> int:
     args = call.args
     parser = call.parser
     from periplus.navigate.slice import RENDERERS as SLICE_RENDERERS
+    from periplus.navigate.slice import SliceOptions
     from periplus.navigate.slice import listed as slice_listed
     from periplus.navigate.slice import run as run_slice
 
@@ -1678,9 +1679,7 @@ def _run_slice(call: _Call) -> int:
         )
     if args.ids and args.out is not None:
         parser.error("--ids prints the ids --out would write; give one of them")
-    sliced = run_slice(
-        start=Path.cwd(),
-        env=os.environ,
+    options = SliceOptions(
         ids=args.id,
         prefixes=args.path,
         direction=args.direction,
@@ -1698,6 +1697,7 @@ def _run_slice(call: _Call) -> int:
         through=args.through,
         touch=args.touch,
     )
+    sliced = run_slice(start=Path.cwd(), env=os.environ, options=options)
     return _emit(args, SLICE_RENDERERS, sliced, slice_listed)
 
 

@@ -137,6 +137,27 @@ def place_folders(
     return _place(root, _loaded(candidates, pins))[0]
 
 
+def _spec_root_names(spec: object) -> set[str]:
+    """The ``root_name`` strings of one file type's path values; empty when the type has none."""
+    named: set[str] = set()
+    paths = spec.get("path_values") if isinstance(spec, Mapping) else None
+    for value in paths.values() if isinstance(paths, Mapping) else ():
+        name = value.get("root_name") if isinstance(value, Mapping) else None
+        if isinstance(name, str):
+            named.add(name)
+    return named
+
+
+def _document_root_names(document: Mapping[str, object]) -> set[str]:
+    """The ``root_name`` strings of every file type one pack document declares."""
+    named: set[str] = set()
+    files = document.get("files")
+    types = files.get("types") if isinstance(files, Mapping) else None
+    for spec in types.values() if isinstance(types, Mapping) else ():
+        named.update(_spec_root_names(spec))
+    return named
+
+
 def root_names(
     candidates: Sequence[PackCandidate], pins: Sequence[str]
 ) -> tuple[tuple[str, str], ...]:
@@ -150,14 +171,7 @@ def root_names(
         values = document.get("values")
         for name, text in values.items() if isinstance(values, Mapping) else ():
             described.setdefault(str(name), str(text))
-        files = document.get("files")
-        types = files.get("types") if isinstance(files, Mapping) else None
-        for spec in types.values() if isinstance(types, Mapping) else ():
-            paths = spec.get("path_values") if isinstance(spec, Mapping) else None
-            for value in paths.values() if isinstance(paths, Mapping) else ():
-                name = value.get("root_name") if isinstance(value, Mapping) else None
-                if isinstance(name, str):
-                    named.add(name)
+        named.update(_document_root_names(document))
     return tuple((name, described.get(name, "")) for name in sorted(named))
 
 

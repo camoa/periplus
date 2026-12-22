@@ -92,7 +92,9 @@ BEFORE_ACCOUNT_JSON = """\
 
 def _find(root: Path, text: str, described: str = DESCRIBED + TERMS) -> find.FindReport:
     path = root / "map.json"
-    return find.run(root, {}, text, (), 0, path if path.exists() else site(root, described))
+    return find.run(
+        root, {}, find.FindOptions(text, (), 0, path if path.exists() else site(root, described))
+    )
 
 
 def _valid(document: object) -> None:
@@ -102,13 +104,13 @@ def _valid(document: object) -> None:
 
 @pytest.mark.parametrize(("text", "before"), [("login", BEFORE_LOGIN), ("account", BEFORE_ACCOUNT)])
 def test_no_terms_section_prints_what_main_printed(tmp_path: Path, text: str, before: str) -> None:
-    report = find.run(tmp_path, {}, text, (), find.BUDGET, site(tmp_path))
+    report = find.run(tmp_path, {}, find.FindOptions(text, (), find.BUDGET, site(tmp_path)))
 
     assert find.render_text(report) == before
 
 
 def test_no_terms_section_prints_the_json_main_printed(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "account", (), find.BUDGET, site(tmp_path))
+    report = find.run(tmp_path, {}, find.FindOptions("account", (), find.BUDGET, site(tmp_path)))
 
     assert find.render_json(report) == BEFORE_ACCOUNT_JSON
 
@@ -282,7 +284,7 @@ def test_joined_things_are_narrowed_by_type_and_path(tmp_path: Path) -> None:
     path = site(tmp_path, DESCRIBED + TERMS)
 
     def ids(types: tuple[str, ...], paths: tuple[str, ...] = ()) -> list[str]:
-        report = find.run(tmp_path, {}, "sign in", types, 0, path, paths)
+        report = find.run(tmp_path, {}, find.FindOptions("sign in", types, 0, path, paths))
         return [row.id for row in report.matches.items]
 
     assert ids(("t.class",)) == ["cls::Login"]

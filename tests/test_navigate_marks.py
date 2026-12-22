@@ -84,7 +84,9 @@ def _line(text: str, start: str) -> str:
 
 
 def _piece(root: Path, *ids: str) -> slicing.SliceReport:
-    return slicing.run(root, {}, ids, (), "both", None, (), None, None, _map(root))
+    return slicing.run(
+        root, {}, slicing.SliceOptions(ids, (), "both", None, (), None, None, _map(root))
+    )
 
 
 def test_marks_are_the_mark_of_each_held_attribute_in_attribute_name_order() -> None:
@@ -97,7 +99,9 @@ def test_marks_are_the_mark_of_each_held_attribute_in_attribute_name_order() -> 
 
 
 def test_a_map_without_marks_gives_none_and_loads_unchanged(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "shop_run", (), 0, _map(tmp_path, marks=False))
+    report = find.run(
+        tmp_path, {}, find.FindOptions("shop_run", (), 0, _map(tmp_path, marks=False))
+    )
 
     assert report.problems == ()
     assert [row.marks for row in report.matches.items] == [()]
@@ -105,7 +109,7 @@ def test_a_map_without_marks_gives_none_and_loads_unchanged(tmp_path: Path) -> N
 
 
 def test_find_prints_the_mark_after_the_match_and_before_supporting_code(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "checker", (), 0, _map(tmp_path))
+    report = find.run(tmp_path, {}, find.FindOptions("checker", (), 0, _map(tmp_path)))
 
     assert _line(find.render_text(report), CHECK).endswith(
         "[attribute title]  [not installed]  [supporting code]"
@@ -113,7 +117,9 @@ def test_find_prints_the_mark_after_the_match_and_before_supporting_code(tmp_pat
 
 
 def test_find_json_rows_carry_marks_always(tmp_path: Path) -> None:
-    document = json.loads(find.render_json(find.run(tmp_path, {}, "shop", (), 0, _map(tmp_path))))
+    document = json.loads(
+        find.render_json(find.run(tmp_path, {}, find.FindOptions("shop", (), 0, _map(tmp_path))))
+    )
 
     assert {row["id"]: row["marks"] for row in document["items"]} == {
         SHOP: ["not installed"],
@@ -124,13 +130,17 @@ def test_find_json_rows_carry_marks_always(tmp_path: Path) -> None:
 
 
 def test_find_mark_keeps_only_nodes_that_carry_the_mark(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "", (), 0, _map(tmp_path), marks=["not installed"])
+    report = find.run(
+        tmp_path, {}, find.FindOptions("", (), 0, _map(tmp_path), marks=["not installed"])
+    )
 
     assert {row.id for row in report.matches.items} == {SHOP, RUN, CHECK}
 
 
 def test_find_mark_no_node_carries_warns_with_the_marks_the_map_holds(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "", (), 0, _map(tmp_path), marks=["uninstalled"])
+    report = find.run(
+        tmp_path, {}, find.FindOptions("", (), 0, _map(tmp_path), marks=["uninstalled"])
+    )
 
     assert report.matches.items == ()
     assert report.warnings == (

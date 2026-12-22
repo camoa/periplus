@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import heapq
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -89,6 +89,43 @@ def _uses(index: MapIndex, inside: set[str]) -> tuple[dict[str, set[str]], set[s
     return uses, undeclared if index.declares_causes else set()
 
 
+def _enter(
+    node: str, number: dict[str, int], low: dict[str, int], stack: list[str], on: set[str]
+) -> None:
+    """Number ``node`` as the next one seen and push it on the stack."""
+    number[node] = low[node] = len(number)
+    stack.append(node)
+    on.add(node)
+
+
+def _group(node: str, stack: list[str], on: set[str]) -> list[str]:
+    """The stack's members down to ``node``, popped off it, newest first."""
+    group = []
+    while True:
+        member = stack.pop()
+        on.discard(member)
+        group.append(member)
+        if member == node:
+            break
+    return group
+
+
+def _close(
+    node: str,
+    work: list[tuple[str, Iterator[str]]],
+    number: dict[str, int],
+    low: dict[str, int],
+    stack: list[str],
+    on: set[str],
+    groups: list[list[str]],
+) -> None:
+    """Pass the finished ``node``'s low number to its parent, and add its group if it roots one."""
+    if work:
+        low[work[-1][0]] = min(low[work[-1][0]], low[node])
+    if low[node] == number[node]:
+        groups.append(_group(node, stack, on))
+
+
 def _loops(nodes: list[str], uses: Mapping[str, set[str]]) -> list[list[str]]:
     """The strongly connected groups of ``uses``, by Tarjan's method, without recursion."""
     number: dict[str, int] = {}
@@ -100,33 +137,18 @@ def _loops(nodes: list[str], uses: Mapping[str, set[str]]) -> list[list[str]]:
         if root in number:
             continue
         work = [(root, iter(sorted(uses[root])))]
-        number[root] = low[root] = len(number)
-        stack.append(root)
-        on.add(root)
+        _enter(root, number, low, stack, on)
         while work:
             node, ahead = work[-1]
             step = next(ahead, None)
-            if step is not None:
-                if step not in number:
-                    number[step] = low[step] = len(number)
-                    stack.append(step)
-                    on.add(step)
-                    work.append((step, iter(sorted(uses[step]))))
-                elif step in on:
-                    low[node] = min(low[node], number[step])
-                continue
-            work.pop()
-            if work:
-                low[work[-1][0]] = min(low[work[-1][0]], low[node])
-            if low[node] == number[node]:
-                group = []
-                while True:
-                    member = stack.pop()
-                    on.discard(member)
-                    group.append(member)
-                    if member == node:
-                        break
-                groups.append(group)
+            if step is None:
+                work.pop()
+                _close(node, work, number, low, stack, on, groups)
+            elif step not in number:
+                _enter(step, number, low, stack, on)
+                work.append((step, iter(sorted(uses[step]))))
+            elif step in on:
+                low[node] = min(low[node], number[step])
     return groups
 
 

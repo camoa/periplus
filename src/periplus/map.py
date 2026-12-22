@@ -593,8 +593,16 @@ def _unknown(document: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(found))
 
 
-#: The marks at either end of a name, such as a leading backslash.
-_END_MARKS = re.compile(r"(?:^\W+)|(?:(?<!\W)\W+$)")
+#: The marks at the start of a name, such as a leading backslash.
+_LEAD_MARKS = re.compile(r"^\W+")
+
+
+def _without_end_marks(name: str) -> str:
+    """The name without the marks at its start and at its end. The end is found as the start of
+    the reversed name, which stays linear on a long run of marks."""
+    name = _LEAD_MARKS.sub("", name)
+    trailing = _LEAD_MARKS.match(name[::-1])
+    return name[: len(name) - trailing.end()] if trailing else name
 
 
 def _near_misses(document: Mapping[str, Any]) -> tuple[tuple[str, str, str, str], ...]:
@@ -607,7 +615,7 @@ def _near_misses(document: Mapping[str, Any]) -> tuple[tuple[str, str, str, str]
         if node["state"] not in ("unresolved", "referenced"):
             continue
         namespace, separator, name = node["id"].partition("::")
-        trimmed = f"{namespace}{separator}{_END_MARKS.sub('', name)}"
+        trimmed = f"{namespace}{separator}{_without_end_marks(name)}"
         if trimmed != node["id"] and (node["type"], trimmed) in mapped:
             first = node["provenance"][0]
             rule = node.get("unresolved_detail", {}).get("rule", f"{first['pack']}/{first['rule']}")

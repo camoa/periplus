@@ -419,6 +419,55 @@ class FileType:
     format: str = SHORT_FORM_FORMAT
 
 
+_FoundType = tuple[set[str], set[str], set[str], str, str, bool, str]
+
+
+def _pack_types(pack: LoadedPack) -> list[_FoundType]:
+    """The types one pack declares, the short form ``files.extensions`` first, then each of its
+    ``files.types``."""
+    found: list[_FoundType] = []
+    document = pack.manifest.document
+    files = document.get("files")
+    files = files if isinstance(files, Mapping) else {}
+    listed = files.get("extensions")
+    if isinstance(listed, list) and listed:
+        reader = "tree" if isinstance(document.get("grammar"), Mapping) else "data"
+        bare = {*map(_bare, listed)}
+        found.append(({*listed}, bare, set(), reader, pack.name.pack, False, ""))
+    declared = files.get("types")
+    for name, spec in declared.items() if isinstance(declared, Mapping) else ():
+        endings = {_bare(ending) for ending in spec.get("endings", [])}
+        whole = set(spec.get("names", []))
+        reader, form = str(spec["reader"]), str(spec.get("format", ""))
+        found.append(({name}, endings, whole, reader, pack.name.pack, True, form))
+    return found
+
+
+def _add_extensions(packs: Sequence[LoadedPack], found: list[_FoundType]) -> None:
+    """Adds each pack's ``files.add_extensions`` to the types of the packs it extends."""
+    for pack in packs:
+        files = pack.manifest.document.get("files")
+        if isinstance(files, Mapping):
+            adds = {_bare(ending) for ending in files.get("add_extensions", [])}
+            for _, endings, _, _, owner, _, _ in found:
+                if owner in extended(files):
+                    endings.update(adds)
+
+
+def _move_endings(added: Mapping[str, str], found: list[_FoundType]) -> None:
+    """Moves each ending the settings name to its type, adding a data type of that name when none
+    is found."""
+    for ending, name in added.items():
+        for _, endings, _, _, _, _, _ in found:
+            endings.discard(_bare(ending))
+        target = [entry for entry in found if name in entry[0]]
+        if not target:
+            target = [({name}, set(), set(), "data", "", False, "")]
+            found.extend(target)
+        for _, endings, _, _, _, _, _ in target:
+            endings.add(_bare(ending))
+
+
 @dataclass(frozen=True, slots=True)
 class FileTypes:
     """Every file type the loaded packs and the settings declare."""
@@ -435,38 +484,11 @@ class FileTypes:
         that pack declares. ``added`` is the settings key ``extensions``, ending to type name; the
         ending moves to that type, a type of that name read as data when no pack declares one.
         """
-        found: list[tuple[set[str], set[str], set[str], str, str, bool, str]] = []
+        found: list[_FoundType] = []
         for pack in packs:
-            document = pack.manifest.document
-            files = document.get("files")
-            files = files if isinstance(files, Mapping) else {}
-            listed = files.get("extensions")
-            if isinstance(listed, list) and listed:
-                reader = "tree" if isinstance(document.get("grammar"), Mapping) else "data"
-                bare = {*map(_bare, listed)}
-                found.append(({*listed}, bare, set(), reader, pack.name.pack, False, ""))
-            declared = files.get("types")
-            for name, spec in declared.items() if isinstance(declared, Mapping) else ():
-                endings = {_bare(ending) for ending in spec.get("endings", [])}
-                whole = set(spec.get("names", []))
-                reader, form = str(spec["reader"]), str(spec.get("format", ""))
-                found.append(({name}, endings, whole, reader, pack.name.pack, True, form))
-        for pack in packs:
-            files = pack.manifest.document.get("files")
-            if isinstance(files, Mapping):
-                adds = {_bare(ending) for ending in files.get("add_extensions", [])}
-                for _, endings, _, _, owner, _, _ in found:
-                    if owner in extended(files):
-                        endings.update(adds)
-        for ending, name in added.items():
-            for _, endings, _, _, _, _, _ in found:
-                endings.discard(_bare(ending))
-            target = [entry for entry in found if name in entry[0]]
-            if not target:
-                target = [({name}, set(), set(), "data", "", False, "")]
-                found.extend(target)
-            for _, endings, _, _, _, _, _ in target:
-                endings.add(_bare(ending))
+            found.extend(_pack_types(pack))
+        _add_extensions(packs, found)
+        _move_endings(added, found)
         return cls(
             tuple(
                 FileType(frozenset(n), frozenset(e), frozenset(w), r, p, d, f or SHORT_FORM_FORMAT)

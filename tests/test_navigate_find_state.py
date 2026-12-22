@@ -12,7 +12,9 @@ from periplus.navigate import find
 
 
 def test_a_state_alone_lists_every_node_in_it(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "", (), 0, site(tmp_path), states=["unresolved"])
+    report = find.run(
+        tmp_path, {}, find.FindOptions("", (), 0, site(tmp_path), states=["unresolved"])
+    )
 
     assert [row.id for row in report.matches.items] == ["fn::login_check"]
     assert report.warnings == ()
@@ -21,8 +23,8 @@ def test_a_state_alone_lists_every_node_in_it(tmp_path: Path) -> None:
 
 def test_a_state_narrows_the_words(tmp_path: Path) -> None:
     where = site(tmp_path)
-    every = find.run(tmp_path, {}, "login", (), 0, where)
-    mapped = find.run(tmp_path, {}, "login", (), 0, where, states=["mapped"])
+    every = find.run(tmp_path, {}, find.FindOptions("login", (), 0, where))
+    mapped = find.run(tmp_path, {}, find.FindOptions("login", (), 0, where, states=["mapped"]))
 
     assert "fn::login_check" in [row.id for row in every.matches.items]
     assert [row.id for row in mapped.matches.items] == [
@@ -31,7 +33,9 @@ def test_a_state_narrows_the_words(tmp_path: Path) -> None:
 
 
 def test_a_state_no_node_is_in_warns_with_the_states_the_map_holds(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "", (), 0, site(tmp_path), states=["referenced"])
+    report = find.run(
+        tmp_path, {}, find.FindOptions("", (), 0, site(tmp_path), states=["referenced"])
+    )
 
     assert report.matches.items == ()
     assert report.warnings == (
@@ -53,5 +57,13 @@ def test_main_takes_repeated_state(
 def test_an_edge_is_kept_only_when_an_end_is_in_the_state(tmp_path: Path) -> None:
     where = site(tmp_path)
 
-    assert find.run(tmp_path, {}, "lockout", (), 0, where, states=["mapped"]).edges != ()
-    assert find.run(tmp_path, {}, "lockout", (), 0, where, states=["unresolved"]).edges == ()
+    assert (
+        find.run(tmp_path, {}, find.FindOptions("lockout", (), 0, where, states=["mapped"])).edges
+        != ()
+    )
+    assert (
+        find.run(
+            tmp_path, {}, find.FindOptions("lockout", (), 0, where, states=["unresolved"])
+        ).edges
+        == ()
+    )

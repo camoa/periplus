@@ -1177,40 +1177,47 @@ def _tables(
     return found
 
 
-def _add_rows(
-    packs: Sequence[LoadedPack], declared: dict[str, dict[str, Mapping[str, str]]]
+def _gather_rows(
+    pack: LoadedPack,
+    walks: dict[str, list[str]],
+    declared: dict[str, dict[str, Mapping[str, str]]],
+    added: dict[tuple[str, str], dict[str, list[tuple[str, str]]]],
 ) -> list[Problem]:
-    """Add each pack's ``add_table_rows`` to the tables in ``declared``, and return the problem of
-    each row group naming a pack it does not depend on or a table that pack does not declare, and
-    of each key given a value other than the owner's or, without one, the first adding pack's by
-    name. A grown table lists the owner's rows and then the added keys sorted, so neither the
-    order the packs load in nor the order their rows are written in changes it."""
-    walks = _visible_packs(packs)
-    added: dict[tuple[str, str], dict[str, list[tuple[str, str]]]] = {}
+    """Record the rows ``pack`` adds to ``added``, by owner and table, and return the problem of
+    each row group naming a pack it does not depend on or a table that pack does not declare."""
     problems: list[Problem] = []
-    for pack in sorted(packs, key=lambda p: p.name.pack):
-        name = pack.name.pack
-        where = f"{name}/{MANIFEST_FILENAME}: add_table_rows"
-        found = pack.manifest.document.get("add_table_rows")
-        for owner, tables in sorted((found if isinstance(found, Mapping) else {}).items()):
-            detail = {"pack": name, "owner": str(owner)}
-            if owner not in walks[name][1:]:
-                message = f"{where} names {owner}, which {name} does not depend on"
-                problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
+    name = pack.name.pack
+    where = f"{name}/{MANIFEST_FILENAME}: add_table_rows"
+    found = pack.manifest.document.get("add_table_rows")
+    for owner, tables in sorted((found if isinstance(found, Mapping) else {}).items()):
+        detail = {"pack": name, "owner": str(owner)}
+        if owner not in walks[name][1:]:
+            message = f"{where} names {owner}, which {name} does not depend on"
+            problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
+            continue
+        for table, rows in sorted(tables.items()):
+            if table not in declared.get(owner, {}):
+                message = (
+                    f"{where} names the table {table} of {owner}, which {owner} does not "
+                    "declare under tables"
+                )
+                problems.append(
+                    Problem(ExitCode.PACK_RULES_UNREADABLE, message, {**detail, "table": table})
+                )
                 continue
-            for table, rows in sorted(tables.items()):
-                if table not in declared.get(owner, {}):
-                    message = (
-                        f"{where} names the table {table} of {owner}, which {owner} does not "
-                        "declare under tables"
-                    )
-                    problems.append(
-                        Problem(ExitCode.PACK_RULES_UNREADABLE, message, {**detail, "table": table})
-                    )
-                    continue
-                for key, value in rows.items():
-                    given = added.setdefault((owner, table), {}).setdefault(str(key), [])
-                    given.append((name, str(value)))
+            for key, value in rows.items():
+                given = added.setdefault((owner, table), {}).setdefault(str(key), [])
+                given.append((name, str(value)))
+    return problems
+
+
+def _grow_tables(
+    declared: dict[str, dict[str, Mapping[str, str]]],
+    added: dict[tuple[str, str], dict[str, list[tuple[str, str]]]],
+) -> list[Problem]:
+    """Put the ``added`` rows into the tables in ``declared``, and return the problem of each key
+    given a value other than the owner's or, without one, the first adding pack's."""
+    problems: list[Problem] = []
     for (owner, table), keys in sorted(added.items()):
         grown = dict(declared[owner][table])
         for key, given in sorted(keys.items()):
@@ -1227,6 +1234,23 @@ def _add_rows(
             )
             grown.setdefault(key, kept)
         declared[owner][table] = grown
+    return problems
+
+
+def _add_rows(
+    packs: Sequence[LoadedPack], declared: dict[str, dict[str, Mapping[str, str]]]
+) -> list[Problem]:
+    """Add each pack's ``add_table_rows`` to the tables in ``declared``, and return the problem of
+    each row group naming a pack it does not depend on or a table that pack does not declare, and
+    of each key given a value other than the owner's or, without one, the first adding pack's by
+    name. A grown table lists the owner's rows and then the added keys sorted, so neither the
+    order the packs load in nor the order their rows are written in changes it."""
+    walks = _visible_packs(packs)
+    added: dict[tuple[str, str], dict[str, list[tuple[str, str]]]] = {}
+    problems: list[Problem] = []
+    for pack in sorted(packs, key=lambda p: p.name.pack):
+        problems.extend(_gather_rows(pack, walks, declared, added))
+    problems.extend(_grow_tables(declared, added))
     return problems
 
 
@@ -1410,6 +1434,124 @@ def _closing(close: object, opening: object) -> str:
     return close
 
 
+def _declaration_names(rule: Rule, known: set[str]) -> Rule:
+    """The declaration rule, marked not executed when its id pattern, docblock source or each
+    pattern clashes with a known name or names an unknown one, or given the fields its id names."""
+    captures = set(compile_unfilled(rule.id_pattern).groupindex)
+    clash = captures & (_TREE_FILLED | known)
+    unknown = set(value_names(rule.id_pattern)) - known
+    if clash or unknown:
+        reason = (
+            f"the id pattern captures {', '.join(sorted(clash))}, a name the engine, a path "
+            "value or a settings value gives"
+            if clash
+            else f"the id pattern names {', '.join(sorted(unknown))}, which is no path value "
+            "or settings value"
+        )
+        return replace(rule, supported=False, reason=reason)
+    # A group named as a path or settings value would hide that value from the templates.
+    for group in sorted(set(_groups(rule.docblock)) & known):
+        reason = (
+            f"a group of the docblock source is named {group}, which a path value or settings "
+            "value gives"
+        )
+        return replace(rule, supported=False, reason=reason)
+    for group in sorted(set(rule.each_pattern.groupindex if rule.each_pattern else ()) & known):
+        return replace(rule, supported=False, reason=_each_taken(group))
+    named = {*PLACEHOLDER.findall(rule.id_template), rule.id_source} - {""}
+    named = named - _TREE_FILLED - known - captures - set(_groups(rule.docblock))
+    named -= {FIRE_LINE}
+    named -= {FIRE_INDEX} if rule.docblock_each or rule.split else set()
+    named -= {FIRE_INDEX, *rule.each_pattern.groupindex} if rule.each_pattern else set()
+    if set(rule.qualified) - named:
+        lacking = ", ".join(sorted(set(rule.qualified) - named))
+        reason = f"the id source qualified names {lacking}, which is no field of the match"
+        return replace(rule, supported=False, reason=reason)
+    return replace(rule, fields=tuple(sorted(named)))
+
+
+def _value_order_reason(rule: Rule, known: set[str]) -> str | None:
+    """The reason a value's template names a value defined after it, or None; ``known`` gains the
+    match's names and each value's name in turn."""
+    if rule.text is not None:
+        known |= {"file_stem", *rule.text.groupindex, *([FIRE_INDEX] if rule.split else [])}
+        known |= set(rule.split_pattern.groupindex) if rule.split_pattern else set()
+    else:
+        known |= {"file_stem", *(("key",) if rule.each is not None else ())}
+    for value in rule.values:
+        later = set(PLACEHOLDER.findall(value.template or "")) - known
+        if later:
+            missing = ", ".join(sorted(later))
+            return (
+                f"the value {value.name} names {missing}, which is no capture, path value, "
+                "settings value or value defined before it"
+            )
+        known.add(value.name)
+    return None
+
+
+def _template_reason(rule: Rule, known: set[str]) -> str | None:
+    """The reason a template names a name the rule does not have, or None."""
+    templates = [rule.id_template, *(v.template or "" for v in rule.values)]
+    if rule.text is not None:
+        templates += [t for _, t in rule.templates] + [e.template or "" for e in rule.edges]
+        templates += [t for e in rule.edges for _, t in e.attributes]
+        templates += [t for binding in rule.bindings for t in binding]
+    names = {name for template in templates for name in PLACEHOLDER.findall(template)}
+    for edge in rule.edges if rule.text is None else ():
+        names |= set(PLACEHOLDER.findall(edge.template or "")) - _end_names(edge)
+    if names - known:
+        missing = ", ".join(sorted(names - known))
+        return (
+            f"a template names {missing}, which is "
+            "no capture, value, path value or settings value the rule has"
+        )
+    return None
+
+
+def _prefix_reason(
+    rule: Rule, info: FileInfo, values: Mapping[str, str], known: set[str]
+) -> str | None:
+    """The reason a text rule's prefix_with step names a name the rule does not have, or None."""
+    if rule.text is None:
+        return None
+    steps = [
+        *rule.id_resolve,
+        *(s for edge in rule.edges for s in edge.resolve + edge.fallback),
+    ]
+    prefixing = ("prefix_with", "prefix_bare_with")
+    named = {argument for kind, argument in steps if kind in prefixing} - known
+    if any(not edge.resolve for edge in rule.edges):
+        paths = {value.name for value in info.path_values} | set(values)
+        named |= {argument for kind, argument in info.resolve if kind in prefixing} - paths
+    if named:
+        return (
+            f"a prefix_with step names {', '.join(sorted(named))}, which is "
+            "no capture, value, path value or settings value the rule has"
+        )
+    return None
+
+
+def _section_reason(rule: Rule, info: FileInfo) -> str | None:
+    """The reason the match reads a section, or a value names a span capture, its file type does
+    not declare, or None."""
+    sections = {name for name, _, _ in info.sections}
+    if set(rule.reads_sections) - sections:
+        missing = ", ".join(sorted(set(rule.reads_sections) - sections))
+        return f"match.reads_sections names {missing}, which its file type does not declare"
+    captured = {
+        (name, group) for _, name, opening, _, _ in info.spans for group in opening.groupindex
+    }
+    for value in rule.values:
+        if value.enclosing is not None and value.enclosing not in captured:
+            span, capture = value.enclosing
+            return (
+                f"the value {value.name} names the capture {capture} of the span {span}, which "
+                "its file type does not declare"
+            )
+    return None
+
+
 def _check_names(rule: Rule, info: FileInfo, values: Mapping[str, str]) -> Rule:
     """The rule, marked not executed when a template or a normalize step names a value nothing
     gives, a value's template names a value defined after it, or the match reads a section its
@@ -1426,107 +1568,131 @@ def _check_names(rule: Rule, info: FileInfo, values: Mapping[str, str]) -> Rule:
         )
         return replace(rule, supported=False, reason=reason)
     if rule.supported and rule.declaration:
-        captures = set(compile_unfilled(rule.id_pattern).groupindex)
-        clash = captures & (_TREE_FILLED | known)
-        unknown = set(value_names(rule.id_pattern)) - known
-        if clash or unknown:
-            reason = (
-                f"the id pattern captures {', '.join(sorted(clash))}, a name the engine, a path "
-                "value or a settings value gives"
-                if clash
-                else f"the id pattern names {', '.join(sorted(unknown))}, which is no path value "
-                "or settings value"
-            )
-            return replace(rule, supported=False, reason=reason)
-        # A group named as a path or settings value would hide that value from the templates.
-        for group in sorted(set(_groups(rule.docblock)) & known):
-            reason = (
-                f"a group of the docblock source is named {group}, which a path value or settings "
-                "value gives"
-            )
-            return replace(rule, supported=False, reason=reason)
-        for group in sorted(set(rule.each_pattern.groupindex if rule.each_pattern else ()) & known):
-            return replace(rule, supported=False, reason=_each_taken(group))
-        named = {*PLACEHOLDER.findall(rule.id_template), rule.id_source} - {""}
-        named = named - _TREE_FILLED - known - captures - set(_groups(rule.docblock))
-        named -= {FIRE_LINE}
-        named -= {FIRE_INDEX} if rule.docblock_each or rule.split else set()
-        named -= {FIRE_INDEX, *rule.each_pattern.groupindex} if rule.each_pattern else set()
-        if set(rule.qualified) - named:
-            lacking = ", ".join(sorted(set(rule.qualified) - named))
-            reason = f"the id source qualified names {lacking}, which is no field of the match"
-            return replace(rule, supported=False, reason=reason)
-        return replace(rule, fields=tuple(sorted(named)))
+        return _declaration_names(rule, known)
     if rule.supported and rule.matches_type:
         return _check_map_names(rule, values)
     if not rule.supported or tree:
         return rule
     known.add(FIRE_LINE)
-    if rule.text is not None:
-        known |= {"file_stem", *rule.text.groupindex, *([FIRE_INDEX] if rule.split else [])}
-        known |= set(rule.split_pattern.groupindex) if rule.split_pattern else set()
-    else:
-        known |= {"file_stem", *(("key",) if rule.each is not None else ())}
-    for value in rule.values:
-        later = set(PLACEHOLDER.findall(value.template or "")) - known
-        if later:
-            missing = ", ".join(sorted(later))
-            reason = (
-                f"the value {value.name} names {missing}, which is no capture, path value, "
-                "settings value or value defined before it"
-            )
-            return replace(rule, supported=False, reason=reason)
-        known.add(value.name)
-    templates = [rule.id_template, *(v.template or "" for v in rule.values)]
-    if rule.text is not None:
-        templates += [t for _, t in rule.templates] + [e.template or "" for e in rule.edges]
-        templates += [t for e in rule.edges for _, t in e.attributes]
-        templates += [t for binding in rule.bindings for t in binding]
-    names = {name for template in templates for name in PLACEHOLDER.findall(template)}
-    for edge in rule.edges if rule.text is None else ():
-        names |= set(PLACEHOLDER.findall(edge.template or "")) - _end_names(edge)
-    if names - known:
-        missing = ", ".join(sorted(names - known))
-        return replace(
-            rule,
-            supported=False,
-            reason=f"a template names {missing}, which is "
-            "no capture, value, path value or settings value the rule has",
+    found = (
+        _value_order_reason(rule, known)
+        or _template_reason(rule, known)
+        or _prefix_reason(rule, info, values, known)
+        or _section_reason(rule, info)
+    )
+    return replace(rule, supported=False, reason=found) if found else rule
+
+
+def _map_step_taken(name: str, value: Any, inside: str, tabled: set[str]) -> str | None:
+    """The reason an id_matches or edge_attribute step captures a name an in_table step before it
+    gives, or None."""
+    taken: set[str] = set()
+    if name == "id_matches":
+        taken = set(value[1].groupindex)
+    elif name == "edge_attribute":
+        taken = {value}
+    if taken & tabled:
+        shown = value[0] if name == "id_matches" else value
+        return (
+            f"the follow step {name} {shown}{inside} captures "
+            f"{', '.join(sorted(taken & tabled))}, which an in_table step before it "
+            "gives from a table"
         )
-    if rule.text is not None:
-        steps = [
-            *rule.id_resolve,
-            *(s for edge in rule.edges for s in edge.resolve + edge.fallback),
-        ]
-        prefixing = ("prefix_with", "prefix_bare_with")
-        named = {argument for kind, argument in steps if kind in prefixing} - known
-        if any(not edge.resolve for edge in rule.edges):
-            paths = {value.name for value in info.path_values} | set(values)
-            named |= {argument for kind, argument in info.resolve if kind in prefixing} - paths
-        if named:
-            return replace(
-                rule,
-                supported=False,
-                reason=f"a prefix_with step names {', '.join(sorted(named))}, which is "
-                "no capture, value, path value or settings value the rule has",
-            )
-    sections = {name for name, _, _ in info.sections}
-    if set(rule.reads_sections) - sections:
-        missing = ", ".join(sorted(set(rule.reads_sections) - sections))
-        reason = f"match.reads_sections names {missing}, which its file type does not declare"
-        return replace(rule, supported=False, reason=reason)
-    captured = {
-        (name, group) for _, name, opening, _, _ in info.spans for group in opening.groupindex
-    }
-    for value in rule.values:
-        if value.enclosing is not None and value.enclosing not in captured:
-            span, capture = value.enclosing
-            reason = (
-                f"the value {value.name} names the capture {capture} of the span {span}, which "
-                "its file type does not declare"
-            )
-            return replace(rule, supported=False, reason=reason)
-    return rule
+    return None
+
+
+def _map_step_in_table(value: Any, inside: str, known: set[str], tabled: set[str]) -> str | None:
+    """The reason an in_table step names a capture nothing before it made or gives one already
+    made, or None, its given capture then added to ``known`` and ``tabled``."""
+    if value[0] not in known:
+        return (
+            f"the follow step in_table{inside} names the capture {value[0]}, "
+            "which no id_matches captures before it"
+        )
+    if value[1] in known:
+        return (
+            f"the follow step in_table{inside} gives the capture {value[1]}, "
+            "which a step before it already captures"
+        )
+    if value[1]:
+        known.add(value[1])
+        tabled.add(value[1])
+    return None
+
+
+def _map_step_prefixes(value: Any, inside: str, known: set[str]) -> str | None:
+    """The reason a prefixes step gives a capture already made or names one nothing before it
+    made, or None, its given captures then added to ``known``."""
+    of, _, under, template, _, _, left, _ = value
+    gives = [under, *([left] if left else [])]
+    taken_twice = [n for i, n in enumerate(gives) if n in known or n in gives[:i]]
+    if taken_twice:
+        return (
+            f"the follow step prefixes {of}{inside} gives the capture "
+            f"{taken_twice[0]}, which a step before it already captures"
+        )
+    lacking = ", ".join(
+        sorted(
+            (set(PLACEHOLDER.findall(of)) - known)
+            | (set(PLACEHOLDER.findall(template)) - known - set(gives))
+        )
+    )
+    if lacking:
+        return (
+            f"the follow step prefixes {of}{inside} names {lacking}, "
+            "which no id_matches captures before it"
+        )
+    known.update(gives)
+    return None
+
+
+def _map_step_reason(
+    name: str, value: Any, inside: str, known: set[str], tabled: set[str]
+) -> str | None:
+    """The reason one follow step names a capture nothing before it made, or captures a name an
+    in_table step before it gives, or None, its captures then added to ``known``."""
+    reason = _map_step_taken(name, value, inside, tabled)
+    if reason is not None:
+        return reason
+    if name == "id_matches" and set(value_names(value[0])) - known:
+        lacking = ", ".join(sorted(set(value_names(value[0])) - known))
+        return (
+            f"the follow step id_matches {value[0]}{inside} names {lacking}, "
+            "which no id_matches captures before it"
+        )
+    if name == "id_matches":
+        known.update(value[1].groupindex)
+    elif name == "edge_attribute":
+        known.add(value)
+    elif name == "in_table":
+        return _map_step_in_table(value, inside, known, tabled)
+    elif name == "prefixes":
+        return _map_step_prefixes(value, inside, known)
+    elif name in ("try", "not"):
+        # A not's captures stay inside it.
+        inner = (known, tabled) if name == "try" else (set(known), set(tabled))
+        return _walk_map_steps(value, f" inside {name}", *inner)
+    elif name == "node" and set(PLACEHOLDER.findall(value)) - known:
+        lacking = ", ".join(sorted(set(PLACEHOLDER.findall(value)) - known))
+        return (
+            f"the follow step node {value}{inside} names {lacking}, "
+            "which no id_matches captures before it"
+        )
+    return None
+
+
+def _walk_map_steps(
+    steps: Sequence[tuple[str, Any]], inside: str, known: set[str], tabled: set[str]
+) -> str | None:
+    """The reason the first node or id_matches step names a capture nothing before it made, or
+    a step captures a name an in_table step before it gives, or None; a ``try`` is walked in
+    place, its captures known to the steps after it. ``tabled`` holds the names in ``known``
+    an in_table step gave."""
+    for name, value in steps:
+        reason = _map_step_reason(name, value, inside, known, tabled)
+        if reason is not None:
+            return reason
+    return None
 
 
 def _check_map_names(rule: Rule, values: Mapping[str, str]) -> Rule:
@@ -1540,96 +1706,21 @@ def _check_map_names(rule: Rule, values: Mapping[str, str]) -> Rule:
     for condition in rule.where:
         known |= set(condition.pattern.groupindex) if isinstance(condition, IdMatches) else set()
 
-    def walk(
-        steps: Sequence[tuple[str, Any]], inside: str, known: set[str], tabled: set[str]
-    ) -> str | None:
-        """The reason the first node or id_matches step names a capture nothing before it made, or
-        a step captures a name an in_table step before it gives, or None; a ``try`` is walked in
-        place, its captures known to the steps after it. ``tabled`` holds the names in ``known``
-        an in_table step gave."""
-        for name, value in steps:
-            taken: set[str] = set()
-            if name == "id_matches":
-                taken = set(value[1].groupindex)
-            elif name == "edge_attribute":
-                taken = {value}
-            if taken & tabled:
-                shown = value[0] if name == "id_matches" else value
-                return (
-                    f"the follow step {name} {shown}{inside} captures "
-                    f"{', '.join(sorted(taken & tabled))}, which an in_table step before it "
-                    "gives from a table"
-                )
-            if name == "id_matches" and set(value_names(value[0])) - known:
-                lacking = ", ".join(sorted(set(value_names(value[0])) - known))
-                return (
-                    f"the follow step id_matches {value[0]}{inside} names {lacking}, "
-                    "which no id_matches captures before it"
-                )
-            if name == "id_matches":
-                known.update(value[1].groupindex)
-            elif name == "edge_attribute":
-                known.add(value)
-            elif name == "in_table" and value[0] not in known:
-                return (
-                    f"the follow step in_table{inside} names the capture {value[0]}, "
-                    "which no id_matches captures before it"
-                )
-            elif name == "in_table" and value[1] in known:
-                return (
-                    f"the follow step in_table{inside} gives the capture {value[1]}, "
-                    "which a step before it already captures"
-                )
-            elif name == "in_table" and value[1]:
-                known.add(value[1])
-                tabled.add(value[1])
-            elif name == "prefixes":
-                of, _, under, template, _, _, left, _ = value
-                gives = [under, *([left] if left else [])]
-                taken_twice = [n for i, n in enumerate(gives) if n in known or n in gives[:i]]
-                if taken_twice:
-                    return (
-                        f"the follow step prefixes {of}{inside} gives the capture "
-                        f"{taken_twice[0]}, which a step before it already captures"
-                    )
-                lacking = ", ".join(
-                    sorted(
-                        (set(PLACEHOLDER.findall(of)) - known)
-                        | (set(PLACEHOLDER.findall(template)) - known - set(gives))
-                    )
-                )
-                if lacking:
-                    return (
-                        f"the follow step prefixes {of}{inside} names {lacking}, "
-                        "which no id_matches captures before it"
-                    )
-                known.update(gives)
-            elif name in ("try", "not"):
-                # A not's captures stay inside it.
-                inner = (known, tabled) if name == "try" else (set(known), set(tabled))
-                reason = walk(value, f" inside {name}", *inner)
-                if reason:
-                    return reason
-            elif name == "node" and set(PLACEHOLDER.findall(value)) - known:
-                lacking = ", ".join(sorted(set(PLACEHOLDER.findall(value)) - known))
-                return (
-                    f"the follow step node {value}{inside} names {lacking}, "
-                    "which no id_matches captures before it"
-                )
-        return None
-
-    unless = [(chain, walk(chain, " inside unless", set(known), set())) for chain in rule.unless]
+    unless = [
+        (chain, _walk_map_steps(chain, " inside unless", set(known), set()))
+        for chain in rule.unless
+    ]
     tabled: set[str] = set()
-    followed = walk(rule.follow, "", known, tabled)
+    followed = _walk_map_steps(rule.follow, "", known, tabled)
     hint = "; a chain that names a capture of follow goes in unless_matched"
     reasons: list[str | None] = [
-        reason + (hint if walk(chain, "", set(known), set(tabled)) is None else "")
+        reason + (hint if _walk_map_steps(chain, "", set(known), set(tabled)) is None else "")
         for chain, reason in unless
         if reason
     ]
     reasons.append(followed)
     reasons += [
-        walk(chain, " inside unless_matched", set(known), set(tabled))
+        _walk_map_steps(chain, " inside unless_matched", set(known), set(tabled))
         for chain in rule.unless_matched
     ]
     reason = next(filter(None, reasons), None)
@@ -1682,6 +1773,27 @@ def _unknown_fields(rule: Rule, source: str, grammar: Grammar) -> list[Problem]:
 _TYPE, _EITHER, _FIELD = "node type", "field or node type", "field"
 
 
+def _undefined_names(language: Any, names: Iterable[str], what: str) -> tuple[set[str], set[str]]:
+    """The names ``language`` defines as no ``what``, split into those that name nothing and
+    those that name only a supertype."""
+    unknown: set[str] = set()
+    supertypes: set[str] = set()
+    for name in names:
+        named = language.id_for_node_kind(name, True)
+        # node_kind_is_supertype answers true for most kinds in tree-sitter 0.26.0; this list
+        # holds the supertypes only.
+        supertype = named in language.supertypes
+        if what != _FIELD and (
+            language.id_for_node_kind(name, False) is not None
+            or (named is not None and not supertype)
+        ):
+            continue
+        if what != _TYPE and language.field_id_for_name(name) is not None:
+            continue
+        (supertypes if supertype and what != _FIELD else unknown).add(name)
+    return unknown, supertypes
+
+
 def _undefined(language_name: str, keys: Iterable[tuple[str, Iterable[str], str]]) -> list[str]:
     """For each key, given with the names it holds and what it reads them as, ``node type``,
     ``field`` or ``field or node type``, the sentences naming those the grammar ``language_name``
@@ -1695,21 +1807,7 @@ def _undefined(language_name: str, keys: Iterable[tuple[str, Iterable[str], str]
         return []
     found = []
     for key, names, what in keys:
-        unknown: set[str] = set()
-        supertypes: set[str] = set()
-        for name in names:
-            named = language.id_for_node_kind(name, True)
-            # node_kind_is_supertype answers true for most kinds in tree-sitter 0.26.0; this list
-            # holds the supertypes only.
-            supertype = named in language.supertypes
-            if what != _FIELD and (
-                language.id_for_node_kind(name, False) is not None
-                or (named is not None and not supertype)
-            ):
-                continue
-            if what != _TYPE and language.field_id_for_name(name) is not None:
-                continue
-            (supertypes if supertype and what != _FIELD else unknown).add(name)
+        unknown, supertypes = _undefined_names(language, names, what)
         head = f"{key} names {{}}, no {what} of the {language_name} grammar"
         if unknown:
             found.append(head.format(", ".join(sorted(unknown))))
@@ -1939,6 +2037,200 @@ def _names(block: object, key: str) -> list[str]:
     return [str(item) for item in value] if isinstance(value, list) else []
 
 
+def _template_problems(
+    where: str,
+    kind: str,
+    value: Any,
+    detail: dict[str, str],
+    visible: set[str],
+    settings: set[str],
+) -> list[Problem]:
+    """The problems of a path value's template and normalize steps: each name the template names
+    that is no capture and no settings value, or both, and each name a step names that is no
+    settings value."""
+    problems: list[Problem] = []
+    captures = set(compile_pattern(value["pattern"]).groupindex)
+    named = set(PLACEHOLDER.findall(value["template"]))
+    for missing in sorted(named - captures - visible):
+        message = (
+            f"{where}type {kind} has the template {value['template']}, which names "
+            f"{missing}, no capture of its pattern and no settings value"
+        )
+        problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
+    for both in sorted(named & captures & settings):
+        message = (
+            f"{where}type {kind} has the template {value['template']}, which names "
+            f"{both}, both a capture of its pattern and a settings value"
+        )
+        problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
+    for step in value.get("normalize", []):
+        names = {*value_names(str(step["replace"])), *value_names(str(step["with"]))}
+        for missing in sorted(names - visible):
+            message = (
+                f"{where}type {kind} has the normalize step '{step['replace']}' with "
+                f"'{step['with']}', which names {missing}, no settings value"
+            )
+            problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
+    return problems
+
+
+def _no_folder_name(folder: str) -> bool:
+    """Whether a settings value cannot be the name of a folder."""
+    return folder in ("", ".", "..") or any(
+        c in "/\\" or c.isspace() or not c.isprintable() for c in folder
+    )
+
+
+def _root_problems(
+    pack: str,
+    where: str,
+    kind: str,
+    root: Any,
+    detail: dict[str, str],
+    visible: set[str],
+    values: Mapping[str, str],
+    named_roots: set[str],
+    setting: Callable[[str], str],
+) -> list[Problem]:
+    """The problem of a path value's ``root_name`` that is no settings value, or of the given
+    settings value it names that is no folder name, once per pack; adds that name to
+    ``named_roots``."""
+    if root is not None and root not in visible:
+        message = f"{where}type {kind} has the root_name {root}, no settings value"
+        return [Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail)]
+    if root is not None and root in values and root not in named_roots:
+        named_roots.add(root)
+        folder = values[root]
+        if _no_folder_name(folder):
+            message = (
+                f"{setting(root)}, which {pack}/{MANIFEST_FILENAME} reads "
+                f"as the name of the project folder, is {folder!r}, which is no "
+                "folder name"
+            )
+            return [Problem(ExitCode.PACK_RULES_UNREADABLE, message, {"name": root})]
+    return []
+
+
+def _kind_collisions(
+    pack: str,
+    kind: str,
+    spec: object,
+    tree_filled: set[str],
+    settings: set[str],
+    values: Mapping[str, str],
+    visible: set[str],
+    named_roots: set[str],
+    setting: Callable[[str], str],
+) -> list[Problem]:
+    """The problems of the path values a pack's manifest declares on one file type."""
+    problems: list[Problem] = []
+    path_values = spec.get("path_values", {}) if isinstance(spec, Mapping) else {}
+    tree = isinstance(spec, Mapping) and spec.get("reader") == "tree"
+    for name, value in path_values.items():
+        if name in (tree_filled if tree else {"file_stem", "key", FIRE_LINE}):
+            problems.append(_collision(pack, MANIFEST_FILENAME, name, kind))
+        where = f"{pack}/{MANIFEST_FILENAME}: the path value {name} of the file "
+        detail = {"pack": pack, "file": MANIFEST_FILENAME, "name": name}
+        if name in settings:
+            message = f"{where}type {kind} has the name of {setting(name)}"
+            problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
+        problems.extend(_template_problems(where, kind, value, detail, visible, settings))
+        problems.extend(
+            _root_problems(
+                pack,
+                where,
+                kind,
+                value.get("root_name"),
+                detail,
+                visible,
+                values,
+                named_roots,
+                setting,
+            )
+        )
+    return problems
+
+
+def _pack_collisions(
+    pack: LoadedPack,
+    tree_filled: set[str],
+    settings: set[str],
+    values: Mapping[str, str],
+    known: Mapping[str, Mapping[str, str]],
+    setting: Callable[[str], str],
+) -> list[Problem]:
+    """The problems of the path values a pack's manifest declares on its file types."""
+    problems: list[Problem] = []
+    named_roots: set[str] = set()
+    files_block = pack.manifest.document.get("files")
+    declared = files_block.get("types") if isinstance(files_block, Mapping) else None
+    for kind, spec in declared.items() if isinstance(declared, Mapping) else ():
+        visible = set(known[pack.name.pack])
+        problems.extend(
+            _kind_collisions(
+                pack.name.pack,
+                kind,
+                spec,
+                tree_filled,
+                settings,
+                values,
+                visible,
+                named_roots,
+                setting,
+            )
+        )
+    return problems
+
+
+def _rule_collisions(
+    rule: Rule,
+    source: str,
+    files: Mapping[str, FileInfo],
+    settings: set[str],
+    setting: Callable[[str], str],
+) -> list[Problem]:
+    """The problems of the names a rule captures or names that the engine, a path value or a
+    settings value fills already."""
+    problems: list[Problem] = []
+    names = {value.name for value in files.get(rule.filetype, FileInfo()).path_values}
+    given = {*(rule.text.groupindex if rule.text is not None else ())}
+    given |= set(rule.split_pattern.groupindex) if rule.split_pattern else set()
+    given |= {value.name for value in rule.values}
+    problems.extend(
+        _collision(rule.pack, source, name, rule.filetype) for name in sorted(names & given)
+    )
+    problems.extend(
+        Problem(
+            ExitCode.PACK_RULES_UNREADABLE,
+            f"{rule.pack}/{source}: the rule {rule.name} captures or names the value {name}, "
+            f"which is also {setting(name)}",
+            {"pack": rule.pack, "file": source, "name": name},
+        )
+        for name in sorted(settings & given)
+    )
+    data = rule.text is None and not rule.matches_type
+    tree = rule.declaration or rule.attribute or rule.annotation or rule.reference
+    own = {value.name for value in rule.values}
+    problems.extend(
+        Problem(
+            ExitCode.PACK_RULES_UNREADABLE,
+            f"{rule.pack}/{source}: the rule {rule.name} names "
+            + (
+                f"the value {name}"
+                if name in own
+                else f"the path value {name}"
+                if name in names
+                else setting(name)
+            )
+            + f", which the end of its edge {edge.kind} also fills from the file",
+            {"pack": rule.pack, "file": source, "name": name},
+        )
+        for edge in (rule.edges if data and not tree else ())
+        for name in sorted(_end_names(edge) & (own | names | settings))
+    )
+    return problems
+
+
 def _collisions(
     rules: Sequence[Rule],
     sources: Sequence[str],
@@ -1973,98 +2265,9 @@ def _collisions(
         return f"the settings value {name}{origin}"
 
     for pack in packs:
-        named_roots: set[str] = set()
-        files_block = pack.manifest.document.get("files")
-        declared = files_block.get("types") if isinstance(files_block, Mapping) else None
-        for kind, spec in declared.items() if isinstance(declared, Mapping) else ():
-            path_values = spec.get("path_values", {}) if isinstance(spec, Mapping) else {}
-            tree = isinstance(spec, Mapping) and spec.get("reader") == "tree"
-            visible = set(known[pack.name.pack])
-            for name, value in path_values.items():
-                if name in (tree_filled if tree else {"file_stem", "key", FIRE_LINE}):
-                    problems.append(_collision(pack.name.pack, MANIFEST_FILENAME, name, kind))
-                where = f"{pack.name.pack}/{MANIFEST_FILENAME}: the path value {name} of the file "
-                detail = {"pack": pack.name.pack, "file": MANIFEST_FILENAME, "name": name}
-                if name in settings:
-                    message = f"{where}type {kind} has the name of {setting(name)}"
-                    problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
-                captures = set(compile_pattern(value["pattern"]).groupindex)
-                named = set(PLACEHOLDER.findall(value["template"]))
-                for missing in sorted(named - captures - visible):
-                    message = (
-                        f"{where}type {kind} has the template {value['template']}, which names "
-                        f"{missing}, no capture of its pattern and no settings value"
-                    )
-                    problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
-                for both in sorted(named & captures & settings):
-                    message = (
-                        f"{where}type {kind} has the template {value['template']}, which names "
-                        f"{both}, both a capture of its pattern and a settings value"
-                    )
-                    problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
-                for step in value.get("normalize", []):
-                    names = {*value_names(str(step["replace"])), *value_names(str(step["with"]))}
-                    for missing in sorted(names - visible):
-                        message = (
-                            f"{where}type {kind} has the normalize step '{step['replace']}' with "
-                            f"'{step['with']}', which names {missing}, no settings value"
-                        )
-                        problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
-                root = value.get("root_name")
-                if root is not None and root not in visible:
-                    message = f"{where}type {kind} has the root_name {root}, no settings value"
-                    problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
-                elif root is not None and root in values and root not in named_roots:
-                    named_roots.add(root)
-                    folder = values[root]
-                    if folder in ("", ".", "..") or any(
-                        c in "/\\" or c.isspace() or not c.isprintable() for c in folder
-                    ):
-                        message = (
-                            f"{setting(root)}, which {pack.name.pack}/{MANIFEST_FILENAME} reads "
-                            f"as the name of the project folder, is {folder!r}, which is no "
-                            "folder name"
-                        )
-                        problems.append(
-                            Problem(ExitCode.PACK_RULES_UNREADABLE, message, {"name": root})
-                        )
+        problems.extend(_pack_collisions(pack, tree_filled, settings, values, known, setting))
     for rule, source in zip(rules, sources, strict=True):
-        names = {value.name for value in files.get(rule.filetype, FileInfo()).path_values}
-        given = {*(rule.text.groupindex if rule.text is not None else ())}
-        given |= set(rule.split_pattern.groupindex) if rule.split_pattern else set()
-        given |= {value.name for value in rule.values}
-        problems.extend(
-            _collision(rule.pack, source, name, rule.filetype) for name in sorted(names & given)
-        )
-        problems.extend(
-            Problem(
-                ExitCode.PACK_RULES_UNREADABLE,
-                f"{rule.pack}/{source}: the rule {rule.name} captures or names the value {name}, "
-                f"which is also {setting(name)}",
-                {"pack": rule.pack, "file": source, "name": name},
-            )
-            for name in sorted(settings & given)
-        )
-        data = rule.text is None and not rule.matches_type
-        tree = rule.declaration or rule.attribute or rule.annotation or rule.reference
-        own = {value.name for value in rule.values}
-        problems.extend(
-            Problem(
-                ExitCode.PACK_RULES_UNREADABLE,
-                f"{rule.pack}/{source}: the rule {rule.name} names "
-                + (
-                    f"the value {name}"
-                    if name in own
-                    else f"the path value {name}"
-                    if name in names
-                    else setting(name)
-                )
-                + f", which the end of its edge {edge.kind} also fills from the file",
-                {"pack": rule.pack, "file": source, "name": name},
-            )
-            for edge in (rule.edges if data and not tree else ())
-            for name in sorted(_end_names(edge) & (own | names | settings))
-        )
+        problems.extend(_rule_collisions(rule, source, files, settings, setting))
     problems.extend(
         Problem(
             ExitCode.PACK_RULES_UNREADABLE,
@@ -2152,6 +2355,57 @@ _PIN = ("provider", "provider_version", "language", "grammar_version")
 Clash = tuple[str, str, object, str, object]
 
 
+def _combined_value(
+    into: dict[str, Any],
+    key: str,
+    value: object,
+    where: str,
+    pack: str,
+    at: str,
+    setters: dict[str, str],
+    first: dict[str, str],
+    clashes: list[Clash],
+) -> None:
+    """Sets one key of ``into`` that is not a mapping on both sides, as ``_merged`` describes; a
+    value set again to a different value, or a default overridden, is appended to ``clashes``."""
+    if key not in into:
+        default, shown = _DEFAULTS.get(where, (value, ""))
+        if first[at] != pack and value != default:
+            clashes.append((where, f"the default of {first[at]}", shown, pack, value))
+            return
+        into[key] = value
+    elif isinstance(value, list) and isinstance(into[key], list) and where not in _WHOLE_LISTS:
+        into[key] = into[key] + [item for item in value if item not in into[key]]
+    elif value != into[key]:
+        clashes.append((where, setters[where], into[key], pack, value))
+
+
+def _combine(
+    into: dict[str, Any],
+    block: Mapping[str, Any],
+    pack: str,
+    at: str,
+    setters: dict[str, str],
+    first: dict[str, str],
+    clashes: list[Clash],
+) -> None:
+    """Combines one pack's block at ``at`` into ``into``, as ``_merged`` describes, recording the
+    first setter of each key in ``setters`` and the first pack of each mapping in ``first``."""
+    first.setdefault(at, pack)
+    for key, value in block.items():
+        where = f"{at}.{key}"
+        setters.setdefault(where, pack)
+        if isinstance(value, Mapping) and isinstance(into.get(key, {}), Mapping):
+            forms = _ALTERNATIVES.get(where, ())
+            had, given = _form(into.get(key, {}), forms), _form(value, forms)
+            if had and given and had != given:
+                clashes.append((where, setters[where], had, pack, given))
+                continue
+            _combine(into.setdefault(key, {}), value, pack, where, setters, first, clashes)
+        else:
+            _combined_value(into, key, value, where, pack, at, setters, first, clashes)
+
+
 def _merged(
     blocks: Sequence[tuple[str, Mapping[str, Any]]], path: str, clashes: list[Clash]
 ) -> dict[str, Any]:
@@ -2164,36 +2418,8 @@ def _merged(
     merged: dict[str, Any] = {}
     setters: dict[str, str] = {}
     first: dict[str, str] = {}
-
-    def combine(into: dict[str, Any], block: Mapping[str, Any], pack: str, at: str) -> None:
-        first.setdefault(at, pack)
-        for key, value in block.items():
-            where = f"{at}.{key}"
-            setters.setdefault(where, pack)
-            if isinstance(value, Mapping) and isinstance(into.get(key, {}), Mapping):
-                forms = _ALTERNATIVES.get(where, ())
-                had, given = _form(into.get(key, {}), forms), _form(value, forms)
-                if had and given and had != given:
-                    clashes.append((where, setters[where], had, pack, given))
-                    continue
-                combine(into.setdefault(key, {}), value, pack, where)
-            elif key not in into:
-                default, shown = _DEFAULTS.get(where, (value, ""))
-                if first[at] != pack and value != default:
-                    clashes.append((where, f"the default of {first[at]}", shown, pack, value))
-                    continue
-                into[key] = value
-            elif (
-                isinstance(value, list)
-                and isinstance(into[key], list)
-                and where not in _WHOLE_LISTS
-            ):
-                into[key] = into[key] + [item for item in value if item not in into[key]]
-            elif value != into[key]:
-                clashes.append((where, setters[where], into[key], pack, value))
-
     for pack, block in blocks:
-        combine(merged, block, pack, path)
+        _combine(merged, block, pack, path, setters, first, clashes)
     return merged
 
 
@@ -2563,6 +2789,35 @@ def _full_ids(rule: Rule, prefixes: tuple[str, ...]) -> Rule:
     return replace(rule, edges=edges) if edges != rule.edges else rule
 
 
+def _lists_unspaced_type(rule: Rule, edge: EdgeSpec, types: Mapping[str, TypeInfo]) -> bool:
+    """Whether a type the edge's end lists has no id namespace."""
+    # A map rule's type from a table value is checked row by row with the packs.
+    tabled = bool(rule.matches_type)
+    return any(
+        namespace_of(types, t) is None for t in edge.types if not (tabled and t.startswith("{"))
+    )
+
+
+def _end_reason(
+    rule: Rule, edge: EdgeSpec, kind: EdgeKind, types: Mapping[str, TypeInfo], whole: set[str]
+) -> str | None:
+    """Why an end of the edge cannot be minted, or ``None`` when both ends can."""
+    if _lists_unspaced_type(rule, edge, types):
+        return f"a type the end of {edge.kind} lists has no id namespace"
+    from_twin = bool(rule.twin_type) and edge.start == "this_node"
+    to_twin = bool(rule.twin_type) and edge.finish == "this_node"
+    # A composed end that is a full id, or that lists its types, needs no namespace of its
+    # kind's types; neither does an end that takes the whole id of a node another rule found.
+    composed_full = edge.full_id or bool(edge.types)
+    from_full = composed_full and not edge.start or edge.start in whole
+    to_full = composed_full and bool(edge.start) or edge.finish in whole
+    if not from_twin and not from_full and len(namespaces(types, kind.from_types)) != 1:
+        return f"the types at the from end of {edge.kind} do not share one id namespace"
+    if not to_twin and not to_full and len(namespaces(types, kind.to_types)) != 1:
+        return f"the types at the to end of {edge.kind} do not share one id namespace"
+    return None
+
+
 def _check_edges(rule: Rule, types: Mapping[str, TypeInfo], kinds: Mapping[str, EdgeKind]) -> Rule:
     """The rule, marked not executed when an edge it emits cannot be minted."""
     # A map rule's node ends name nodes already in the map, by their whole id.
@@ -2571,27 +2826,9 @@ def _check_edges(rule: Rule, types: Mapping[str, TypeInfo], kinds: Mapping[str, 
         kind = kinds.get(edge.kind)
         if kind is None:
             continue
-        from_twin = bool(rule.twin_type) and edge.start == "this_node"
-        to_twin = bool(rule.twin_type) and edge.finish == "this_node"
-        # A composed end that is a full id, or that lists its types, needs no namespace of its
-        # kind's types; neither does an end that takes the whole id of a node another rule found.
-        composed_full = edge.full_id or bool(edge.types)
-        from_full = composed_full and not edge.start or edge.start in whole
-        to_full = composed_full and bool(edge.start) or edge.finish in whole
-        # A map rule's type from a table value is checked row by row with the packs.
-        tabled = bool(rule.matches_type)
-        if any(
-            namespace_of(types, t) is None for t in edge.types if not (tabled and t.startswith("{"))
-        ):
-            reason = f"a type the end of {edge.kind} lists has no id namespace"
+        reason = _end_reason(rule, edge, kind, types, whole)
+        if reason is not None:
             return replace(rule, supported=False, reason=reason)
-        if not from_twin and not from_full and len(namespaces(types, kind.from_types)) != 1:
-            reason = f"the types at the from end of {edge.kind} do not share one id namespace"
-        elif not to_twin and not to_full and len(namespaces(types, kind.to_types)) != 1:
-            reason = f"the types at the to end of {edge.kind} do not share one id namespace"
-        else:
-            continue
-        return replace(rule, supported=False, reason=reason)
     return rule
 
 
@@ -2658,6 +2895,44 @@ def _check_yields(rule: Rule, rules: Sequence[Rule], visible: Sequence[str]) -> 
     return rule
 
 
+def _kind_ends(entry: object) -> list[tuple[str, ...]]:
+    """The sorted end types an ``edge_kinds`` entry names at ``from`` and ``to``; an end that is
+    not a string or a list of strings is left out."""
+    ends: list[tuple[str, ...]] = []
+    for end in (entry.get("from"), entry.get("to")) if isinstance(entry, Mapping) else ():
+        listed = [end] if isinstance(end, str) else end
+        if isinstance(listed, list) and all(isinstance(t, str) for t in listed):
+            ends.append(tuple(sorted(listed)))
+    return ends
+
+
+def _entry_kind(
+    pack: str,
+    file: str,
+    name: str,
+    ends: list[tuple[str, ...]],
+    entry: Mapping[str, Any],
+    conflicts: list[Problem],
+) -> EdgeKind:
+    """The edge kind one ``edge_kinds`` entry declares; a cause other than none on a grouping kind
+    goes into ``conflicts``."""
+    text = entry.get("description")
+    said = text if isinstance(text, str) else ""
+    realizes = {True: "from", "to": "to"}.get(entry.get("realizes"), "")
+    groups = entry.get("groups") is True
+    # The end that sets off the other is the one that is not the concrete form.
+    implied = "none" if groups else {"from": "to", "to": "from"}.get(realizes, "")
+    cause = entry.get("cause", implied)
+    if groups and cause != "none":
+        message = (
+            f"the edge kind {name} declares cause: {cause} in {pack}/{file}, but groups: true "
+            "says neither end sets off the other; declare cause: none or leave it out"
+        )
+        detail = {"kind": name, "pack": pack, "file": file}
+        conflicts.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
+    return EdgeKind(name, ends[0], ends[1], groups, realizes, said, cause, pack)
+
+
 def _read_kinds(
     pack: str,
     file: str,
@@ -2668,31 +2943,13 @@ def _read_kinds(
 ) -> None:
     for entry in declared if isinstance(declared, list) else []:
         name = entry.get("kind") if isinstance(entry, Mapping) else None
-        ends: list[tuple[str, ...]] = []
-        for end in (entry.get("from"), entry.get("to")) if isinstance(entry, Mapping) else ():
-            listed = [end] if isinstance(end, str) else end
-            if isinstance(listed, list) and all(isinstance(t, str) for t in listed):
-                ends.append(tuple(sorted(listed)))
+        ends = _kind_ends(entry)
         if not isinstance(name, str) or len(ends) != 2:
             raise PackRulesUnreadable(
                 f"an edge_kinds entry of {pack} is not a mapping with a string kind and its ends",
                 {"pack": pack},
             )
-        text = entry.get("description")
-        said = text if isinstance(text, str) else ""
-        realizes = {True: "from", "to": "to"}.get(entry.get("realizes"), "")
-        groups = entry.get("groups") is True
-        # The end that sets off the other is the one that is not the concrete form.
-        implied = "none" if groups else {"from": "to", "to": "from"}.get(realizes, "")
-        cause = entry.get("cause", implied)
-        if groups and cause != "none":
-            message = (
-                f"the edge kind {name} declares cause: {cause} in {pack}/{file}, but groups: true "
-                "says neither end sets off the other; declare cause: none or leave it out"
-            )
-            detail = {"kind": name, "pack": pack, "file": file}
-            conflicts.append(Problem(ExitCode.PACK_RULES_UNREADABLE, message, detail))
-        kind = EdgeKind(name, ends[0], ends[1], groups, realizes, said, cause, pack)
+        kind = _entry_kind(pack, file, name, ends, entry, conflicts)
         first_pack, first_file = declared_at.setdefault(name, (pack, file))
         known = kinds.setdefault(name, kind)
         # A declaration without a text agrees with one that has it; the text is kept.
@@ -2815,7 +3072,9 @@ def _read_rule(pack: str, item: Any, tables: Mapping[str, Mapping[str, str]] = _
         return Rule(pack, name, False, (), "", "", "", "", reason=str(reason))
 
 
-def _build_rule(pack: str, item: Any, tables: Mapping[str, Mapping[str, str]]) -> Rule:
+def _refuse_tree_only_keys(item: Any) -> None:
+    """Refuses match.holder and match.encloses_for outside a tree declaration rule, and
+    attribute.target outside a map rule."""
     if "holder" in item.get("match", {}) and "declaration" not in item["match"]:
         raise _Unsupported("only a tree declaration rule takes match.holder")
     if "encloses_for" in item.get("match", {}) and "declaration" not in item["match"]:
@@ -2826,24 +3085,31 @@ def _build_rule(pack: str, item: Any, tables: Mapping[str, Mapping[str, str]]) -
         if isinstance(emit, Mapping)
     ):
         raise _Unsupported("only a map rule takes attribute.target")
-    if item.get("reads") == "map":
-        return _build_map(pack, item, tables)
-    if (
-        isinstance(item.get("id"), Mapping)
-        and "pattern" in item["id"]
-        and "declaration" not in item["match"]
+
+
+def _file_rule_emits(emits: list[Any], shape: _Unsupported) -> tuple[list[Any], ...]:
+    """The nodes, attributes and edges a file rule emits; raises ``shape`` unless each emit is
+    one of them, edges come alone, and without edges there is one node with only a type."""
+    entries = [e for e in emits if isinstance(e, dict) and len(e) == 1]
+    if len(entries) != len(emits) or not entries:
+        raise shape
+    nodes = [e["node"] for e in entries if "node" in e]
+    attributes = [e["attribute"] for e in entries if "attribute" in e]
+    edges = [e["edge"] for e in entries if "edge" in e]
+    if len(nodes) + len(attributes) + len(edges) != len(entries) or (
+        edges and (nodes or attributes)
     ):
-        raise _Unsupported("only the id of a tree declaration rule takes a pattern")
-    if "text" in item["match"]:
-        return _build_text(pack, item, frozenset(tables))
-    if isinstance(item.get("id"), Mapping) and {"resolve", "separator"} & set(item["id"]):
-        raise _Unsupported("only the id of a text rule takes resolution steps")
-    if "declaration" in item["match"]:
-        return _build_declaration(pack, item, tables)
-    if "reference" in item["match"]:
-        return _build_reference(pack, item, tables)
-    if "attribute" in item["match"] or "annotation" in item["match"]:
-        return _build_attribute(pack, item)
+        raise shape
+    if not edges and (
+        len(nodes) != 1 or not isinstance(nodes[0], dict) or set(nodes[0]) != {"type"}
+    ):
+        raise shape
+    return nodes, attributes, edges
+
+
+def _build_file_rule(pack: str, item: Any, tables: Mapping[str, Mapping[str, str]]) -> Rule:
+    """The rule a plain file rule makes; refuses one whose keys, values, match, id or emits do
+    not make a file rule."""
     shape = _Unsupported("the rule has a shape the engine does not execute")
     if (
         not isinstance(item, Mapping)
@@ -2873,20 +3139,7 @@ def _build_rule(pack: str, item: Any, tables: Mapping[str, Mapping[str, str]]) -
         or not isinstance(item["confidence"], str)
     ):
         raise shape
-    entries = [e for e in emits if isinstance(e, dict) and len(e) == 1]
-    if len(entries) != len(emits) or not entries:
-        raise shape
-    nodes = [e["node"] for e in entries if "node" in e]
-    attributes = [e["attribute"] for e in entries if "attribute" in e]
-    edges = [e["edge"] for e in entries if "edge" in e]
-    if len(nodes) + len(attributes) + len(edges) != len(entries) or (
-        edges and (nodes or attributes)
-    ):
-        raise shape
-    if not edges and (
-        len(nodes) != 1 or not isinstance(nodes[0], dict) or set(nodes[0]) != {"type"}
-    ):
-        raise shape
+    nodes, attributes, edges = _file_rule_emits(emits, shape)
     each = _read_each(match["each"]) if "each" in match else None
     read_edges = tuple(_read_edge(e) for e in edges)
     if each is None and any(edge.key == TEXT and not edge.parts for edge in read_edges):
@@ -2910,6 +3163,29 @@ def _build_rule(pack: str, item: Any, tables: Mapping[str, Mapping[str, str]]) -
     )
 
 
+def _build_rule(pack: str, item: Any, tables: Mapping[str, Mapping[str, str]]) -> Rule:
+    _refuse_tree_only_keys(item)
+    if item.get("reads") == "map":
+        return _build_map(pack, item, tables)
+    if (
+        isinstance(item.get("id"), Mapping)
+        and "pattern" in item["id"]
+        and "declaration" not in item["match"]
+    ):
+        raise _Unsupported("only the id of a tree declaration rule takes a pattern")
+    if "text" in item["match"]:
+        return _build_text(pack, item, frozenset(tables))
+    if isinstance(item.get("id"), Mapping) and {"resolve", "separator"} & set(item["id"]):
+        raise _Unsupported("only the id of a text rule takes resolution steps")
+    if "declaration" in item["match"]:
+        return _build_declaration(pack, item, tables)
+    if "reference" in item["match"]:
+        return _build_reference(pack, item, tables)
+    if "attribute" in item["match"] or "annotation" in item["match"]:
+        return _build_attribute(pack, item)
+    return _build_file_rule(pack, item, tables)
+
+
 def _refuse_resolution_value(pack: str, kind: str, templates: Iterable[tuple[str, str]]) -> None:
     """The resolution mark takes the one value the map schema allows, whatever rule sets it."""
     if any(name == "resolution" and template != "runtime" for name, template in templates):
@@ -2920,14 +3196,10 @@ def _refuse_resolution_value(pack: str, kind: str, templates: Iterable[tuple[str
         )
 
 
-def _build_text(pack: str, item: Mapping[str, Any], tables: frozenset[str]) -> Rule:
-    """A rule that reads its file as text and fires on each match of ``match.text``. The id comes
-    from one capture or a template; each attribute from one capture, one value or a template; each
-    edge runs between this_node and an end from one capture or a template, in either direction.
-    A template names captures, path values and the rule's ``values``. A rule that emits bindings
-    emits nothing else and has no id; the id and an edge end may hold resolution steps."""
+def _text_block(item: Mapping[str, Any], bindings: list[Any]) -> Any:
+    """The id block of a text rule, or an empty template when the rule emits bindings; refuses a
+    rule whose keys, match or id do not make a text rule."""
     match, emits, block = item["match"], item["emits"], item.get("id")
-    bindings = [emit["binding"] for emit in emits if "binding" in emit]
     if bindings:
         if "id" in item or len(bindings) != len(emits):
             raise _Unsupported("a text rule with a binding emits only bindings and has no id")
@@ -2948,14 +3220,14 @@ def _build_text(pack: str, item: Mapping[str, Any], tables: frozenset[str]) -> R
             "match.file, match.filetype and match.text, with optional ending, reads_sections, "
             "split, values and line"
         )
-    pattern = _regex(match["text"])
-    values = item.get("values", {})
-    if not isinstance(values, Mapping):
-        raise _Unsupported("the values of a text rule are not a mapping")
-    read_values = tuple(_read_value(str(name), spec) for name, spec in values.items())
-    nodes = node_types(item)
-    attributes = [emit["attribute"] for emit in emits if "attribute" in emit]
-    edges = [emit["edge"] for emit in emits if "edge" in emit]
+    return block
+
+
+def _refuse_text_emits(
+    emits: list[Any], nodes: Any, attributes: list[Any], edges: list[Any], bindings: list[Any]
+) -> None:
+    """Refuses text rule emits that are not one node with a type and attributes, edges, or
+    bindings."""
     if (
         len(nodes) + len(attributes) + len(edges) + len(bindings) != len(emits)
         or len(nodes) > 1
@@ -2967,10 +3239,18 @@ def _build_text(pack: str, item: Mapping[str, Any], tables: frozenset[str]) -> R
         raise _Unsupported(
             "a text rule emits one node with a type and attributes, edges, or bindings"
         )
-    read: list[tuple[str, str]] = []
-    templates: list[tuple[str, str]] = []
-    captures = [_capture(block["from"])] if "from" in block else []
-    named = [value.name for value in read_values]
+
+
+def _read_text_attributes(
+    pack: str,
+    attributes: list[Any],
+    named: list[str],
+    read: list[tuple[str, str]],
+    templates: list[tuple[str, str]],
+    captures: list[str],
+) -> None:
+    """Adds each attribute of a text rule to ``read`` or ``templates``, and each capture it names
+    to ``captures``; refuses one that is not a name and a capture, a value or a template."""
     for attribute in attributes:
         name, source = attribute.get("name"), attribute.get("from")
         if not isinstance(name, str) or set(attribute) not in (
@@ -2988,54 +3268,55 @@ def _build_text(pack: str, item: Mapping[str, Any], tables: frozenset[str]) -> R
         else:
             read.append((name, _capture(source)))
             captures.append(read[-1][1])
-    specs = []
-    for edge in edges:
-        flipped = edge.get("to") == "this_node" != edge.get("from")
-        end = edge.get("from") if flipped else edge.get("to")
-        if (
-            set(edge) - {"attributes"} != {"kind", "from", "to"}
-            or "this_node" not in (edge.get("from"), edge.get("to"))
-            or not isinstance(end, Mapping)
-            or not set(end)
-            <= {
-                *("from", "template", "type", "types", "on_miss", "on_miss_name", "resolve"),
-                *("fallback", "separator", "boundary"),
-            }
-            or not {"from", "template"} & set(end)
-            or not isinstance(end.get("template", ""), str)
-            or not _types_ok(end)
-        ):
-            raise _Unsupported(
-                "an edge of a text rule does not run between this_node and a capture or a template"
-            )
-        key = _capture(end["from"]) if "from" in end else ""
-        captures += [key] if key else []
-        specs.append(
-            EdgeSpec(
-                edge["kind"],
-                key,
-                False,
-                None,
-                None,
-                end.get("template"),
-                (),
-                start="" if flipped else "this_node",
-                finish="this_node" if flipped else "",
-                to_type=end.get("type", next(iter(end.get("types", [])), "")),
-                on_miss=end.get("on_miss", ""),
-                into=_read_into(end),
-                resolve=_read_steps(end.get("resolve", []), tables),
-                separator=str(end.get("separator", "")),
-                fallback=_read_fallback(end, tables),
-                miss_fallback=_read_miss_name(end),
-                types=tuple(end.get("types", ())),
-                attributes=_edge_templates(edge),
-            )
+
+
+def _text_edge(edge: Any, tables: frozenset[str]) -> tuple[str, EdgeSpec]:
+    """The capture an edge of a text rule names, empty for a template, and its spec; refuses an
+    edge that does not run between this_node and a capture or a template."""
+    flipped = edge.get("to") == "this_node" != edge.get("from")
+    end = edge.get("from") if flipped else edge.get("to")
+    if (
+        set(edge) - {"attributes"} != {"kind", "from", "to"}
+        or "this_node" not in (edge.get("from"), edge.get("to"))
+        or not isinstance(end, Mapping)
+        or not set(end)
+        <= {
+            *("from", "template", "type", "types", "on_miss", "on_miss_name", "resolve"),
+            *("fallback", "separator", "boundary"),
+        }
+        or not {"from", "template"} & set(end)
+        or not isinstance(end.get("template", ""), str)
+        or not _types_ok(end)
+    ):
+        raise _Unsupported(
+            "an edge of a text rule does not run between this_node and a capture or a template"
         )
-    captures += [value.capture for value in read_values if value.capture]
-    line = _capture(item["line"]) if "line" in item else ""
-    captures += [line] if line else []
-    split = _read_split(match["split"], pattern) if "split" in match else None
+    key = _capture(end["from"]) if "from" in end else ""
+    return key, EdgeSpec(
+        edge["kind"],
+        key,
+        False,
+        None,
+        None,
+        end.get("template"),
+        (),
+        start="" if flipped else "this_node",
+        finish="this_node" if flipped else "",
+        to_type=end.get("type", next(iter(end.get("types", [])), "")),
+        on_miss=end.get("on_miss", ""),
+        into=_read_into(end),
+        resolve=_read_steps(end.get("resolve", []), tables),
+        separator=str(end.get("separator", "")),
+        fallback=_read_fallback(end, tables),
+        miss_fallback=_read_miss_name(end),
+        types=tuple(end.get("types", ())),
+        attributes=_edge_templates(edge),
+    )
+
+
+def _refuse_text_captures(pattern: Any, split: Any, named: list[str], captures: list[str]) -> None:
+    """Refuses a text rule whose split item, captures or values clash with match.text, each other
+    or a name the engine gives."""
     item_groups = set(split[2].groupindex) if split and split[2] is not None else set()
     for group in sorted(item_groups & {*named, *pattern.groupindex, FIRE_INDEX, "file_stem"}):
         raise _Unsupported(
@@ -3053,6 +3334,41 @@ def _build_text(pack: str, item: Mapping[str, Any], tables: frozenset[str]) -> R
             "with split, the rule gives index, so no capture of match.text and no value is named "
             "index"
         )
+
+
+def _build_text(pack: str, item: Mapping[str, Any], tables: frozenset[str]) -> Rule:
+    """A rule that reads its file as text and fires on each match of ``match.text``. The id comes
+    from one capture or a template; each attribute from one capture, one value or a template; each
+    edge runs between this_node and an end from one capture or a template, in either direction.
+    A template names captures, path values and the rule's ``values``. A rule that emits bindings
+    emits nothing else and has no id; the id and an edge end may hold resolution steps."""
+    match, emits = item["match"], item["emits"]
+    bindings = [emit["binding"] for emit in emits if "binding" in emit]
+    block = _text_block(item, bindings)
+    pattern = _regex(match["text"])
+    values = item.get("values", {})
+    if not isinstance(values, Mapping):
+        raise _Unsupported("the values of a text rule are not a mapping")
+    read_values = tuple(_read_value(str(name), spec) for name, spec in values.items())
+    nodes = node_types(item)
+    attributes = [emit["attribute"] for emit in emits if "attribute" in emit]
+    edges = [emit["edge"] for emit in emits if "edge" in emit]
+    _refuse_text_emits(emits, nodes, attributes, edges, bindings)
+    read: list[tuple[str, str]] = []
+    templates: list[tuple[str, str]] = []
+    captures = [_capture(block["from"])] if "from" in block else []
+    named = [value.name for value in read_values]
+    _read_text_attributes(pack, attributes, named, read, templates, captures)
+    specs = []
+    for edge in edges:
+        key, spec = _text_edge(edge, tables)
+        captures += [key] if key else []
+        specs.append(spec)
+    captures += [value.capture for value in read_values if value.capture]
+    line = _capture(item["line"]) if "line" in item else ""
+    captures += [line] if line else []
+    split = _read_split(match["split"], pattern) if "split" in match else None
+    _refuse_text_captures(pattern, split, named, captures)
     return Rule(
         pack=pack,
         name=str(item["rule"]),
@@ -3188,11 +3504,9 @@ def _capture(source: object) -> str:
     return str(source["capture"])
 
 
-def _build_declaration(
-    pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[str, str]]
-) -> Rule:
-    """A rule that reads a parse tree: it fires on each tree node of the ``declaration`` type."""
-    match, emits = item["match"], item["emits"]
+def _check_declaration_keys(item: Mapping[str, Any], match: Mapping[str, Any]) -> None:
+    """Refuse a declaration rule that is not a file rule with match.filetype and known match
+    keys."""
     if (
         set(item) | {"id"} != _RULE_KEYS
         or item["reads"] != "file"
@@ -3205,6 +3519,10 @@ def _build_declaration(
             "beyond declaration, name_child, body_child, holder, encloses_for, each, where, file, "
             "ending and docblock_across"
         )
+
+
+def _declaration_where(match: Mapping[str, Any]) -> Any:
+    """The match.where of a declaration rule; refuses a condition it does not hold."""
     where = match.get("where", [])
     if not isinstance(where, list) or not all(
         isinstance(c, Mapping)
@@ -3223,9 +3541,18 @@ def _build_declaration(
             "of tree node types, each alone or as {type, field} with an optional direct: true and "
             "an optional with of a field and a kind, a text or both"
         )
-    nodes = node_types(item)
-    edges = [_read_tree_edge(emit["edge"]) for emit in emits if "edge" in emit]
-    attributes = [emit["attribute"] for emit in emits if "attribute" in emit]
+    return where
+
+
+def _check_declaration_emits(
+    match: Mapping[str, Any],
+    emits: Any,
+    nodes: list[str],
+    edges: list[EdgeSpec],
+    attributes: list[Any],
+) -> None:
+    """Refuse emits that are not one node with a type, or edges only, and an encloses_for
+    without a node."""
     if (
         len(nodes) + len(edges) + len(attributes) != len(emits)
         or len(nodes) > 1
@@ -3235,19 +3562,29 @@ def _build_declaration(
         raise _Unsupported("a declaration rule emits one node with a type, or edges only")
     if "encloses_for" in match and not nodes:
         raise _Unsupported("match.encloses_for needs a rule that emits a node")
-    block = item.get("id", {})
+
+
+def _id_listed(block: Any) -> list[Any]:
+    """The sources an id without a pattern lists in its ``from``, a lone one as a list."""
     source = block.get("from") if isinstance(block, Mapping) and "pattern" not in block else None
     listed = source if isinstance(source, list) else []
     if isinstance(source, str):
         listed = [source]
-    written = attributes or any(edge.attributes for edge in edges)
-    found = [d for s in listed if isinstance(s, Mapping) and (d := _docblock(s)) is not None]
-    each = any(d[2] for d in found)
-    split = next((d[3] for d in found if d[3]), None)
+    return listed
+
+
+def _declaration_children(
+    match: Mapping[str, Any], each: bool, split: object
+) -> tuple[str | list[str], list[str], re.Pattern[str]] | None:
+    """The match.each children; refuses them beside a docblock source that gives index."""
     children = _read_children(match)
     if children is not None and (each or split):
         raise _Unsupported(_ONE_INDEX)
-    groups = {g for d in found for g in _groups(d[0])}
+    return children
+
+
+def _id_fields(listed: list[Any], groups: set[str]) -> set[Any]:
+    """The names the id's sources and docblock groups give; refuses one the engine gives."""
     fields = {s for s in listed if isinstance(s, str)} | groups
     fields |= {
         s["qualified"]
@@ -3260,7 +3597,20 @@ def _build_declaration(
             f"a group of the docblock source or a source of the id is named {', '.join(taken)}, "
             "which the engine gives"
         )
-    given = _each_given(children, fields | groups | _TREE_FILLED)
+    return fields
+
+
+def _check_declaration_index(
+    block: Any,
+    attributes: list[Any],
+    edges: list[EdgeSpec],
+    each: bool,
+    split: object,
+    given: set[str],
+    fields: set[Any],
+) -> None:
+    """Refuse an index the docblock source gives that another source names, and a template
+    naming index with nothing to give it."""
     if (each or split) and FIRE_INDEX in fields:
         raise _Unsupported(
             f"with {'each' if each else 'split'}, the docblock source gives index, so no other "
@@ -3276,6 +3626,19 @@ def _build_declaration(
             "a template naming index needs match.each, a docblock source with each: true, or a "
             "split"
         )
+
+
+def _check_declaration_templates(
+    listed: list[Any],
+    written: object,
+    each: bool,
+    split: object,
+    given: set[str],
+    edges: list[EdgeSpec],
+    attributes: list[Any],
+) -> None:
+    """Refuse an edge attribute or attribute template naming more than the sources of the id
+    and line."""
     read = {_qualified(s) if isinstance(s, Mapping) else s for s in listed} if written else set()
     read |= {FIRE_INDEX} if (each or split) and written else set()
     read |= {FIRE_LINE} if written else set()
@@ -3297,7 +3660,13 @@ def _build_declaration(
         raise _Unsupported(
             "a declaration rule's attribute template names only the sources of its id and line"
         )
-    _refuse_resolution_value(pack, "declaration", ((a["name"], a["template"]) for a in attributes))
+
+
+def _declaration_argument(
+    block: Any, match: Mapping[str, Any], children: object
+) -> tuple[str | None, str | None]:
+    """The call argument an id comes from and its qualified form; refuses one combined with
+    keys it cannot take."""
     origin = block.get("from") if isinstance(block, Mapping) else None
     scope_at = _qualified_argument(origin)
     argument = _argument(origin, "argument") or scope_at
@@ -3310,6 +3679,20 @@ def _build_declaration(
         )
     if argument is not None and "body_child" in match:
         raise _Unsupported("an id from a call's argument cannot be combined with match.body_child")
+    return argument, scope_at
+
+
+def _declaration_id(
+    item: Mapping[str, Any],
+    block: Any,
+    match: Mapping[str, Any],
+    given: set[str],
+    argument: str | None,
+    nodes: list[str],
+    edges: list[EdgeSpec],
+) -> tuple[str, Any]:
+    """The id template and its pattern; refuses a rule that needs an id and has none, and a
+    declared name without match.name_child."""
     template = _tree_id(item["id"], given) if "id" in item and argument is None else ""
     pattern = block.get("pattern", "") if template else ""
     if pattern:
@@ -3322,6 +3705,18 @@ def _build_declaration(
         PLACEHOLDER.findall(template + (f"{{{block['from']}}}" if pattern else ""))
     ):
         raise _Unsupported("an id from declared_name or qualified_name needs match.name_child")
+    return template, pattern
+
+
+def _declaration_docblocks(
+    block: Any, template: str, match: Mapping[str, Any]
+) -> tuple[
+    list[Any],
+    list[tuple[re.Pattern[str], bool, bool, tuple[str, re.Pattern[str]] | None]],
+    tuple[tuple[str, re.Pattern[str] | None], ...],
+]:
+    """The id's mapping sources, its docblock sources and match.docblock_across; refuses more
+    than one docblock, and docblock_across without one."""
     sources = [s for s in block.get("from", ()) if isinstance(s, Mapping)] if template else []
     docblocks = [d for d in map(_docblock, sources) if d is not None]
     if len(docblocks) > 1:
@@ -3329,6 +3724,36 @@ def _build_declaration(
     across = _docblock_across(match)
     if across and not docblocks:
         raise _Unsupported("match.docblock_across needs a docblock source of the id")
+    return sources, docblocks, across
+
+
+def _build_declaration(
+    pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[str, str]]
+) -> Rule:
+    """A rule that reads a parse tree: it fires on each tree node of the ``declaration`` type."""
+    match, emits = item["match"], item["emits"]
+    _check_declaration_keys(item, match)
+    where = _declaration_where(match)
+    nodes = node_types(item)
+    edges = [_read_tree_edge(emit["edge"]) for emit in emits if "edge" in emit]
+    attributes = [emit["attribute"] for emit in emits if "attribute" in emit]
+    _check_declaration_emits(match, emits, nodes, edges, attributes)
+    block = item.get("id", {})
+    listed = _id_listed(block)
+    written = attributes or any(edge.attributes for edge in edges)
+    found = [d for s in listed if isinstance(s, Mapping) and (d := _docblock(s)) is not None]
+    each = any(d[2] for d in found)
+    split = next((d[3] for d in found if d[3]), None)
+    children = _declaration_children(match, each, split)
+    groups = {g for d in found for g in _groups(d[0])}
+    fields = _id_fields(listed, groups)
+    given = _each_given(children, fields | groups | _TREE_FILLED)
+    _check_declaration_index(block, attributes, edges, each, split, given, fields)
+    _check_declaration_templates(listed, written, each, split, given, edges, attributes)
+    _refuse_resolution_value(pack, "declaration", ((a["name"], a["template"]) for a in attributes))
+    argument, scope_at = _declaration_argument(block, match, children)
+    template, pattern = _declaration_id(item, block, match, given, argument, nodes, edges)
+    sources, docblocks, across = _declaration_docblocks(block, template, match)
     name_child = match.get("name_child", "")
     path = tuple(name_child) if isinstance(name_child, list) else ()
     name_matches = _name_matches(where, None if path else name_child or None)
@@ -3375,11 +3800,8 @@ def _build_declaration(
     )
 
 
-def _build_map(pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[str, str]]) -> Rule:
-    """A rule that reads the map: it fires on each node of ``match.node_type`` or a type below it
-    that its ``where`` holds for and no ``unless`` chain reaches a node from, once for each node
-    its ``follow`` steps reach that no ``unless_matched`` chain reaches a node from."""
-    match, emits = item["match"], item["emits"]
+def _check_map_match(item: Mapping[str, Any], match: Mapping[str, Any]) -> None:
+    """Refuses a map rule whose match keys or ``in`` a map rule does not take."""
     if (
         "in" in item
         or not set(match) <= {"node_type", "where", "follow", "unless", "unless_matched"}
@@ -3391,15 +3813,12 @@ def _build_map(pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[
         )
     if "unless_matched" in match and "follow" not in match:
         raise _Unsupported("match.unless_matched needs match.follow")
-    where = _read_where(match.get("where", []), tables)
-    if not all(isinstance(condition, IdMatches | InTable) for condition in where):
-        raise _Unsupported(
-            "the match.where of a map rule holds only id_matches, in_table and not_in_table "
-            "conditions"
-        )
-    withholds = [emit["withhold"] for emit in emits if "withhold" in emit]
-    unplaced = "a map rule that withholds takes no place step" if withholds else ""
-    follow = _read_follow(match.get("follow", []), unplaced, tables)
+
+
+def _check_map_withholds(
+    emits: list[Mapping[str, Any]], withholds: list[Any], follow: list[tuple[str, Any]]
+) -> None:
+    """Refuses a withholding map rule that emits more than one withhold of a known end."""
     if withholds and (
         len(emits) != 1
         or withholds[0] not in _MAP_ENDS
@@ -3409,32 +3828,34 @@ def _build_map(pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[
             "a map rule that withholds emits one withhold, this_node or matched_node, and nothing "
             "else; matched_node needs match.follow"
         )
-    nodes = node_types(item)
-    edges = [_read_map_edge(emit["edge"], bool(follow)) for emit in emits if "edge" in emit]
-    given = {value[1] for name, value in follow if name == "in_table" and value[1]}
-    tried = _table_values(follow) - given
-    for edge in edges:
-        typed = [t for t in (edge.to_type, *edge.types) if "{" in t]
-        found = PLACEHOLDER.fullmatch(edge.types[0]) if len(edge.types) == 1 else None
-        if typed and found is not None and found[1] in tried:
-            raise _Unsupported(
-                f"the {'to' if edge.start else 'from'} end's type {typed[0]} comes from an "
-                "in_table step inside a try, which can leave it unset; an end takes a type only "
-                "from an in_table step outside any try"
-            )
-        if typed and found is not None and edge.into is not None:
-            # The boundary check reads the end's types at load, which a table value is not.
-            raise _Unsupported(
-                f"the {'to' if edge.start else 'from'} end's type {typed[0]} comes from a table, "
-                "and such an end takes no boundary"
-            )
-        if typed and (found is None or found[1] not in given):
-            raise _Unsupported(
-                f"the {'to' if edge.start else 'from'} end's type {typed[0]} is not one {{name}} "
-                "that an in_table step's value gives, as the one item of types; an end takes a "
-                "type from a capture only through a table"
-            )
-    attributes = [emit["attribute"] for emit in emits if "attribute" in emit]
+
+
+def _check_map_edge_type(edge: EdgeSpec, given: set[Any], tried: set[str]) -> None:
+    """Refuses an edge end whose type is a placeholder no in_table step outside a try gives."""
+    typed = [t for t in (edge.to_type, *edge.types) if "{" in t]
+    found = PLACEHOLDER.fullmatch(edge.types[0]) if len(edge.types) == 1 else None
+    end = "to" if edge.start else "from"
+    if typed and found is not None and found[1] in tried:
+        raise _Unsupported(
+            f"the {end} end's type {typed[0]} comes from an "
+            "in_table step inside a try, which can leave it unset; an end takes a type only "
+            "from an in_table step outside any try"
+        )
+    if typed and found is not None and edge.into is not None:
+        # The boundary check reads the end's types at load, which a table value is not.
+        raise _Unsupported(
+            f"the {end} end's type {typed[0]} comes from a table, and such an end takes no boundary"
+        )
+    if typed and (found is None or found[1] not in given):
+        raise _Unsupported(
+            f"the {end} end's type {typed[0]} is not one {{name}} "
+            "that an in_table step's value gives, as the one item of types; an end takes a "
+            "type from a capture only through a table"
+        )
+
+
+def _map_marks(attributes: list[Mapping[str, Any]], nodes: list[str]) -> list[Mapping[str, Any]]:
+    """The attributes a map rule writes beside its node; refuses any but a resolution there."""
     if any(a.get("name") == "resolution" for a in attributes) and not nodes:
         raise _Unsupported(
             "a map rule writes the attribute resolution only beside the node it emits"
@@ -3447,7 +3868,19 @@ def _build_map(pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[
         raise _Unsupported(
             "the attribute resolution beside a node takes a name and a template only"
         )
-    block = item.get("id")
+    return marks
+
+
+def _check_map_emits(
+    emits: list[Mapping[str, Any]],
+    nodes: list[str],
+    edges: list[EdgeSpec],
+    attributes: list[Mapping[str, Any]],
+    withholds: list[Any],
+    block: Any,
+) -> None:
+    """Refuses a map rule that emits other than one typed node with a template id, or edges and
+    attributes with no id."""
     if (
         len(nodes) + len(edges) + len(attributes) + len(withholds) != len(emits)
         or len(nodes) > 1
@@ -3460,7 +3893,13 @@ def _build_map(pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[
             "a map rule emits one node with a type and an id from one template, or edges and "
             "attributes and no id"
         )
-    templates = tuple((str(a["name"]), str(a["template"])) for a in marks)
+
+
+def _map_writes(
+    attributes: list[Mapping[str, Any]], nodes: list[str]
+) -> tuple[tuple[str, Any, Any], ...]:
+    """The attributes a map rule with no node writes, each with its target end; refuses one
+    that is not a name and a template with an optional known target."""
     writes = tuple(
         (str(a["name"]), a.get("template"), a.get("target", "this_node"))
         for a in attributes
@@ -3473,6 +3912,37 @@ def _build_map(pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[
             "an attribute of a map rule is not a name and a template, with an optional target "
             "this_node or matched_node"
         )
+    return writes
+
+
+def _build_map(pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[str, str]]) -> Rule:
+    """A rule that reads the map: it fires on each node of ``match.node_type`` or a type below it
+    that its ``where`` holds for and no ``unless`` chain reaches a node from, once for each node
+    its ``follow`` steps reach that no ``unless_matched`` chain reaches a node from."""
+    match, emits = item["match"], item["emits"]
+    _check_map_match(item, match)
+    where = _read_where(match.get("where", []), tables)
+    if not all(isinstance(condition, IdMatches | InTable) for condition in where):
+        raise _Unsupported(
+            "the match.where of a map rule holds only id_matches, in_table and not_in_table "
+            "conditions"
+        )
+    withholds = [emit["withhold"] for emit in emits if "withhold" in emit]
+    unplaced = "a map rule that withholds takes no place step" if withholds else ""
+    follow = _read_follow(match.get("follow", []), unplaced, tables)
+    _check_map_withholds(emits, withholds, follow)
+    nodes = node_types(item)
+    edges = [_read_map_edge(emit["edge"], bool(follow)) for emit in emits if "edge" in emit]
+    given = {value[1] for name, value in follow if name == "in_table" and value[1]}
+    tried = _table_values(follow) - given
+    for edge in edges:
+        _check_map_edge_type(edge, given, tried)
+    attributes = [emit["attribute"] for emit in emits if "attribute" in emit]
+    marks = _map_marks(attributes, nodes)
+    block = item.get("id")
+    _check_map_emits(emits, nodes, edges, attributes, withholds, block)
+    templates = tuple((str(a["name"]), str(a["template"])) for a in marks)
+    writes = _map_writes(attributes, nodes)
     return Rule(
         pack=pack,
         name=str(item["rule"]),
@@ -3501,6 +3971,67 @@ def _build_map(pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[
     )
 
 
+def _read_in_table(value: Mapping[str, Any], tables: Mapping[str, Mapping[str, str]]) -> Any:
+    """An ``in_table`` step's capture, the name its value goes under or ``""``, and the table it
+    names among ``tables``; refuses a table no pack declares."""
+    if value["table"] not in tables:
+        raise _Unsupported(
+            f"the follow step in_table names the table {value['table']}, which no tables "
+            "key of the pack or a pack it depends on declares"
+        )
+    return (value["capture"], value.get("value", ""), tables[value["table"]])
+
+
+def _read_prefixes(value: Mapping[str, Any]) -> Any:
+    """A ``prefixes`` step's values in order; refuses a node template that does not name its
+    ``as``."""
+    if value["as"] not in PLACEHOLDER.findall(value["node"]):
+        raise _Unsupported(
+            f"the node template of the follow step prefixes does not name {{{value['as']}}}"
+        )
+    rest = value.get("rest", {"as": "", "each_part": ""})
+    return (
+        *(value["of"], value["on"], value["as"], value["node"]),
+        bool(value.get("every", False)),
+        value.get("join", value["on"]),
+        *(rest["as"], rest["each_part"]),
+    )
+
+
+def _check_inner_steps(name: str, value: Any) -> None:
+    """Refuses a ``try`` or ``not`` that is not a list of follow steps the pack schema allows."""
+    if not isinstance(value, list) or not value:
+        raise _Unsupported(f"{name} is not a list of follow steps")
+    # The schema checks a step in follow or a chain; one inside try or not only here.
+    for inner in value:
+        error = best_match(_follow_step_schema().iter_errors(inner))
+        if error is not None:
+            where = "".join(f"[{k}]" if isinstance(k, int) else f".{k}" for k in error.path)
+            raise _Unsupported(
+                f"a step inside {name} is not a follow step the pack schema allows: "
+                f"{where.lstrip('.') or 'the step'}: {error.message}"
+            )
+
+
+def _read_follow_value(
+    name: str, value: Any, unplaced: str, tables: Mapping[str, Mapping[str, str]]
+) -> Any:
+    """The value one follow step named ``name`` is kept with, as ``_read_follow`` describes it."""
+    if name == "id_matches":
+        value = (value, _regex(value, compile_unfilled))
+    elif name == "ancestors":
+        value = tuple(value)
+    elif name == "in_table":
+        value = _read_in_table(value, tables)
+    elif name == "prefixes":
+        value = _read_prefixes(value)
+    elif name in ("try", "not"):
+        _check_inner_steps(name, value)
+        inside = unplaced or (_UNPLACED_NOT if name == "not" else "")
+        value = tuple(_read_follow(value, inside, tables))
+    return value
+
+
 def _read_follow(
     steps: list[Mapping[str, Any]],
     unplaced: str = "",
@@ -3517,44 +4048,7 @@ def _read_follow(
             raise _Unsupported(f"the follow step {name} comes right after an edge step")
         if name == "place" and unplaced:
             raise _Unsupported(unplaced)
-        if name == "id_matches":
-            value = (value, _regex(value, compile_unfilled))
-        elif name == "ancestors":
-            value = tuple(value)
-        elif name == "in_table":
-            if value["table"] not in tables:
-                raise _Unsupported(
-                    f"the follow step in_table names the table {value['table']}, which no tables "
-                    "key of the pack or a pack it depends on declares"
-                )
-            value = (value["capture"], value.get("value", ""), tables[value["table"]])
-        elif name == "prefixes":
-            if value["as"] not in PLACEHOLDER.findall(value["node"]):
-                raise _Unsupported(
-                    f"the node template of the follow step prefixes does not name {{{value['as']}}}"
-                )
-            rest = value.get("rest", {"as": "", "each_part": ""})
-            value = (
-                *(value["of"], value["on"], value["as"], value["node"]),
-                bool(value.get("every", False)),
-                value.get("join", value["on"]),
-                *(rest["as"], rest["each_part"]),
-            )
-        elif name in ("try", "not"):
-            if not isinstance(value, list) or not value:
-                raise _Unsupported(f"{name} is not a list of follow steps")
-            # The schema checks a step in follow or a chain; one inside try or not only here.
-            for inner in value:
-                error = best_match(_follow_step_schema().iter_errors(inner))
-                if error is not None:
-                    where = "".join(f"[{k}]" if isinstance(k, int) else f".{k}" for k in error.path)
-                    raise _Unsupported(
-                        f"a step inside {name} is not a follow step the pack schema allows: "
-                        f"{where.lstrip('.') or 'the step'}: {error.message}"
-                    )
-            inside = unplaced or (_UNPLACED_NOT if name == "not" else "")
-            value = tuple(_read_follow(value, inside, tables))
-        follow.append((name, value))
+        follow.append((name, _read_follow_value(name, value, unplaced, tables)))
     return follow
 
 
@@ -3694,12 +4188,9 @@ def _types_ok(end: Mapping[str, Any]) -> bool:
     return not {"type", "types"} <= set(end) and all(isinstance(t, str) for t in listed)
 
 
-def _build_reference(
-    pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[str, str]]
-) -> Rule:
-    """A rule that fires on each tree node of the ``reference`` type: an edge from the node the
-    nearest enclosing declaration was given to the name its ``name_child`` writes."""
-    match, emits = item["match"], item["emits"]
+def _reference_fields(item: Mapping[str, Any], match: Mapping[str, Any]) -> list[str]:
+    """A reference rule's ``name_child`` fields, one or a name and a member; refuses a rule that is
+    not a file rule with edges only."""
     child = match.get("name_child")
     fields = child if isinstance(child, list) else []
     if isinstance(child, str):
@@ -3715,7 +4206,7 @@ def _build_reference(
         or "filetype" not in match
         or not fields
         or not all(isinstance(field, str) for field in fields)
-        or any("edge" not in emit for emit in emits)
+        or any("edge" not in emit for emit in item["emits"])
     ):
         raise _Unsupported(
             "a reference rule is not a file rule with in, match.reference, match.name_child, "
@@ -3725,6 +4216,12 @@ def _build_reference(
         raise _Unsupported(
             "the name_child of a reference rule is one field, or a name and a member"
         )
+    return fields
+
+
+def _reference_where(match: Mapping[str, Any]) -> Any:
+    """A reference rule's ``match.where``; refuses a condition other than name_matches, within,
+    not_within, in_table and not_in_table."""
     where = match.get("where", [])
     if not isinstance(where, list) or not all(
         isinstance(c, Mapping)
@@ -3742,91 +4239,125 @@ def _build_reference(
             "node types, each alone or as {type, field} with an optional direct: true and an "
             "optional with of a field and a kind, a text or both"
         )
+    return where
+
+
+def _reference_argument(edge: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """A reference edge's argument and its qualified argument, each ``None`` when not given;
+    refuses an edge whose ends a reference rule does not take."""
+    end = edge.get("to")
+    source = end.get("from") if isinstance(end, Mapping) else None
+    scope_at = _qualified_argument(source)
+    argument = _argument(source, "argument") or scope_at
+    start = edge.get("from")
+    if (
+        set(edge) - {"attributes"} != {"kind", "from", "to"}
+        or (start != "enclosing_declaration" and not _template_end(start))
+        or not isinstance(end, Mapping)
+        or not set(end)
+        <= {
+            *("type", "types", "on_miss", "on_miss_name", "resolve", "fallback", "separator"),
+            *("from", "template", "boundary"),
+        }
+        or ("from" in end and argument is None)
+        or not _types_ok(end)
+    ):
+        raise _Unsupported(
+            "an edge of a reference rule does not run from enclosing_declaration or a template "
+            "to an end of type or types, resolve, separator, on_miss and boundary, and from a "
+            "call's "
+            "argument or a template"
+        )
+    return argument, scope_at
+
+
+def _reference_templates(
+    edge: Mapping[str, Any], children: Any, groups: set[str]
+) -> tuple[Any, Any, tuple[tuple[str, str], ...]]:
+    """A reference edge's to template, from template and attributes; refuses a template naming a
+    value the rule does not give."""
+    end, start = edge["to"], edge["from"]
+    to_template = end.get("template")
+    from_template = start["template"] if isinstance(start, Mapping) else None
+    names = set(PLACEHOLDER.findall(f"{to_template or ''}{from_template or ''}"))
+    given = edge.get("attributes")
+    written = {
+        name
+        for value in (given.values() if isinstance(given, Mapping) else ())
+        if isinstance(value, Mapping) and isinstance(value.get("template"), str)
+        for name in PLACEHOLDER.findall(value["template"])
+    }
+    if children is None and FIRE_INDEX in names | written:
+        raise _Unsupported("a template naming index needs match.each")
+    if (
+        (to_template is not None and ("from" in end or not isinstance(to_template, str)))
+        or (to_template is not None and from_template is not None)
+        or not names <= _REFERENCE_VALUES | groups
+    ):
+        raise _Unsupported(
+            "a template end of a reference rule is one end of an edge, naming only "
+            "enclosing_type, enclosing_method, line, the named groups of its name_matches "
+            "conditions, and with match.each its pattern's group and index"
+        )
+    refused = (
+        "an edge attribute of a reference rule is a template naming only enclosing_type, "
+        "enclosing_method, line, the named groups of its name_matches conditions, and with "
+        "match.each its pattern's group and index"
+    )
+    attributes = _edge_templates(edge, refused)
+    named = _REFERENCE_VALUES | groups
+    if any(not set(PLACEHOLDER.findall(t)) <= named for _, t in attributes):
+        raise _Unsupported(refused)
+    return to_template, from_template, attributes
+
+
+def _reference_edge(
+    edge: Mapping[str, Any],
+    children: Any,
+    groups: set[str],
+    tables: Mapping[str, Mapping[str, str]],
+) -> EdgeSpec:
+    """The edge spec of one edge of a reference rule; refuses an edge the rule does not take."""
+    argument, scope_at = _reference_argument(edge)
+    to_template, from_template, attributes = _reference_templates(edge, children, groups)
+    end = edge["to"]
+    return EdgeSpec(
+        edge["kind"],
+        argument or "",
+        False,
+        None,
+        None,
+        to_template,
+        (),
+        start="enclosing_declaration" if from_template is None else "template",
+        to_type=end.get("type", next(iter(end.get("types", [])), "")),
+        on_miss=end.get("on_miss", ""),
+        into=_read_into(end),
+        resolve=_read_steps(end.get("resolve", []), frozenset(tables)),
+        separator=str(end.get("separator", "")),
+        fallback=_read_fallback(end, frozenset(tables)),
+        miss_fallback=_read_miss_name(end),
+        # The one-type form is a list of that one type.
+        types=tuple(end.get("types", ())) or tuple(end.get("type", "").split()),
+        from_template=from_template,
+        attributes=attributes,
+        qualified=scope_at is not None,
+    )
+
+
+def _build_reference(
+    pack: str, item: Mapping[str, Any], tables: Mapping[str, Mapping[str, str]]
+) -> Rule:
+    """A rule that fires on each tree node of the ``reference`` type: an edge from the node the
+    nearest enclosing declaration was given to the name its ``name_child`` writes."""
+    match, emits = item["match"], item["emits"]
+    fields = _reference_fields(item, match)
+    where = _reference_where(match)
     name_matches = _name_matches(where, fields[0])
     groups = {group for _, pattern, _ in name_matches for group in pattern.groupindex}
     children = _read_children(match)
     groups |= _each_given(children, groups | _REFERENCE_VALUES)
-    specs = []
-    for emit in emits:
-        edge = emit["edge"]
-        end = edge.get("to")
-        source = end.get("from") if isinstance(end, Mapping) else None
-        scope_at = _qualified_argument(source)
-        argument = _argument(source, "argument") or scope_at
-        start = edge.get("from")
-        if (
-            set(edge) - {"attributes"} != {"kind", "from", "to"}
-            or (start != "enclosing_declaration" and not _template_end(start))
-            or not isinstance(end, Mapping)
-            or not set(end)
-            <= {
-                *("type", "types", "on_miss", "on_miss_name", "resolve", "fallback", "separator"),
-                *("from", "template", "boundary"),
-            }
-            or ("from" in end and argument is None)
-            or not _types_ok(end)
-        ):
-            raise _Unsupported(
-                "an edge of a reference rule does not run from enclosing_declaration or a template "
-                "to an end of type or types, resolve, separator, on_miss and boundary, and from a "
-                "call's "
-                "argument or a template"
-            )
-        to_template = end.get("template")
-        from_template = start["template"] if isinstance(start, Mapping) else None
-        names = set(PLACEHOLDER.findall(f"{to_template or ''}{from_template or ''}"))
-        given = edge.get("attributes")
-        written = {
-            name
-            for value in (given.values() if isinstance(given, Mapping) else ())
-            if isinstance(value, Mapping) and isinstance(value.get("template"), str)
-            for name in PLACEHOLDER.findall(value["template"])
-        }
-        if children is None and FIRE_INDEX in names | written:
-            raise _Unsupported("a template naming index needs match.each")
-        if (
-            (to_template is not None and ("from" in end or not isinstance(to_template, str)))
-            or (to_template is not None and from_template is not None)
-            or not names <= _REFERENCE_VALUES | groups
-        ):
-            raise _Unsupported(
-                "a template end of a reference rule is one end of an edge, naming only "
-                "enclosing_type, enclosing_method, line, the named groups of its name_matches "
-                "conditions, and with match.each its pattern's group and index"
-            )
-        refused = (
-            "an edge attribute of a reference rule is a template naming only enclosing_type, "
-            "enclosing_method, line, the named groups of its name_matches conditions, and with "
-            "match.each its pattern's group and index"
-        )
-        attributes = _edge_templates(edge, refused)
-        named = _REFERENCE_VALUES | groups
-        if any(not set(PLACEHOLDER.findall(t)) <= named for _, t in attributes):
-            raise _Unsupported(refused)
-        specs.append(
-            EdgeSpec(
-                edge["kind"],
-                argument or "",
-                False,
-                None,
-                None,
-                to_template,
-                (),
-                start="enclosing_declaration" if from_template is None else "template",
-                to_type=end.get("type", next(iter(end.get("types", [])), "")),
-                on_miss=end.get("on_miss", ""),
-                into=_read_into(end),
-                resolve=_read_steps(end.get("resolve", []), frozenset(tables)),
-                separator=str(end.get("separator", "")),
-                fallback=_read_fallback(end, frozenset(tables)),
-                miss_fallback=_read_miss_name(end),
-                # The one-type form is a list of that one type.
-                types=tuple(end.get("types", ())) or tuple(end.get("type", "").split()),
-                from_template=from_template,
-                attributes=attributes,
-                qualified=scope_at is not None,
-            )
-        )
+    specs = [_reference_edge(emit["edge"], children, groups, tables) for emit in emits]
     return Rule(
         pack=pack,
         name=str(item["rule"]),
@@ -3871,14 +4402,11 @@ def _skip_names(listed: Iterable[Any], tables: Mapping[str, Mapping[str, str]]) 
     return frozenset(names)
 
 
-def _build_attribute(pack: str, item: Mapping[str, Any]) -> Rule:
-    """A rule that fires on each attribute of one class, or each docblock annotation of one name,
-    written on one kind of declaration."""
-    match, emits = item["match"], item["emits"]
+def _check_attribute_keys(item: Mapping[str, Any], shape: str, each: Any) -> None:
+    """Refuse an attribute or annotation rule that is not a file rule with ``in``,
+    ``match.filetype`` and one ``applies_to`` condition, or whose ``match`` holds another key."""
+    match = item["match"]
     where = match.get("where")
-    shape = "annotation" if "annotation" in match else "attribute"
-    key = "annotation_key" if shape == "annotation" else "attribute_argument"
-    each = match.get("each") if shape == "annotation" else None
     if (
         set(item) | {"id"} != _RULE_KEYS
         or item["reads"] != "file"
@@ -3895,9 +4423,16 @@ def _build_attribute(pack: str, item: Mapping[str, Any]) -> Rule:
             f"an {shape} rule is not a file rule with in, match.filetype and one where condition, "
             "applies_to"
         )
-    nodes = node_types(item)
-    attributes = [emit["attribute"] for emit in emits if "attribute" in emit]
-    edges = [_read_attribute_edge(emit["edge"], shape, key) for emit in emits if "edge" in emit]
+
+
+def _check_attribute_emits(
+    emits: Sequence[Mapping[str, Any]],
+    nodes: Sequence[str],
+    attributes: Sequence[Any],
+    edges: Sequence[EdgeSpec],
+    shape: str,
+) -> None:
+    """Refuse a rule that does not emit one node with a type and attributes, or edges."""
     if (
         len(nodes) + len(attributes) + len(edges) != len(emits)
         or len(nodes) > 1
@@ -3906,6 +4441,10 @@ def _build_attribute(pack: str, item: Mapping[str, Any]) -> Rule:
         or (not edges and not nodes)
     ):
         raise _Unsupported(f"an {shape} rule emits one node with a type and attributes, or edges")
+
+
+def _each_parts(each: Any) -> list[str]:
+    """The keys of ``match.each``, refused unless they end in a star with at most one other."""
     parts = each.split(".") if isinstance(each, str) else []
     if each is not None and not (
         parts[-1:] == ["*"]
@@ -3916,14 +4455,38 @@ def _build_attribute(pack: str, item: Mapping[str, Any]) -> Rule:
             "match.each of an annotation rule is keys joined by dots that end in a star, as "
             "parts.inner.*, with at most one other star, which stands for any group's key"
         )
+    return parts
+
+
+def _check_annotation_ends(shape: str, edges: Sequence[EdgeSpec], key: str, each: Any) -> None:
+    """Refuse an annotation rule's edge whose ends are not ones an annotation rule may name."""
     ends = _TREE_ENDS | {key} | ({"template"} if each is not None else set())
     if shape == "annotation" and any({e.start, e.finish} - ends for e in edges):
         raise _Unsupported(
             "an annotation rule's edge runs between this_node and enclosing_class, to "
             "{from: {annotation_key: ...}}, or with match.each to {template: ...}"
         )
-    block = item.get("id", {})
-    source = block.get("from") if isinstance(block, Mapping) else None
+
+
+def _id_block_read(
+    block: Any, source: Any, key: str, each: Any, template: Any, wrapped: bool
+) -> bool:
+    """Whether the id block is from one key, a template with ``match.each``, or a template around
+    one key."""
+    keyed = _argument(source, key) is not None
+    if set(block) <= {"from", "must_be"} and keyed:
+        return True
+    templated = isinstance(template, str)
+    if each is not None and {"template"} <= set(block) <= {"template", "normalize"} and templated:
+        return True
+    return wrapped and set(block) <= {"from", "template", "normalize"} and keyed and templated
+
+
+def _attribute_template(
+    item: Mapping[str, Any], block: Any, source: Any, key: str, each: Any, shape: str
+) -> Any:
+    """The id template of the rule, ``None`` when it has none; refused unless the id block is from
+    one key, a template with ``match.each``, or a template around one ``annotation_key``."""
     annotation_id = shape == "annotation" and isinstance(block, Mapping)
     template = block.get("template") if annotation_id else None
     wrapped = "from" in block and template is not None if isinstance(block, Mapping) else False
@@ -3932,17 +4495,7 @@ def _build_attribute(pack: str, item: Mapping[str, Any]) -> Rule:
             "with match.each, the id of an annotation rule is from one annotation_key or a "
             "template, not both"
         )
-    if "id" in item and not (
-        set(block) <= {"from", "must_be"}
-        and _argument(source, key) is not None
-        or each is not None
-        and {"template"} <= set(block) <= {"template", "normalize"}
-        and isinstance(template, str)
-        or wrapped
-        and set(block) <= {"from", "template", "normalize"}
-        and _argument(source, key) is not None
-        and isinstance(template, str)
-    ):
+    if "id" in item and not _id_block_read(block, source, key, each, template, wrapped):
         raise _Unsupported(
             f"the id block of an {shape} rule is not from one {key}"
             + (
@@ -3957,8 +4510,18 @@ def _build_attribute(pack: str, item: Mapping[str, Any]) -> Rule:
             + (" with match.each" if each is not None else "")
             + " is empty"
         )
-    normalize = _read_normalize(block["normalize"]) if template and "normalize" in block else ()
-    steps = [*normalize, *(step for e in edges for step in e.normalize)]
+    return template
+
+
+def _check_template_names(
+    template: Any,
+    steps: Sequence[Any],
+    edges: Sequence[EdgeSpec],
+    match: Mapping[str, Any],
+    parts: Sequence[str],
+    each: Any,
+) -> None:
+    """Refuse a template or normalize step that names what the rule cannot fill."""
     named = set(PLACEHOLDER.findall(template or "")) | set(_step_names(steps))
     named |= {n for e in edges for n in PLACEHOLDER.findall(e.template or "")}
     any_name = {"annotation"} if match.get("annotation") == "*" else set()
@@ -3976,11 +4539,34 @@ def _build_attribute(pack: str, item: Mapping[str, Any]) -> Rule:
             f"{', '.join(sorted(named - filled))}, which is not value, enclosing_type, line, or "
             "annotation with annotation: '*'"
         )
+
+
+def _attribute_reads(
+    item: Mapping[str, Any],
+    attributes: Sequence[Any],
+    nodes: Sequence[str],
+    edges: Sequence[EdgeSpec],
+    key: str,
+    shape: str,
+) -> list[tuple[Any, str | None]]:
+    """Each attribute's name and the key it reads; refused when a rule that needs an id has none,
+    or an attribute is not a name and a key."""
     if "id" not in item and (nodes or any("this_node" in (e.start, e.finish) for e in edges)):
         raise _Unsupported(f"an {shape} rule that emits a node or names this_node needs an id")
     read = [(a.get("name"), _argument(a.get("from"), key)) for a in attributes]
     if any(not isinstance(name, str) or argument is None for name, argument in read):
         raise _Unsupported(f"an attribute of an {shape} rule is not a name and an {key}")
+    return read
+
+
+def _check_positions(
+    source: Any,
+    read: Sequence[tuple[Any, str | None]],
+    edges: Sequence[EdgeSpec],
+    key: str,
+    shape: str,
+) -> None:
+    """Refuse an annotation key written as a position with a sign or a leading zero."""
     keys = [_argument(source, key), *(a for _, a in read)]
     keys += [e.key for e in edges if e.finish == key]
     keys += [a for e in edges for _, a in e.attributes]
@@ -3994,6 +4580,31 @@ def _build_attribute(pack: str, item: Mapping[str, Any]) -> Rule:
         raise _Unsupported(
             f"annotation_key '{odd[0]}' is neither a key name nor a position written 0, 1, 2 and on"
         )
+
+
+def _build_attribute(pack: str, item: Mapping[str, Any]) -> Rule:
+    """A rule that fires on each attribute of one class, or each docblock annotation of one name,
+    written on one kind of declaration."""
+    match, emits = item["match"], item["emits"]
+    shape = "annotation" if "annotation" in match else "attribute"
+    key = "annotation_key" if shape == "annotation" else "attribute_argument"
+    each = match.get("each") if shape == "annotation" else None
+    _check_attribute_keys(item, shape, each)
+    nodes = node_types(item)
+    attributes = [emit["attribute"] for emit in emits if "attribute" in emit]
+    edges = [_read_attribute_edge(emit["edge"], shape, key) for emit in emits if "edge" in emit]
+    _check_attribute_emits(emits, nodes, attributes, edges, shape)
+    parts = _each_parts(each)
+    _check_annotation_ends(shape, edges, key, each)
+    block = item.get("id", {})
+    source = block.get("from") if isinstance(block, Mapping) else None
+    template = _attribute_template(item, block, source, key, each, shape)
+    normalize = _read_normalize(block["normalize"]) if template and "normalize" in block else ()
+    steps = [*normalize, *(step for e in edges for step in e.normalize)]
+    _check_template_names(template, steps, edges, match, parts, each)
+    read = _attribute_reads(item, attributes, nodes, edges, key, shape)
+    _check_positions(source, read, edges, key, shape)
+    where = match["where"]
     return Rule(
         pack=pack,
         name=str(item["rule"]),
@@ -4108,6 +4719,63 @@ def _name_matches(
     return tuple(found)
 
 
+def _table_given(key: str, given: object) -> tuple[str, str, str, re.Pattern[str] | None]:
+    """The table, capture, fill and pattern of one ``key`` condition's value, ``given``; refuses a
+    value of any other shape."""
+    fill, pattern = "", None
+    if isinstance(given, str):
+        table, capture = given, ""
+    elif isinstance(given, Mapping) and set(given) == {"table", "capture"}:
+        table, capture = str(given["table"]), str(given["capture"])
+    elif isinstance(given, Mapping) and set(given) in (
+        {"table", "fill"},
+        {"table", "fill", "pattern", "capture"},
+    ):
+        table, fill = str(given["table"]), str(given["fill"])
+        capture = str(given.get("capture", ""))
+        pattern = _regex(given["pattern"]) if "pattern" in given else None
+    else:
+        raise _Unsupported(
+            f"{key} is not a table's name, a table and a capture, or a table and a fill "
+            "with an optional pattern and its capture"
+        )
+    return table, capture, fill, pattern
+
+
+def _check_table_given(
+    key: str,
+    read: tuple[str, str, str, re.Pattern[str] | None],
+    tables: Mapping[str, Mapping[str, str]],
+    fills: frozenset[str],
+    groups: set[str],
+    kind: str,
+    named: bool,
+) -> None:
+    """Refuses a ``key`` condition read as ``read`` whose table, fill or capture the rule cannot
+    give."""
+    table, capture, fill, pattern = read
+    if table not in tables:
+        raise _Unsupported(
+            f"{key} names the table {table}, which no tables key of the pack or a pack it "
+            "depends on declares"
+        )
+    if fill and fill not in fills:
+        raise _Unsupported(
+            f"{key} names the fill {fill}, which this kind of rule does not give a table condition"
+        )
+    if pattern is not None and capture not in pattern.groupindex:
+        raise _Unsupported(f"{key} names the capture {capture}, which its pattern does not define")
+    if capture and not fill and capture not in groups:
+        raise _Unsupported(
+            f"{key} names the capture {capture}, which no {kind} pattern of the rule's "
+            "where defines"
+        )
+    if not capture and not fill and not named:
+        raise _Unsupported(
+            f"{key} with no capture needs a string match.name_child; with a list, test a capture"
+        )
+
+
 def _table_conditions(
     where: Iterable[Mapping[str, Any]],
     tables: Mapping[str, Mapping[str, str]],
@@ -4128,48 +4796,9 @@ def _table_conditions(
         for key in _TABLE_CONDITIONS:
             if key not in condition:
                 continue
-            given = condition[key]
-            fill, pattern = "", None
-            if isinstance(given, str):
-                table, capture = given, ""
-            elif isinstance(given, Mapping) and set(given) == {"table", "capture"}:
-                table, capture = str(given["table"]), str(given["capture"])
-            elif isinstance(given, Mapping) and set(given) in (
-                {"table", "fill"},
-                {"table", "fill", "pattern", "capture"},
-            ):
-                table, fill = str(given["table"]), str(given["fill"])
-                capture = str(given.get("capture", ""))
-                pattern = _regex(given["pattern"]) if "pattern" in given else None
-            else:
-                raise _Unsupported(
-                    f"{key} is not a table's name, a table and a capture, or a table and a fill "
-                    "with an optional pattern and its capture"
-                )
-            if table not in tables:
-                raise _Unsupported(
-                    f"{key} names the table {table}, which no tables key of the pack or a pack it "
-                    "depends on declares"
-                )
-            if fill and fill not in fills:
-                raise _Unsupported(
-                    f"{key} names the fill {fill}, which this kind of rule does not give a table "
-                    "condition"
-                )
-            if pattern is not None and capture not in pattern.groupindex:
-                raise _Unsupported(
-                    f"{key} names the capture {capture}, which its pattern does not define"
-                )
-            if capture and not fill and capture not in groups:
-                raise _Unsupported(
-                    f"{key} names the capture {capture}, which no {kind} pattern of the rule's "
-                    "where defines"
-                )
-            if not capture and not fill and not named:
-                raise _Unsupported(
-                    f"{key} with no capture needs a string match.name_child; with a list, test a "
-                    "capture"
-                )
+            read = _table_given(key, condition[key])
+            _check_table_given(key, read, tables, fills, groups, kind, named)
+            table, capture, fill, pattern = read
             found.append(
                 InTable(frozenset(tables[table]), capture, key == "not_in_table", fill, pattern)
             )
@@ -4255,40 +4884,55 @@ def _read_attribute_edge(edge: Mapping[str, Any], shape: str, key: str) -> EdgeS
     )
 
 
+def _pattern_tree_id(source: Any, template: Any) -> str:
+    """The id of a pattern id block: its template, or its one source as a placeholder; refuses a
+    `from` that is a list, missing or not a name."""
+    if not (isinstance(source, str) and PLACEHOLDER.fullmatch(f"{{{source}}}")):
+        if isinstance(source, list):
+            raise _Unsupported("an id pattern reads one source, a name and not a list")
+        if source is None:
+            raise _Unsupported("an id pattern has no `from` naming the one source it reads")
+        raise _Unsupported("an id pattern reads one source, and its `from` is not a name")
+    return f"{{{source}}}" if template is None else str(template)
+
+
+def _listed_tree_id(source: Any, template: Any, each: set[str] | None) -> str | None:
+    """The template of an id block over a list of sources, or over one source beside what
+    ``each`` or the line gives; ``None`` when the template does not name exactly those."""
+    gates: set[str] = set()
+    given: set[str] = set()
+    # With match.each, or a template naming line, one source and a template naming what each
+    # or the line gives beside it.
+    lined = isinstance(template, str) and FIRE_LINE in PLACEHOLDER.findall(template)
+    source = [source] if (each or lined) and isinstance(source, str) else source
+    if isinstance(source, list):
+        found = [_docblock(s) for s in source if isinstance(s, Mapping)]
+        gates = {g for d in found if d is not None for g in _groups(d[0])}
+        given = {FIRE_INDEX} if any(d is not None and (d[2] or d[3]) for d in found) else set()
+        source = [_qualified(s) if isinstance(s, Mapping) else s for s in source]
+    if (
+        isinstance(source, list)
+        and isinstance(template, str)
+        and set(PLACEHOLDER.findall(template)) - given - {FIRE_LINE} - (each or set()) | gates
+        == set(source)
+    ):
+        return template
+    return None
+
+
 def _tree_id(block: Mapping[str, Any], each: set[str] | None = None) -> str:
     """The id block of a declaration rule as one template over its sources: a name the engine
     fills, a path value, a settings value or a field of the matched node; ``each`` holds the names
     the rule's ``match.each`` gives, which its template may name unlisted."""
     source, template = block.get("from"), block.get("template")
     if "pattern" in block and set(block) <= {"from", "pattern", "template", "normalize"}:
-        if not (isinstance(source, str) and PLACEHOLDER.fullmatch(f"{{{source}}}")):
-            if isinstance(source, list):
-                raise _Unsupported("an id pattern reads one source, a name and not a list")
-            if source is None:
-                raise _Unsupported("an id pattern has no `from` naming the one source it reads")
-            raise _Unsupported("an id pattern reads one source, and its `from` is not a name")
-        return f"{{{source}}}" if template is None else str(template)
+        return _pattern_tree_id(source, template)
     if set(block) <= {"from", "template", "normalize"}:
         if isinstance(source, str) and PLACEHOLDER.fullmatch(f"{{{source}}}") and template is None:
             return f"{{{source}}}"
-        gates: set[str] = set()
-        given: set[str] = set()
-        # With match.each, or a template naming line, one source and a template naming what each
-        # or the line gives beside it.
-        lined = isinstance(template, str) and FIRE_LINE in PLACEHOLDER.findall(template)
-        source = [source] if (each or lined) and isinstance(source, str) else source
-        if isinstance(source, list):
-            found = [_docblock(s) for s in source if isinstance(s, Mapping)]
-            gates = {g for d in found if d is not None for g in _groups(d[0])}
-            given = {FIRE_INDEX} if any(d is not None and (d[2] or d[3]) for d in found) else set()
-            source = [_qualified(s) if isinstance(s, Mapping) else s for s in source]
-        if (
-            isinstance(source, list)
-            and isinstance(template, str)
-            and set(PLACEHOLDER.findall(template)) - given - {FIRE_LINE} - (each or set()) | gates
-            == set(source)
-        ):
-            return template
+        listed = _listed_tree_id(source, template, each)
+        if listed is not None:
+            return listed
     raise _Unsupported(
         "the id block of a declaration rule is not from one source, or from a list with a "
         "template naming each and maybe line, and an optional normalize"
@@ -4700,6 +5344,67 @@ def _paired(spec: EdgeSpec) -> EdgeSpec:
     return spec
 
 
+def _read_list_end(
+    kind: str, end: dict[str, Any], source: list[object], template: str | None, to_type: Any
+) -> EdgeSpec:
+    """The data rule's edge whose end reads a list source; refused unless it has a template, at
+    most one each part and where conditions the list form takes."""
+    parts = tuple(_read_part(part) for part in source) or (("file", ""),)
+    where = end.get("where", [{"listed_at": None}])
+    refused = "an edge end takes a key, or a list source with a template and at most one each, "
+    refused += "or from: [] with a template alone, and where conditions "
+    refused += "listed_at, matches (a glob on each key) and not_matches (a glob on each key)"
+    listed, _, matches, not_matches = _edge_where(where, refused)
+    eaches = sum(mode == "each" for mode, _ in parts)
+    if (
+        eaches > 1
+        or (eaches == 0 and (matches is not None or not_matches))
+        or template is None
+        or not {"from", "template"} <= set(end) <= {"from", "template", "where", "type"}
+        or not (listed is None or (isinstance(listed, str) and listed))
+    ):
+        raise _Unsupported(refused)
+    return EdgeSpec(
+        kind,
+        "",
+        False,
+        matches,
+        None,
+        template,
+        parts,
+        listed_at=listed,
+        not_matches=tuple(not_matches),
+        to_type=to_type,
+    )
+
+
+def _read_key_end(
+    kind: str, end: dict[str, Any], source: object, template: str | None, to_type: Any
+) -> EdgeSpec:
+    """The data rule's edge whose end reads a key, or text; refused on a listed_at condition or
+    an each that is not true or false."""
+    refused = "an edge end that reads a key takes where conditions matches (a glob on each value, "
+    refused += "once) and not_matches (a glob on each value)"
+    _, seen, matches, not_matches = _edge_where(end.get("where", []), refused)
+    if seen:
+        raise _Unsupported(refused)
+    pattern = _regex(end["pattern"]) if "pattern" in end else None
+    if not isinstance(end.get("each", False), bool):
+        raise _Unsupported("an edge each is not true or false")
+    path = TEXT if source == "text" else _key_path(source)
+    return EdgeSpec(
+        kind,
+        path,
+        end.get("each", False),
+        matches,
+        pattern,
+        template,
+        (),
+        not_matches=tuple(not_matches),
+        to_type=to_type,
+    )
+
+
 def _read_forward_end(edge: object) -> EdgeSpec:
     end = edge.get("to") if isinstance(edge, dict) else None
     # on_miss and boundary were taken off by _read_edge; the author wrote them on this end.
@@ -4723,53 +5428,8 @@ def _read_forward_end(edge: object) -> EdgeSpec:
         raise _Unsupported("an edge template is not a string")
     source = end["from"]
     if isinstance(source, list):
-        parts = tuple(_read_part(part) for part in source) or (("file", ""),)
-        where = end.get("where", [{"listed_at": None}])
-        refused = "an edge end takes a key, or a list source with a template and at most one each, "
-        refused += "or from: [] with a template alone, and where conditions "
-        refused += "listed_at, matches (a glob on each key) and not_matches (a glob on each key)"
-        listed, seen, matches, not_matches = _edge_where(where, refused)
-        eaches = sum(mode == "each" for mode, _ in parts)
-        if (
-            eaches > 1
-            or (eaches == 0 and (matches is not None or not_matches))
-            or template is None
-            or not {"from", "template"} <= set(end) <= {"from", "template", "where", "type"}
-            or not (listed is None or (isinstance(listed, str) and listed))
-        ):
-            raise _Unsupported(refused)
-        return EdgeSpec(
-            edge["kind"],
-            "",
-            False,
-            matches,
-            None,
-            template,
-            parts,
-            listed_at=listed,
-            not_matches=tuple(not_matches),
-            to_type=to_type,
-        )
-    refused = "an edge end that reads a key takes where conditions matches (a glob on each value, "
-    refused += "once) and not_matches (a glob on each value)"
-    _, seen, matches, not_matches = _edge_where(end.get("where", []), refused)
-    if seen:
-        raise _Unsupported(refused)
-    pattern = _regex(end["pattern"]) if "pattern" in end else None
-    if not isinstance(end.get("each", False), bool):
-        raise _Unsupported("an edge each is not true or false")
-    path = TEXT if source == "text" else _key_path(source)
-    return EdgeSpec(
-        edge["kind"],
-        path,
-        end.get("each", False),
-        matches,
-        pattern,
-        template,
-        (),
-        not_matches=tuple(not_matches),
-        to_type=to_type,
-    )
+        return _read_list_end(edge["kind"], end, source, template, to_type)
+    return _read_key_end(edge["kind"], end, source, template, to_type)
 
 
 def _edge_where(where: object, refused: str) -> tuple[object, bool, str | None, list[str]]:

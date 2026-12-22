@@ -13,6 +13,7 @@ from typing import Any
 from periplus.engine.emit import TYPE_CONFLICT, _boundary_type, type_chain
 from periplus.engine.packload import (
     PLACEHOLDER,
+    EdgeKind,
     NodeRules,
     RuleSet,
     declared_values,
@@ -563,14 +564,8 @@ def _has(emit: object, key: str) -> bool:
     return isinstance(emit, Mapping) and key in emit
 
 
-def _undeclared(
-    pack: str,
-    file: str,
-    document: Mapping[str, Any],
-    types: set[str],
-    kinds: set[str],
-) -> list[Problem]:
-    """The types and edge kinds this file names that no reachable pack declares."""
+def _named_types(document: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Each type the file's needs, node types and edge kinds name, with where it is named."""
     named: list[tuple[str, str]] = []
     needs = document.get("needs")
     for section in ("types", "roles"):
@@ -590,6 +585,89 @@ def _undeclared(
                     )
                 )
                 named.extend((label, t) for end in ends for t in _strings(end))
+    return named
+
+
+def _rule_undeclared(
+    pack: str,
+    file: str,
+    rule: Mapping[str, Any],
+    types: set[str],
+    kinds: set[str],
+) -> list[Problem]:
+    """The types and edge kinds one rule emits, matches or follows that no reachable pack
+    declares."""
+    problems: list[Problem] = []
+    rule_name = rule.get("rule")
+    used = node_types(rule)
+    used += [t for key in ("type", "role") for t in _strings(_emits(rule, key))]
+    used += [
+        edge[side]["declared"]
+        for edge in _emits(rule, "edge")
+        for side in ("from", "to")
+        if isinstance(edge, Mapping) and _has(edge.get(side), "declared")
+    ]
+    intos = [into for edge in _emits(rule, "edge") for into in _intos(edge)]
+    used += [into["into"]["type"] for into in intos]
+    problems.extend(
+        Problem(
+            ExitCode.UNDECLARED_TYPE,
+            f"{pack}/{file}: the rule {rule_name} emits the type {name}, which neither "
+            f"{pack} nor a pack it depends on declares",
+            {"pack": pack, "file": file, "rule": str(rule_name), "type": name},
+        )
+        for name in used
+        if isinstance(name, str) and name not in types
+    )
+    problems.extend(
+        Problem(
+            ExitCode.UNDECLARED_EDGE_KIND,
+            f"{pack}/{file}: the rule {rule_name} emits the edge kind {edge['kind']}, which "
+            f"neither {pack} nor a pack it depends on declares",
+            {"pack": pack, "file": file, "rule": str(rule_name), "kind": str(edge["kind"])},
+        )
+        for edge in [*_emits(rule, "edge"), *intos]
+        if isinstance(edge, Mapping) and edge.get("kind") not in kinds
+    )
+    found = rule.get("match")
+    match: Mapping[str, Any] = found if isinstance(found, Mapping) else {}
+    problems.extend(
+        Problem(
+            ExitCode.UNDECLARED_TYPE,
+            f"{pack}/{file}: the rule {rule_name} matches the type {name}, which neither "
+            f"{pack} nor a pack it depends on declares",
+            {"pack": pack, "file": file, "rule": str(rule_name), "type": name},
+        )
+        for name in _strings(match.get("node_type"))
+        if name not in types
+    )
+    blocks = [match.get(key) for key in ("unless", "unless_matched")]
+    chains = [match.get("follow"), *(c for b in blocks if isinstance(b, list) for c in b)]
+    steps = [step for chain in chains for step in _steps(chain)]
+    problems.extend(
+        Problem(
+            ExitCode.UNDECLARED_EDGE_KIND,
+            f"{pack}/{file}: the rule {rule_name} follows the edge kind {kind}, which "
+            f"neither {pack} nor a pack it depends on declares",
+            {"pack": pack, "file": file, "rule": str(rule_name), "kind": kind},
+        )
+        for step in steps
+        for key in ("edge", "incoming_edge", "ancestors")
+        for kind in _strings(step.get(key))
+        if kind not in kinds
+    )
+    return problems
+
+
+def _undeclared(
+    pack: str,
+    file: str,
+    document: Mapping[str, Any],
+    types: set[str],
+    kinds: set[str],
+) -> list[Problem]:
+    """The types and edge kinds this file names that no reachable pack declares."""
+    named = _named_types(document)
     problems = [
         Problem(
             ExitCode.UNDECLARED_TYPE,
@@ -601,64 +679,101 @@ def _undeclared(
         if name not in types
     ]
     for rule in _rules(document):
-        rule_name = rule.get("rule")
-        used = node_types(rule)
-        used += [t for key in ("type", "role") for t in _strings(_emits(rule, key))]
-        used += [
-            edge[side]["declared"]
-            for edge in _emits(rule, "edge")
-            for side in ("from", "to")
-            if isinstance(edge, Mapping) and _has(edge.get(side), "declared")
-        ]
-        intos = [into for edge in _emits(rule, "edge") for into in _intos(edge)]
-        used += [into["into"]["type"] for into in intos]
-        problems.extend(
+        problems.extend(_rule_undeclared(pack, file, rule, types, kinds))
+    return problems
+
+
+def _illegal_to_types(
+    pack: str,
+    file: str,
+    rule: Mapping[str, Any],
+    edge: Mapping[str, Any],
+    kind: EdgeKind | None,
+    rule_set: RuleSet,
+) -> list[Problem]:
+    """A problem for each type the edge's to end names that the kind does not allow there."""
+    problems: list[Problem] = []
+    end = edge["to"] if isinstance(edge.get("to"), Mapping) else {}
+    for named in [end["type"]] if end.get("type") else _strings(end.get("types")):
+        # A map rule's type from a table value is checked row by row in _table_end_types.
+        if (
+            not kind
+            or (rule.get("reads") == "map" and PLACEHOLDER.fullmatch(named))
+            or set(kind.to_types) & set(type_chain(rule_set.types, named))
+        ):
+            continue
+        problems.append(
             Problem(
-                ExitCode.UNDECLARED_TYPE,
-                f"{pack}/{file}: the rule {rule_name} emits the type {name}, which neither "
-                f"{pack} nor a pack it depends on declares",
-                {"pack": pack, "file": file, "rule": str(rule_name), "type": name},
+                ExitCode.EDGE_ILLEGAL,
+                f"{pack}/{file}: the rule {rule.get('rule')} names its to end a {named}, "
+                f"and the edge {kind.name} allows {', '.join(kind.to_types)} there",
+                {"pack": pack, "file": file, "rule": str(rule.get("rule"))},
             )
-            for name in used
-            if isinstance(name, str) and name not in types
         )
-        problems.extend(
+    return problems
+
+
+def _illegal_declared_ends(
+    pack: str,
+    file: str,
+    rule: Mapping[str, Any],
+    edge: Mapping[str, Any],
+    kind: EdgeKind | None,
+    rule_set: RuleSet,
+) -> list[Problem]:
+    """A problem for each ``declared`` end of the edge that names a type the kind does not allow
+    at that side."""
+    problems: list[Problem] = []
+    for side, allowed in (("from", kind.from_types), ("to", kind.to_types)) if kind else ():
+        end = edge[side] if isinstance(edge.get(side), Mapping) else {}
+        named = end.get("declared")
+        # A type no pack declares is refused as undeclared instead.
+        if (
+            not isinstance(named, str)
+            or named not in rule_set.types
+            or set(allowed) & set(type_chain(rule_set.types, named))
+        ):
+            continue
+        problems.append(
             Problem(
-                ExitCode.UNDECLARED_EDGE_KIND,
-                f"{pack}/{file}: the rule {rule_name} emits the edge kind {edge['kind']}, which "
-                f"neither {pack} nor a pack it depends on declares",
-                {"pack": pack, "file": file, "rule": str(rule_name), "kind": str(edge["kind"])},
+                ExitCode.EDGE_ILLEGAL,
+                f"{pack}/{file}: the rule {rule.get('rule')} names its {side} end "
+                f"{{declared: {named}}}, and the edge {edge['kind']} allows "
+                f"{', '.join(allowed)} there",
+                {"pack": pack, "file": file, "rule": str(rule.get("rule"))},
             )
-            for edge in [*_emits(rule, "edge"), *intos]
-            if isinstance(edge, Mapping) and edge.get("kind") not in kinds
         )
-        found = rule.get("match")
-        match: Mapping[str, Any] = found if isinstance(found, Mapping) else {}
-        problems.extend(
-            Problem(
-                ExitCode.UNDECLARED_TYPE,
-                f"{pack}/{file}: the rule {rule_name} matches the type {name}, which neither "
-                f"{pack} nor a pack it depends on declares",
-                {"pack": pack, "file": file, "rule": str(rule_name), "type": name},
+    return problems
+
+
+def _illegal_twin_ends(
+    pack: str,
+    file: str,
+    rule: Mapping[str, Any],
+    edge: Mapping[str, Any],
+    kind: EdgeKind | None,
+    twins: NodeRules,
+    rule_set: RuleSet,
+) -> list[Problem]:
+    """A problem for each ``this_node`` end of the edge whose twin has a type the kind does not
+    allow there."""
+    problems: list[Problem] = []
+    twin = twin_type(rule, twins)
+    if kind is None or twin is None:
+        return problems
+    allowed_by_end = (("from", kind.from_types), ("to", kind.to_types))
+    for end, allowed in allowed_by_end:
+        chain = set(type_chain(rule_set.types, twin))
+        if edge.get(end) == "this_node" and not set(allowed) & chain:
+            problems.append(
+                Problem(
+                    ExitCode.EDGE_ILLEGAL,
+                    f"{pack}/{file}: the rule {rule.get('rule')} has an illegal end: "
+                    f"the edge {kind.name} runs {end} this_node, a {twin}, and the kind "
+                    f"allows {', '.join(allowed)} there",
+                    {"pack": pack, "file": file, "rule": str(rule.get("rule"))},
+                )
             )
-            for name in _strings(match.get("node_type"))
-            if name not in types
-        )
-        blocks = [match.get(key) for key in ("unless", "unless_matched")]
-        chains = [match.get("follow"), *(c for b in blocks if isinstance(b, list) for c in b)]
-        steps = [step for chain in chains for step in _steps(chain)]
-        problems.extend(
-            Problem(
-                ExitCode.UNDECLARED_EDGE_KIND,
-                f"{pack}/{file}: the rule {rule_name} follows the edge kind {kind}, which "
-                f"neither {pack} nor a pack it depends on declares",
-                {"pack": pack, "file": file, "rule": str(rule_name), "kind": kind},
-            )
-            for step in steps
-            for key in ("edge", "incoming_edge", "ancestors")
-            for kind in _strings(step.get(key))
-            if kind not in kinds
-        )
     return problems
 
 
@@ -676,59 +791,99 @@ def _illegal_ends(
     for rule in _rules(document):
         for edge in _emits(rule, "edge"):
             kind = rule_set.edge_kinds.get(str(edge.get("kind"))) if _has(edge, "kind") else None
-            end = edge["to"] if isinstance(edge.get("to"), Mapping) else {}
-            for named in [end["type"]] if end.get("type") else _strings(end.get("types")):
-                # A map rule's type from a table value is checked row by row in _table_end_types.
-                if (
-                    not kind
-                    or (rule.get("reads") == "map" and PLACEHOLDER.fullmatch(named))
-                    or set(kind.to_types) & set(type_chain(rule_set.types, named))
-                ):
-                    continue
-                problems.append(
-                    Problem(
-                        ExitCode.EDGE_ILLEGAL,
-                        f"{pack}/{file}: the rule {rule.get('rule')} names its to end a {named}, "
-                        f"and the edge {kind.name} allows {', '.join(kind.to_types)} there",
-                        {"pack": pack, "file": file, "rule": str(rule.get("rule"))},
-                    )
-                )
-            for side, allowed in (("from", kind.from_types), ("to", kind.to_types)) if kind else ():
-                end = edge[side] if isinstance(edge.get(side), Mapping) else {}
-                named = end.get("declared")
-                # A type no pack declares is refused as undeclared instead.
-                if (
-                    not isinstance(named, str)
-                    or named not in rule_set.types
-                    or set(allowed) & set(type_chain(rule_set.types, named))
-                ):
-                    continue
-                problems.append(
-                    Problem(
-                        ExitCode.EDGE_ILLEGAL,
-                        f"{pack}/{file}: the rule {rule.get('rule')} names its {side} end "
-                        f"{{declared: {named}}}, and the edge {edge['kind']} allows "
-                        f"{', '.join(allowed)} there",
-                        {"pack": pack, "file": file, "rule": str(rule.get("rule"))},
-                    )
-                )
+            problems.extend(_illegal_to_types(pack, file, rule, edge, kind, rule_set))
+            problems.extend(_illegal_declared_ends(pack, file, rule, edge, kind, rule_set))
             problems.extend(_illegal_into(pack, file, rule, edge, rule_set))
-            twin = twin_type(rule, twins)
-            if kind is None or twin is None:
-                continue
-            allowed_by_end = (("from", kind.from_types), ("to", kind.to_types))
-            for end, allowed in allowed_by_end:
-                chain = set(type_chain(rule_set.types, twin))
-                if edge.get(end) == "this_node" and not set(allowed) & chain:
-                    problems.append(
-                        Problem(
-                            ExitCode.EDGE_ILLEGAL,
-                            f"{pack}/{file}: the rule {rule.get('rule')} has an illegal end: "
-                            f"the edge {kind.name} runs {end} this_node, a {twin}, and the kind "
-                            f"allows {', '.join(allowed)} there",
-                            {"pack": pack, "file": file, "rule": str(rule.get("rule"))},
-                        )
-                    )
+            problems.extend(_illegal_twin_ends(pack, file, rule, edge, kind, twins, rule_set))
+    return problems
+
+
+def _table_row_problems(
+    pack: str,
+    file: str,
+    rule: Mapping[str, Any],
+    side: str,
+    table: str,
+    rows: Mapping[str, str],
+    kind: str,
+    allowed: Sequence[str],
+    types: set[str],
+    rule_set: RuleSet,
+    packs: Sequence[LoadedPack],
+) -> list[Problem]:
+    """A problem for each row of the table, one end of the rule's edge takes its type from, whose
+    value is no type in ``types`` or a type the edge kind does not allow at that end."""
+    problems: list[Problem] = []
+    for key, value in sorted(rows.items()):
+        adders = [p.name.pack for p in packs if _added_row(p, table, key, value)]
+        row = f"{key}: {value}" + (
+            f", added by {adders[0]} under add_table_rows," if adders else ""
+        )
+        said = (
+            f"{pack}/{file}: the rule {rule.get('rule')} takes the type of its {side} "
+            f"end from the table {table}, whose row {row}"
+        )
+        detail = {"pack": pack, "file": file, "rule": str(rule.get("rule"))}
+        if value not in types:
+            problems.append(
+                Problem(
+                    ExitCode.UNDECLARED_TYPE,
+                    f"{said} names a type neither {pack} nor a pack it depends on declares",
+                    {**detail, "table": table, "key": key},
+                )
+            )
+        elif not set(allowed) & set(type_chain(rule_set.types, value)):
+            problems.append(
+                Problem(
+                    ExitCode.EDGE_ILLEGAL,
+                    f"{said} is a type the edge {kind} does not allow there; it "
+                    f"allows {', '.join(allowed)}",
+                    {**detail, "table": table, "key": key},
+                )
+            )
+    return problems
+
+
+def _edge_table_problems(
+    pack: str,
+    file: str,
+    rule: Mapping[str, Any],
+    edge: Mapping[str, Any],
+    given: Mapping[str, str],
+    types: set[str],
+    rule_set: RuleSet,
+    packs: Sequence[LoadedPack],
+) -> list[Problem]:
+    """The table row problems of each end of the edge whose one type is a placeholder for the
+    value of an ``in_table`` step in ``given``; none when the edge kind is undeclared."""
+    problems: list[Problem] = []
+    tables = rule_set.tables.get(pack, {})
+    kind = rule_set.edge_kinds.get(str(edge.get("kind"))) if _has(edge, "kind") else None
+    if kind is None:
+        return problems
+    for side in ("from", "to"):
+        end = edge.get(side)
+        listed = _strings(end.get("types")) if isinstance(end, Mapping) else []
+        capture = PLACEHOLDER.fullmatch(listed[0]) if len(listed) == 1 else None
+        table = given.get(capture[1]) if capture else None
+        if table is None or table not in tables:
+            continue
+        allowed = kind.to_types if side == "to" else kind.from_types
+        problems.extend(
+            _table_row_problems(
+                pack,
+                file,
+                rule,
+                side,
+                table,
+                tables[table],
+                kind.name,
+                allowed,
+                types,
+                rule_set,
+                packs,
+            )
+        )
     return problems
 
 
@@ -745,7 +900,6 @@ def _table_end_types(
     or a type the edge kind does not allow at that end. The table is the one the pack sees, with
     the rows the loaded ``packs`` add; a row one of them adds names that pack."""
     problems: list[Problem] = []
-    tables = rule_set.tables.get(pack, {})
     for rule in _rules(document):
         found = rule.get("match")
         match: Mapping[str, Any] = found if isinstance(found, Mapping) else {}
@@ -755,45 +909,9 @@ def _table_end_types(
             if isinstance(step.get("in_table"), Mapping)
         }
         for edge in _emits(rule, "edge"):
-            kind = rule_set.edge_kinds.get(str(edge.get("kind"))) if _has(edge, "kind") else None
-            if kind is None:
-                continue
-            for side in ("from", "to"):
-                end = edge.get(side)
-                listed = _strings(end.get("types")) if isinstance(end, Mapping) else []
-                capture = PLACEHOLDER.fullmatch(listed[0]) if len(listed) == 1 else None
-                table = given.get(capture[1]) if capture else None
-                if table is None or table not in tables:
-                    continue
-                allowed = kind.to_types if side == "to" else kind.from_types
-                for key, value in sorted(tables[table].items()):
-                    adders = [p.name.pack for p in packs if _added_row(p, table, key, value)]
-                    row = f"{key}: {value}" + (
-                        f", added by {adders[0]} under add_table_rows," if adders else ""
-                    )
-                    said = (
-                        f"{pack}/{file}: the rule {rule.get('rule')} takes the type of its {side} "
-                        f"end from the table {table}, whose row {row}"
-                    )
-                    detail = {"pack": pack, "file": file, "rule": str(rule.get("rule"))}
-                    if value not in types:
-                        problems.append(
-                            Problem(
-                                ExitCode.UNDECLARED_TYPE,
-                                f"{said} names a type neither {pack} nor a pack it depends on "
-                                "declares",
-                                {**detail, "table": table, "key": key},
-                            )
-                        )
-                    elif not set(allowed) & set(type_chain(rule_set.types, value)):
-                        problems.append(
-                            Problem(
-                                ExitCode.EDGE_ILLEGAL,
-                                f"{said} is a type the edge {kind.name} does not allow there; it "
-                                f"allows {', '.join(allowed)}",
-                                {**detail, "table": table, "key": key},
-                            )
-                        )
+            problems.extend(
+                _edge_table_problems(pack, file, rule, edge, given, types, rule_set, packs)
+            )
     return problems
 
 
@@ -812,6 +930,32 @@ def _intos(edge: object) -> list[Mapping[str, Any]]:
     """The ``boundary`` of each end of an emitted edge that has one."""
     ends = [edge.get(side) for side in ("from", "to")] if isinstance(edge, Mapping) else []
     return [end["boundary"] for end in ends if isinstance(end, Mapping) and "boundary" in end]
+
+
+def _into_reasons(
+    said: str,
+    side: str,
+    end: Mapping[str, Any],
+    into: str,
+    kind: EdgeKind,
+    outer: EdgeKind | None,
+    rule_set: RuleSet,
+) -> list[str]:
+    """The reasons the end's boundary into that type by that kind is illegal, each starting with
+    ``said``; none when it is legal."""
+    if not _boundary_type(rule_set.types, into):
+        return [f"{said}, which no pack declares boundary: true"]
+    if not set(kind.to_types) & set(type_chain(rule_set.types, into)):
+        return [f"{said}, and the edge {kind.name} allows {', '.join(kind.to_types)} there"]
+    named = [end["type"]] if end.get("type") else _strings(end.get("types"))
+    if not named and outer is not None:
+        named = list(outer.to_types if side == "to" else outer.from_types)
+    return [
+        f"{said} by the edge {kind.name}, which allows {', '.join(kind.from_types)} at "
+        f"its from end, and the end is a {t}"
+        for t in named
+        if t in rule_set.types and not set(kind.from_types) & set(type_chain(rule_set.types, t))
+    ]
 
 
 def _illegal_into(
@@ -834,21 +978,7 @@ def _illegal_into(
             f"{pack}/{file}: the rule {rule.get('rule')} marks its {side} end a boundary into "
             f"{into}"
         )
-        if not _boundary_type(rule_set.types, into):
-            reasons = [f"{said}, which no pack declares boundary: true"]
-        elif not set(kind.to_types) & set(type_chain(rule_set.types, into)):
-            reasons = [f"{said}, and the edge {kind.name} allows {', '.join(kind.to_types)} there"]
-        else:
-            named = [end["type"]] if end.get("type") else _strings(end.get("types"))
-            if not named and outer is not None:
-                named = list(outer.to_types if side == "to" else outer.from_types)
-            reasons = [
-                f"{said} by the edge {kind.name}, which allows {', '.join(kind.from_types)} at "
-                f"its from end, and the end is a {t}"
-                for t in named
-                if t in rule_set.types
-                and not set(kind.from_types) & set(type_chain(rule_set.types, t))
-            ]
+        reasons = _into_reasons(said, side, end, into, kind, outer, rule_set)
         problems.extend(
             Problem(
                 ExitCode.EDGE_ILLEGAL,

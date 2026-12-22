@@ -103,7 +103,7 @@ def _call(tmp_path: Path, map_path: Path, out: Path, **kw: Any) -> tuple[Any, st
         "limit": 500,
     }
     args.update(kw)
-    report = slicing.run(tmp_path, {}, out=out, map_path=map_path, **args)
+    report = slicing.run(tmp_path, {}, slicing.SliceOptions(out=out, map_path=map_path, **args))
     return report.exit_code, repr(report.problems) + repr(report.warnings)
 
 

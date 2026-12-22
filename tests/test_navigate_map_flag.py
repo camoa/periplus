@@ -41,7 +41,7 @@ def test_an_unknown_id_suggests_find_alone_on_the_default_map(tmp_path: Path) ->
 
 def test_an_unknown_type_suggests_types_with_the_map_given(tmp_path: Path) -> None:
     given = _write(tmp_path / "other" / "m.json")
-    report = find.run(tmp_path, {}, "a", ["t.none"], 0, given)
+    report = find.run(tmp_path, {}, find.FindOptions("a", ["t.none"], 0, given))
 
     assert any(f"periplus types --map {given} lists them" in w for w in report.warnings)
 

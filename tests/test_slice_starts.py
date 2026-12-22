@@ -94,7 +94,7 @@ def _piece(
     }
     args.update(kw)
     site = _site(root, NODES if nodes is None else nodes, EDGES if edges is None else edges)
-    return slicing.run(site, {}, words, **args)
+    return slicing.run(site, {}, slicing.SliceOptions(words, **args))
 
 
 def _ids(report: slicing.SliceReport) -> list[str]:

@@ -58,15 +58,9 @@ def test_more_than_three_starts_pipe_in_the_command_that_lists_them(tmp_path: Pa
     report = slicing.run(
         _site(tmp_path),
         {},
-        (),
-        (),
-        "both",
-        2,
-        (),
-        1,
-        None,
-        None,
-        from_ids=[ADD, TOTAL, SEND, DEEP],
+        slicing.SliceOptions(
+            (), (), "both", 2, (), 1, None, None, from_ids=[ADD, TOTAL, SEND, DEEP]
+        ),
     )
     lines = _text(report)
 
@@ -97,7 +91,9 @@ def test_from_starts_at_the_ids_alone_and_searches_no_words(tmp_path: Path) -> N
     searched = _piece(tmp_path, "Cart", "add")
     site = _site(tmp_path / "b")
     given = slicing.run(
-        site, {}, (), (), "both", None, (), None, None, None, from_ids=["Cart", "add"]
+        site,
+        {},
+        slicing.SliceOptions((), (), "both", None, (), None, None, None, from_ids=["Cart", "add"]),
     )
 
     assert [s.row.id for s in given.starts] == [CART, ADD]

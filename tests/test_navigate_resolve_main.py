@@ -72,8 +72,8 @@ def test_several_main_things_or_only_parts_are_refused_with_every_candidate(
 def test_slice_takes_the_main_thing_from_from_and_still_searches_a_word(tmp_path: Path) -> None:
     root, name = _root(tmp_path), "Acme\\Billing\\Account"
 
-    picked = slice.run(root, {}, (), [], depth=0, from_ids=[name]).starts
-    searched = slice.run(root, {}, [name], [], depth=0).starts
+    picked = slice.run(root, {}, slice.SliceOptions((), [], depth=0, from_ids=[name])).starts
+    searched = slice.run(root, {}, slice.SliceOptions([name], [], depth=0)).starts
 
     assert [s.row.id for s in picked] == [BILLING]
     assert {BILLING, TYPED} <= {s.row.id for s in searched}

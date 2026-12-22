@@ -313,46 +313,70 @@ def _rule_lines(groups: Sequence[RuleGroup]) -> list[str]:
     return lines
 
 
+def _count_lines(
+    report: DiffReport,
+    things: Mapping[str, Listing[ThingRow]],
+    edges: Mapping[str, Listing[EdgeRow]],
+) -> list[str]:
+    """The two maps, the header fields that differ, and the counts of things by type and of
+    edges by kind for each change."""
+    lines: list[str] = []
+    for name, (path, thing_total, edge_total) in zip(("old", "new"), report.maps, strict=True):
+        counts = f"{amount(thing_total, 'thing')}, {amount(edge_total, 'edge')}"
+        lines.append(f"{name}: {_escape(path)} ({counts})")
+    lines.append(f"header: {', '.join(report.header) or 'same'}")
+    sections: Sequence[tuple[str, Mapping[str, Listing[Any]], Any, str]] = (
+        ("things", things, report.thing_counts or {}, "type"),
+        ("edges", edges, report.edge_counts or {}, "kind"),
+    )
+    for noun, lists, counted, by in sections:
+        lines.append(f"{noun}: " + ", ".join(f"{_total(lists[c])} {c}" for c in CHANGES))
+        lines += [
+            f"  {c} by {by}: "
+            + (
+                find._counted(Counter(dict(counted[c])), by)
+                if report.limit
+                else _counted(counted[c])
+            )
+            for c in CHANGES
+            if counted[c]
+        ]
+    return lines
+
+
+def _change_lines(
+    report: DiffReport,
+    things: Mapping[str, Listing[ThingRow]],
+    edges: Mapping[str, Listing[EdgeRow]],
+) -> list[str]:
+    """Each list, or each rule's lists when grouped by rule, then the ``--limit 0`` hint when
+    any list was cut."""
+    lines: list[str] = []
+    if report.rules is None:
+        for change in CHANGES:
+            lines += _list_lines(f"things {change}", things[change], _thing_line)
+        for change in CHANGES:
+            lines += _list_lines(f"edges {change}", edges[change], _edge_line)
+        cut_any = any(x.truncated for x in [*things.values(), *edges.values()])
+    else:
+        lines += _rule_lines(report.rules)
+        cut_any = any(
+            x.truncated
+            for group in report.rules
+            for x in [*group.things.values(), *group.edges.values()]
+        )
+    lines += ["--limit 0 prints every row"] if cut_any else []
+    return lines
+
+
 def render_text(report: DiffReport) -> str:
     """The two maps, the header fields that differ, the counts of things by type and of edges by
     kind for each change, then each list, or each rule's lists when grouped by rule, a cut one
     ending with how many it showed."""
     lines = ["periplus diff"]
     if not report.problems and report.things is not None and report.edges is not None:
-        for name, (path, things, edges) in zip(("old", "new"), report.maps, strict=True):
-            counts = f"{amount(things, 'thing')}, {amount(edges, 'edge')}"
-            lines.append(f"{name}: {_escape(path)} ({counts})")
-        lines.append(f"header: {', '.join(report.header) or 'same'}")
-        sections: Sequence[tuple[str, Mapping[str, Listing[Any]], Any, str]] = (
-            ("things", report.things, report.thing_counts or {}, "type"),
-            ("edges", report.edges, report.edge_counts or {}, "kind"),
-        )
-        for noun, lists, counted, by in sections:
-            lines.append(f"{noun}: " + ", ".join(f"{_total(lists[c])} {c}" for c in CHANGES))
-            lines += [
-                f"  {c} by {by}: "
-                + (
-                    find._counted(Counter(dict(counted[c])), by)
-                    if report.limit
-                    else _counted(counted[c])
-                )
-                for c in CHANGES
-                if counted[c]
-            ]
-        if report.rules is None:
-            for change in CHANGES:
-                lines += _list_lines(f"things {change}", report.things[change], _thing_line)
-            for change in CHANGES:
-                lines += _list_lines(f"edges {change}", report.edges[change], _edge_line)
-            cut_any = any(x.truncated for x in [*report.things.values(), *report.edges.values()])
-        else:
-            lines += _rule_lines(report.rules)
-            cut_any = any(
-                x.truncated
-                for group in report.rules
-                for x in [*group.things.values(), *group.edges.values()]
-            )
-        lines += ["--limit 0 prints every row"] if cut_any else []
+        lines += _count_lines(report, report.things, report.edges)
+        lines += _change_lines(report, report.things, report.edges)
     lines += [f"warning: {_escape(w)}" for w in report.warnings]
     lines += problem_lines(report.problems)
     return "\n".join(lines) + "\n"

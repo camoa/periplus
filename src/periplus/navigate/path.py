@@ -86,12 +86,10 @@ def _steps(index: MapIndex, node: str, kinds: Collection[str]) -> list[Step]:
     )
 
 
-def shortest_chains(
-    index: MapIndex, source: str, target: str, kinds: Collection[str], limit: int
-) -> tuple[list[list[Step]], int]:
-    """The first ``limit`` shortest chains (0 = all) in step order, and the exact count of them."""
-    if source == target:
-        return [[]], 1
+def _layers(
+    index: MapIndex, source: str, target: str, kinds: Collection[str]
+) -> tuple[dict[str, int], list[list[str]]]:
+    """The distance of each item reached from ``source``, and the layers, until ``target``."""
     distance = {source: 0}
     layer = [source]
     layers = [layer]
@@ -104,8 +102,17 @@ def shortest_chains(
                     reached.append(step.end)
         layer = reached
         layers.append(layer)
-    if target not in distance:
-        return [], 0
+    return distance, layers
+
+
+def _ways(
+    index: MapIndex,
+    target: str,
+    kinds: Collection[str],
+    distance: Mapping[str, int],
+    layers: list[list[str]],
+) -> dict[str, int]:
+    """The count of shortest chains from each item on to ``target``."""
     # ways[x]: the shortest chains from x on to the target, counted from the far layer back.
     ways = {target: 1}
     for layer in reversed(layers[: distance[target]]):
@@ -115,6 +122,19 @@ def shortest_chains(
                 for step in _steps(index, item, kinds)
                 if distance.get(step.end) == distance[item] + 1
             )
+    return ways
+
+
+def _chains(
+    index: MapIndex,
+    source: str,
+    target: str,
+    kinds: Collection[str],
+    limit: int,
+    distance: Mapping[str, int],
+    ways: Mapping[str, int],
+) -> list[list[Step]]:
+    """The first ``limit`` shortest chains (0 = all) from ``source`` to ``target``."""
     chains: list[list[Step]] = []
 
     def extend(node: str, head: list[Step]) -> None:
@@ -130,7 +150,20 @@ def shortest_chains(
                 head.pop()
 
     extend(source, [])
-    return chains, ways[source]
+    return chains
+
+
+def shortest_chains(
+    index: MapIndex, source: str, target: str, kinds: Collection[str], limit: int
+) -> tuple[list[list[Step]], int]:
+    """The first ``limit`` shortest chains (0 = all) in step order, and the exact count of them."""
+    if source == target:
+        return [[]], 1
+    distance, layers = _layers(index, source, target, kinds)
+    if target not in distance:
+        return [], 0
+    ways = _ways(index, target, kinds, distance, layers)
+    return _chains(index, source, target, kinds, limit, distance, ways), ways[source]
 
 
 def run(

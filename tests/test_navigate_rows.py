@@ -434,7 +434,7 @@ def _kind_row(root: Path) -> Any:
 
 
 def _find_row(root: Path) -> Any:
-    return find.run(root, {}, "run", (), 50, _map(root)).matches.items[0]
+    return find.run(root, {}, find.FindOptions("run", (), 50, _map(root))).matches.items[0]
 
 
 def _walk_row(root: Path) -> Any:

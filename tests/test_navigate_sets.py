@@ -13,6 +13,7 @@ from jsonschema import Draft202012Validator
 
 from periplus.cli import main
 from periplus.navigate import diff, extract, sets
+from periplus.navigate.slice import SliceOptions
 from periplus.navigate.slice import run as run_slice
 
 ROOT = Path(__file__).parents[1] / "src/periplus/contract/schema"
@@ -80,7 +81,7 @@ def test_extract_writes_exactly_the_things_and_the_edges_among_them(tmp_path: Pa
 
 def test_extract_writes_what_slice_writes_for_the_same_things(tmp_path: Path) -> None:
     whole = _whole(tmp_path)
-    run_slice(tmp_path, {}, ["f::a"], [], "both", 1, [], 0, Path("slice.json"), whole)
+    run_slice(tmp_path, {}, SliceOptions(["f::a"], [], "both", 1, [], 0, Path("slice.json"), whole))
     held = _ids(tmp_path / "slice.json")[0]
 
     extract.run(tmp_path, {}, held, Path("out.json"), whole)

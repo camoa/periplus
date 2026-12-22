@@ -80,7 +80,7 @@ def _find(
     paths: tuple[str, ...] = (),
     descriptions: str | None = DESCRIPTIONS,
 ) -> find.FindReport:
-    return find.run(root, {}, text, types, limit, _map(root, descriptions), paths)
+    return find.run(root, {}, find.FindOptions(text, types, limit, _map(root, descriptions), paths))
 
 
 # 1. --type repeatable

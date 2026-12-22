@@ -22,14 +22,14 @@ def _ids(report: find.FindReport) -> list[str]:
 
 
 def test_main_things_come_first_then_parts_then_the_rest(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "login", (), 0, site(tmp_path))
+    report = find.run(tmp_path, {}, find.FindOptions("login", (), 0, site(tmp_path)))
 
     # Inside each group as before: the name, then the id, then a description alone; then by id.
     assert _ids(report) == EVERY
     assert [row.group for row in report.matches.items] == (
         ["main"] * 4 + ["part"] * 3 + ["unplaced", "supporting"]
     )
-    assert find.run(tmp_path, {}, "login", (), 0, tmp_path / "map.json") == report
+    assert find.run(tmp_path, {}, find.FindOptions("login", (), 0, tmp_path / "map.json")) == report
 
 
 def test_the_main_rule_is_the_one_undescribed_uses(
@@ -37,7 +37,7 @@ def test_the_main_rule_is_the_one_undescribed_uses(
 ) -> None:
     monkeypatch.setattr(Places, "why_not_main", lambda self, node_id: None)
 
-    report = find.run(tmp_path, {}, "login", (), 0, site(tmp_path))
+    report = find.run(tmp_path, {}, find.FindOptions("login", (), 0, site(tmp_path)))
 
     assert {row.group for row in report.matches.items} == {"main"}
 
@@ -45,14 +45,16 @@ def test_the_main_rule_is_the_one_undescribed_uses(
 def test_several_words_must_each_match_the_name_or_the_description(tmp_path: Path) -> None:
     path = site(tmp_path)
 
-    assert _ids(find.run(tmp_path, {}, "login blocks", (), 0, path)) == [SUBMIT]
-    assert set(_ids(find.run(tmp_path, {}, "login blocks", (), 0, path, any_word=True))) == set(
-        EVERY
-    )
+    assert _ids(find.run(tmp_path, {}, find.FindOptions("login blocks", (), 0, path))) == [SUBMIT]
+    assert set(
+        _ids(find.run(tmp_path, {}, find.FindOptions("login blocks", (), 0, path, any_word=True)))
+    ) == set(EVERY)
 
 
 def test_with_any_word_the_rarest_word_ranks_first(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "login record", (), 0, site(tmp_path), any_word=True)
+    report = find.run(
+        tmp_path, {}, find.FindOptions("login record", (), 0, site(tmp_path), any_word=True)
+    )
 
     # "record" matches two things, "login" nine: a name holding "record" outranks one holding
     # only "login", although "login" was typed first.
@@ -64,7 +66,7 @@ def test_every_word_in_the_name_beats_a_closer_name_with_a_word_only_described(
 ) -> None:
     monkeypatch.setattr(Places, "why_not_main", lambda self, node_id: None)
 
-    report = find.run(tmp_path, {}, "record write", (), 0, site(tmp_path))
+    report = find.run(tmp_path, {}, find.FindOptions("record write", (), 0, site(tmp_path)))
 
     # The method's name is "record" but "write" is only in its description; the call site's id
     # holds both words.
@@ -72,7 +74,9 @@ def test_every_word_in_the_name_beats_a_closer_name_with_a_word_only_described(
 
 
 def test_the_first_line_counts_the_matches_by_group_and_then_by_type(tmp_path: Path) -> None:
-    lines = find.render_text(find.run(tmp_path, {}, "login", (), 0, site(tmp_path))).splitlines()
+    lines = find.render_text(
+        find.run(tmp_path, {}, find.FindOptions("login", (), 0, site(tmp_path)))
+    ).splitlines()
 
     assert lines[:4] == [
         "periplus find: 9 things (4 main, 3 parts, 1 in supporting code, "
@@ -86,8 +90,8 @@ def test_the_first_line_counts_the_matches_by_group_and_then_by_type(tmp_path: P
 
 def test_over_the_budget_the_parts_fold_into_counts_before_a_row_is_cut(tmp_path: Path) -> None:
     path = site(tmp_path)
-    whole = find.render_text(find.run(tmp_path, {}, "login", (), 0, path))
-    report = find.run(tmp_path, {}, "login", (), len(whole) - 1, path)
+    whole = find.render_text(find.run(tmp_path, {}, find.FindOptions("login", (), 0, path)))
+    report = find.run(tmp_path, {}, find.FindOptions("login", (), len(whole) - 1, path))
 
     text = find.render_text(report)
 
@@ -105,7 +109,7 @@ def test_when_counts_do_not_fit_the_main_rows_are_cut_and_the_line_says_so(
     tmp_path: Path,
 ) -> None:
     path = site(tmp_path)
-    text = find.render_text(find.run(tmp_path, {}, "login", (), 10, path))
+    text = find.render_text(find.run(tmp_path, {}, find.FindOptions("login", (), 10, path)))
 
     rows = [line.split("  ")[0] for line in text.splitlines()]
     assert LOGIN in rows
@@ -115,23 +119,29 @@ def test_when_counts_do_not_fit_the_main_rows_are_cut_and_the_line_says_so(
 
 def test_parts_lists_only_what_is_not_main_and_never_folds(tmp_path: Path) -> None:
     path = site(tmp_path)
-    report = find.run(tmp_path, {}, "login", (), 0, path, parts=True)
+    report = find.run(tmp_path, {}, find.FindOptions("login", (), 0, path, parts=True))
 
     assert _ids(report) == [*PARTS, "fn::login_check", "cls::LoginTest"]
-    tight = find.render_text(find.run(tmp_path, {}, "login", (), 10, path, parts=True))
+    tight = find.render_text(
+        find.run(tmp_path, {}, find.FindOptions("login", (), 10, path, parts=True))
+    )
     assert "not listed" not in tight
     assert "showing 1 of 5 things" in tight
 
 
 def test_a_type_never_folds_its_rows(tmp_path: Path) -> None:
-    text = find.render_text(find.run(tmp_path, {}, "login", ("t.call",), 10, site(tmp_path)))
+    text = find.render_text(
+        find.run(tmp_path, {}, find.FindOptions("login", ("t.call",), 10, site(tmp_path)))
+    )
 
     assert "not listed" not in text
     assert "showing 1 of 2 things" in text
 
 
 def test_json_lists_every_match_whatever_the_budget(tmp_path: Path) -> None:
-    document = json.loads(find.render_json(find.run(tmp_path, {}, "login", (), 10, site(tmp_path))))
+    document = json.loads(
+        find.render_json(find.run(tmp_path, {}, find.FindOptions("login", (), 10, site(tmp_path))))
+    )
 
     assert [item["id"] for item in document["items"]] == EVERY
     assert document["items"][4]["group"] == "part"

@@ -6,7 +6,7 @@ from __future__ import annotations
 import shlex
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import KW_ONLY, dataclass, field, replace
 from itertools import groupby
 from pathlib import Path
 from typing import Any
@@ -49,6 +49,7 @@ __all__ = [
     "BUDGET",
     "RENDERERS",
     "EdgeMatch",
+    "FindOptions",
     "FindReport",
     "FindRow",
     "Match",
@@ -258,23 +259,26 @@ def _strip(file: str) -> str:
     return file.removeprefix("./")
 
 
-def run(
-    start: Path,
-    env: Mapping[str, str],
-    text: str,
-    types: Collection[str],
-    limit: int,
-    map_path: Path | None,
-    paths: Collection[str] = (),
-    marks: Collection[str] = (),
-    *,
-    states: Collection[str] = (),
-    any_word: bool = False,
-    parts: bool = False,
-    edges: bool = True,
-    kinds: bool = False,
-    source: bool = True,
-) -> FindReport:
+@dataclass(frozen=True, slots=True)
+class FindOptions:
+    """What ``run`` searches for, where, and how much of it the text keeps."""
+
+    text: str
+    types: Collection[str]
+    limit: int
+    map_path: Path | None
+    paths: Collection[str] = ()
+    marks: Collection[str] = ()
+    _: KW_ONLY
+    states: Collection[str] = ()
+    any_word: bool = False
+    parts: bool = False
+    edges: bool = True
+    kinds: bool = False
+    source: bool = True
+
+
+def run(start: Path, env: Mapping[str, str], options: FindOptions) -> FindReport:
     """Find the things and edges that hold the words of ``text``; a load failure is a problem.
 
     Each word, split at white space, must match a thing's id, attributes or description, or
@@ -284,8 +288,12 @@ def run(
     keeps every node. ``parts`` keeps the things that are not main. An edge is kept when one of
     its ends would be, and matches by its description, by its code line unless ``source`` is
     off, or by its kind's meaning with ``kinds`` or when no thing matched. ``limit`` is the text
-    budget in characters, 0 for none.
+    budget in characters, 0 for none. Each name is a field of ``options``.
     """
+    text, types, limit, map_path = options.text, options.types, options.limit, options.map_path
+    paths, marks, states = options.paths, options.marks, options.states
+    any_word, parts, edges = options.any_word, options.parts, options.edges
+    kinds, source = options.kinds, options.source
     words = list(dict.fromkeys(text.casefold().split())) or [text.casefold()]
     try:
         document = load_document(start, env, map_path)[1]
@@ -313,27 +321,32 @@ def run(
                 report = replace(report, edges=found)
     except HarnessError as error:
         return FindReport(problems=(error.problem(),))
-    again = ["periplus", "find", *([text] if text else [])]
-    for flag, values in (
-        ("--type", types),
-        ("--path", paths),
-        ("--mark", marks),
-        ("--state", states),
-    ):
-        again += [part for value in values for part in (flag, value)]
-    for flag, on in (("--any", any_word), ("--kinds", kinds)):
-        again += [flag] if on else []
-    again += [] if edges else ["--no-edges"]
-    again += [] if source else ["--no-source"]
     return replace(
         report,
         limit=limit,
         fold=not parts and not types,
-        again=tuple(again),
+        again=_again(options),
         map_args=("--map", str(map_path)) if map_path is not None else (),
         problems=problems,
         terms=terms,
     )
+
+
+def _again(options: FindOptions) -> tuple[str, ...]:
+    """The ``periplus find`` command line that asks for ``options`` again."""
+    again = ["periplus", "find", *([options.text] if options.text else [])]
+    for flag, values in (
+        ("--type", options.types),
+        ("--path", options.paths),
+        ("--mark", options.marks),
+        ("--state", options.states),
+    ):
+        again += [part for value in values for part in (flag, value)]
+    for flag, on in (("--any", options.any_word), ("--kinds", options.kinds)):
+        again += [flag] if on else []
+    again += [] if options.edges else ["--no-edges"]
+    again += [] if options.source else ["--no-source"]
+    return tuple(again)
 
 
 def _kept(
@@ -357,6 +370,75 @@ def _kept(
     return not marks or bool(set(marks) & set(index.marks(node_id)))
 
 
+def _absent(index: MapIndex, marks: Collection[str], states: Collection[str]) -> list[str]:
+    """The warnings for asked marks no node carries, then for asked states no node is in."""
+    warnings = []
+    held = sorted(set(index.mark_texts.values()))
+    for mark in sorted(set(marks) - set(held)):
+        known = f"the map's marks: {', '.join(held)}" if held else "the map holds no marks"
+        warnings.append(f"no node carries the mark {mark!r}; {known}")
+    present = sorted({as_text(node["state"]) for node in index.nodes.values()})
+    for state in sorted(set(states) - set(present)):
+        said = f"no node is in the state {state!r}; the map's states: {', '.join(present)}"
+        warnings.append(said)
+    return warnings
+
+
+def _named(terms: Sequence[TermMatch]) -> dict[str, list[str]]:
+    """The names of the matching terms that name each node id, in term order."""
+    named: dict[str, list[str]] = {}
+    for term in terms:
+        for node_id in term.ids:
+            named.setdefault(node_id, []).append(term.name)
+    return named
+
+
+def _ranked(
+    node_id: str,
+    joined: Mapping[str, Match],
+    found: Mapping[str, Mapping[str, Match]],
+    rarest: Sequence[str],
+) -> tuple[tuple[Any, ...], Match]:
+    """The node's rank for each word from the rarest, and its first match; a joined node ranks
+    missing for every word."""
+    if node_id in joined:
+        return (_MISSING,) * len(rarest), joined[node_id]
+    ranks = tuple(found[w][node_id][0] if node_id in found[w] else _MISSING for w in rarest)
+    return ranks, next(found[w][node_id] for w in rarest if node_id in found[w])
+
+
+def _dropped(
+    held: Collection[str],
+    state: str,
+    group: str,
+    marks: Collection[str],
+    states: Collection[str],
+    parts: bool,
+) -> bool:
+    """Whether a row with these marks, state and group lacks the asked marks or states, or is
+    main when only parts are kept."""
+    return bool(
+        (marks and not set(marks) & set(held))
+        or (states and state not in states)
+        or (parts and group == "main")
+    )
+
+
+def _tiers(ranks: Sequence[Any]) -> tuple[int, ...]:
+    """Each rank's tier: 0 below 6, 1 at 6, 2 above."""
+    return tuple(0 if r < 6 else 1 if r == 6 else 2 for r in ranks)
+
+
+def _containers(index: MapIndex, places: Places, rows: Sequence[FindRow]) -> dict[str, str | None]:
+    """The short name of the container of each row that is not main, or None when it has none."""
+    containers: dict[str, str | None] = {}
+    for row in rows:
+        if row.group != "main":
+            held_by = _container(index, places, row.id, "container")
+            containers[row.id] = None if held_by is None else places.names.short(held_by)
+    return containers
+
+
 def _things(
     index: MapIndex,
     places: Places,
@@ -374,23 +456,13 @@ def _things(
     one that matches fewest things, a name before a description alone, then ``search``'s rank,
     then the id. A thing a matching term names joins them, after those the words found."""
     wanted, prefixes, warnings = narrowing(index, types, paths)
-    held = sorted(set(index.mark_texts.values()))
-    for mark in sorted(set(marks) - set(held)):
-        known = f"the map's marks: {', '.join(held)}" if held else "the map holds no marks"
-        warnings.append(f"no node carries the mark {mark!r}; {known}")
-    present = sorted({as_text(node["state"]) for node in index.nodes.values()})
-    for state in sorted(set(states) - set(present)):
-        said = f"no node is in the state {state!r}; the map's states: {', '.join(present)}"
-        warnings.append(said)
+    warnings.extend(_absent(index, marks, states))
     described = {i: entry["text"] for i, entry in (told.get("nodes") or {}).items()}
     found = {w: {m[1]: m for m in search(index, w, wanted, prefixes, described)} for w in words}
     rarest = sorted(words, key=lambda w: (len(found[w]), w))
     hits = [set(found[w]) for w in rarest]
     ids = set.union(*hits) if any_word else set.intersection(*hits)
-    named: dict[str, list[str]] = {}
-    for term in terms:
-        for node_id in term.ids:
-            named.setdefault(node_id, []).append(term.name)
+    named = _named(terms)
     joined: dict[str, Match] = {
         node_id: (_MISSING, node_id, index.nodes[node_id], None)
         for node_id in set(named) - ids
@@ -398,11 +470,7 @@ def _things(
     }
     keyed = []
     for node_id in ids | set(joined):
-        if node_id in joined:
-            ranks, first = (_MISSING,) * len(rarest), joined[node_id]
-        else:
-            ranks = tuple(found[w][node_id][0] if node_id in found[w] else _MISSING for w in rarest)
-            first = next(found[w][node_id] for w in rarest if node_id in found[w])
+        ranks, first = _ranked(node_id, joined, found, rarest)
         group = places.why_not_main(node_id) or "main"
         row = replace(
             found_row(first, described),
@@ -411,20 +479,11 @@ def _things(
             group=group,
             terms=tuple(named.get(node_id, ())),
         )
-        if (
-            (marks and not set(marks) & set(row.marks))
-            or (states and row.state not in states)
-            or (parts and group == "main")
-        ):
+        if _dropped(row.marks, row.state, group, marks, states, parts):
             continue
-        tiers = tuple(0 if r < 6 else 1 if r == 6 else 2 for r in ranks)
-        keyed.append(((_GROUPS.index(group), tiers, ranks, node_id), row))
+        keyed.append(((_GROUPS.index(group), _tiers(ranks), ranks, node_id), row))
     rows = [row for _, row in sorted(keyed, key=lambda pair: pair[0])]
-    containers: dict[str, str | None] = {}
-    for row in rows:
-        if row.group != "main":
-            held_by = _container(index, places, row.id, "container")
-            containers[row.id] = None if held_by is None else places.names.short(held_by)
+    containers = _containers(index, places, rows)
     by_type = dict(sorted(Counter(row.type for row in rows).items()))
     return FindReport(cut(rows, 0), by_type, containers=containers, warnings=tuple(warnings))
 

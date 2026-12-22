@@ -77,7 +77,7 @@ def _site(root: Path, causes: bool = True) -> Path:
 
 
 def _slice(root: Path, *ids: str, **kw: Any) -> slicing.SliceReport:
-    return slicing.run(root, {}, (), (), from_ids=ids, **kw)
+    return slicing.run(root, {}, slicing.SliceOptions((), (), from_ids=ids, **kw))
 
 
 @pytest.mark.parametrize(
@@ -306,7 +306,7 @@ def test_a_slice_of_many_starts_and_a_long_map_path_still_prints_walk_rows(
     tmp_path: Path,
 ) -> None:
     deep = _many(tmp_path.joinpath(*["folder" * 40] * 5, "map.json"))
-    report = slicing.run(tmp_path, {}, ["token"], (), map_path=deep)
+    report = slicing.run(tmp_path, {}, slicing.SliceOptions(["token"], (), map_path=deep))
     lines = slicing.render_text(report).splitlines()
 
     assert len(report.starts) == 12

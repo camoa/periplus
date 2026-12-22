@@ -81,7 +81,7 @@ def _run(root: Path, *words: str, **kw: Any) -> slicing.SliceReport:
         "map_path": None,
     }
     args.update(kw)
-    return slicing.run(root, {}, words, **args)
+    return slicing.run(root, {}, slicing.SliceOptions(words, **args))
 
 
 def _piece(root: Path, *words: str, **kw: Any) -> slicing.SliceReport:

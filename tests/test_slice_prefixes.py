@@ -44,7 +44,9 @@ def planted(tmp_path: Path) -> Path:
 def _run(tmp_path: Path, planted: Path, prefixes: tuple[str, ...], out: Path) -> Any:
     from periplus.navigate import slice as slicing
 
-    return slicing.run(tmp_path, {}, (), prefixes, "both", 1, (), 500, out, planted)
+    return slicing.run(
+        tmp_path, {}, slicing.SliceOptions((), prefixes, "both", 1, (), 500, out, planted)
+    )
 
 
 def test_slice_with_two_prefixes_keeps_the_nodes_under_both_wo6(

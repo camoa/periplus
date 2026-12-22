@@ -82,7 +82,7 @@ def test_show_prints_the_attributes_on_the_edge_row(tmp_path: Path) -> None:
 
 
 def test_find_matches_an_edge_by_an_attribute_value(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "#fix", (), 0, _map(tmp_path))
+    report = find.run(tmp_path, {}, find.FindOptions("#fix", (), 0, _map(tmp_path)))
     document = json.loads(find.render_json(report))
 
     assert [(e.target, e.matched, e.matched_attribute) for e in report.edges] == [
@@ -101,7 +101,7 @@ def test_find_matches_an_edge_by_an_attribute_value(tmp_path: Path) -> None:
 
 
 def test_find_matches_no_edge_whose_attributes_lack_the_words(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "#nothing", (), 0, _map(tmp_path))
+    report = find.run(tmp_path, {}, find.FindOptions("#nothing", (), 0, _map(tmp_path)))
 
     assert report.edges == ()
 
@@ -133,7 +133,11 @@ def test_the_raw_walk_prints_the_attributes_after_the_kind(tmp_path: Path) -> No
 
 
 def test_slice_tags_each_linked_name_and_carries_the_attributes(tmp_path: Path) -> None:
-    report = slicing.run(tmp_path, {}, [BUILD], (), "both", None, (), None, None, _map(tmp_path))
+    report = slicing.run(
+        tmp_path,
+        {},
+        slicing.SliceOptions([BUILD], (), "both", None, (), None, None, _map(tmp_path)),
+    )
     document = json.loads(slicing.render_json(report))
 
     assert _line(slicing.render_text(report), "registers ->").strip() == (

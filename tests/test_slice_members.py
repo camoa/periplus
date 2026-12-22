@@ -78,7 +78,7 @@ def _piece(root: Path, *ids: str, **kw: Any) -> slicing.SliceReport:
         "map_path": None,
     }
     args.update(kw)
-    return slicing.run(root, {}, ids, **args)
+    return slicing.run(root, {}, slicing.SliceOptions(ids, **args))
 
 
 def test_the_walk_never_goes_through_a_container(tmp_path: Path) -> None:

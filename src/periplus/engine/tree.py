@@ -50,6 +50,50 @@ STEPS = {
 }
 
 
+def _bound_first_segment(written: str, separator: str, bindings: Mapping[str, str]) -> str | None:
+    """The bound target of the name's first segment joined with the rest; ``None`` when unbound."""
+    first, _, rest = written.partition(separator) if separator else (written, "", "")
+    if first in bindings:
+        return separator.join(part for part in (bindings[first], rest) if part)
+    return None
+
+
+def _last_segment_value(written: str, separator: str, table: Mapping[str, str]) -> str | None:
+    """The value ``table`` holds for the name's last segment; ``None`` when it holds none."""
+    segment = written.split(separator)[-1] if separator else written
+    if segment in table:
+        return table[segment]
+    return None
+
+
+def _apply_step(
+    kind: str,
+    argument: str,
+    written: str,
+    separator: str,
+    bindings: Mapping[str, str],
+    values: Mapping[str, str],
+    tables: Mapping[str, Mapping[str, str]],
+) -> str | None:
+    """The name one step gives; ``None`` when the step does not hold."""
+    if kind == "full_if_prefixed" and written.startswith(argument):
+        return written.removeprefix(argument)
+    if kind == "bound_first_segment":
+        bound = _bound_first_segment(written, separator, bindings)
+        if bound is not None:
+            return bound
+    if kind == "lookup_last_segment_in":
+        looked_up = _last_segment_value(written, separator, tables.get(argument, {}))
+        if looked_up is not None:
+            return looked_up
+    bare = kind == "prefix_bare_with" and not (separator and separator in written)
+    if (kind == "prefix_with" or bare) and argument in values:
+        return separator.join(part for part in (values[argument], written) if part)
+    if kind == "as_written":
+        return written
+    return None
+
+
 def resolve_name(
     written: str,
     steps: Sequence[Step],
@@ -70,21 +114,9 @@ def resolve_name(
     ``tables`` it names and gives that key's value alone. ``as_written`` always holds.
     """
     for kind, argument in steps:
-        if kind == "full_if_prefixed" and written.startswith(argument):
-            return written.removeprefix(argument)
-        if kind == "bound_first_segment":
-            first, _, rest = written.partition(separator) if separator else (written, "", "")
-            if first in bindings:
-                return separator.join(part for part in (bindings[first], rest) if part)
-        if kind == "lookup_last_segment_in":
-            segment = written.split(separator)[-1] if separator else written
-            if segment in tables.get(argument, {}):
-                return tables[argument][segment]
-        bare = kind == "prefix_bare_with" and not (separator and separator in written)
-        if (kind == "prefix_with" or bare) and argument in values:
-            return separator.join(part for part in (values[argument], written) if part)
-        if kind == "as_written":
-            return written
+        name = _apply_step(kind, argument, written, separator, bindings, values, tables)
+        if name is not None:
+            return name
     return None
 
 
@@ -363,6 +395,58 @@ def parse_file(
     return replace(parsed, imports=imports)
 
 
+def _bound_name(
+    rule: ImportRule, named: Mapping[str, Node | None], path: str, grammar: Grammar
+) -> str | None:
+    """The name the first of the rule's name sources gives a clause; ``None`` when none gives one
+    or the name is an unbound alias."""
+    for source in rule.names:
+        node = named.get(source)
+        if node is not None:
+            return None if text_of(node) in rule.unbound_aliases else text_of(node)
+        if source in ("last_segment", "path"):
+            return path if source == "path" else path.rsplit(grammar.separator, 1)[-1]
+    return None
+
+
+def _clause_binding(
+    clause: Node,
+    declaration: Node,
+    rule: ImportRule,
+    grammar: Grammar,
+    values: Mapping[str, str],
+    prefix: str | None,
+) -> tuple[str, str] | None:
+    """The normalized name one import clause binds and its path; ``None`` when the clause is
+    skipped, writes no path or gets no name. ``prefix`` is the group's prefix, or ``None``."""
+    facts = dict(rule.facts)
+    skip = facts.get(rule.skip_when, "")
+    if skip and clause.child_by_field_name(skip) is not None:
+        return None
+    named = {
+        s: clause.child_by_field_name(facts[s]) or declaration.child_by_field_name(facts[s])
+        for s in rule.names
+        if s in facts
+    }
+    path = next(
+        (
+            text_of(c)
+            for c in clause.children
+            if c.type in grammar.written and c not in named.values()
+        ),
+        None,
+    )
+    if path is None:
+        return None
+    if prefix is not None:
+        path = grammar.separator.join((prefix, path))
+    path = path.removeprefix(rule.strip_prefix)
+    name = _bound_name(rule, named, path, grammar)
+    if name is None:
+        return None
+    return reshape(name, rule.normalize, values=values), path
+
+
 def _bound(
     declaration: Node, rule: ImportRule, grammar: Grammar, values: Mapping[str, str]
 ) -> dict[str, str]:
@@ -381,39 +465,12 @@ def _bound(
         for clause in holder.children
         if clause.type == rule.clause
     ]
+    group_prefix = prefix if groups and rule.prefix_from_group else None
     bound: dict[str, str] = {}
     for clause in clauses:
-        if skip and clause.child_by_field_name(skip) is not None:
-            continue
-        named = {
-            s: clause.child_by_field_name(facts[s]) or declaration.child_by_field_name(facts[s])
-            for s in rule.names
-            if s in facts
-        }
-        path = next(
-            (
-                text_of(c)
-                for c in clause.children
-                if c.type in grammar.written and c not in named.values()
-            ),
-            None,
-        )
-        if path is None:
-            continue
-        if groups and rule.prefix_from_group:
-            path = grammar.separator.join((prefix, path))
-        path = path.removeprefix(rule.strip_prefix)
-        name = None
-        for source in rule.names:
-            node = named.get(source)
-            if node is not None:
-                name = None if text_of(node) in rule.unbound_aliases else text_of(node)
-                break
-            if source in ("last_segment", "path"):
-                name = path if source == "path" else path.rsplit(grammar.separator, 1)[-1]
-                break
-        if name is not None:
-            bound[reshape(name, rule.normalize, values=values)] = path
+        binding = _clause_binding(clause, declaration, rule, grammar, values, group_prefix)
+        if binding is not None:
+            bound[binding[0]] = binding[1]
     return bound
 
 

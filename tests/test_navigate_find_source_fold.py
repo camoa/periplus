@@ -42,7 +42,7 @@ def _edge_text(report: find.FindReport) -> list[str]:
 
 
 def test_edges_at_one_code_line_print_as_one_row(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "zap", (), 0, _site(tmp_path), edges=True)
+    report = find.run(tmp_path, {}, find.FindOptions("zap", (), 0, _site(tmp_path), edges=True))
 
     assert find.render_text(report).splitlines()[0] == "periplus find: 0 things, 4 matching edges"
     assert _edge_text(report) == [
@@ -54,7 +54,7 @@ def test_edges_at_one_code_line_print_as_one_row(tmp_path: Path) -> None:
 
 
 def test_more_than_three_edges_at_one_line_print_their_count_by_kind(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "zip", (), 0, _site(tmp_path))
+    report = find.run(tmp_path, {}, find.FindOptions("zip", (), 0, _site(tmp_path)))
 
     assert find.render_text(report).splitlines()[0] == "periplus find: 0 things, 5 matching edges"
     assert _edge_text(report) == [
@@ -64,7 +64,7 @@ def test_more_than_three_edges_at_one_line_print_their_count_by_kind(tmp_path: P
 
 
 def test_json_and_ids_keep_every_edge(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, "zap", (), 0, _site(tmp_path))
+    report = find.run(tmp_path, {}, find.FindOptions("zap", (), 0, _site(tmp_path)))
 
     assert len(json.loads(find.render_json(report))["edges"]) == 4
     assert find.listed(report) == [CS, A, B, C]

@@ -129,7 +129,7 @@ def _piece(root: Path, *ids: str, **kw: Any) -> slicing.SliceReport:
         "map_path": None,
     }
     args.update(kw)
-    return slicing.run(_site(root), {}, ids, **args)
+    return slicing.run(_site(root), {}, slicing.SliceOptions(ids, **args))
 
 
 def _text(report: slicing.SliceReport) -> list[str]:
@@ -240,7 +240,9 @@ def test_the_footer_names_the_kinds_with_most_rows_left_out_and_counts_the_rest(
         ],
     }
     (tmp_path / ".periplus" / "map.json").write_text(json.dumps(document), encoding="utf-8")
-    report = slicing.run(tmp_path, {}, ["hub"], (), "both", 1, (), 1, None, None)
+    report = slicing.run(
+        tmp_path, {}, slicing.SliceOptions(["hub"], (), "both", 1, (), 1, None, None)
+    )
     lines = _text(report)
 
     assert (
