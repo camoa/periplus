@@ -5,6 +5,7 @@ which files a rule picks."""
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -696,3 +697,74 @@ def test_the_finished_map_asks_each_type_once_for_the_ids_a_rule_matches(
     one = len(calls)
     assert matched(50) == sorted(f"t.a::{n}" for n in range(50))
     assert len(calls) == one
+
+
+class _CountedRule(dict):
+    """A rule entry that counts each read of a key."""
+
+    reads = 0
+
+    def get(self, key, default=None):
+        _CountedRule.reads += 1
+        return super().get(key, default)
+
+
+def _entry(match: object, node_type: str = "t.a") -> _CountedRule:
+    return _CountedRule(match=match, id="x", emits=[{"node": {"type": node_type}}])
+
+
+def test_an_edge_rule_s_twin_is_found_without_reading_every_node_rule() -> None:
+    """Finding the twins of a pack's rules reads a few node rules per rule, not all of them."""
+
+    def reads(count: int) -> int:
+        entries = [_entry({"name": f"n{n}"}) for n in range(count)]
+        nodes = packload_module.node_rules(entries)
+        _CountedRule.reads = 0
+        for n, entry in enumerate(entries):
+            edge = _CountedRule(match={"name": f"n{n}"}, id="x", emits=[{"edge": {}}])
+            assert packload_module.twin_type(edge, nodes) == "t.a"
+            assert packload_module.twin_type(entry, nodes) is None
+        return _CountedRule.reads
+
+    assert reads(400) <= 400 * 40
+
+
+def test_an_edge_rule_s_twin_is_the_first_equal_node_rule_and_never_itself() -> None:
+    first = _entry({"name": "a"}, "t.first")
+    second = _entry({"name": "a"}, "t.second")
+    other = _entry({"name": "b"}, "t.other")
+    nodes = packload_module.node_rules([other, first, second])
+    assert packload_module.twin_type(dict(match={"name": "a"}, id="x"), nodes) == "t.first"
+    assert packload_module.twin_type(first, nodes) == "t.second"
+    assert packload_module.twin_type(dict(match={"name": "a"}, id="y"), nodes) is None
+    assert packload_module.twin_type(dict(match={"name": "c"}, id="x"), nodes) is None
+
+
+def test_an_edge_rule_s_twin_matches_values_that_compare_equal() -> None:
+    """``1``, ``1.0`` and ``True`` are equal values, so a rule that writes one twins one that
+    writes another, as ``==`` says; a list matches only in the same order."""
+    nodes = packload_module.node_rules(
+        [_entry({"depth": 1, "names": ["a", "b"]}, "t.one"), _entry({"names": ["b", "a"]}, "t.two")]
+    )
+    edge = dict(match={"depth": True, "names": ["a", "b"]}, id="x")
+    assert packload_module.twin_type(edge, nodes) == "t.one"
+    assert (
+        packload_module.twin_type(dict(match={"depth": 1.0, "names": ["a", "b"]}, id="x"), nodes)
+        == "t.one"
+    )
+    assert packload_module.twin_type(dict(match={"names": ["b", "a"]}, id="x"), nodes) == "t.two"
+
+
+def test_a_pattern_is_compiled_once_and_a_bad_one_raises_each_time() -> None:
+    """A rutter holds more patterns than ``re`` keeps compiled, so a pattern seen again after
+    many others is still not compiled again."""
+    from periplus.engine.pattern import compile_pattern
+
+    first = compile_pattern(r"(?<word>\w+)-x")
+    for n in range(2000):
+        compile_pattern(rf"(?<word>\w+)-{n}")
+    assert compile_pattern(r"(?<word>\w+)-x") is first
+    assert compile_pattern(r"(?<word>\w+)-x").groupindex == {"word": 1}
+    for _ in range(2):
+        with pytest.raises(re.error):
+            compile_pattern(r"(unclosed")

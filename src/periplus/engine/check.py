@@ -13,6 +13,7 @@ from typing import Any
 from periplus.engine.emit import TYPE_CONFLICT, _boundary_type, type_chain
 from periplus.engine.packload import (
     PLACEHOLDER,
+    NodeRules,
     RuleSet,
     declared_values,
     load_rules,
@@ -665,7 +666,7 @@ def _illegal_ends(
     pack: str,
     file: str,
     document: Mapping[str, Any],
-    twins: Sequence[tuple[Mapping[str, Any], str]],
+    twins: NodeRules,
     rule_set: RuleSet,
 ) -> list[Problem]:
     """The edge rules whose ``this_node`` end has a twin of a type the kind does not allow there,

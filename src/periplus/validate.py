@@ -54,6 +54,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError, best_match
 from ruamel.yaml.error import YAMLError
 
+from periplus import checked_rutters
 from periplus.engine.select import folder_problems, reachable
 from periplus.errors import ExitCode, Problem
 from periplus.manifest import MANIFEST_FILENAME, LoadedPack, resolve_pack_order
@@ -383,28 +384,44 @@ def _check_directory(
     rutter such as ``drupal_basic``, and the reason to say so here is that a reader should not move
     it back. The result
     is kept in ``pack.checked``, so a second check of one ``LoadedPack`` in a run validates nothing
-    again; the read problems go to ``problems`` on every call.
+    again; the read problems go to ``problems`` on every call. A bundled rutter that
+    ``checked_rutters`` lists passed this check when the package was built, so it is not checked
+    again; each of its readable files is still named.
     """
     if not pack.checked:
-        manifest = Draft202012Validator(_schema(MANIFEST_SCHEMA))
-        pack_file = Draft202012Validator(_schema(PACK_FILE_SCHEMA))
-        checked: list[str] = []
-        errors: list[SchemaError] = []
-        for relative, document, readable, _ in pack_files(pack):
-            # `readable`, and never `document is None`. A file that would not parse and a file that
-            # parsed and holds `null` both give a document of `None`, and reading the second as the
-            # first is how an empty file, a comment-only file and one holding `--- null` were
-            # dropped from a run with no record: unchecked, unreported, and the command exiting 0.
-            # A null document is a schema error the shipped schema already expresses, so it goes to
-            # the validator like any other and comes back as `null is not of type 'object'`.
-            if not readable:
-                continue
-            checked.append(relative)
-            validator = manifest if relative.rsplit("/", 1)[-1] == MANIFEST_FILENAME else pack_file
-            errors.extend(_error(relative, found) for found in validator.iter_errors(document))
-        pack.checked.append((tuple(sorted(checked)), tuple(sorted(_once(errors), key=_sort_key))))
+        if checked_rutters.fingerprint(pack.directory) in checked_rutters.shipped():
+            files = pack_files(pack)
+            pack.checked.append((tuple(sorted(r for r, _, readable, _ in files if readable)), ()))
+        else:
+            checked, errors, _ = _validated(pack)
+            pack.checked.append((checked, errors))
     problems.extend(problem for *_, unread in pack_files(pack) for problem in unread)
     return pack.checked[0]
+
+
+def _validated(
+    pack: LoadedPack,
+) -> tuple[tuple[str, ...], tuple[SchemaError, ...], tuple[Problem, ...]]:
+    """Each readable file of the pack, the schema errors in all of them with one sort, and the
+    problems reading them gave."""
+    manifest = Draft202012Validator(_schema(MANIFEST_SCHEMA))
+    pack_file = Draft202012Validator(_schema(PACK_FILE_SCHEMA))
+    checked: list[str] = []
+    errors: list[SchemaError] = []
+    for relative, document, readable, _ in pack_files(pack):
+        # `readable`, and never `document is None`. A file that would not parse and a file that
+        # parsed and holds `null` both give a document of `None`, and reading the second as the
+        # first is how an empty file, a comment-only file and one holding `--- null` were
+        # dropped from a run with no record: unchecked, unreported, and the command exiting 0.
+        # A null document is a schema error the shipped schema already expresses, so it goes to
+        # the validator like any other and comes back as `null is not of type 'object'`.
+        if not readable:
+            continue
+        checked.append(relative)
+        validator = manifest if relative.rsplit("/", 1)[-1] == MANIFEST_FILENAME else pack_file
+        errors.extend(_error(relative, found) for found in validator.iter_errors(document))
+    unread = tuple(problem for *_, unread in pack_files(pack) for problem in unread)
+    return tuple(sorted(checked)), tuple(sorted(_once(errors), key=_sort_key)), unread
 
 
 def _schema(name: str) -> Mapping[str, object]:

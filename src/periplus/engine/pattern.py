@@ -60,10 +60,12 @@ def _named_groups(expression: str) -> str:
     return "".join(out)
 
 
+@lru_cache(maxsize=8192)
 def compile_pattern(expression: str) -> re.Pattern[str]:
     """The expression as a compiled pattern. Raises ``re.error`` when it does not compile.
 
-    A pack's patterns are Python ``re`` patterns, as the rules spec says.
+    A pack's patterns are Python ``re`` patterns, as the rules spec says. Kept compiled, because
+    a rutter holds more patterns than ``re`` keeps, and a map compiles each many times.
     """
     return re.compile(_named_groups(expression))
 

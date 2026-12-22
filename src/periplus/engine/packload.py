@@ -2494,21 +2494,52 @@ def node_types(rule: Mapping[str, Any]) -> list[str]:
     return [str(emit["node"]["type"]) for emit in rule.get("emits", []) if "node" in emit]
 
 
-def node_rules(entries: Iterable[Mapping[str, Any]]) -> list[tuple[Mapping[str, Any], str]]:
+@dataclass(frozen=True, slots=True)
+class NodeRules:
+    """Each rule entry of a pack that emits a node, in order, with the type of its first node, and
+    the positions of those entries grouped by the text their ``match``, ``id`` and ``in`` hold."""
+
+    entries: tuple[tuple[Mapping[str, Any], str], ...]
+    by_texts: Mapping[tuple[str, ...], tuple[int, ...]]
+
+
+def _texts(value: object) -> list[str]:
+    """Each string a document holds, its keys included. Two documents that are equal hold the same
+    strings, since a string equals only a string."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Mapping):
+        return [t for key, item in value.items() for t in (*_texts(key), *_texts(item))]
+    if isinstance(value, list | tuple):
+        return [t for item in value for t in _texts(item)]
+    return []
+
+
+def _twin_key(rule: Mapping[str, Any]) -> tuple[str, ...]:
+    """The strings the rule's ``match``, ``id`` and ``in`` hold, sorted, each key apart."""
+    return tuple(
+        text for key in ("match", "id", "in") for text in (key, *sorted(_texts(rule.get(key))))
+    )
+
+
+def node_rules(entries: Iterable[Mapping[str, Any]]) -> NodeRules:
     """Each rule entry that emits a node, in order, with the type of its first node."""
-    return [(entry, nodes[0]) for entry in entries if (nodes := node_types(entry))]
+    found = tuple((entry, nodes[0]) for entry in entries if (nodes := node_types(entry)))
+    by_texts: dict[tuple[str, ...], list[int]] = {}
+    for position, (entry, _) in enumerate(found):
+        by_texts.setdefault(_twin_key(entry), []).append(position)
+    return NodeRules(found, {key: tuple(places) for key, places in by_texts.items()})
 
 
-def twin_type(
-    rule: Mapping[str, Any], nodes: Sequence[tuple[Mapping[str, Any], str]]
-) -> str | None:
+def twin_type(rule: Mapping[str, Any], nodes: NodeRules) -> str | None:
     """The node type of the edge rule's twin, or ``None`` when it has none.
 
     The twin is the first other rule of the same pack that emits a node and whose ``match``, ``id``
     and ``in`` equal the edge rule's as documents. ``nodes`` is ``node_rules`` of every rule entry
-    of that pack.
+    of that pack. Only the entries that hold the same strings are compared.
     """
-    for other, first in nodes:
+    for position in nodes.by_texts.get(_twin_key(rule), ()):
+        other, first = nodes.entries[position]
         if other is not rule and all(
             other.get(key) == rule.get(key) for key in ("match", "id", "in")
         ):
@@ -2516,9 +2547,7 @@ def twin_type(
     return None
 
 
-def _with_twin(
-    rule: Rule, item: Mapping[str, Any], nodes: Sequence[tuple[Mapping[str, Any], str]]
-) -> Rule:
+def _with_twin(rule: Rule, item: Mapping[str, Any], nodes: NodeRules) -> Rule:
     """An edge rule, given the type of its twin node rule."""
     if not (rule.supported and rule.edges):
         return rule
