@@ -644,6 +644,7 @@ def test_a_rule_s_packs_are_worked_out_once_whatever_the_number_of_files(
     assert counted(1) == counted(3)
 
 
+@pytest.mark.fresh_rutters
 def test_each_yaml_file_of_a_run_is_parsed_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
