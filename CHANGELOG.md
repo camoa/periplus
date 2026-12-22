@@ -3,6 +3,16 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.1] - 2026-12-22
+
+### Fixed
+
+- `periplus map` no longer slows down on an unresolved or referenced name that holds a long run of marks, such as dashes. The check for a name that differs from a mapped one only by the marks at its ends took time that grew with the square of the run. It is linear now, and its result is the same.
+
+### Changed
+
+- The rule runners, the rule loader, `periplus slice` and the command line are split into smaller functions, and a few repeated texts are named once. Nothing they do changes: a map, its report and the help text are the same as in 0.14.0.
+
 ## [0.14.0] - 2026-12-14
 
 ### Added

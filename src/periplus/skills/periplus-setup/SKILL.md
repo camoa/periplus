@@ -66,7 +66,7 @@ packs:
 
 - **Present, and no rutter covers it.** Say so plainly, and name the files the map will not
   hold. A Python project is one: no bundled rutter reads Python. The
-  [example rutters](https://github.com/camoa/periplus/blob/v0.14.0/examples/second-stack/packs),
+  [example rutters](https://github.com/camoa/periplus/blob/v0.14.1/examples/second-stack/packs),
   one of them for Python, can be copied into `.periplus/packs`. A new rutter is the periplus-rutter skill's work. Never
   pin a rutter the project gives no evidence for.
 
@@ -148,8 +148,8 @@ in plain words:
 - any pinned rutter that found nothing, any skipped match and any file that did not parse;
 - that a map holds what its rutters look for, so a link no rule reads is not in it.
 
-[Reading the map report](https://github.com/camoa/periplus/blob/v0.14.0/docs/map-report-guide.md)
-explains each part, and [Judging a map](https://github.com/camoa/periplus/blob/v0.14.0/docs/mapping-quality.md)
+[Reading the map report](https://github.com/camoa/periplus/blob/v0.14.1/docs/map-report-guide.md)
+explains each part, and [Judging a map](https://github.com/camoa/periplus/blob/v0.14.1/docs/mapping-quality.md)
 says how far to trust it.
 
 ## 7. Say what to commit and what comes next

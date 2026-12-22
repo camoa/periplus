@@ -32,7 +32,7 @@ attribute on each node with that edge: one mark rule per node type the edge can 
 on a parent type, such as `php.callable`, that the edge kind and attribute name. The pattern node
 may carry `instead` and `removed_in`. A mark is a pointer, not a verdict: a rule sees a shape, not
 the intent.
-[Mark old code](https://github.com/camoa/periplus/blob/v0.14.0/docs/rutter-author-guide.md#mark-old-code)
+[Mark old code](https://github.com/camoa/periplus/blob/v0.14.1/docs/rutter-author-guide.md#mark-old-code)
 gives the shape with a complete example.
 
 ## The loop
