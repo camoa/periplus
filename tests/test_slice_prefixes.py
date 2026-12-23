@@ -45,7 +45,7 @@ def _run(tmp_path: Path, planted: Path, prefixes: tuple[str, ...], out: Path) ->
     from periplus.navigate import slice as slicing
 
     return slicing.run(
-        tmp_path, {}, slicing.SliceOptions((), prefixes, "both", 1, (), 500, out, planted)
+        tmp_path, slicing.SliceOptions((), prefixes, "both", 1, (), 500, out, planted)
     )
 
 

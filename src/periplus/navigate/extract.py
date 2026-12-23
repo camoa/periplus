@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,13 +33,11 @@ class ExtractReport:
         return min((problem.code for problem in self.problems), default=ExitCode.OK)
 
 
-def run(
-    start: Path, env: Mapping[str, str], ids: Sequence[str], out: Path, map_path: Path | None
-) -> ExtractReport:
+def run(start: Path, ids: Sequence[str], out: Path, map_path: Path | None) -> ExtractReport:
     """Write the things ``ids`` name and the edges between two of them to ``out``, in the form
     ``slice --out`` writes. Nothing is walked; an id that names no node writes nothing."""
     try:
-        path, document = load_document(start, env, map_path)
+        path, document = load_document(start, map_path)
         target = start / out
         if target.resolve() == path.resolve():
             message = f"--out {target} is the map being read; choose another file"

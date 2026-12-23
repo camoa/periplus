@@ -64,7 +64,7 @@ def _write(root: Path, described: str = DESCRIBED) -> Path:
 
 
 def test_the_whole_map_counts_main_things_by_file(tmp_path: Path) -> None:
-    report = undescribed.run(tmp_path, {}, [], "file", _write(tmp_path))
+    report = undescribed.run(tmp_path, [], "file", _write(tmp_path))
 
     assert undescribed.render_text(report).splitlines() == [
         "periplus undescribed",
@@ -81,14 +81,14 @@ def test_the_whole_map_counts_main_things_by_file(tmp_path: Path) -> None:
 def test_a_type_is_a_part_type_when_most_of_its_things_nest_and_hold_nothing(
     tmp_path: Path,
 ) -> None:
-    report = undescribed.run(tmp_path, {}, [], "type", _write(tmp_path))
+    report = undescribed.run(tmp_path, [], "type", _write(tmp_path))
 
     assert dict(report.parts) == {"t.call": 1, "t.param": 2}
     assert report.counts == (("t.method", 3), ("t.module", 1))
 
 
 def test_by_container_counts_under_the_container_of_what_holds_a_thing(tmp_path: Path) -> None:
-    report = undescribed.run(tmp_path, {}, [], "container", _write(tmp_path))
+    report = undescribed.run(tmp_path, [], "container", _write(tmp_path))
 
     assert undescribed.render_text(report).splitlines()[4:] == [
         "by container:",
@@ -98,7 +98,7 @@ def test_by_container_counts_under_the_container_of_what_holds_a_thing(tmp_path:
 
 
 def test_ids_list_the_undescribed_by_place(tmp_path: Path) -> None:
-    report = undescribed.run(tmp_path, {}, [], "file", _write(tmp_path))
+    report = undescribed.run(tmp_path, [], "file", _write(tmp_path))
 
     assert undescribed.listed(report) == ("meth::C::run", "meth::C::go", "meth::C::idle", "mod::m")
 
@@ -120,19 +120,19 @@ def test_without_a_descriptions_file_nothing_is_described(tmp_path: Path) -> Non
     path = _write(tmp_path)
     (tmp_path / "descriptions.yaml").unlink()
 
-    report = undescribed.run(tmp_path, {}, [], "file", path)
+    report = undescribed.run(tmp_path, [], "file", path)
 
     assert (report.described, report.main) == (0, 6)
 
 
 def test_a_descriptions_file_that_breaks_the_schema_exits_30(tmp_path: Path) -> None:
-    report = undescribed.run(tmp_path, {}, [], "file", _write(tmp_path, "nodes: [1]\n"))
+    report = undescribed.run(tmp_path, [], "file", _write(tmp_path, "nodes: [1]\n"))
 
     assert report.exit_code == 30
 
 
 def test_the_json_matches_the_schema(tmp_path: Path) -> None:
-    text = undescribed.render_json(undescribed.run(tmp_path, {}, [], "container", _write(tmp_path)))
+    text = undescribed.render_json(undescribed.run(tmp_path, [], "container", _write(tmp_path)))
 
     assert (
         list(Draft202012Validator(json.loads(SCHEMA.read_text())).iter_errors(json.loads(text)))

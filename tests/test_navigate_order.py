@@ -53,7 +53,7 @@ def _write(root: Path, causes: dict[str, list[str]] | None = CAUSES, **header: o
 
 
 def test_each_thing_comes_after_what_it_uses_ties_by_place(tmp_path: Path) -> None:
-    report = order.run(tmp_path, {}, SET, _write(tmp_path))
+    report = order.run(tmp_path, SET, _write(tmp_path))
 
     assert order.render_text(report).splitlines() == [
         "periplus order",
@@ -75,21 +75,21 @@ def test_each_thing_comes_after_what_it_uses_ties_by_place(tmp_path: Path) -> No
 def test_the_order_does_not_depend_on_the_order_given(tmp_path: Path) -> None:
     path = _write(tmp_path)
 
-    assert order.listed(order.run(tmp_path, {}, SET[::-1], path)) == order.listed(
-        order.run(tmp_path, {}, SET, path)
+    assert order.listed(order.run(tmp_path, SET[::-1], path)) == order.listed(
+        order.run(tmp_path, SET, path)
     )
 
 
 def test_a_map_without_causes_orders_by_raw_direction_and_skips_grouping(tmp_path: Path) -> None:
     path = _write(tmp_path, None, grouping_kinds=["contains"])
-    report = order.run(tmp_path, {}, ["fn::f", "fn::g", "fn::d", "fn::e"], path)
+    report = order.run(tmp_path, ["fn::f", "fn::g", "fn::d", "fn::e"], path)
 
     assert order.listed(report) == ("fn::e", "fn::d", "fn::f", "fn::g")
     assert report.warnings == (order.NO_CAUSES,)
 
 
 def test_the_json_marks_loops_and_matches_the_schema(tmp_path: Path) -> None:
-    text = order.render_json(order.run(tmp_path, {}, SET, _write(tmp_path)))
+    text = order.render_json(order.run(tmp_path, SET, _write(tmp_path)))
 
     assert (
         list(Draft202012Validator(json.loads(SCHEMA.read_text())).iter_errors(json.loads(text)))

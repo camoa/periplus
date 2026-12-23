@@ -61,7 +61,7 @@ def _map(root: Path, realizes: str) -> tuple[dict[str, object], bytes]:
         output=Path("map.json"),
     )
     assert report.problems == ()
-    assert check_map(root, {}, root / "map.json").exit_code == 0
+    assert check_map(root, root / "map.json").exit_code == 0
     written = (root / "map.json").read_bytes()
     document: dict[str, object] = json.loads(written)
     return document, written

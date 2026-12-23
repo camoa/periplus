@@ -11,6 +11,7 @@ from typing import Any
 from test_demo_b_support import clean_map, edge_set, map_site, plant, settings
 
 from periplus.engine.packload import _field_impossible
+from periplus.engine.tree import GrammarName
 
 PACK = """\
 pack: probe
@@ -714,13 +715,18 @@ def test_a_field_its_node_type_never_has_is_refused_before_a_file_is_read(
     ]
 
 
+def _grammar(language: str) -> GrammarName:
+    """The name of an installed grammar whose names all follow from ``language``."""
+    return GrammarName.of({"provider": "tree-sitter", "language": language})
+
+
 def test_the_field_check_refuses_only_what_the_grammar_rules_out() -> None:
     """A field on some forms of a node type passes, as a single parameter and a parameter list of
     an arrow function do; a node type or field the grammar lacks is left to the grammar-wide
     check."""
-    assert not _field_impossible("javascript", "arrow_function", "parameter")
-    assert not _field_impossible("javascript", "arrow_function", "parameters")
-    assert not _field_impossible("php", "binary_expression", "operator")
-    assert _field_impossible("php", "assignment_expression", "body")
-    assert not _field_impossible("php", "no_such_type", "left")
-    assert not _field_impossible("php", "assignment_expression", "no_such_field")
+    assert not _field_impossible(_grammar("javascript"), "arrow_function", "parameter")
+    assert not _field_impossible(_grammar("javascript"), "arrow_function", "parameters")
+    assert not _field_impossible(_grammar("php"), "binary_expression", "operator")
+    assert _field_impossible(_grammar("php"), "assignment_expression", "body")
+    assert not _field_impossible(_grammar("php"), "no_such_type", "left")
+    assert not _field_impossible(_grammar("php"), "assignment_expression", "no_such_field")

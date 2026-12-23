@@ -20,7 +20,7 @@ def _write(path: Path, **header: Any) -> Path:
 
 
 def _show_lines(root: Path, map_path: Path | None) -> list[str]:
-    return show.render_text(show.run(root, {}, "nope", 0, map_path)).splitlines()
+    return show.render_text(show.run(root, "nope", 0, map_path)).splitlines()
 
 
 def test_an_unknown_id_suggests_find_with_the_map_given(tmp_path: Path) -> None:
@@ -41,14 +41,14 @@ def test_an_unknown_id_suggests_find_alone_on_the_default_map(tmp_path: Path) ->
 
 def test_an_unknown_type_suggests_types_with_the_map_given(tmp_path: Path) -> None:
     given = _write(tmp_path / "other" / "m.json")
-    report = find.run(tmp_path, {}, find.FindOptions("a", ["t.none"], 0, given))
+    report = find.run(tmp_path, find.FindOptions("a", ["t.none"], 0, given))
 
     assert any(f"periplus types --map {given} lists them" in w for w in report.warnings)
 
 
 def test_a_damaged_map_suggests_check_map_with_the_map_given(tmp_path: Path) -> None:
     given = _write(tmp_path / "other" / "m.json", type_hierarchy=[{"parent": None}])
-    report = show.run(tmp_path, {}, "t.x::a", 0, given)
+    report = show.run(tmp_path, "t.x::a", 0, given)
 
     message = report.problems[0].message
     assert f"run periplus check-map --map {given} for the exact error" in message

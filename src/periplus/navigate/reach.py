@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import shlex
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -55,7 +55,6 @@ class ReachReport:
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     ids: Sequence[str],
     map_path: Path | None,
     direction: str = "both",
@@ -73,7 +72,7 @@ def run(
     0: none); ``piped`` says the ids came from standard input."""
     budget = BUDGET if limit is None else limit
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
     except HarnessError as error:
         return ReachReport(limit=budget, problems=(error.problem(),))
     measured = depth_.measure(start, index, ids, map_path, hub, through, piped)

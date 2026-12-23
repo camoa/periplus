@@ -38,7 +38,7 @@ def _write(root: Path) -> Path:
 
 
 def _count(root: Path, *ids: str) -> count.CountReport:
-    return count.run(root, {}, list(ids), _write(root))
+    return count.run(root, list(ids), _write(root))
 
 
 def test_it_counts_the_things_by_type_most_first(tmp_path: Path) -> None:

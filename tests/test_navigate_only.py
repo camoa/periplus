@@ -26,7 +26,7 @@ def _write(root: Path, edges: list[tuple[Any, ...]]) -> Path:
 
 
 def _only(root: Path, edges: list[tuple[Any, ...]], *starts: str) -> list[str]:
-    report = only.run(root, {}, list(starts), _write(root, edges))
+    report = only.run(root, list(starts), _write(root, edges))
     return [t.row.id for t in report.things]
 
 
@@ -76,7 +76,7 @@ def test_a_none_kind_does_not_set_off(tmp_path: Path) -> None:
 def test_the_text_counts_and_lists_each_thing(tmp_path: Path) -> None:
     edges = [("calls", "x::s", "x::a", 1), ("calls", "x::s", "x::b", 2)]
     edges += [("calls", "x::y", "x::b", 3)]
-    text = only.render_text(only.run(tmp_path, {}, ["x::s"], _write(tmp_path, edges)))
+    text = only.render_text(only.run(tmp_path, ["x::s"], _write(tmp_path, edges)))
 
     assert text.splitlines()[2:] == [
         "only through the starts: 1 of 2",
@@ -93,7 +93,7 @@ def test_a_row_ends_with_its_marks_and_supporting_code(tmp_path: Path) -> None:
     document |= {"marks": {"installed": "not installed"}, "supporting_paths": ["tests/**"]}
     path = tmp_path / "map.json"
     path.write_text(json.dumps(document), encoding="utf-8")
-    text = only.render_text(only.run(tmp_path, {}, ["x::s"], path))
+    text = only.render_text(only.run(tmp_path, ["x::s"], path))
 
     assert text.splitlines()[3:] == [
         "  a  t.x  mapped  hop 1  src/a.php:1  [not installed]",
@@ -102,7 +102,7 @@ def test_a_row_ends_with_its_marks_and_supporting_code(tmp_path: Path) -> None:
 
 
 def test_the_json_matches_the_navigation_schema(tmp_path: Path) -> None:
-    report = only.run(tmp_path, {}, ["x::s"], _write(tmp_path, [("calls", "x::s", "x::a", 1)]))
+    report = only.run(tmp_path, ["x::s"], _write(tmp_path, [("calls", "x::s", "x::a", 1)]))
     document = json.loads(only.render_json(report))
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
 

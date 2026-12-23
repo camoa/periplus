@@ -35,7 +35,7 @@ def _write(root: Path, edges: list[tuple[Any, ...]] = CHAIN) -> Path:
 
 
 def _reach(root: Path, *ids: str, edges: Any = CHAIN, **opt: Any) -> reach.ReachReport:
-    return reach.run(root, {}, list(ids), _write(root, edges), **opt)
+    return reach.run(root, list(ids), _write(root, edges), **opt)
 
 
 def _text(root: Path, *ids: str, **opt: Any) -> str:
@@ -45,7 +45,7 @@ def _text(root: Path, *ids: str, **opt: Any) -> str:
 def test_the_reply_starts_with_the_depth_report_as_depth_prints_it(tmp_path: Path) -> None:
     text = _text(tmp_path, "x::n0")
     path = tmp_path / "map.json"
-    measured = depth.render_text(depth.run(tmp_path, {}, ["x::n0"], path))
+    measured = depth.render_text(depth.run(tmp_path, ["x::n0"], path))
 
     assert text.startswith("periplus reach x::n0\n\n" + measured)
 
@@ -55,7 +55,7 @@ def test_unbudgeted_walks_are_the_small_commands_output(tmp_path: Path) -> None:
     path = tmp_path / "map.json"
     for toward in ("off", "by"):
         part = walk.render_text(
-            walk.run_cause(tmp_path, {}, ["x::n0"], toward, None, (), 0, path)  # type: ignore[arg-type]
+            walk.run_cause(tmp_path, ["x::n0"], toward, None, (), 0, path)  # type: ignore[arg-type]
         )
         # The only tags are the one thing reach adds to a walk's rows.
         assert part.replace("  [only]", "") in text.replace("  [only]", "")
@@ -64,7 +64,7 @@ def test_unbudgeted_walks_are_the_small_commands_output(tmp_path: Path) -> None:
 def test_what_only_returns_is_tagged_and_nothing_else(tmp_path: Path) -> None:
     lines = _text(tmp_path, "x::n0", limit=0).splitlines()
     tagged = sorted(line.split()[0] for line in lines if line.endswith("[only]"))
-    returned = only.listed(only.run(tmp_path, {}, ["x::n0"], tmp_path / "map.json"))
+    returned = only.listed(only.run(tmp_path, ["x::n0"], tmp_path / "map.json"))
 
     assert tagged == ["n1", "n2"]
     assert sorted(i.split("::")[1] for i in returned) == tagged
@@ -131,8 +131,8 @@ def test_a_walk_that_fits_in_less_than_half_gives_the_rest_to_the_other(tmp_path
 def test_the_hubs_print_as_hubs_prints_them(tmp_path: Path) -> None:
     edges = [("calls", "x::a", "x::h", 1)] + [("calls", "x::h", f"x::k{m}", 2) for m in range(3)]
     path = _write(tmp_path, edges)
-    text = reach.render_text(reach.run(tmp_path, {}, ["x::a"], path, hub=2))
-    listed = hubs.render_text(hubs.run(tmp_path, {}, ["x::a"], "off", None, 2, path))
+    text = reach.render_text(reach.run(tmp_path, ["x::a"], path, hub=2))
+    listed = hubs.render_text(hubs.run(tmp_path, ["x::a"], "off", None, 2, path))
 
     assert listed in text
     assert "periplus hubs x::a\nset off by:" not in text
@@ -141,7 +141,7 @@ def test_the_hubs_print_as_hubs_prints_them(tmp_path: Path) -> None:
 def test_through_reaches_every_part(tmp_path: Path) -> None:
     edges = [("calls", "x::a", "x::h", 1)] + [("calls", "x::h", f"x::k{m}", 2) for m in range(3)]
     path = _write(tmp_path, edges)
-    report = reach.run(tmp_path, {}, ["x::a"], path, hub=2, through=["x::h"])
+    report = reach.run(tmp_path, ["x::a"], path, hub=2, through=["x::h"])
     text = reach.render_text(report)
 
     assert "sets off:     2 hops, 4 things;" in text
@@ -190,7 +190,7 @@ def test_the_map_is_read_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         return load_map(*args)
 
     monkeypatch.setattr(reach, "load_map", counted)
-    reach.run(tmp_path, {}, ["x::n0"], path)
+    reach.run(tmp_path, ["x::n0"], path)
 
     assert len(calls) == 1
 

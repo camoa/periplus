@@ -117,7 +117,7 @@ def _piece(root: Path, *words: str, **kw: Any) -> slicing.SliceReport:
         "map_path": None,
     }
     args.update(kw)
-    return slicing.run(_site(root), {}, slicing.SliceOptions(words, **args))
+    return slicing.run(_site(root), slicing.SliceOptions(words, **args))
 
 
 def test_an_id_starts_the_slice_and_each_thing_names_its_links(tmp_path: Path) -> None:

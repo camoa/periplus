@@ -421,3 +421,64 @@ def test_this_checkout_reads_as_a_source_checkout_named_by_its_folder(
     assert out.endswith(suffix)
     assert (Path(out[len(prefix) : -len(suffix)]) / "pyproject.toml").is_file()
     assert runner.ran == []
+
+
+_GRAMMARS_INSTALL = "main(['grammars', 'install'])"
+
+
+def _project(tmp_path: Path) -> Path:
+    root = tmp_path / "project"
+    (root / ".periplus").mkdir(parents=True)
+    (root / ".periplus" / "settings.yml").write_text(
+        "packs:\n  - acme_script@0.0.1\n", encoding="utf-8"
+    )
+    return root
+
+
+def test_an_upgrade_in_a_project_installs_its_grammars_with_the_new_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
+) -> None:
+    monkeypatch.chdir(_project(tmp_path))
+    runner = _wire(monkeypatch, _install(tmp_path), _pypi("0.10.3"))
+    assert main(["upgrade"]) == ExitCode.OK
+    installs = [command for command in runner.ran if _GRAMMARS_INSTALL in command[-1]]
+    assert len(installs) == 1, runner.ran
+    assert installs[0][:2] == [sys.executable, "-I"]
+
+
+def test_an_upgrade_outside_a_project_installs_no_grammars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.chdir(outside)
+    runner = _wire(monkeypatch, _install(tmp_path), _pypi("0.10.3"))
+    assert main(["upgrade"]) == ExitCode.OK
+    assert not any(_GRAMMARS_INSTALL in command[-1] for command in runner.ran), runner.ran
+
+
+def test_the_module_no_longer_says_upgrade_is_the_only_command_that_reaches_the_network() -> None:
+    assert "The only command that reaches the network" not in (upgrade.__doc__ or "")
+
+
+def test_an_upgrade_whose_pins_the_new_program_does_not_ship_leaves_them_to_update(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    home: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(_project(tmp_path))
+    runner = Runner(codes=[0, ExitCode.PIN_UNMATCHED])
+    _wire(monkeypatch, _install(tmp_path), _pypi("0.10.3"), runner)
+    assert main(["upgrade"]) == ExitCode.OK
+    assert "periplus update" in capsys.readouterr().out
+
+
+def test_an_upgrade_installs_no_grammars_when_the_variable_turns_it_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
+) -> None:
+    monkeypatch.chdir(_project(tmp_path))
+    monkeypatch.setenv("PERIPLUS_NO_INSTALL", "1")
+    runner = _wire(monkeypatch, _install(tmp_path), _pypi("0.10.3"))
+    assert main(["upgrade"]) == ExitCode.OK
+    assert not any(_GRAMMARS_INSTALL in command[-1] for command in runner.ran), runner.ran

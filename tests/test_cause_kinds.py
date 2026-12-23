@@ -67,7 +67,7 @@ def _map(root: Path, declared: str) -> dict[str, object]:
         output=Path("map.json"),
     )
     assert report.problems == ()
-    assert check_map(root, {}, root / "map.json").exit_code == 0
+    assert check_map(root, root / "map.json").exit_code == 0
     document: dict[str, object] = json.loads((root / "map.json").read_text())
     return document
 
@@ -168,7 +168,7 @@ def test_legend_names_a_declared_cause_and_leaves_an_undeclared_row_alone(
     document["edges"].append({**document["edges"][0], "kind": "loose"})
     (tmp_path / "map.json").write_text(json.dumps(document))
 
-    report = legend.run(tmp_path, {}, tmp_path / "map.json")
+    report = legend.run(tmp_path, tmp_path / "map.json")
     text = legend.render_text(report)
 
     assert [(r.kind, r.cause) for r in report.edge_kinds] == [("fn_in_box", "to"), ("loose", None)]

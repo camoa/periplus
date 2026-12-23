@@ -152,11 +152,11 @@ WRITERS: dict[str, Callable[[Mapping[str, Any]], tuple[str, tuple[str, ...]]]] =
 }
 
 
-def run(start: Path, env: Mapping[str, str], format: str, map_path: Path | None) -> ExportReport:
+def run(start: Path, format: str, map_path: Path | None) -> ExportReport:
     """Write the map found from ``start`` in ``format``, one of the keys of ``WRITERS``."""
     try:
         writer = WRITERS[format]
-        _, document = load_document(start, env, map_path)
+        _, document = load_document(start, map_path)
         with reading_fields(start, map_path):
             text, warnings = writer(document)
     except HarnessError as error:

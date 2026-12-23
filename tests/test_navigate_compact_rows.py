@@ -42,7 +42,7 @@ def _write(root: Path) -> Path:
 
 
 def _rows(root: Path, **options: Any) -> list[str]:
-    report = walk.run_cause(root, {}, ["x::s"], "off", None, [], None, _write(root), **options)
+    report = walk.run_cause(root, ["x::s"], "off", None, [], None, _write(root), **options)
     return walk.render_text(report).splitlines()[2:]
 
 
@@ -77,7 +77,7 @@ def test_full_prints_full_ids_and_paths(tmp_path: Path) -> None:
 
 
 def test_the_json_carries_full_ids_and_paths(tmp_path: Path) -> None:
-    report = walk.run_cause(tmp_path, {}, ["x::s"], "off", None, [], None, _write(tmp_path))
+    report = walk.run_cause(tmp_path, ["x::s"], "off", None, [], None, _write(tmp_path))
     row = json.loads(walk.render_json(report))["rows"][1]
 
     assert (row["id"], row["file"], row["line"]) == ("x::b", "one.php", 2)

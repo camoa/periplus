@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -81,7 +81,6 @@ def only_through(index: MapIndex, starts: Collection[str], rows: Sequence[CauseR
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     ids: Sequence[str],
     map_path: Path | None,
     hub: int = HUB,
@@ -90,7 +89,7 @@ def run(
     """Walk by cause from ``ids`` toward what they set off, with the hub limit and ``through``,
     and keep what ``only_through`` keeps."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
     except HarnessError as error:
         return OnlyReport(problems=(error.problem(),))
     return kept(start, index, ids, map_path, hub, through)

@@ -49,7 +49,7 @@ def test_the_default_map_is_read_from_the_project_root_found_above_the_start(
     write_map(tmp_path)
     (tmp_path / "deep" / "er").mkdir(parents=True)
 
-    index = load_map(tmp_path / "deep" / "er", {}, None)
+    index = load_map(tmp_path / "deep" / "er", None)
 
     assert sorted(index.nodes) == sorted(n["id"] for n in DOCUMENT["nodes"])
 
@@ -59,12 +59,12 @@ def test_a_named_map_is_read_instead_of_the_default(tmp_path: Path) -> None:
     other = tmp_path / "other.json"
     other.write_text(json.dumps({**DOCUMENT, "nodes": [_node("php.type::Only", "php.type")]}))
 
-    assert list(load_map(tmp_path, {}, other).nodes) == ["php.type::Only"]
+    assert list(load_map(tmp_path, other).nodes) == ["php.type::Only"]
 
 
 def test_no_project_above_the_start_is_map_not_found(tmp_path: Path) -> None:
     with pytest.raises(MapNotFound) as raised:
-        load_map(tmp_path, {}, None)
+        load_map(tmp_path, None)
 
     assert raised.value.problem().code is ExitCode.MAP_NOT_FOUND
 
@@ -73,14 +73,14 @@ def test_a_project_with_no_map_file_names_the_path(tmp_path: Path) -> None:
     (tmp_path / ".periplus").mkdir()
 
     with pytest.raises(MapNotFound) as raised:
-        load_map(tmp_path, {}, None)
+        load_map(tmp_path, None)
 
     assert str(tmp_path / ".periplus" / "map.json") in str(raised.value)
 
 
 def test_a_named_map_that_does_not_exist_names_the_path(tmp_path: Path) -> None:
     with pytest.raises(MapNotFound) as raised:
-        load_map(tmp_path, {}, tmp_path / "absent.json")
+        load_map(tmp_path, tmp_path / "absent.json")
 
     assert str(tmp_path / "absent.json") in str(raised.value)
 
@@ -90,7 +90,7 @@ def test_a_file_that_is_not_json_is_not_a_map_and_names_the_path(tmp_path: Path)
     path.write_text("{not json")
 
     with pytest.raises(NotAMap) as raised:
-        load_map(tmp_path, {}, path)
+        load_map(tmp_path, path)
 
     assert str(path) in str(raised.value)
     assert raised.value.problem().code is ExitCode.NOT_A_MAP
@@ -101,7 +101,7 @@ def test_json_that_fails_the_map_schema_is_not_a_map_and_names_the_path(tmp_path
     path.write_text(json.dumps({"nodes": []}))
 
     with pytest.raises(NotAMap) as raised:
-        load_map(tmp_path, {}, path)
+        load_map(tmp_path, path)
 
     assert str(path) in str(raised.value)
 
@@ -115,7 +115,7 @@ def test_the_three_new_exit_codes_are_distinct_from_every_existing_one() -> None
 
 
 def test_edges_come_back_in_map_order_by_either_end(tmp_path: Path) -> None:
-    index = load_map(tmp_path, {}, write_map(tmp_path))
+    index = load_map(tmp_path, write_map(tmp_path))
 
     assert [e["to"] for e in index.outgoing("php.type::Foo")] == [
         "php.method::Foo::bar",
@@ -126,7 +126,7 @@ def test_edges_come_back_in_map_order_by_either_end(tmp_path: Path) -> None:
 
 
 def test_parent_and_subtypes_come_from_the_type_hierarchy(tmp_path: Path) -> None:
-    index = load_map(tmp_path, {}, write_map(tmp_path))
+    index = load_map(tmp_path, write_map(tmp_path))
 
     assert index.parent("php.method") == "php.symbol"
     assert index.parent("php.symbol") is None
@@ -135,7 +135,7 @@ def test_parent_and_subtypes_come_from_the_type_hierarchy(tmp_path: Path) -> Non
 
 
 def test_an_unknown_id_names_itself_lists_close_ids_and_suggests_find(tmp_path: Path) -> None:
-    index = load_map(tmp_path, {}, write_map(tmp_path))
+    index = load_map(tmp_path, write_map(tmp_path))
 
     with pytest.raises(NodeNotFound) as raised:
         index.node("php.method::Foo::bar2")
@@ -148,7 +148,7 @@ def test_an_unknown_id_names_itself_lists_close_ids_and_suggests_find(tmp_path: 
 
 
 def test_an_unknown_id_with_nothing_close_lists_no_ids(tmp_path: Path) -> None:
-    index = load_map(tmp_path, {}, write_map(tmp_path))
+    index = load_map(tmp_path, write_map(tmp_path))
 
     with pytest.raises(NodeNotFound) as raised:
         index.node("zzzzzzzz")
@@ -158,7 +158,7 @@ def test_an_unknown_id_with_nothing_close_lists_no_ids(tmp_path: Path) -> None:
 
 
 def test_a_known_id_returns_its_node(tmp_path: Path) -> None:
-    index = load_map(tmp_path, {}, write_map(tmp_path))
+    index = load_map(tmp_path, write_map(tmp_path))
 
     assert index.node("php.type::Foo")["type"] == "php.type"
 

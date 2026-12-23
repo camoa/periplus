@@ -62,7 +62,7 @@ def _map(root: Path, groups: str) -> dict[str, object]:
         output=Path("map.json"),
     )
     assert report.problems == ()
-    assert check_map(root, {}, root / "map.json").exit_code == 0
+    assert check_map(root, root / "map.json").exit_code == 0
     document: dict[str, object] = json.loads((root / "map.json").read_text())
     return document
 

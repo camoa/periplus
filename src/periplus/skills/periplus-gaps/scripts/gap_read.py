@@ -210,15 +210,19 @@ class GapReport:
             return None
         return "method no class defines"
 
+    def class_method_fault(self, nm: str) -> str | None:
+        """The fault of a method named `class::method`; none when no chain reaches the class."""
+        cls, meth = nm.rsplit("::", 1)
+        for c in (self.chain(k + "::" + cls) for k in ("php.type", "php.class")):
+            if c is not None:
+                return self.method_fault(c, meth)
+        return None
+
     def fault(self, n: Node) -> str | None:
         t, nm = n["type"], name(n["id"])
         k: str | None
         if t == "php.method" and "::" in nm:
-            cls, meth = nm.rsplit("::", 1)
-            for c in (self.chain(k + "::" + cls) for k in ("php.type", "php.class")):
-                if c is not None:
-                    return self.method_fault(c, meth)
-            return None
+            return self.class_method_fault(nm)
         if t == "drupal.library":
             return self.library_fault(nm)
         if t == "drupal.menu_link":
@@ -274,6 +278,22 @@ class GapReport:
                 (todo if first_party(self.nodes[e["to"]]) else found).append(e["to"])
         return sorted(found)
 
+    def add_roles(self, i: str, roles: dict[tuple[str, str], list[str]]) -> bool:
+        """Add plain class `i` to its parent or interface group and its attribute groups.
+
+        Returns whether any group took it.
+        """
+        parents = self.outside(i, ("inherits",))
+        ifaces = [x for x in self.outside(i, ROLE_KINDS) if x not in parents]
+        attrs = {e["to"] for e in self.edges_from.get(i, []) if e["kind"] == "has_attribute"}
+        if parents:
+            roles.setdefault(("inherits", parents[0]), []).append(i)
+        elif ifaces:
+            roles.setdefault(("implements", ifaces[0]), []).append(i)
+        for a in sorted(attrs):
+            roles.setdefault(("has_attribute", a), []).append(i)
+        return bool(parents or ifaces or attrs)
+
     def print_plain(self) -> None:
         """Group the class-likes no more specific type claims by what gives them a role.
 
@@ -307,16 +327,7 @@ class GapReport:
                 claimed += 1
                 continue
             plain += 1
-            parents = self.outside(i, ("inherits",))
-            ifaces = [x for x in self.outside(i, ROLE_KINDS) if x not in parents]
-            attrs = {e["to"] for e in self.edges_from.get(i, []) if e["kind"] == "has_attribute"}
-            if parents:
-                roles.setdefault(("inherits", parents[0]), []).append(i)
-            elif ifaces:
-                roles.setdefault(("implements", ifaces[0]), []).append(i)
-            for a in sorted(attrs):
-                roles.setdefault(("has_attribute", a), []).append(i)
-            none += not (parents or ifaces or attrs)
+            none += not self.add_roles(i, roles)
         print(f"claimed  {claimed}")
         print(f"plain  {plain}")
         # The parent and interface groups split the plain classes; attribute groups overlap them.

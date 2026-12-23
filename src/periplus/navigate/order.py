@@ -38,9 +38,7 @@ class OrderReport:
         return min((problem.code for problem in self.problems), default=ExitCode.OK)
 
 
-def run(
-    start: Path, env: Mapping[str, str], ids: Sequence[str], map_path: Path | None
-) -> OrderReport:
+def run(start: Path, ids: Sequence[str], map_path: Path | None) -> OrderReport:
     """Order the things ``ids`` name so that each comes after those of the set it uses.
 
     ``a`` uses ``b`` when an edge between them is of a kind whose cause is ``from`` (``a`` its from
@@ -50,7 +48,7 @@ def run(
     first file and line of each thing, or of a loop's first thing, then id.
     """
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
         with reading_fields(start, map_path):
             things, notes = resolve_all(index, ids)
             uses, undeclared = _uses(index, set(things))
@@ -69,6 +67,25 @@ def run(
     return OrderReport(tuple((rows[i], loop) for i, loop in ordered), tuple(warnings))
 
 
+def _use(
+    index: MapIndex,
+    user: str,
+    far: str,
+    kind: str,
+    uses: dict[str, set[str]],
+    undeclared: set[str],
+) -> None:
+    """Add the use a ``kind`` edge from ``user`` to ``far`` makes; note the kind if undeclared."""
+    cause = index.cause(kind)
+    if cause is None and kind not in index.grouping:
+        undeclared.add(kind)
+        cause = "from"
+    if cause == "from":
+        uses[user].add(far)
+    elif cause == "to":
+        uses[far].add(user)
+
+
 def _uses(index: MapIndex, inside: set[str]) -> tuple[dict[str, set[str]], set[str]]:
     """What each thing uses among ``inside``, and the kinds that ordered undeclared."""
     uses: dict[str, set[str]] = {i: set() for i in inside}
@@ -78,14 +95,7 @@ def _uses(index: MapIndex, inside: set[str]) -> tuple[dict[str, set[str]], set[s
             far, kind = as_text(edge["to"]), as_text(edge["kind"])
             if far not in inside or far == user:
                 continue
-            cause = index.cause(kind)
-            if cause is None and kind not in index.grouping:
-                undeclared.add(kind)
-                cause = "from"
-            if cause == "from":
-                uses[user].add(far)
-            elif cause == "to":
-                uses[far].add(user)
+            _use(index, user, far, kind, uses, undeclared)
     return uses, undeclared if index.declares_causes else set()
 
 

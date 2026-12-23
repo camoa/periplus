@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,7 +33,6 @@ class InReport:
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     paths: Sequence[str],
     types: Collection[str],
     map_path: Path | None,
@@ -41,7 +40,7 @@ def run(
     """The things located in each of ``paths``, each at its smallest line there; ``types`` keeps
     those types and their subtypes. A leading ``./`` is taken off a path."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
         with reading_fields(start, map_path):
             wanted, _, warnings = find.narrowing(index, types, ())
             names = Names(index)

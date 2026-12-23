@@ -215,18 +215,16 @@ class ShowReports:
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     node_id: str,
     limit: int,
     map_path: Path | None,
 ) -> ShowReport:
     """Show the node ``node_id``; a missing map or node is a problem, not a raise."""
-    return run_many(start, env, [node_id], limit, map_path).reports[0]
+    return run_many(start, [node_id], limit, map_path).reports[0]
 
 
 def run_many(
     start: Path,
-    env: Mapping[str, str],
     ids: Sequence[str],
     limit: int,
     map_path: Path | None,
@@ -234,7 +232,7 @@ def run_many(
     """Show each of ``ids`` from one load of the map, as ``run`` shows one. The descriptions
     file's problems go with the first report."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
         document, problems = _descriptions(_locate(start, map_path))
         nodes = document.get("nodes", {})
         edges = {(e["from"], e["kind"], e["to"]): _entry(e) for e in document.get("edges", [])}
@@ -409,6 +407,26 @@ def _json_row(row: EdgeRow) -> dict[str, Any]:
     }
 
 
+def _edge_row_lines(row: EdgeRow) -> list[str]:
+    """The lines one edge row prints under its kind: the row, its source and its descriptions."""
+    where = ", ".join(place(_json_location(loc)) for loc in row.locations) or located(row.location)
+    count = f"  x{row.occurrences}" if row.occurrences else ""
+    confidences = ",".join(_escape(c) for c in row.confidences) or "no confidence"
+    lines = [
+        f"    {_escape(row.other)}  {_escape(row.other_type)}"
+        f"  {_escape(row.other_state)}"
+        f"  {_escape(where)}{count}  {confidences}"
+        f"  {_escape(', '.join(row.rules))}{attribute_text(row.attributes)}"
+        f"{mark_text(row.other_marks)}"
+    ]
+    lines += source_line(row.source)
+    if row.description is not None:
+        lines.append(f"      description: {_described(row.description)}")
+    if row.other_description is not None:
+        lines.append(f"      other description: {_described(row.other_description)}")
+    return lines
+
+
 def _edge_lines(listing: Listing[EdgeRow]) -> list[str]:
     lines = []
     kind = None
@@ -420,23 +438,7 @@ def _edge_lines(listing: Listing[EdgeRow]) -> list[str]:
         if row.kind != kind:
             kind = row.kind
             lines.append(f"  {_escape(kind)}:")
-        where = ", ".join(place(_json_location(loc)) for loc in row.locations) or located(
-            row.location
-        )
-        count = f"  x{row.occurrences}" if row.occurrences else ""
-        confidences = ",".join(_escape(c) for c in row.confidences) or "no confidence"
-        lines.append(
-            f"    {_escape(row.other)}  {_escape(row.other_type)}"
-            f"  {_escape(row.other_state)}"
-            f"  {_escape(where)}{count}  {confidences}"
-            f"  {_escape(', '.join(row.rules))}{attribute_text(row.attributes)}"
-            f"{mark_text(row.other_marks)}"
-        )
-        lines += source_line(row.source)
-        if row.description is not None:
-            lines.append(f"      description: {_described(row.description)}")
-        if row.other_description is not None:
-            lines.append(f"      other description: {_described(row.other_description)}")
+        lines += _edge_row_lines(row)
     note = footer(listing)
     return lines + ([f"  {note}"] if note else []) or ["  none"]
 

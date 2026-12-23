@@ -15,6 +15,7 @@ from periplus.engine.packload import (
     PLACEHOLDER,
     EdgeKind,
     NodeRules,
+    Rule,
     RuleSet,
     declared_values,
     load_rules,
@@ -372,6 +373,27 @@ _RESERVED = (TYPE_CONFLICT, "resolution")
 _EDGE = "edge attribute"
 
 
+def _edge_attribute_fault(
+    pack: str,
+    name: str,
+    kind: str,
+    matches_type: str,
+    visible: set[str],
+    declared: set[str],
+    rule_set: RuleSet,
+) -> str | None:
+    """The end of the message for a rule writing the edge attribute ``name`` on an edge of
+    ``kind``, or None when the write is allowed."""
+    if name in _RESERVED:
+        return ", and the name is reserved for the engine"
+    if name not in visible and (matches_type or name in declared):
+        return f", which neither {pack} nor a pack it depends on declares"
+    if name in visible and kind not in rule_set.edge_attributes[name].on:
+        on = ", ".join(rule_set.edge_attributes[name].on)
+        return f" on {kind}, which the declaration of {name} does not list in on: {on}"
+    return None
+
+
 def _edge_attribute_writes(
     pack: str,
     visible: set[str],
@@ -391,21 +413,49 @@ def _edge_attribute_writes(
         for spec in rule.edges:
             for name, _ in spec.attributes:
                 said = f"{where}: the rule {rule.name} writes the {_EDGE} {name}"
-                if name in _RESERVED:
-                    said += ", and the name is reserved for the engine"
-                elif name not in visible and (rule.matches_type or name in declared):
-                    said += f", which neither {pack} nor a pack it depends on declares"
-                elif name in visible and spec.kind not in rule_set.edge_attributes[name].on:
-                    on = ", ".join(rule_set.edge_attributes[name].on)
-                    said += (
-                        f" on {spec.kind}, which the declaration of {name} does not list in on: "
-                        f"{on}"
-                    )
-                else:
+                fault = _edge_attribute_fault(
+                    pack, name, spec.kind, rule.matches_type, visible, declared, rule_set
+                )
+                if fault is None:
                     continue
+                said += fault
                 detail = {"pack": pack, "rule": rule.name, "attribute": name}
                 problems.append(Problem(ExitCode.PACK_RULES_UNREADABLE, said, detail))
     return problems
+
+
+def _attribute_write_problem(
+    pack: str,
+    where: str,
+    rule: Rule,
+    name: str,
+    target: str,
+    visible: set[str],
+    declared: set[str],
+    rule_set: RuleSet,
+) -> Problem | None:
+    """The problem with ``rule`` writing the attribute ``name`` on ``target``, or None when the
+    write is allowed."""
+    # The run-time mark is the engine's, written undeclared by any rule the loader keeps.
+    if name not in visible and name != "resolution" and (rule.matches_type or name in declared):
+        return Problem(
+            ExitCode.PACK_RULES_UNREADABLE,
+            f"{where}: the rule {rule.name} writes the attribute {name}, which "
+            f"neither {pack} nor a pack it depends on declares",
+            {"pack": pack, "rule": rule.name, "attribute": name},
+        )
+    on = rule_set.attributes[name].on if name in visible else ()
+    node_type = rule.matches_type or rule.node_type
+    chain = set(type_chain(rule_set.types, node_type))
+    if on and target == "this_node" and not set(on) & chain:
+        return Problem(
+            ExitCode.PACK_RULES_UNREADABLE,
+            f"{where}: the rule {rule.name} writes the attribute {name} on "
+            f"{node_type}, which is not at or below a type the declaration of {name} "
+            f"lists in on: {', '.join(on)}",
+            {"pack": pack, "rule": rule.name, "attribute": name},
+        )
+    return None
 
 
 def _attribute_writes(
@@ -428,32 +478,11 @@ def _attribute_writes(
             (n, "this_node") for n, _ in (*rule.attributes, *rule.templates)
         ]
         for name, target in writes:
-            # The run-time mark is the engine's, written undeclared by any rule the loader keeps.
-            if name not in visible and name != "resolution" and (
-                rule.matches_type or name in declared
-            ):
-                problems.append(
-                    Problem(
-                        ExitCode.PACK_RULES_UNREADABLE,
-                        f"{where}: the rule {rule.name} writes the attribute {name}, which "
-                        f"neither {pack} nor a pack it depends on declares",
-                        {"pack": pack, "rule": rule.name, "attribute": name},
-                    )
-                )
-                continue
-            on = rule_set.attributes[name].on if name in visible else ()
-            node_type = rule.matches_type or rule.node_type
-            chain = set(type_chain(rule_set.types, node_type))
-            if on and target == "this_node" and not set(on) & chain:
-                problems.append(
-                    Problem(
-                        ExitCode.PACK_RULES_UNREADABLE,
-                        f"{where}: the rule {rule.name} writes the attribute {name} on "
-                        f"{node_type}, which is not at or below a type the declaration of {name} "
-                        f"lists in on: {', '.join(on)}",
-                        {"pack": pack, "rule": rule.name, "attribute": name},
-                    )
-                )
+            problem = _attribute_write_problem(
+                pack, where, rule, name, target, visible, declared, rule_set
+            )
+            if problem is not None:
+                problems.append(problem)
     return problems
 
 

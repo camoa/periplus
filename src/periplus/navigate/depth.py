@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -73,7 +73,6 @@ class DepthReport:
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     ids: Sequence[str],
     map_path: Path | None,
     hub: int = HUB,
@@ -84,7 +83,7 @@ def run(
     """Walk by cause from ``ids`` both ways to the end, with the hub limit and ``through``;
     ``piped`` says the ids came from standard input."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
     except HarnessError as error:
         return DepthReport(problems=(error.problem(),), entrances=entrances)
     return measure(start, index, ids, map_path, hub, through, piped, entrances)

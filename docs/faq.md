@@ -50,7 +50,7 @@ holds. See [Using the map with an AI agent](using-the-map-with-an-agent.md#thing
 Run `periplus upgrade`. It asks PyPI for the newest version, finds how Periplus was installed, and
 runs the matching command. It also refreshes the skills in `~/.claude/skills` when they are
 installed. Then run `periplus update` in each project to move its rutter pins, and map again.
-`periplus upgrade --check` says what it would run and changes nothing. See
+Run in a project, both install the grammars its pinned rutters need. When the pins name rutter versions the new Periplus does not ship, `periplus upgrade` leaves them to `periplus update`. `periplus upgrade --check` says what it would run and changes nothing. See
 [Install Periplus](../README.md#1-install-periplus).
 
 ### How does it know which rutters my project needs?

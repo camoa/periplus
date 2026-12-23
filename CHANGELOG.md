@@ -3,6 +3,19 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A rutter's `grammar` block may name its grammar in full: `distribution`, `module` and `function`. Each defaults to the name built from `language` as before, so a rutter that leaves them out reads the same. A grammar that does not follow that pattern, such as `language_tsx` in `tree-sitter-typescript`, can now be pinned.
+- Periplus installs a pinned grammar into a folder of its own, under the user's cache folder, one folder per distribution and version. It picks the wheel built for this machine from PyPI and checks it against the SHA-256 PyPI lists. A grammar installed in the Python environment is still used first.
+- `periplus grammars install` installs every grammar the project's pinned rutters need, and prints each one with its version and where it came from.
+- `periplus map`, `validate`, `init`, `update` and `upgrade` install a missing grammar by themselves and print a line for each. On `map`, `validate` and `update`, `--no-install` turns this off, and `PERIPLUS_NO_INSTALL=1` does the same there and on `init` and `upgrade`. Then a missing grammar stops `map` and `validate` with exit 28, and the message names `periplus grammars install`.
+
+### Changed
+
+- `tree-sitter-php`, `tree-sitter-go` and `tree-sitter-javascript` are no longer Periplus dependencies. The bundled rutters that pin them get them the way any rutter does, on the first `periplus map` or `periplus grammars install`. `tree-sitter` stays.
+
 ## [0.14.1] - 2026-12-22
 
 ### Fixed

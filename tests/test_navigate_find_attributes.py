@@ -61,7 +61,7 @@ def _find(root: Path, text: str, *types: str) -> find.FindReport:
     map_path = root / "map.json"
     map_path.write_text(json.dumps(DOCUMENT), encoding="utf-8")
     (root / "descriptions.yaml").write_text(DESCRIPTIONS, encoding="utf-8")
-    return find.run(root, {}, find.FindOptions(text, types, 0, map_path))
+    return find.run(root, find.FindOptions(text, types, 0, map_path))
 
 
 def _matched(report: find.FindReport) -> list[tuple[str, str, str | None]]:

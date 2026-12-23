@@ -320,6 +320,7 @@ def test_the_subcommands_are_exactly_the_set_listed_below() -> None:
         "order",
         "path",
         "skills",
+        "grammars",
         "upgrade",
         "slice",
         "extract",

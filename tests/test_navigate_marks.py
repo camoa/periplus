@@ -85,7 +85,7 @@ def _line(text: str, start: str) -> str:
 
 def _piece(root: Path, *ids: str) -> slicing.SliceReport:
     return slicing.run(
-        root, {}, slicing.SliceOptions(ids, (), "both", None, (), None, None, _map(root))
+        root, slicing.SliceOptions(ids, (), "both", None, (), None, None, _map(root))
     )
 
 
@@ -99,9 +99,7 @@ def test_marks_are_the_mark_of_each_held_attribute_in_attribute_name_order() -> 
 
 
 def test_a_map_without_marks_gives_none_and_loads_unchanged(tmp_path: Path) -> None:
-    report = find.run(
-        tmp_path, {}, find.FindOptions("shop_run", (), 0, _map(tmp_path, marks=False))
-    )
+    report = find.run(tmp_path, find.FindOptions("shop_run", (), 0, _map(tmp_path, marks=False)))
 
     assert report.problems == ()
     assert [row.marks for row in report.matches.items] == [()]
@@ -109,7 +107,7 @@ def test_a_map_without_marks_gives_none_and_loads_unchanged(tmp_path: Path) -> N
 
 
 def test_find_prints_the_mark_after_the_match_and_before_supporting_code(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, find.FindOptions("checker", (), 0, _map(tmp_path)))
+    report = find.run(tmp_path, find.FindOptions("checker", (), 0, _map(tmp_path)))
 
     assert _line(find.render_text(report), CHECK).endswith(
         "[attribute title]  [not installed]  [supporting code]"
@@ -118,7 +116,7 @@ def test_find_prints_the_mark_after_the_match_and_before_supporting_code(tmp_pat
 
 def test_find_json_rows_carry_marks_always(tmp_path: Path) -> None:
     document = json.loads(
-        find.render_json(find.run(tmp_path, {}, find.FindOptions("shop", (), 0, _map(tmp_path))))
+        find.render_json(find.run(tmp_path, find.FindOptions("shop", (), 0, _map(tmp_path))))
     )
 
     assert {row["id"]: row["marks"] for row in document["items"]} == {
@@ -131,16 +129,14 @@ def test_find_json_rows_carry_marks_always(tmp_path: Path) -> None:
 
 def test_find_mark_keeps_only_nodes_that_carry_the_mark(tmp_path: Path) -> None:
     report = find.run(
-        tmp_path, {}, find.FindOptions("", (), 0, _map(tmp_path), marks=["not installed"])
+        tmp_path, find.FindOptions("", (), 0, _map(tmp_path), marks=["not installed"])
     )
 
     assert {row.id for row in report.matches.items} == {SHOP, RUN, CHECK}
 
 
 def test_find_mark_no_node_carries_warns_with_the_marks_the_map_holds(tmp_path: Path) -> None:
-    report = find.run(
-        tmp_path, {}, find.FindOptions("", (), 0, _map(tmp_path), marks=["uninstalled"])
-    )
+    report = find.run(tmp_path, find.FindOptions("", (), 0, _map(tmp_path), marks=["uninstalled"]))
 
     assert report.matches.items == ()
     assert report.warnings == (
@@ -155,14 +151,14 @@ def test_find_takes_mark_without_a_text() -> None:
 
 
 def test_show_prints_the_mark_on_the_node_header(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, SHOP, 50, _map(tmp_path))
+    report = show.run(tmp_path, SHOP, 50, _map(tmp_path))
 
     assert show.render_text(report).splitlines()[0] == f"periplus show {SHOP}{MARK}"
     assert json.loads(show.render_json(report))["marks"] == ["not installed"]
 
 
 def test_show_prints_the_other_end_mark_on_an_edge_row(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, GO, 50, _map(tmp_path))
+    report = show.run(tmp_path, GO, 50, _map(tmp_path))
     document = json.loads(show.render_json(report))
 
     assert _line(show.render_text(report), f"    {RUN}  ").endswith(MARK)
@@ -171,7 +167,7 @@ def test_show_prints_the_other_end_mark_on_an_edge_row(tmp_path: Path) -> None:
 
 
 def test_neighbors_prints_the_mark_on_a_reached_row(tmp_path: Path) -> None:
-    report = walk.run(tmp_path, {}, GO, "out", 2, (), 0, _map(tmp_path))
+    report = walk.run(tmp_path, GO, "out", 2, (), 0, _map(tmp_path))
     document = json.loads(walk.render_json(report))
 
     assert _line(walk.render_text(report), f"  1  {RUN}  ").endswith(MARK)
@@ -183,13 +179,13 @@ def test_neighbors_prints_the_mark_on_a_reached_row(tmp_path: Path) -> None:
 
 
 def test_affected_prints_the_mark_on_a_reached_row(tmp_path: Path) -> None:
-    report = walk.run(tmp_path, {}, SHOP, "in", 1, (), 0, _map(tmp_path))
+    report = walk.run(tmp_path, SHOP, "in", 1, (), 0, _map(tmp_path))
 
     assert _line(walk.render_text(report), f"  1  {RUN}  ").endswith(MARK)
 
 
 def test_path_prints_the_mark_at_both_ends_of_a_step(tmp_path: Path) -> None:
-    report = path.run(tmp_path, {}, GO, SHOP, (), 0, _map(tmp_path))
+    report = path.run(tmp_path, GO, SHOP, (), 0, _map(tmp_path))
     text = path.render_text(report)
     document = json.loads(path.render_json(report))
 

@@ -77,7 +77,7 @@ def _site(root: Path, causes: bool = True) -> Path:
 
 
 def _slice(root: Path, *ids: str, **kw: Any) -> slicing.SliceReport:
-    return slicing.run(root, {}, slicing.SliceOptions((), (), from_ids=ids, **kw))
+    return slicing.run(root, slicing.SliceOptions((), (), from_ids=ids, **kw))
 
 
 @pytest.mark.parametrize(
@@ -98,14 +98,13 @@ def test_the_ids_are_the_members_and_the_two_walks_of_the_small_commands(
     site = _site(tmp_path)
     held = slicing.listed(_slice(site, MOD, **options))
 
-    listed = members.listed(members.run(site, {}, [MOD], (), None))
+    listed = members.listed(members.run(site, [MOD], (), None))
     walked = {
         i
         for toward in ("off", "by")
         for i in walk.listed(
             walk.run_cause(
                 site,
-                {},
                 [MOD, *listed],
                 toward,
                 options["depth"],
@@ -199,14 +198,14 @@ def test_out_writes_exactly_the_ids_and_extract_of_them_gives_the_same_bytes(
     site = _site(tmp_path)
     held = _slice(site, MOD).held
     written = _slice(site, MOD, out=Path("slice.json"))
-    extract.run(site, {}, list(held), Path("extract.json"), None)
+    extract.run(site, list(held), Path("extract.json"), None)
     document = json.loads((site / "slice.json").read_text(encoding="utf-8"))
 
     assert written.exit_code is ExitCode.OK
     assert {n["id"] for n in document["nodes"]} == set(held)
     assert all(e["from"] in held and e["to"] in held for e in document["edges"])
     assert (site / "slice.json").read_bytes() == (site / "extract.json").read_bytes()
-    assert checkmap.run(site, {}, site / "slice.json").exit_code == 0
+    assert checkmap.run(site, site / "slice.json").exit_code == 0
 
 
 def test_out_over_its_limit_writes_nothing(tmp_path: Path) -> None:
@@ -234,7 +233,7 @@ def test_a_map_without_causes_walks_raw_from_each_start_and_says_so(tmp_path: Pa
         i
         for start in (F, C)
         for direction in ("out", "in")
-        for i in walk.listed(walk.run(site, {}, start, direction, 1, (), 0, None))
+        for i in walk.listed(walk.run(site, start, direction, 1, (), 0, None))
     }
     assert set(report.held) == raw
     assert f"warning: {walk.NO_CAUSES}" in lines
@@ -306,7 +305,7 @@ def test_a_slice_of_many_starts_and_a_long_map_path_still_prints_walk_rows(
     tmp_path: Path,
 ) -> None:
     deep = _many(tmp_path.joinpath(*["folder" * 40] * 5, "map.json"))
-    report = slicing.run(tmp_path, {}, slicing.SliceOptions(["token"], (), map_path=deep))
+    report = slicing.run(tmp_path, slicing.SliceOptions(["token"], (), map_path=deep))
     lines = slicing.render_text(report).splitlines()
 
     assert len(report.starts) == 12

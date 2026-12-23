@@ -54,8 +54,8 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # move the settings to the module's root.
 # The edge kind is go_calls, the folder go_source and the value go_module, so the names clash with
 # no other bundled rutter's and go_basic loads beside every one of them.
-# The grammar is a dependency of periplus-map. With another version installed, periplus map exits
-# 28 with "pins tree-sitter-go 0.25.0, and the version found is <that version>".
+# periplus map installs the pinned grammar when it is missing. With another version installed, it
+# exits 28 with "pins tree-sitter-go 0.25.0, and the version found is <that version>".
 pack: go_basic
 version: 0.0.4
 depends: []

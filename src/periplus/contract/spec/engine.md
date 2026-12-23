@@ -80,6 +80,15 @@ A file is opened as a parse tree when a pack claims its extension and declares a
 and as text otherwise. A pack with no grammar is legal and complete — `packs/twig` maps
 templates with patterns alone.
 
+The `grammar` block pins the parser runtime, `provider` at `provider_version`, and the grammar,
+`language` at `grammar_version`. Three optional keys name the grammar in full: `distribution`,
+the package whose version is `grammar_version`, else `<provider>-<language>`; `module`, the
+module imported, else `tree_sitter_<language>`; and `function`, the module's function that gives
+the language, else `language_<language>`, or `language` when the module has no such function.
+The engine reads these names from the block and knows no grammar of its own. Before the check,
+`map` and `validate` install a pinned grammar that neither the Python environment nor Periplus'
+grammar folder holds, unless `--no-install` or `PERIPLUS_NO_INSTALL` turns that off.
+
 ### 5. Run map rules to a fixpoint
 
 Every rule whose `reads` is `map`, repeatedly, until nothing changes. A rule that writes the mark
@@ -142,7 +151,8 @@ A run fails, loudly, on any of these. None of them may be a warning.
 - A rule shape the engine cannot execute. The spike printed these and ran on, which is the
   minimum; refusing is better, because a map missing a third of its rules is worse than no
   map.
-- A grammar version that does not match what the pack pinned.
+- A grammar version that does not match what the pack pinned, or a pinned grammar that is
+  missing: exit 28, and the message names `periplus grammars install`.
 
 `periplus validate` runs the same checks before any source file is read, over every pinned
 rutter when the project pins the one named. A rutter with a schema error is refused before its

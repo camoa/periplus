@@ -33,7 +33,7 @@ def _write(root: Path, edges: list[tuple[Any, ...]] = CHAIN, causes: Any = CAUSE
 def _lines(
     root: Path, *ids: str, edges: Any = CHAIN, causes: Any = CAUSES, **opt: Any
 ) -> list[str]:
-    report = depth.run(root, {}, list(ids), _write(root, edges, causes), **opt)
+    report = depth.run(root, list(ids), _write(root, edges, causes), **opt)
     return depth.render_text(report).splitlines()
 
 
@@ -103,7 +103,7 @@ def test_several_starts_are_one_set(tmp_path: Path) -> None:
 
 
 def test_one_start_prints_the_two_lines_alone(tmp_path: Path) -> None:
-    report = depth.run(tmp_path, {}, ["x::n0"], _write(tmp_path))
+    report = depth.run(tmp_path, ["x::n0"], _write(tmp_path))
 
     assert depth.render_text(report) == (
         "periplus depth x::n0\n"
@@ -142,8 +142,8 @@ def test_the_json_holds_each_start_alone_for_one_start_or_several(tmp_path: Path
     path = _write(tmp_path)
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     validator = Draft202012Validator({**schema, "anyOf": [{"$ref": "#/$defs/depth"}]})
-    one = json.loads(depth.render_json(depth.run(tmp_path, {}, ["x::n0"], path)))
-    two = json.loads(depth.render_json(depth.run(tmp_path, {}, ["x::n3", "x::n0"], path)))
+    one = json.loads(depth.render_json(depth.run(tmp_path, ["x::n0"], path)))
+    two = json.loads(depth.render_json(depth.run(tmp_path, ["x::n3", "x::n0"], path)))
 
     assert one["each_start"] == [
         {
@@ -163,7 +163,7 @@ def test_the_json_holds_each_start_alone_for_one_start_or_several(tmp_path: Path
 
 
 def test_the_json_counts_each_hop_and_matches_the_schema(tmp_path: Path) -> None:
-    report = depth.run(tmp_path, {}, ["x::n0"], _write(tmp_path))
+    report = depth.run(tmp_path, ["x::n0"], _write(tmp_path))
     document = json.loads(depth.render_json(report))
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     validator = Draft202012Validator({**schema, "anyOf": [{"$ref": "#/$defs/depth"}]})
@@ -230,7 +230,7 @@ def test_entrances_prints_only_the_ids_nothing_sets_off_with_their_rows(
 
 
 def test_a_middle_thing_and_a_leaf_are_not_entrances(tmp_path: Path) -> None:
-    report = depth.run(tmp_path, {}, ["x::m", "x::leaf"], _write_set(tmp_path), entrances=True)
+    report = depth.run(tmp_path, ["x::m", "x::leaf"], _write_set(tmp_path), entrances=True)
 
     assert depth.render_text(report) == (
         "0 of 2 ids are entrances\n0 separate pieces, nothing either way\n"
@@ -239,8 +239,8 @@ def test_a_middle_thing_and_a_leaf_are_not_entrances(tmp_path: Path) -> None:
 
 def test_one_id_is_or_is_not_an_entrance(tmp_path: Path) -> None:
     path = _write_set(tmp_path)
-    one = depth.render_text(depth.run(tmp_path, {}, ["x::e1"], path, entrances=True))
-    other = depth.render_text(depth.run(tmp_path, {}, ["x::m"], path, entrances=True))
+    one = depth.render_text(depth.run(tmp_path, ["x::e1"], path, entrances=True))
+    other = depth.render_text(depth.run(tmp_path, ["x::m"], path, entrances=True))
 
     assert one.splitlines()[0] == "1 of 1 id is an entrance"
     assert other.splitlines()[0] == "0 of 1 id are entrances"
@@ -249,7 +249,7 @@ def test_one_id_is_or_is_not_an_entrance(tmp_path: Path) -> None:
 def test_separate_pieces_past_three_are_counted(tmp_path: Path) -> None:
     edges = [*SET, ("contains", "x::s1", "x::s2", 4), ("contains", "x::s3", "x::s4", 5)]
     ids = ["x::s", "x::s1", "x::s2", "x::s3", "x::s4"]
-    report = depth.run(tmp_path, {}, ids, _write_set(tmp_path, edges), entrances=True)
+    report = depth.run(tmp_path, ids, _write_set(tmp_path, edges), entrances=True)
 
     assert depth.render_text(report).splitlines()[-1] == (
         "5 separate pieces, nothing either way: x::s, x::s1, x::s2, +2"
@@ -279,7 +279,7 @@ def test_ids_without_entrances_is_a_usage_error(tmp_path: Path, capsys: Any) -> 
 def test_entrances_json_holds_both_lists_and_matches_the_schema(tmp_path: Path) -> None:
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     validator = Draft202012Validator({**schema, "anyOf": [{"$ref": "#/$defs/depth"}]})
-    report = depth.run(tmp_path, {}, SET_IDS, _write_set(tmp_path), entrances=True)
+    report = depth.run(tmp_path, SET_IDS, _write_set(tmp_path), entrances=True)
     document = json.loads(depth.render_json(report))
 
     assert document["entrances"] == ["x::e1", "x::e2"]
@@ -351,8 +351,8 @@ SORT_IDS += ["x::i", "x::j", "x::s"]
 
 def test_entrances_sorts_each_id_as_the_full_walk_of_every_id_does(tmp_path: Path) -> None:
     path = _write_set(tmp_path, SORT)
-    walked = depth.run(tmp_path, {}, SORT_IDS, path, hub=2)
-    found = depth.run(tmp_path, {}, SORT_IDS, path, hub=2, entrances=True)
+    walked = depth.run(tmp_path, SORT_IDS, path, hub=2)
+    found = depth.run(tmp_path, SORT_IDS, path, hub=2, entrances=True)
 
     assert depth.entrances(found) == depth.entrances(walked)
     assert depth.entrances(found) == (
@@ -382,14 +382,14 @@ def test_entrances_walks_an_entrance_up_to_a_hub_and_from_a_hub_start(
 def test_entrances_json_each_start_holds_the_entrances_and_the_separate_pieces(
     tmp_path: Path,
 ) -> None:
-    report = depth.run(tmp_path, {}, SET_IDS, _write_set(tmp_path), entrances=True)
+    report = depth.run(tmp_path, SET_IDS, _write_set(tmp_path), entrances=True)
     document = json.loads(depth.render_json(report))
 
     assert [entry["id"] for entry in document["each_start"]] == ["x::e1", "x::e2", "x::s"]
 
 
 def test_entrances_with_an_unknown_id_keeps_the_entrances_form(tmp_path: Path) -> None:
-    report = depth.run(tmp_path, {}, ["x::e1", "x::nope"], _write_set(tmp_path), entrances=True)
+    report = depth.run(tmp_path, ["x::e1", "x::nope"], _write_set(tmp_path), entrances=True)
     document = json.loads(depth.render_json(report))
 
     assert report.exit_code == 31

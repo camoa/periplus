@@ -44,7 +44,7 @@ def test_load_map_refuses_json_without_the_map_outline_and_names_the_path(
     path = write_map(tmp_path, document)
 
     with pytest.raises(NotAMap) as raised:
-        load_map(tmp_path, {}, None)
+        load_map(tmp_path, None)
 
     assert str(path) in str(raised.value)
 
@@ -52,7 +52,7 @@ def test_load_map_refuses_json_without_the_map_outline_and_names_the_path(
 def test_load_map_reads_a_map_with_the_outline_and_a_deep_schema_error(tmp_path: Path) -> None:
     write_map(tmp_path, _deep_error())
 
-    index = load_map(tmp_path, {}, None)
+    index = load_map(tmp_path, None)
 
     assert len(index.nodes) == len(DOCUMENT["nodes"])
 
@@ -60,7 +60,7 @@ def test_load_map_reads_a_map_with_the_outline_and_a_deep_schema_error(tmp_path:
 def test_check_map_passes_a_valid_map(tmp_path: Path) -> None:
     path = write_map(tmp_path)
 
-    report = run(tmp_path, {}, None)
+    report = run(tmp_path, None)
 
     assert report.exit_code is ExitCode.OK
     assert report.map_path == str(path)
@@ -72,7 +72,7 @@ def test_check_map_names_the_path_and_the_first_error_in_map_order(tmp_path: Pat
     del document["edges"][0]["kind"]
     path = write_map(tmp_path, document)
 
-    report = run(tmp_path, {}, None)
+    report = run(tmp_path, None)
 
     assert report.exit_code is ExitCode.NOT_A_MAP
     (problem,) = report.problems
@@ -82,11 +82,11 @@ def test_check_map_names_the_path_and_the_first_error_in_map_order(tmp_path: Pat
 
 
 def test_check_map_reports_no_map_and_a_file_that_is_not_json(tmp_path: Path) -> None:
-    assert run(tmp_path, {}, None).exit_code is ExitCode.MAP_NOT_FOUND
+    assert run(tmp_path, None).exit_code is ExitCode.MAP_NOT_FOUND
     bad = tmp_path / "bad.json"
     bad.write_text("{not json")
 
-    report = run(tmp_path, {}, bad)
+    report = run(tmp_path, bad)
 
     assert report.exit_code is ExitCode.NOT_A_MAP
     assert report.map_path == str(bad)
@@ -176,15 +176,15 @@ def _run_library(argv: list[str], start: Path, map_path: Path) -> Any:
     """The library ``run`` behind the navigation command ``argv``, with its default options."""
     command, *ids = argv
     if command == "types":
-        return types.run(start, {}, map_path)
+        return types.run(start, map_path)
     if command == "find":
-        return find.run(start, {}, find.FindOptions(ids[0], (), 50, map_path))
+        return find.run(start, find.FindOptions(ids[0], (), 50, map_path))
     if command == "show":
-        return show.run(start, {}, ids[0], 50, map_path)
+        return show.run(start, ids[0], 50, map_path)
     if command in ("neighbors", "affected"):
         direction = "out" if command == "neighbors" else "in"
-        return walk.run(start, {}, ids[0], direction, 1, [], 50, map_path)
-    return path_command.run(start, {}, ids[0], ids[1], [], 10, map_path)
+        return walk.run(start, ids[0], direction, 1, [], 50, map_path)
+    return path_command.run(start, ids[0], ids[1], [], 10, map_path)
 
 
 @pytest.mark.parametrize(("name", "argv"), _DAMAGED_CASES)

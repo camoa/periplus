@@ -168,7 +168,6 @@ def shortest_chains(
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     from_id: str,
     to_id: str,
     kinds: Collection[str],
@@ -177,7 +176,7 @@ def run(
 ) -> PathReport:
     """Find the shortest chains from ``from_id`` to ``to_id``; an unknown id is a problem."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
         described, problems = node_descriptions(start, map_path)
         with reading_fields(start, map_path):
             from_id, from_resolved = resolve(index, from_id)

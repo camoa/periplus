@@ -39,7 +39,6 @@ class HubsReport:
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     ids: Sequence[str],
     toward: str,
     depth: int | None,
@@ -50,7 +49,7 @@ def run(
     """Walk by cause from ``ids`` as ``neighbors`` (``off``) or ``affected`` (``by``) do, walking
     from the hubs ``through`` names, and keep the things listed as hubs within ``depth`` hops."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
     except HarnessError as error:
         return HubsReport(toward=toward, problems=(error.problem(),))
     return stopped(start, index, ids, toward, depth, hub, map_path, through)

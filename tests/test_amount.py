@@ -28,9 +28,9 @@ def _map(root: Path) -> Path:
 def test_reports_print_a_count_of_one_singular(tmp_path: Path) -> None:
     given = _map(tmp_path)
 
-    chains = path.render_text(path.run(tmp_path, {}, "t.x::a", "t.x::b", (), 0, given))
-    held = files.render_text(files.run(tmp_path, {}, ["t.x::a"], given))
-    counted = count.render_text(count.run(tmp_path, {}, ["t.x::a"], given))
+    chains = path.render_text(path.run(tmp_path, "t.x::a", "t.x::b", (), 0, given))
+    held = files.render_text(files.run(tmp_path, ["t.x::a"], given))
+    counted = count.render_text(count.run(tmp_path, ["t.x::a"], given))
 
     assert "1 shortest chain\n" in chains
     assert "1 thing in 1 file\n" in held

@@ -1,8 +1,8 @@
 """Parse a source file with the grammar its pack pins, and read full names from the tree.
 
-The engine knows no language. The grammar's distribution, module and function names are built
-from the ``language`` value of a pack's ``grammar`` block, and every tree node type read here comes
-from a pack.
+The engine knows no language. The grammar's distribution, module and function names come from a
+pack's ``grammar`` block, built from its ``language`` value where the block leaves them out, and
+every tree node type read here comes from a pack.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from periplus.manifest import MANIFEST_FILENAME, LoadedPack
 __all__ = [
     "AnnotationSyntax",
     "Grammar",
+    "GrammarName",
     "ImportRule",
     "STEPS",
     "ParsedFile",
@@ -31,6 +32,7 @@ __all__ = [
     "grammar_problems",
     "line_of",
     "literal_of",
+    "named_grammar",
     "parse_file",
     "resolve_name",
     "text_of",
@@ -172,6 +174,38 @@ class AnnotationSyntax:
 
 
 @dataclass(frozen=True, slots=True)
+class GrammarName:
+    """How a pinned grammar is loaded: ``language`` as a message names it, the ``module`` imported,
+    and the ``functions`` of the module tried in order for the language."""
+
+    language: str
+    module: str
+    functions: tuple[str, ...]
+
+    @classmethod
+    def of(cls, grammar: Mapping[str, object]) -> GrammarName:
+        """The names of a pack's ``grammar`` block, each left out taken as ``named_grammar`` gives
+        it; the default function falls back to ``language`` when the module lacks it."""
+        named = named_grammar(grammar)
+        language, function = str(named["language"]), str(named["function"])
+        functions = (function, "language") if function == f"language_{language}" else (function,)
+        return cls(language, str(named["module"]), functions)
+
+
+def named_grammar(grammar: Mapping[str, object]) -> dict[str, object]:
+    """The ``grammar`` block with ``distribution``, ``module`` and ``function`` each given: one it
+    leaves out is ``<provider>-<language>``, ``tree_sitter_<language>`` or
+    ``language_<language>``."""
+    language = grammar["language"]
+    defaults = {
+        "distribution": f"{grammar['provider']}-{language}",
+        "module": f"tree_sitter_{language}",
+        "function": f"language_{language}",
+    }
+    return {**grammar, **{key: value for key, value in defaults.items() if key not in grammar}}
+
+
+@dataclass(frozen=True, slots=True)
 class Grammar:
     """What the pack that owns a file type says about its tree and its names.
 
@@ -205,7 +239,7 @@ class Grammar:
     ``constant_declared_name`` and ``constant_value`` the types of its first and last named child.
     """
 
-    language: str
+    name: GrammarName
     parts: tuple[str, ...]
     separator: str
     namespace: str
@@ -364,7 +398,7 @@ def parse_file(
     """The file parsed with the grammar, indexed by node type, with its namespaces, imports and
     value table, and the run's constants. With ``namespace_value``, the value of that name is one
     namespace over the whole file, and the file has none when the value is absent."""
-    tree = _parser(grammar.language).parse(source)
+    tree = _parser(grammar.name.module, grammar.name.functions).parse(source)
     by_type: dict[str, list[Node]] = {}
     pending = [tree.root_node]
     while pending:
@@ -475,11 +509,12 @@ def _bound(
 
 
 @cache
-def _parser(language: str) -> Parser:
-    """A parser for the language: module ``tree_sitter_<language>``, its ``language_<language>``
-    function, or ``language`` when it has no such function."""
-    module = importlib.import_module(f"tree_sitter_{language}")
-    function = getattr(module, f"language_{language}", None) or module.language
+def _parser(module_name: str, functions: tuple[str, ...]) -> Parser:
+    """A parser for the language the first of the functions the module has gives."""
+    module = importlib.import_module(module_name)
+    function = next((getattr(module, f) for f in functions if hasattr(module, f)), None)
+    if function is None:
+        raise AttributeError(f"module {module_name} has no function {' or '.join(functions)}")
     return Parser(Language(function()))
 
 
@@ -494,36 +529,41 @@ def grammar_problems(packs: Sequence[LoadedPack]) -> list[Problem]:
         runtime = str(grammar["provider"])
         for distribution, pinned in (
             (runtime, str(grammar["provider_version"])),
-            (f"{runtime}-{grammar['language']}", str(grammar["grammar_version"])),
+            (str(named_grammar(grammar)["distribution"]), str(grammar["grammar_version"])),
         ):
-            try:
-                found = version(distribution)
-            except PackageNotFoundError:
-                found = "none"
-            if found == pinned and distribution != runtime:
-                try:
-                    _parser(str(grammar["language"]))
-                except Exception as error:  # noqa: BLE001 - any failure of a grammar's import
-                    problems.append(
-                        Problem(
-                            ExitCode.GRAMMAR_MISMATCH,
-                            f"{pack.name.pack}/{MANIFEST_FILENAME} pins the grammar "
-                            f"{distribution} {pinned}, and it cannot be imported: {error}",
-                            {"pack": pack.name.pack, "distribution": distribution},
-                        )
-                    )
-            elif found != pinned:
-                problems.append(
-                    Problem(
-                        ExitCode.GRAMMAR_MISMATCH,
-                        f"{pack.name.pack}/{MANIFEST_FILENAME} pins {distribution} {pinned}, "
-                        f"and the version found is {found}",
-                        {
-                            "pack": pack.name.pack,
-                            "distribution": distribution,
-                            "pinned": pinned,
-                            "found": found,
-                        },
-                    )
-                )
+            problem = _pin_problem(pack.name.pack, grammar, distribution, pinned, runtime)
+            if problem is not None:
+                problems.append(problem)
     return problems
+
+
+def _pin_problem(
+    pack: str, grammar: Mapping[str, object], distribution: str, pinned: str, runtime: str
+) -> Problem | None:
+    """The problem of one pinned distribution of ``pack``'s grammar block: installed at another
+    version or not at all, or the grammar installed at its version and not importable."""
+    try:
+        found = version(distribution)
+    except PackageNotFoundError:
+        found = "none"
+    if found == pinned and distribution != runtime:
+        try:
+            name = GrammarName.of(grammar)
+            _parser(name.module, name.functions)
+        except Exception as error:  # noqa: BLE001 - any failure of a grammar's import
+            return Problem(
+                ExitCode.GRAMMAR_MISMATCH,
+                f"{pack}/{MANIFEST_FILENAME} pins the grammar "
+                f"{distribution} {pinned}, and it cannot be imported: {error}",
+                {"pack": pack, "distribution": distribution},
+            )
+        return None
+    if found == pinned:
+        return None
+    return Problem(
+        ExitCode.GRAMMAR_MISMATCH,
+        f"{pack}/{MANIFEST_FILENAME} pins {distribution} {pinned}, "
+        f"and the version found is {found}"
+        + ("" if distribution == runtime else "; run periplus grammars install"),
+        {"pack": pack, "distribution": distribution, "pinned": pinned, "found": found},
+    )

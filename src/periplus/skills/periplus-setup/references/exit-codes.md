@@ -24,9 +24,9 @@ are in the periplus-map skill and in Navigation.
 | 20 | A source file or folder cannot be read. | Fix its permissions, or exclude it. |
 | 26 | A rule cannot run. Most often a rutter needs a settings value the project does not give; the message names it. | Add that value under `values`. |
 | 27 | The map cannot be written to the path. | Fix the folder's permissions, or give `--output` another path. |
-| 28 | A rutter pins a parser version other than the one installed. The message names the rutter, the package and both versions. | Install that `tree-sitter-<language>` package at the pinned version. |
+| 28 | A rutter pins a parser or grammar version other than the one installed, or one that is missing, or Periplus could not install the grammar. The message names the rutter, the package and both versions, or why the install failed. | Run `periplus grammars install`. Without access to PyPI, the grammar must come another way: tell the user. |
 | 33 | No pinned rutter found a file. The section Packs that selected no file names each folder it looked in. | Set the right folders under `folders`. |
-| 35 | `periplus upgrade` failed: it cannot read PyPI, cannot tell how Periplus was installed, or the upgrade did not change the version. | Read the message. `periplus upgrade --check` prints the installed version and the newest, and changes nothing. |
+| 35 | `periplus upgrade` failed: it cannot read PyPI, cannot tell how Periplus was installed, the upgrade did not change the version, or the new Periplus could not install the project's grammars. | Read the message. `periplus upgrade --check` prints the installed version and the newest, and changes nothing. |
 | 36 | One match of one rutter pattern ran past `pattern_time_limit` seconds of processor time on one file. The message names the rutter, the rule, the pattern and the file. | Tell the user which rule is slow. Raise `pattern_time_limit` to finish this map, or fix the pattern with the periplus-rutter skill. |
 
 Exit 2 is a bad option; `periplus COMMAND --help` lists the options.

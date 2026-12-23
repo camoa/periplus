@@ -34,7 +34,7 @@ def test_slice_refuses_an_out_that_is_the_map_it_reads_and_writes_nothing(tmp_pa
     spelled = tmp_path / "sub" / ".." / "full-map.json"
 
     report = slicing.run(
-        tmp_path, {}, slicing.SliceOptions(("py::a",), (), "both", 1, (), 500, spelled, path)
+        tmp_path, slicing.SliceOptions(("py::a",), (), "both", 1, (), 500, spelled, path)
     )
 
     assert report.exit_code == ExitCode.OUTPUT_UNWRITABLE
@@ -58,7 +58,7 @@ def test_slice_with_no_ids_and_no_prefix_writes_nothing_and_exits_usage(tmp_path
     path.write_text(json.dumps(document), encoding="utf-8")
     out = tmp_path / "piece.json"
 
-    report = slicing.run(tmp_path, {}, slicing.SliceOptions((), (), "both", 1, (), 500, out, path))
+    report = slicing.run(tmp_path, slicing.SliceOptions((), (), "both", 1, (), 500, out, path))
 
     assert report.exit_code == ExitCode.USAGE
     assert report.out is None
@@ -96,7 +96,6 @@ def test_slice_writes_a_relative_out_under_start(
 
     report = slicing.run(
         tmp_path,
-        {},
         slicing.SliceOptions(("py::a",), (), "both", 1, (), 500, Path("piece.json"), path),
     )
 
@@ -142,7 +141,7 @@ def test_slice_out_creates_the_missing_folders(
 
     out = tmp_path / "a" / "b" / "x.map.json"
     assert code == 0
-    assert [n["id"] for n in load_document(tmp_path, {}, out)[1]["nodes"]] == ["py::a"]
+    assert [n["id"] for n in load_document(tmp_path, out)[1]["nodes"]] == ["py::a"]
 
 
 def test_slice_refused_over_its_limit_creates_no_folder(

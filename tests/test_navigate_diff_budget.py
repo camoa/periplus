@@ -31,7 +31,7 @@ def _counts(text: str) -> list[str]:
 
 
 def test_count_lines_name_the_most_frequent_then_count_the_rest(tmp_path: Path) -> None:
-    text = diff.render_text(diff.run(tmp_path, {}, *_pair(tmp_path)))
+    text = diff.render_text(diff.run(tmp_path, *_pair(tmp_path)))
 
     assert _counts(text) == [
         "  added by type: t.k0 2, t.k1 1, t.k2 1, t.k3 1, t.k4 1, t.k5 1, t.k6 1, t.k7 1,"
@@ -41,14 +41,14 @@ def test_count_lines_name_the_most_frequent_then_count_the_rest(tmp_path: Path) 
 
 
 def test_limit_zero_names_every_type_and_kind(tmp_path: Path) -> None:
-    text = diff.render_text(diff.run(tmp_path, {}, *_pair(tmp_path), limit=0))
+    text = diff.render_text(diff.run(tmp_path, *_pair(tmp_path), limit=0))
 
     assert _counts(text)[0].endswith("t.k8 1, t.k9 1")
     assert _counts(text)[1].endswith("k8 1, k9 1")
 
 
 def test_json_keeps_every_count(tmp_path: Path) -> None:
-    document = json.loads(diff.render_json(diff.run(tmp_path, {}, *_pair(tmp_path))))
+    document = json.loads(diff.render_json(diff.run(tmp_path, *_pair(tmp_path))))
 
     assert len(document["things_by_type"]["added"]) == 10
     assert len(document["edges_by_kind"]["added"]) == 11

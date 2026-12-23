@@ -159,7 +159,9 @@ Start a rutter only for a stack no rutter covers. For more rules on a covered st
 file in its rutter instead.
 
 1. Make `.periplus/packs/<pack>@<version>/pack.yaml` with the name, version, dependencies,
-   folders and file types. Add `detect`, so `periplus init` pins it in other projects.
+   folders and file types. Add `detect`, so `periplus init` pins it in other projects. A file
+   type read as a tree pins its grammar in full, as [tree-rules](references/tree-rules.md#pin-the-grammar)
+   shows, with names taken from the grammar's own package, not from memory.
 2. Add one rule file with the node types and the first rule. Start with order 1, the structure.
 3. Pin `<pack>@<version>` in `.periplus/settings.yml`, beside the rutters the project uses.
 4. Run `periplus validate <pack>`, then `periplus map`.

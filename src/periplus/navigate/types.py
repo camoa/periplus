@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -55,10 +54,10 @@ class TypesReport:
         return min((problem.code for problem in self.problems), default=ExitCode.OK)
 
 
-def run(start: Path, env: Mapping[str, str], map_path: Path | None) -> TypesReport:
+def run(start: Path, map_path: Path | None) -> TypesReport:
     """Count the node types and edge kinds present in the map; a load failure is a problem."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
         with reading_fields(start, map_path):
             nodes = Counter(as_text(node["type"]) for node in index.nodes.values())
             edges = Counter(as_text(edge["kind"]) for edge in index.edges)

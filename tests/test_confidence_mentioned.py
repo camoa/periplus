@@ -114,7 +114,7 @@ def test_two_rules_on_one_edge_keep_both_values_whatever_the_file_order(
 
 def test_show_lists_both_values_in_text_and_json(tmp_path: Path) -> None:
     _map(tmp_path, {"a.yaml": _rule("named", "mentioned"), "b.yaml": _rule("runs", "declared")})
-    report = show.run(tmp_path, {}, "php.function::mymod_cron", 50, tmp_path / "map.json")
+    report = show.run(tmp_path, "php.function::mymod_cron", 50, tmp_path / "map.json")
     assert report.outgoing.items[0].confidences == ("declared", "mentioned")
     assert "  declared,mentioned" in show.render_text(report)
     schema_path = Path(__file__).parents[1] / "src/periplus/contract/schema/navigation.schema.json"

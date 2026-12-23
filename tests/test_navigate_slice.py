@@ -103,7 +103,7 @@ def _call(tmp_path: Path, map_path: Path, out: Path, **kw: Any) -> tuple[Any, st
         "limit": 500,
     }
     args.update(kw)
-    report = slicing.run(tmp_path, {}, slicing.SliceOptions(out=out, map_path=map_path, **args))
+    report = slicing.run(tmp_path, slicing.SliceOptions(out=out, map_path=map_path, **args))
     return report.exit_code, repr(report.problems) + repr(report.warnings)
 
 
@@ -137,9 +137,9 @@ def test_slice_from_one_id_at_depth_one_keeps_neighbours_and_their_edges_c1(
         ("calls", "py::a1", "py::b1"),
         ("uses", "py::a2", "py::b1"),
     }
-    assert checkmap.run(tmp_path, {}, out).exit_code == 0
-    assert show.run(tmp_path, {}, "py::a1", 500, out).exit_code == 0
-    assert walk.run(tmp_path, {}, "py::a1", "out", 1, (), 500, out).exit_code == 0
+    assert checkmap.run(tmp_path, out).exit_code == 0
+    assert show.run(tmp_path, "py::a1", 500, out).exit_code == 0
+    assert walk.run(tmp_path, "py::a1", "out", 1, (), 500, out).exit_code == 0
 
     second = tmp_path / "again.json"
     again, _ = _call(tmp_path, planted, second, ids=("py::a1",), depth=1)

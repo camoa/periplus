@@ -32,7 +32,7 @@ def _write(root: Path) -> Path:
 
 
 def test_the_reply_names_each_part_type_with_its_share(tmp_path: Path) -> None:
-    lines = undescribed.render_text(undescribed.run(tmp_path, {}, [], "file", _write(tmp_path)))
+    lines = undescribed.render_text(undescribed.run(tmp_path, [], "file", _write(tmp_path)))
 
     assert lines.splitlines()[1:4] == [
         "described 0 of 1 main thing; 1 undescribed",
@@ -42,7 +42,7 @@ def test_the_reply_names_each_part_type_with_its_share(tmp_path: Path) -> None:
 
 
 def test_parts_too_counts_the_things_of_part_types_as_main(tmp_path: Path) -> None:
-    report = undescribed.run(tmp_path, {}, [], "type", _write(tmp_path), parts_too=True)
+    report = undescribed.run(tmp_path, [], "type", _write(tmp_path), parts_too=True)
 
     assert undescribed.render_text(report).splitlines()[1:] == [
         "described 0 of 4 main things; 4 undescribed",
@@ -56,9 +56,9 @@ def test_parts_too_counts_the_things_of_part_types_as_main(tmp_path: Path) -> No
 
 def test_json_carries_the_shares_and_the_option_and_fits_the_schema(tmp_path: Path) -> None:
     path = _write(tmp_path)
-    plain = json.loads(undescribed.render_json(undescribed.run(tmp_path, {}, [], "file", path)))
+    plain = json.loads(undescribed.render_json(undescribed.run(tmp_path, [], "file", path)))
     too = json.loads(
-        undescribed.render_json(undescribed.run(tmp_path, {}, [], "file", path, parts_too=True))
+        undescribed.render_json(undescribed.run(tmp_path, [], "file", path, parts_too=True))
     )
     validator = Draft202012Validator(json.loads(SCHEMA.read_text()))
 

@@ -100,6 +100,21 @@ class Places:
             self._outward[node_id] = tuple(chain)
         return self._outward[node_id]
 
+    def _counted_parts(self) -> dict[str, int]:
+        """The part types counted over this map's own nodes, each with its share in percent."""
+        held = Counter(
+            h for i in self.index.nodes if (h := self.names.holder(as_text(i))) is not None
+        )
+        total: Counter[str] = Counter()
+        leaves: Counter[str] = Counter()
+        for node_id, node in self.index.nodes.items():
+            if node["state"] != "mapped" or not node["locations"]:
+                continue
+            total[node["type"]] += 1
+            if not held[node_id] and self.names.holder(node_id) is not None:
+                leaves[node["type"]] += 1
+        return {t: 100 * leaves[t] // n for t, n in sorted(total.items()) if 2 * leaves[t] > n}
+
     def part_types(self) -> dict[str, int]:
         """The part types, each with its share in percent, rounded down: of its mapped, located
         nodes, those that nest inside another node and hold none.
@@ -113,20 +128,7 @@ class Places:
             if not all(is_whole(share) and 50 <= share <= 100 for share in self._parts.values()):
                 raise TypeError(f"part_types needs whole percents from 50 to 100: {self._parts!r}")
         if self._parts is None:
-            held = Counter(
-                h for i in self.index.nodes if (h := self.names.holder(as_text(i))) is not None
-            )
-            total: Counter[str] = Counter()
-            leaves: Counter[str] = Counter()
-            for node_id, node in self.index.nodes.items():
-                if node["state"] != "mapped" or not node["locations"]:
-                    continue
-                total[node["type"]] += 1
-                if not held[node_id] and self.names.holder(node_id) is not None:
-                    leaves[node["type"]] += 1
-            self._parts = {
-                t: 100 * leaves[t] // n for t, n in sorted(total.items()) if 2 * leaves[t] > n
-            }
+            self._parts = self._counted_parts()
         return self._parts
 
     def part_share(self, type_name: str) -> int:

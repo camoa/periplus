@@ -60,7 +60,6 @@ def _most(counted: Counter[Any]) -> tuple[tuple[Any, int], ...]:
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     ids: Sequence[str],
     by: str,
     map_path: Path | None,
@@ -70,7 +69,7 @@ def run(
     with no entry under ``nodes`` in the descriptions file, by ``file``, ``type`` or
     ``container``. ``parts_too`` counts the things of part types as main things."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
         _, document, problems = read_descriptions(start, map_path)
         if problems:
             return UndescribedReport(by, problems=problems)
@@ -129,40 +128,51 @@ def _key(index: Any, places: Places, node_id: str, by: str) -> str | None:
     return None
 
 
+def _left_out(report: UndescribedReport) -> list[str]:
+    """The ``left out:`` line, or no line when nothing was left out."""
+    left = []
+    if report.parts:
+        counted = ", ".join(f"{_escape(t)} {n}" for t, n in report.parts)
+        left.append(f"{amount(sum(n for _, n in report.parts), 'part')} ({counted})")
+    if report.supporting:
+        left.append(f"{report.supporting} in supporting code")
+    if report.unplaced:
+        left.append(f"{report.unplaced} not mapped or with no location")
+    return [f"left out: {', '.join(left)}"] if left else []
+
+
+def _summary(report: UndescribedReport) -> list[str]:
+    """The count line, the left-out line, the part types line and the ``by KEY:`` rows of a
+    report with no problems."""
+    bare = report.main - report.described
+    lines = [
+        f"described {report.described} of {amount(report.main, 'main thing')}; {bare} undescribed"
+    ]
+    lines += _left_out(report)
+    if report.shares:
+        said = ", ".join(f"{_escape(t)} {share}%" for t, share in report.shares)
+        how = (
+            "counted as main things (--parts-too)"
+            if report.parts_too
+            else "count them too with --parts-too"
+        )
+        lines.append(f"part types: {said}; {how}")
+    if report.counts:
+        lines.append(f"by {report.by}:")
+        names = report.names or {}
+        lines += [
+            f"  {n}  {_escape(names.get(key, key)) if key is not None else '(no container)'}"
+            for key, n in report.counts
+        ]
+    return lines
+
+
 def render_text(report: UndescribedReport) -> str:
     """The count line, the left-out line when anything was left out, the part types met with
     their shares, then ``by KEY:`` and one row a key, ``count  key``."""
     lines = ["periplus undescribed"]
     if not report.problems:
-        bare = report.main - report.described
-        lines.append(
-            f"described {report.described} of {amount(report.main, 'main thing')};"
-            f" {bare} undescribed"
-        )
-        left = []
-        if report.parts:
-            counted = ", ".join(f"{_escape(t)} {n}" for t, n in report.parts)
-            left.append(f"{amount(sum(n for _, n in report.parts), 'part')} ({counted})")
-        if report.supporting:
-            left.append(f"{report.supporting} in supporting code")
-        if report.unplaced:
-            left.append(f"{report.unplaced} not mapped or with no location")
-        lines += [f"left out: {', '.join(left)}"] if left else []
-        if report.shares:
-            said = ", ".join(f"{_escape(t)} {share}%" for t, share in report.shares)
-            how = (
-                "counted as main things (--parts-too)"
-                if report.parts_too
-                else "count them too with --parts-too"
-            )
-            lines.append(f"part types: {said}; {how}")
-        if report.counts:
-            lines.append(f"by {report.by}:")
-            names = report.names or {}
-            lines += [
-                f"  {n}  {_escape(names.get(key, key)) if key is not None else '(no container)'}"
-                for key, n in report.counts
-            ]
+        lines += _summary(report)
     lines += [f"warning: {_escape(w)}" for w in report.warnings]
     lines += problem_lines(report.problems)
     return "\n".join(lines) + "\n"

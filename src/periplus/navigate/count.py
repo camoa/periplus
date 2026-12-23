@@ -4,7 +4,7 @@ them."""
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,13 +43,11 @@ def _most(counted: Counter[str]) -> tuple[tuple[str, int], ...]:
     return tuple(sorted(counted.items(), key=lambda p: (-p[1], p[0])))
 
 
-def run(
-    start: Path, env: Mapping[str, str], ids: Sequence[str], map_path: Path | None
-) -> CountReport:
+def run(start: Path, ids: Sequence[str], map_path: Path | None) -> CountReport:
     """Count what ``ids`` name. An id that names no node, or a short name that fits several, is
     listed, not a problem."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
         with reading_fields(start, map_path):
             found: list[str] = []
             missing: list[tuple[str, int]] = []

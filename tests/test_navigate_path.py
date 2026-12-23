@@ -39,7 +39,7 @@ def _map(root: Path) -> Path:
 
 
 def test_every_shortest_chain_is_listed_in_order_and_the_total_is_exact(tmp_path: Path) -> None:
-    report = path.run(tmp_path, {}, "x::a", "x::d", [], 10, _map(tmp_path))
+    report = path.run(tmp_path, "x::a", "x::d", [], 10, _map(tmp_path))
 
     assert report.chains.total == 3
     assert [
@@ -52,37 +52,37 @@ def test_every_shortest_chain_is_listed_in_order_and_the_total_is_exact(tmp_path
 
 
 def test_the_limit_cuts_the_chains_but_the_total_counts_them_all(tmp_path: Path) -> None:
-    report = path.run(tmp_path, {}, "x::a", "x::d", [], 2, _map(tmp_path))
+    report = path.run(tmp_path, "x::a", "x::d", [], 2, _map(tmp_path))
 
     assert (report.chains.shown, report.chains.total) == (2, 3)
     assert "showing 2 of 3" in path.render_text(report)
 
 
 def test_a_limit_of_zero_lists_all(tmp_path: Path) -> None:
-    assert path.run(tmp_path, {}, "x::a", "x::d", [], 0, _map(tmp_path)).chains.shown == 3
+    assert path.run(tmp_path, "x::a", "x::d", [], 0, _map(tmp_path)).chains.shown == 3
 
 
 def test_kind_restricts_the_steps(tmp_path: Path) -> None:
-    report = path.run(tmp_path, {}, "x::a", "x::d", ["uses", "calls"], 10, _map(tmp_path))
-    only_uses = path.run(tmp_path, {}, "x::a", "x::d", ["uses"], 10, _map(tmp_path))
+    report = path.run(tmp_path, "x::a", "x::d", ["uses", "calls"], 10, _map(tmp_path))
+    only_uses = path.run(tmp_path, "x::a", "x::d", ["uses"], 10, _map(tmp_path))
 
     assert report.chains.total == 3
     assert only_uses.chains.total == 0
 
 
 def test_longer_chains_are_not_listed_beside_shorter_ones(tmp_path: Path) -> None:
-    report = path.run(tmp_path, {}, "x::a", "x::e", [], 10, _map(tmp_path))
+    report = path.run(tmp_path, "x::a", "x::e", [], 10, _map(tmp_path))
 
     assert report.chains.total == 3
     assert all(len(chain) == 3 for chain in report.chains.items)
 
 
 def test_the_direction_is_respected(tmp_path: Path) -> None:
-    assert path.run(tmp_path, {}, "x::e", "x::a", [], 10, _map(tmp_path)).chains.total == 0
+    assert path.run(tmp_path, "x::e", "x::a", [], 10, _map(tmp_path)).chains.total == 0
 
 
 def test_no_chain_is_an_empty_listing_a_line_saying_so_and_exit_zero(tmp_path: Path) -> None:
-    report = path.run(tmp_path, {}, "x::a", "x::z", [], 10, _map(tmp_path))
+    report = path.run(tmp_path, "x::a", "x::z", [], 10, _map(tmp_path))
 
     assert report.exit_code == ExitCode.OK
     assert report.chains.total == 0 and report.chains.items == ()
@@ -92,7 +92,7 @@ def test_no_chain_is_an_empty_listing_a_line_saying_so_and_exit_zero(tmp_path: P
 def test_no_path_prints_a_hint_naming_the_reverse_query_and_each_ends_edges(
     tmp_path: Path,
 ) -> None:
-    text = path.render_text(path.run(tmp_path, {}, "x::e", "x::a", [], 10, _map(tmp_path)))
+    text = path.render_text(path.run(tmp_path, "x::e", "x::a", [], 10, _map(tmp_path)))
 
     hint = next(line for line in text.splitlines() if line.startswith("hint:"))
     assert "periplus path x::a x::e" in hint
@@ -101,44 +101,40 @@ def test_no_path_prints_a_hint_naming_the_reverse_query_and_each_ends_edges(
 
 
 def test_no_path_with_kind_says_the_kinds_narrowed_the_walk(tmp_path: Path) -> None:
-    text = path.render_text(path.run(tmp_path, {}, "x::e", "x::a", ["uses"], 10, _map(tmp_path)))
+    text = path.render_text(path.run(tmp_path, "x::e", "x::a", ["uses"], 10, _map(tmp_path)))
 
     assert "--kind" in next(line for line in text.splitlines() if line.startswith("hint:"))
 
 
 def test_a_found_path_prints_no_hint(tmp_path: Path) -> None:
-    text = path.render_text(path.run(tmp_path, {}, "x::a", "x::d", [], 10, _map(tmp_path)))
+    text = path.render_text(path.run(tmp_path, "x::a", "x::d", [], 10, _map(tmp_path)))
 
     assert "hint:" not in text
 
 
 def test_the_same_item_is_one_chain_of_no_steps(tmp_path: Path) -> None:
-    report = path.run(tmp_path, {}, "x::a", "x::a", [], 10, _map(tmp_path))
+    report = path.run(tmp_path, "x::a", "x::a", [], 10, _map(tmp_path))
 
     assert [len(chain) for chain in report.chains.items] == [0]
     assert report.chains.total == 1
 
 
 def test_a_cycle_does_not_hang_the_search(tmp_path: Path) -> None:
-    assert path.run(tmp_path, {}, "x::d", "x::c", [], 10, _map(tmp_path)).chains.total == 1
+    assert path.run(tmp_path, "x::d", "x::c", [], 10, _map(tmp_path)).chains.total == 1
 
 
 def test_an_unknown_id_on_either_end_is_node_not_found(tmp_path: Path) -> None:
     where = _map(tmp_path)
 
-    assert (
-        path.run(tmp_path, {}, "x::q", "x::a", [], 10, where).exit_code == ExitCode.NODE_NOT_FOUND
-    )
-    assert (
-        path.run(tmp_path, {}, "x::a", "x::q", [], 10, where).exit_code == ExitCode.NODE_NOT_FOUND
-    )
+    assert path.run(tmp_path, "x::q", "x::a", [], 10, where).exit_code == ExitCode.NODE_NOT_FOUND
+    assert path.run(tmp_path, "x::a", "x::q", [], 10, where).exit_code == ExitCode.NODE_NOT_FOUND
 
 
 def test_the_output_is_the_same_every_run(tmp_path: Path) -> None:
     where = _map(tmp_path)
-    first = path.render_json(path.run(tmp_path, {}, "x::a", "x::d", [], 10, where))
+    first = path.render_json(path.run(tmp_path, "x::a", "x::d", [], 10, where))
 
-    assert first == path.render_json(path.run(tmp_path, {}, "x::a", "x::d", [], 10, where))
+    assert first == path.render_json(path.run(tmp_path, "x::a", "x::d", [], 10, where))
     assert json.loads(first)["chains"]["items"][0][0] == {
         "from": "x::a",
         "kind": "calls",
@@ -179,7 +175,7 @@ def test_the_hint_quotes_each_id_so_it_pastes_into_a_shell(tmp_path: Path) -> No
         "edges": [],
     }
     (tmp_path / "map.json").write_text(json.dumps(document), encoding="utf-8")
-    report = path.run(tmp_path, {}, "x::a b", "x::c d|e", [], 10, tmp_path / "map.json")
+    report = path.run(tmp_path, "x::a b", "x::c d|e", [], 10, tmp_path / "map.json")
     text = path.render_text(report)
 
     hint = next(line for line in text.splitlines() if line.startswith("hint:"))

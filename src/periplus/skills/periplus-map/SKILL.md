@@ -54,6 +54,7 @@ set up and build:
   check-map    check the written map against the map schema
   fresh        say whether the map still matches the code, the settings, the rutters and the tool
   skills       manage the Claude skills this package ships
+  grammars     install the grammars this project's rutters pin
   upgrade      upgrade Periplus to the newest release on PyPI, and refresh installed skills
 
 learn the map's words:
@@ -166,6 +167,8 @@ Defaults that bound a result:
   name that fits several things exits 31 and lists their ids, unless all but one are parts, such
   as parameters; paste one as printed.
 - When the map and the code disagree, say so. It is a map gap; the periplus-gaps skill records it.
+- Exit 28 means a grammar a rutter pins is missing or the wrong version. Run the command the
+  message names, `periplus grammars install`. Do not read the code by hand in place of the map.
 
 ## Ways that tend to work
 

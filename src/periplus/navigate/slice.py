@@ -348,14 +348,14 @@ class SliceOptions:
     touch: bool = False
 
 
-def run(start: Path, env: Mapping[str, str], options: SliceOptions) -> SliceReport:
+def run(start: Path, options: SliceOptions) -> SliceReport:
     """Pick the starts, add the members of a container start, walk by cause from them and print
     the result; with ``options.out``, write it to that map file instead.
     """
     out, limit, map_path = options.out, options.limit, options.map_path
     printed = out is None
     try:
-        path, document = load_document(start, env, map_path)
+        path, document = load_document(start, map_path)
         target = None if out is None else start / out
         if target is not None and target.resolve() == path.resolve():
             message = f"--out {target} is the map being read; choose another file"

@@ -226,8 +226,15 @@ changes or a file under `src/periplus` does. Run `uv tool install --reinstall /p
 for the form that always rebuilds. The command
 `periplus status` prints a `rutters:` digest of the bundled rutters, so you can compare two installs.
 
-The distribution name is `periplus-map`. Its seven runtime dependencies are pinned exactly. One
+The distribution name is `periplus-map`. Its six runtime dependencies are pinned exactly. One
 package that `jsonschema` brings is compiled, so your platform needs a prebuilt wheel or Rust.
+
+A rutter that reads code as a tree pins a grammar, and grammars are not part of the install.
+`periplus init` and the first `periplus map` install the grammars the project's rutters pin, and
+`periplus grammars install` does it by itself. Each comes from PyPI into a folder Periplus keeps
+under the user cache folder, one line printed for each. A machine with no access to PyPI, or a CI
+job run with `PERIPLUS_NO_INSTALL=1`, needs them installed another way:
+[Settings and exit codes](docs/settings-and-exit-codes.md#grammars) says how.
 
 To work on Periplus itself, run `uv sync --frozen --all-extras` in the repository. This installs
 the development tools into `.venv`.
@@ -614,14 +621,17 @@ periplus map                       # map this project and write .periplus/map.js
 periplus check-map                 # check every node and edge of the map against the map schema
 periplus fresh                     # say whether the map still matches the code, settings, rutters and tool
 periplus skills install            # copy the Claude skills Periplus ships into ~/.claude/skills
+periplus grammars install          # install the grammars this project's rutters pin
 periplus upgrade [--check]         # upgrade Periplus from PyPI and refresh the installed skills
 ```
 
 `periplus validate` takes a bare `name`, or `name@version` to pick one of several copies.
 `periplus update` leaves project-local and unknown pins as they are. Every command but `init`, `skills`,
-`upgrade` and `export` takes `--format json`. `periplus upgrade` is the only command that reaches the
-network. It exits 35 when it cannot read PyPI, cannot tell how Periplus was installed, the
-upgrade command fails or leaves the version as it was, or the skills cannot be refreshed. Every command that reads one map takes `--map PATH`.
+`grammars`, `upgrade` and `export` takes `--format json`. `periplus upgrade` and the grammar install reach the
+network. `map`, `validate`, `init` and `update` install a missing grammar unless `PERIPLUS_NO_INSTALL=1`,
+or `--no-install` on `map`, `validate` and `update`, turns it off; `update` installs only when it moves a pin, and `upgrade`
+installs the grammars of the project it runs in. `periplus upgrade` exits 35 when it cannot read PyPI, cannot tell how Periplus was installed, the
+upgrade command fails or leaves the version as it was, the skills cannot be refreshed, or the grammars cannot be installed. Every command that reads one map takes `--map PATH`.
 `periplus --version` prints the installed version, and `periplus <command> --help` gives each
 command's options. `python -m periplus` runs the same commands where the `periplus` command is not
 on the path. [Settings and exit codes](docs/settings-and-exit-codes.md) lists every settings key
@@ -639,9 +649,8 @@ what to do. The ones met most often:
 - **`periplus map` stops at exit 28: a grammar mismatch.** A rutter's `grammar` in `pack.yaml`
   pins a parser runtime or a grammar version other than the one installed, or one that is not
   installed. The message names the rutter, the package, the version pinned and the version
-  found. For a language other than PHP, Go and JavaScript, install its `tree-sitter-<language>`
-  package at the pinned version. The check runs before any
-  source file is opened.
+  found. Run `periplus grammars install`, which installs the version each pinned rutter names.
+  The check runs before any source file is opened.
 - **`periplus map` stops at exit 33: no file was selected.** Every pinned rutter looked only in
   folders that hold none of its files, so no map was written and an existing map was left as it
   was. The report's first section names each rutter and the folders it looked in. Declare where

@@ -44,7 +44,7 @@ def _ids(report: walk.WalkReport) -> list[tuple[str, int, str, str]]:
 def test_neighbors_at_depth_one_lists_direct_targets_with_the_edge_that_reached_them(
     tmp_path: Path,
 ) -> None:
-    report = walk.run(tmp_path, {}, "x::a", "out", 1, [], 50, _map(tmp_path))
+    report = walk.run(tmp_path, "x::a", "out", 1, [], 50, _map(tmp_path))
 
     assert _ids(report) == [("x::b", 1, "calls", "x::a"), ("x::c", 1, "uses", "x::a")]
 
@@ -52,7 +52,7 @@ def test_neighbors_at_depth_one_lists_direct_targets_with_the_edge_that_reached_
 def test_depth_goes_further_and_each_item_appears_once_at_its_nearest_depth(
     tmp_path: Path,
 ) -> None:
-    report = walk.run(tmp_path, {}, "x::a", "out", 5, [], 50, _map(tmp_path))
+    report = walk.run(tmp_path, "x::a", "out", 5, [], 50, _map(tmp_path))
 
     assert _ids(report) == [
         ("x::b", 1, "calls", "x::a"),
@@ -62,19 +62,19 @@ def test_depth_goes_further_and_each_item_appears_once_at_its_nearest_depth(
 
 
 def test_a_cycle_back_to_the_start_never_lists_the_start(tmp_path: Path) -> None:
-    report = walk.run(tmp_path, {}, "x::b", "out", 9, [], 50, _map(tmp_path))
+    report = walk.run(tmp_path, "x::b", "out", 9, [], 50, _map(tmp_path))
 
     assert [r.id for r in report.rows.items] == ["x::c", "x::a", "x::d"]
 
 
 def test_kind_keeps_only_the_named_edge_kinds(tmp_path: Path) -> None:
-    report = walk.run(tmp_path, {}, "x::a", "out", 5, ["uses"], 50, _map(tmp_path))
+    report = walk.run(tmp_path, "x::a", "out", 5, ["uses"], 50, _map(tmp_path))
 
     assert _ids(report) == [("x::c", 1, "uses", "x::a")]
 
 
 def test_a_kind_the_map_lacks_is_a_warning_not_an_error(tmp_path: Path) -> None:
-    report = walk.run(tmp_path, {}, "x::a", "out", 1, ["nope"], 50, _map(tmp_path))
+    report = walk.run(tmp_path, "x::a", "out", 1, ["nope"], 50, _map(tmp_path))
 
     assert report.exit_code == ExitCode.OK
     assert report.rows.total == 0
@@ -82,7 +82,7 @@ def test_a_kind_the_map_lacks_is_a_warning_not_an_error(tmp_path: Path) -> None:
 
 
 def test_affected_follows_edges_backwards(tmp_path: Path) -> None:
-    report = walk.run(tmp_path, {}, "x::a", "in", 2, [], 50, _map(tmp_path))
+    report = walk.run(tmp_path, "x::a", "in", 2, [], 50, _map(tmp_path))
 
     assert _ids(report) == [
         ("x::c", 1, "calls", "x::a"),
@@ -92,14 +92,14 @@ def test_affected_follows_edges_backwards(tmp_path: Path) -> None:
 
 
 def test_the_limit_cuts_the_rows_and_the_total_stays_exact(tmp_path: Path) -> None:
-    report = walk.run(tmp_path, {}, "x::a", "out", 5, [], 1, _map(tmp_path))
+    report = walk.run(tmp_path, "x::a", "out", 5, [], 1, _map(tmp_path))
 
     assert (report.rows.shown, report.rows.total) == (1, 3)
     assert "showing 1 of 3" in walk.render_text(report)
 
 
 def test_an_id_copied_from_text_output_with_doubled_backslashes_resolves(tmp_path: Path) -> None:
-    report = walk.run(tmp_path, {}, "x::e\\n", "out", 1, [], 50, _map(tmp_path))
+    report = walk.run(tmp_path, "x::e\\n", "out", 1, [], 50, _map(tmp_path))
 
     assert report.exit_code == ExitCode.OK
     assert report.start == "x::e\n"
@@ -107,7 +107,7 @@ def test_an_id_copied_from_text_output_with_doubled_backslashes_resolves(tmp_pat
 
 
 def test_an_unknown_id_is_node_not_found(tmp_path: Path) -> None:
-    report = walk.run(tmp_path, {}, "x::gone", "out", 1, [], 50, _map(tmp_path))
+    report = walk.run(tmp_path, "x::gone", "out", 1, [], 50, _map(tmp_path))
 
     assert report.exit_code == ExitCode.NODE_NOT_FOUND
     assert "x::gone" in report.problems[0].message
@@ -115,7 +115,7 @@ def test_an_unknown_id_is_node_not_found(tmp_path: Path) -> None:
 
 def test_the_json_carries_the_rows_in_the_listing_envelope(tmp_path: Path) -> None:
     document = json.loads(
-        walk.render_json(walk.run(tmp_path, {}, "x::a", "out", 1, [], 50, _map(tmp_path)))
+        walk.render_json(walk.run(tmp_path, "x::a", "out", 1, [], 50, _map(tmp_path)))
     )
 
     assert document["rows"]["total"] == 2

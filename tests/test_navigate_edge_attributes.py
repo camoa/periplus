@@ -69,7 +69,7 @@ def _valid(document: Any, name: str) -> list[Any]:
 
 
 def test_show_prints_the_attributes_on_the_edge_row(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, BUILD, 50, _map(tmp_path))
+    report = show.run(tmp_path, BUILD, 50, _map(tmp_path))
     text = show.render_text(report)
     document = json.loads(show.render_json(report))
 
@@ -82,7 +82,7 @@ def test_show_prints_the_attributes_on_the_edge_row(tmp_path: Path) -> None:
 
 
 def test_find_matches_an_edge_by_an_attribute_value(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, find.FindOptions("#fix", (), 0, _map(tmp_path)))
+    report = find.run(tmp_path, find.FindOptions("#fix", (), 0, _map(tmp_path)))
     document = json.loads(find.render_json(report))
 
     assert [(e.target, e.matched, e.matched_attribute) for e in report.edges] == [
@@ -101,13 +101,13 @@ def test_find_matches_an_edge_by_an_attribute_value(tmp_path: Path) -> None:
 
 
 def test_find_matches_no_edge_whose_attributes_lack_the_words(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, find.FindOptions("#nothing", (), 0, _map(tmp_path)))
+    report = find.run(tmp_path, find.FindOptions("#nothing", (), 0, _map(tmp_path)))
 
     assert report.edges == ()
 
 
 def test_neighbors_prints_the_attributes_after_the_kind(tmp_path: Path) -> None:
-    report = walk.run_cause(tmp_path, {}, [BUILD], "off", 1, (), 0, _map(tmp_path), full=True)
+    report = walk.run_cause(tmp_path, [BUILD], "off", 1, (), 0, _map(tmp_path), full=True)
     document = json.loads(walk.render_json(report))
 
     assert f"{SHAPE}  t.method  mapped  registers [key: #shape]  " in walk.render_text(report)
@@ -117,13 +117,13 @@ def test_neighbors_prints_the_attributes_after_the_kind(tmp_path: Path) -> None:
 
 
 def test_affected_prints_the_attributes_after_the_kind_and_rev(tmp_path: Path) -> None:
-    report = walk.run_cause(tmp_path, {}, [CHECK], "by", 1, (), 0, _map(tmp_path), full=True)
+    report = walk.run_cause(tmp_path, [CHECK], "by", 1, (), 0, _map(tmp_path), full=True)
 
     assert "registers (rev) [key: #check, #fix]  " in walk.render_text(report)
 
 
 def test_the_raw_walk_prints_the_attributes_after_the_kind(tmp_path: Path) -> None:
-    report = walk.run(tmp_path, {}, BUILD, "out", 1, (), 0, _map(tmp_path, causes=False))
+    report = walk.run(tmp_path, BUILD, "out", 1, (), 0, _map(tmp_path, causes=False))
     document = json.loads(walk.render_json(report))
 
     assert f"via registers [key: #shape] from {BUILD}" in walk.render_text(report)
@@ -135,7 +135,6 @@ def test_the_raw_walk_prints_the_attributes_after_the_kind(tmp_path: Path) -> No
 def test_slice_tags_each_linked_name_and_carries_the_attributes(tmp_path: Path) -> None:
     report = slicing.run(
         tmp_path,
-        {},
         slicing.SliceOptions([BUILD], (), "both", None, (), None, None, _map(tmp_path)),
     )
     document = json.loads(slicing.render_json(report))
@@ -151,16 +150,16 @@ def test_slice_tags_each_linked_name_and_carries_the_attributes(tmp_path: Path) 
 def test_diff_names_a_changed_attribute_and_join_counts_the_copies(tmp_path: Path) -> None:
     old, new = _map(tmp_path, "old.json"), _map(tmp_path, "new.json", key="#round")
 
-    changed = diff.run(tmp_path, {}, old, new).edges
+    changed = diff.run(tmp_path, old, new).edges
     assert changed is not None
     assert [(r.target, r.fields) for r in changed["changed"].items] == [(SHAPE, ("attributes",))]
-    joined = sets.run(tmp_path, {}, "join", [old, new], None)
+    joined = sets.run(tmp_path, "join", [old, new], None)
     assert joined.warnings and "0 things and 1 edge differ" in joined.warnings[0]
-    assert sets.run(tmp_path, {}, "common", [old, old], None).warnings == ()
+    assert sets.run(tmp_path, "common", [old, old], None).warnings == ()
 
 
 def test_path_prints_the_attributes_inside_the_step_arrow(tmp_path: Path) -> None:
-    report = path.run(tmp_path, {}, BUILD, CHECK, (), 0, _map(tmp_path))
+    report = path.run(tmp_path, BUILD, CHECK, (), 0, _map(tmp_path))
     document = json.loads(path.render_json(report))
 
     assert _line(path.render_text(report), "-->").startswith(
@@ -168,6 +167,6 @@ def test_path_prints_the_attributes_inside_the_step_arrow(tmp_path: Path) -> Non
     )
     (step,) = document["chains"]["items"][0]
     assert step["attributes"] == {"key": DIFFERS}
-    plain = path.run(tmp_path, {}, BUILD, PLAIN, (), 0, _map(tmp_path))
+    plain = path.run(tmp_path, BUILD, PLAIN, (), 0, _map(tmp_path))
     assert json.loads(path.render_json(plain))["chains"]["items"][0][0]["attributes"] == {}
     assert _valid(document, "path") == []

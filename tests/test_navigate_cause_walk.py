@@ -178,7 +178,6 @@ def _text(root: Path, *argv: str, edges: Any = EDGES, causes: Any = CAUSES) -> s
     path = _write(root, edges, causes)
     report = walk.run_cause(
         root,
-        {},
         list(argv[:1]),
         "off" if "--by" not in argv else "by",
         int(argv[argv.index("--depth") + 1]) if "--depth" in argv else 1,
@@ -268,7 +267,7 @@ def test_limit_zero_has_no_budget(tmp_path: Path) -> None:
 
 def test_a_hub_row_says_how_many_links_were_not_walked(tmp_path: Path) -> None:
     path = _write(tmp_path, HUB_EDGES)
-    report = walk.run_cause(tmp_path, {}, ["x::a"], "off", 3, [], None, path, hub=2, full=True)
+    report = walk.run_cause(tmp_path, ["x::a"], "off", 3, [], None, path, hub=2, full=True)
 
     assert "  x::h  t.x  mapped  calls  src/a.php:1  [hub: 3 links not walked]" in (
         walk.render_text(report).splitlines()
@@ -298,8 +297,8 @@ def test_the_walk_names_the_kinds_it_walked_undeclared(tmp_path: Path) -> None:
 
 def test_an_old_map_with_no_cause_lists_walks_as_before_and_says_so(tmp_path: Path) -> None:
     path = _write(tmp_path, causes=None)
-    new = walk.run_cause(tmp_path, {}, ["x::a"], "off", 1, [], None, path)
-    old = walk.run(tmp_path, {}, "x::a", "out", 1, [], 50, path)
+    new = walk.run_cause(tmp_path, ["x::a"], "off", 1, [], None, path)
+    old = walk.run(tmp_path, "x::a", "out", 1, [], 50, path)
     note = "warning: the map declares no cause directions; walked by raw direction, as --raw does"
 
     assert walk.render_text(new) == walk.render_text(old) + f"{note}\n"
@@ -309,7 +308,7 @@ def test_the_json_rows_carry_hop_kind_direction_and_the_node_reached_from(
     tmp_path: Path,
 ) -> None:
     path = _write(tmp_path)
-    report = walk.run_cause(tmp_path, {}, ["x::a"], "off", 1, [], None, path)
+    report = walk.run_cause(tmp_path, ["x::a"], "off", 1, [], None, path)
     document = json.loads(walk.render_json(report))
     row = next(r for r in document["rows"] if r["id"] == "x::c")
 
@@ -325,7 +324,7 @@ def test_the_json_rows_carry_hop_kind_direction_and_the_node_reached_from(
 
 def test_the_json_counts_every_hop_and_lists_the_hubs(tmp_path: Path) -> None:
     path = _write(tmp_path, HUB_EDGES)
-    report = walk.run_cause(tmp_path, {}, ["x::a"], "off", 1, [], None, path, hub=2)
+    report = walk.run_cause(tmp_path, ["x::a"], "off", 1, [], None, path, hub=2)
     document = json.loads(walk.render_json(report))
 
     assert document["hops"] == [{"hop": 1, "things": 1, "by_type": {"t.x": 1}}]
@@ -334,7 +333,7 @@ def test_the_json_counts_every_hop_and_lists_the_hubs(tmp_path: Path) -> None:
 
 def test_the_json_matches_the_navigation_schema(tmp_path: Path) -> None:
     path = _write(tmp_path)
-    report = walk.run_cause(tmp_path, {}, ["x::a"], "by", 2, [], None, path, touch=True)
+    report = walk.run_cause(tmp_path, ["x::a"], "by", 2, [], None, path, touch=True)
     document = json.loads(walk.render_json(report))
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     validator = Draft202012Validator({**schema, "anyOf": [{"$ref": "#/$defs/affected"}]})
@@ -349,7 +348,7 @@ def test_raw_keeps_the_old_walk(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = _write(tmp_path)
-    old = walk.render_text(walk.run(tmp_path, {}, "x::a", "in", 2, [], 50, path))
+    old = walk.render_text(walk.run(tmp_path, "x::a", "in", 2, [], 50, path))
 
     assert main(["affected", "x::a", "--raw", "--depth", "2", "--map", str(path)]) == 0
     assert capsys.readouterr().out == old

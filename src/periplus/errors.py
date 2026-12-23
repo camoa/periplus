@@ -252,7 +252,8 @@ class ExitCode(IntEnum):
     OUTPUT_UNWRITABLE = 27
 
     #: A pack's grammar pins a parser runtime or a grammar version other than the one installed,
-    #: or one that is not installed at all. Found before any source file is opened.
+    #: or one that is not installed at all. Found before any source file is opened. Also raised as
+    #: ``grammars.GrammarNotInstalled`` when Periplus could not install a pinned grammar itself.
     GRAMMAR_MISMATCH = 28
 
     #: A navigation command found no map to read: no project above the working directory, a

@@ -11,6 +11,7 @@ import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import periplus
 from periplus.engine.rules import file_rule_matches
@@ -81,22 +82,10 @@ class FreshReport:
         return ExitCode.OK if self.state == "fresh" else ExitCode.MAP_STALE
 
 
-def run(
-    start: Path,
-    env: Mapping[str, str],
-    dependencies: tuple[DependencyStatus, ...],
-    map_path: Path | None,
-    settings_path: Path | None = None,
-) -> FreshReport:
-    """Compare the record beside the map at ``map_path``, or the project's map, with the project
-    as it is now, read with the settings file at ``settings_path`` when one is given, as ``map``
-    reads it."""
+def _own_digest(path: Path) -> str | FreshReport:
+    """The digest of the map at ``path``, or the report of a map that cannot be read."""
     try:
-        path = _locate(start, map_path)
-    except HarnessError as error:
-        return FreshReport(None, "unknown", problems=(error.problem(),))
-    try:
-        own = short_digest(path.read_bytes())
+        return short_digest(path.read_bytes())
     except OSError as error:
         message = (
             f"no map at {path}; run periplus map"
@@ -105,7 +94,11 @@ def run(
         )
         problem = Problem(ExitCode.MAP_NOT_FOUND, message, {"path": str(path)})
         return FreshReport(str(path), "unknown", problems=(problem,))
-    record_path = inputs_path(path)
+
+
+def _record(path: Path, record_path: Path) -> dict[str, Any] | FreshReport:
+    """The inputs record at ``record_path``, or the report of one that is missing, unreadable or
+    not an inputs record."""
     try:
         record = json.loads(record_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -134,6 +127,46 @@ def run(
         or not isinstance(record["packs"], dict)
     ):
         return FreshReport(str(path), "unknown", f"{record_path} is not an inputs record")
+    return record
+
+
+def _other_settings(
+    path: Path, built_with: str, prepared: Prepared, made_by: str
+) -> FreshReport | None:
+    """The report when the map was built with another settings file than this run read, else
+    ``None``."""
+    if built_with == prepared.settings_file:
+        return None
+    reason = (
+        f"the map was built with the settings file {built_with}, and this run read "
+        f"{prepared.settings_file}"
+    )
+    default = built_with == f"{PROJECT_MARKER}/{SETTINGS_FILENAME}"
+    remedy = "run periplus fresh" if default else f"run periplus fresh --settings {built_with}"
+    return FreshReport(str(path), "unknown", reason, made_by, remedy=(remedy,))
+
+
+def run(
+    start: Path,
+    env: Mapping[str, str],
+    dependencies: tuple[DependencyStatus, ...],
+    map_path: Path | None,
+    settings_path: Path | None = None,
+) -> FreshReport:
+    """Compare the record beside the map at ``map_path``, or the project's map, with the project
+    as it is now, read with the settings file at ``settings_path`` when one is given, as ``map``
+    reads it."""
+    try:
+        path = _locate(start, map_path)
+    except HarnessError as error:
+        return FreshReport(None, "unknown", problems=(error.problem(),))
+    own = _own_digest(path)
+    if isinstance(own, FreshReport):
+        return own
+    record_path = inputs_path(path)
+    record = _record(path, record_path)
+    if isinstance(record, FreshReport):
+        return record
     made_by = str(record["generated_by"])
     if record["map"] != own:
         reason = (
@@ -144,15 +177,9 @@ def run(
     prepared = prepare(start, env, dependencies, settings_path)
     if not isinstance(prepared, Prepared):
         return FreshReport(str(path), "unknown", made_by=made_by, problems=prepared)
-    built_with = str(record["settings_file"])
-    if built_with != prepared.settings_file:
-        reason = (
-            f"the map was built with the settings file {built_with}, and this run read "
-            f"{prepared.settings_file}"
-        )
-        default = built_with == f"{PROJECT_MARKER}/{SETTINGS_FILENAME}"
-        remedy = "run periplus fresh" if default else f"run periplus fresh --settings {built_with}"
-        return FreshReport(str(path), "unknown", reason, made_by, remedy=(remedy,))
+    other = _other_settings(path, str(record["settings_file"]), prepared, made_by)
+    if other is not None:
+        return other
     try:
         matched = file_rule_matches(
             prepared.listings,
@@ -236,24 +263,10 @@ def _summary(noun: str, changes: Changes) -> str:
     return ", ".join([f"{amount(first, noun)} {verb}", *(f"{n} {v}" for n, v in rest)])
 
 
-def render_text(report: FreshReport) -> str:
-    """The report as lines a person reads. Every outside string goes through ``_escape``."""
-    lines = ["periplus fresh"]
-    if report.map_path is not None:
-        lines.append(f"map: {_escape(report.map_path)}")
-    lines += [_escape(problem.message) for problem in report.problems]
-    if report.problems:
-        return "\n".join(lines) + "\n"
-    if report.state == "unknown":
-        lines += [f"unknown: {_escape(report.reason)}", *map(_escape, report.remedy)]
-        return "\n".join(lines) + "\n"
-    files, packs = report.counts
-    if report.state == "fresh":
-        lines.append(
-            f"fresh: {amount(files, 'file')}, the settings, {amount(packs, 'rutter')} and the "
-            "tool match the map"
-        )
-        return "\n".join(lines) + "\n"
+def _stale(report: FreshReport) -> list[str]:
+    """The lines of a stale report: the summary line, then each version, file and rutter that
+    changed."""
+    lines: list[str] = []
     tool = (
         "tool same"
         if report.made_by == report.tool
@@ -279,6 +292,28 @@ def render_text(report: FreshReport) -> str:
             if names:
                 lines.append(f"{noun} {verb}:")
                 lines += [f"  {_escape(name)}" for name in names]
+    return lines
+
+
+def render_text(report: FreshReport) -> str:
+    """The report as lines a person reads. Every outside string goes through ``_escape``."""
+    lines = ["periplus fresh"]
+    if report.map_path is not None:
+        lines.append(f"map: {_escape(report.map_path)}")
+    lines += [_escape(problem.message) for problem in report.problems]
+    if report.problems:
+        return "\n".join(lines) + "\n"
+    if report.state == "unknown":
+        lines += [f"unknown: {_escape(report.reason)}", *map(_escape, report.remedy)]
+        return "\n".join(lines) + "\n"
+    files, packs = report.counts
+    if report.state == "fresh":
+        lines.append(
+            f"fresh: {amount(files, 'file')}, the settings, {amount(packs, 'rutter')} and the "
+            "tool match the map"
+        )
+        return "\n".join(lines) + "\n"
+    lines += _stale(report)
     lines.append("run periplus map to rebuild")
     return "\n".join(lines) + "\n"
 

@@ -24,6 +24,7 @@ import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from periplus.errors import Problem
+from periplus.grammars import Presence
 from periplus.packs import MatchedPack, PackCandidate, PackName, PackRoot
 from periplus.preflight import DependencyStatus
 from periplus.resolution import ResolutionReport
@@ -170,6 +171,7 @@ def render_text(report: ResolutionReport) -> str:
     lines += _block("Pack roots", _root_rows(report.pack_roots))
     lines += _block("Candidates", _candidate_rows(report.candidates))
     lines += _block("Matched packs", _match_rows(report, report.packs))
+    lines += _block("Grammars", _grammar_rows(report.grammars))
     lines += _block("Problems", _problem_rows(report.problems))
     return "\n".join(lines) + "\n"
 
@@ -203,6 +205,21 @@ def _dependency_rows(dependencies: Sequence[DependencyStatus]) -> list[list[str]
     return [
         [_escape(status.distribution), _escape(status.installed or "not installed")]
         for status in dependencies
+    ]
+
+
+def _grammar_rows(grammars: Sequence[Presence]) -> list[list[str]]:
+    """One row per grammar the matched packs pin: name, version, and where it is or that it is
+    missing."""
+    if not grammars:
+        return [["none found"]]
+    return [
+        [
+            _escape(grammar.distribution),
+            _escape(grammar.version),
+            "missing" if grammar.where is None else f"present in {_escape(grammar.where)}",
+        ]
+        for grammar in grammars
     ]
 
 
@@ -457,6 +474,7 @@ def render_json(report: ResolutionReport) -> str:
         "dependencies": [_json_dependency(status) for status in report.dependencies],
         "skipped": dict(report.skipped),
         "problems": [_json_problem(problem) for problem in report.problems],
+        "grammars": [_json_grammar(grammar) for grammar in report.grammars],
     }
     return json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
 
@@ -533,6 +551,16 @@ def _json_dependency(status: DependencyStatus) -> dict[str, object]:
         "distribution": status.distribution,
         "installed": status.installed,
         "present": status.present,
+    }
+
+
+def _json_grammar(grammar: Presence) -> dict[str, object]:
+    """One grammar the matched packs pin; ``where`` is ``null`` when it is missing."""
+    return {
+        "distribution": grammar.distribution,
+        "version": grammar.version,
+        "present": grammar.where is not None,
+        "where": grammar.where,
     }
 
 

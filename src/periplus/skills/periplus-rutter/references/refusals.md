@@ -29,7 +29,7 @@ fixed. A schema error prints a value that is not text as JSON, as `null` for an 
 | 24 | a rule emits an edge kind no rutter it can see declares | declare the kind, or fix the name |
 | 25 | two rules of one rutter share a name | rename one |
 | 26 | a rule has a shape the engine cannot run, or the settings lack a value a rutter declares | read the message; it names the key |
-| 28 | the grammar a rutter pins is not the one installed | pin the installed grammar version |
+| 28 | the grammar a rutter pins is missing, another version, or cannot be imported | run `periplus grammars install`; for `cannot be imported`, fix `module` or `function` |
 | 33 | `periplus map` selected no file | point `folders` at the code |
 | 36 | one match of a pattern ran past `pattern_time_limit` | rewrite the pattern, as [Text, data and whole-file rules](text-and-data-rules.md#patterns-that-cannot-run-away) says |
 

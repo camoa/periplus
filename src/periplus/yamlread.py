@@ -35,7 +35,7 @@ from contextlib import suppress
 from typing import IO, Any
 
 from ruamel.yaml import YAML
-from ruamel.yaml.tokens import AliasToken, AnchorToken, ScalarToken, TagToken, ValueToken
+from ruamel.yaml.tokens import AliasToken, AnchorToken, ScalarToken, TagToken, Token, ValueToken
 
 __all__ = ["compose", "load", "load_file"]
 
@@ -46,24 +46,30 @@ _VALUE_END = frozenset(" \r\n")
 _LINE_BREAK = re.compile("\r\n|\r|\n")
 
 
+def _token_reads_as_pure(token: Token, lines: list[str]) -> bool:
+    """False for a tag, a block scalar, or an anchor, alias or key's colon followed by a character
+    the C parser may read otherwise.
+    """
+    if isinstance(token, TagToken) or (
+        isinstance(token, ScalarToken) and token.style in ("|", ">")
+    ):
+        return False
+    if isinstance(token, AnchorToken | AliasToken | ValueToken):
+        line, column = token.end_mark.line, token.end_mark.column
+        following = lines[line][column : column + 1] if line < len(lines) else ""
+        ends = _NAME_END if isinstance(token, AnchorToken | AliasToken) else _VALUE_END
+        if following and following not in ends:
+            return False
+    return True
+
+
 def _c_reads_as_pure(text: str) -> bool:
     if _PURE_ONLY.search(text) is not None:
         return False
     if _SCANNED.search(text) is None:
         return True
     lines = _LINE_BREAK.split(text)
-    for token in YAML(typ="safe").scan(text):
-        if isinstance(token, TagToken) or (
-            isinstance(token, ScalarToken) and token.style in ("|", ">")
-        ):
-            return False
-        if isinstance(token, AnchorToken | AliasToken | ValueToken):
-            line, column = token.end_mark.line, token.end_mark.column
-            following = lines[line][column : column + 1] if line < len(lines) else ""
-            ends = _NAME_END if isinstance(token, AnchorToken | AliasToken) else _VALUE_END
-            if following and following not in ends:
-                return False
-    return True
+    return all(_token_reads_as_pure(token, lines) for token in YAML(typ="safe").scan(text))
 
 
 def load(text: str) -> Any:

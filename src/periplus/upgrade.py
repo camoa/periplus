@@ -1,7 +1,8 @@
 """``periplus upgrade``: ask PyPI for the newest release and upgrade the way Periplus was installed.
 
-The only command that reaches the network, and only when a person runs it. How Periplus was
-installed is read from what Python records: the distribution's ``INSTALLER`` and
+It reaches the network only when a person runs it. The grammar install in ``periplus.grammars``
+reaches it too, run by ``grammars install``, ``init``, ``update``, ``map`` and ``validate``. How
+Periplus was installed is read from what Python records: the distribution's ``INSTALLER`` and
 ``direct_url.json``, and the marker file each tool leaves in the environment it made. ``uv tool``
 writes ``uv-receipt.toml`` and ``pipx`` writes ``pipx_metadata.json`` at the environment's root.
 
@@ -16,6 +17,7 @@ import http.client
 import importlib.metadata
 import importlib.resources
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -27,6 +29,7 @@ from pathlib import Path
 
 from periplus import DISTRIBUTION
 from periplus.errors import ExitCode
+from periplus.settings import find_project_root
 from periplus.skills_install import SKILLS_DIRECTORY
 
 __all__ = ["Here", "upgrade"]
@@ -36,6 +39,7 @@ TIMEOUT_SECONDS = 10
 #: A final release, such as ``0.10.3``. A pre-release or a development release does not match.
 _FINAL = re.compile(r"\d+(?:\.\d+)*")
 _REFRESH_SKILLS = "from periplus.cli import main; raise SystemExit(main(['skills', 'install']))"
+_INSTALL_GRAMMARS = "from periplus.cli import main; raise SystemExit(main(['grammars', 'install']))"
 _READ_VERSION = f"import importlib.metadata as m; print(m.version('{DISTRIBUTION}'))"
 
 
@@ -147,8 +151,12 @@ def _skills_installed(home: Path) -> bool:
     return any(entry.is_dir() and (skills / entry.name).is_dir() for entry in shipped.iterdir())
 
 
-def upgrade(*, check: bool, home: Path) -> int:
-    """Upgrade Periplus when PyPI holds a newer release, or with ``check`` say what would run."""
+def upgrade(*, check: bool, home: Path, start: Path) -> int:
+    """Upgrade Periplus when PyPI holds a newer release, or with ``check`` say what would run.
+
+    After an upgrade, the new Periplus installs the grammars the pins of the project at ``start``
+    need, when ``start`` is in one and ``PERIPLUS_NO_INSTALL`` does not turn that off. Pins that
+    name rutter versions the new Periplus does not ship are left to ``periplus update``."""
     try:
         here = _here()
     except importlib.metadata.PackageNotFoundError:
@@ -205,19 +213,56 @@ def upgrade(*, check: bool, home: Path) -> int:
         )
         return ExitCode.UPGRADE_FAILED
 
-    if _skills_installed(home):
-        print("refreshing the skills in ~/.claude/skills", flush=True)
-        try:
-            status = _run([sys.executable, "-I", "-c", _REFRESH_SKILLS])
-        except OSError:
-            status = -1
-        if status != 0:
-            print(
-                "periplus: the skills were not refreshed. Run periplus skills install.",
-                file=sys.stderr,
-            )
-            return ExitCode.UPGRADE_FAILED
-    else:
-        print("No Periplus skills are installed. Run periplus skills install to add them.")
+    if not (_refreshed_skills(home) and _installed_grammars(start)):
+        return ExitCode.UPGRADE_FAILED
     print("Run periplus update in each project to move its rutter pins.")
     return ExitCode.OK
+
+
+def _status_of(command: list[str]) -> int:
+    """The exit status of ``command`` run through ``_run``, ``-1`` when it cannot start."""
+    try:
+        return _run(command)
+    except OSError:
+        return -1
+
+
+def _refreshed_skills(home: Path) -> bool:
+    """Refresh the installed skills with the new Periplus; ``False`` when that failed, said on
+    standard error. No skills installed is said and is not a failure."""
+    if not _skills_installed(home):
+        print("No Periplus skills are installed. Run periplus skills install to add them.")
+        return True
+    print("refreshing the skills in ~/.claude/skills", flush=True)
+    if _status_of([sys.executable, "-I", "-c", _REFRESH_SKILLS]) != 0:
+        print(
+            "periplus: the skills were not refreshed. Run periplus skills install.", file=sys.stderr
+        )
+        return False
+    return True
+
+
+def _installed_grammars(start: Path) -> bool:
+    """Install, with the new Periplus, the grammars the pins of the project at ``start`` need;
+    ``False`` when that failed, said on standard error. Outside a project, or with
+    ``PERIPLUS_NO_INSTALL``, nothing runs. Pins the new Periplus does not ship are said and left
+    to ``periplus update``."""
+    # Imported here: `periplus.grammars` imports this module.
+    from periplus.grammars import automatic
+
+    if find_project_root(start) is None or not automatic(os.environ):
+        return True
+    print("installing the grammars this project's rutters need", flush=True)
+    status = _status_of([sys.executable, "-I", "-c", _INSTALL_GRAMMARS])
+    if status == ExitCode.PIN_UNMATCHED:
+        print(
+            "This project pins rutter versions the new Periplus does not ship. "
+            "periplus update moves the pins and installs their grammars."
+        )
+    elif status != 0:
+        print(
+            "periplus: the grammars were not installed. Run periplus grammars install.",
+            file=sys.stderr,
+        )
+        return False
+    return True

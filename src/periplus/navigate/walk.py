@@ -230,7 +230,6 @@ def walk(
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     node_id: str,
     direction: str,
     depth: int | None,
@@ -241,7 +240,7 @@ def run(
     """Walk from ``node_id`` along edges (``out``) or against them (``in``), ``depth`` levels, or
     to the end when ``depth`` is ``None``."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
     except HarnessError as error:
         return WalkReport(direction=direction, problems=(error.problem(),))
     return _raw(start, index, node_id, direction, depth, kinds, limit, map_path)
@@ -610,7 +609,6 @@ class CauseReport:
 
 def run_cause(
     start: Path,
-    env: Mapping[str, str],
     ids: Sequence[str],
     toward: str,
     depth: int | None,
@@ -632,7 +630,7 @@ def run_cause(
     """
     command = "neighbors" if toward == "off" else "affected"
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
     except HarnessError as error:
         return CauseReport(command, toward, problems=(error.problem(),))
     if not index.declares_causes:

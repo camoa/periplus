@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -74,7 +74,6 @@ class MembersReport:
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     ids: Sequence[str],
     types: Collection[str],
     map_path: Path | None,
@@ -82,7 +81,7 @@ def run(
     """The members of each of ``ids``: the from ends of the edges of a grouping kind that arrive
     at it, each member once; ``types`` keeps those types and their subtypes."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
         with reading_fields(start, map_path):
             containers, notes = resolve_all(index, ids)
             wanted, _, said = find.narrowing(index, types, ())

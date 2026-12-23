@@ -45,6 +45,7 @@ resolve only against packs that pass their schema, and only when the named pack 
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from importlib.resources.abc import Traversable
@@ -57,6 +58,7 @@ from ruamel.yaml.error import YAMLError
 from periplus import checked_rutters
 from periplus.engine.select import folder_problems, reachable
 from periplus.errors import ExitCode, Problem
+from periplus.grammars import provide
 from periplus.manifest import MANIFEST_FILENAME, LoadedPack, resolve_pack_order
 from periplus.mapshared import _section
 from periplus.packs import PackCandidate, match_pins, resolve_pin
@@ -168,8 +170,11 @@ def validate(
     env: Mapping[str, str],
     dependencies: tuple[DependencyStatus, ...],
     requested: str,
+    install: bool = False,
 ) -> ValidationReport:
     """Resolve one pack name, check every YAML file it carries, and report.
+
+    ``install`` is ``map.prepare``'s: a missing grammar of the packs checked is installed first.
 
     The pack is resolved through the pack search path exactly as ``spec`` resolves it, by calling
     ``resolve()`` — one definition of where packs live rather than a second one here. A name no
@@ -217,6 +222,7 @@ def validate(
         return _report(requested, path, checked, errors, problems, version)
     # Map checks every pinned pack when they all resolve, and this run checks what map checks.
     scope = pinned if in_project and named and not unresolved else order
+    provide(scope, env, sys.stderr, installing=install)
     rule_set, refused = engine_checked(scope, values, origins, require_values=in_project and named)
     # A schema error of the pack itself is listed once, under the schema errors.
     problems.extend(

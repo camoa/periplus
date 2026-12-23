@@ -80,7 +80,7 @@ def _find(
     paths: tuple[str, ...] = (),
     descriptions: str | None = DESCRIPTIONS,
 ) -> find.FindReport:
-    return find.run(root, {}, find.FindOptions(text, types, limit, _map(root, descriptions), paths))
+    return find.run(root, find.FindOptions(text, types, limit, _map(root, descriptions), paths))
 
 
 # 1. --type repeatable
@@ -239,7 +239,7 @@ def test_a_walk_row_prints_the_description_after_the_source_line(tmp_path: Path)
     map_path = _map(tmp_path)
     (tmp_path / "lib").mkdir()
     (tmp_path / "lib" / "Helper.php").write_text("<?php\n  $form->submit();\n", encoding="utf-8")
-    report = walk.run(tmp_path, {}, "php.method::MyForm::submit", "in", 1, (), 50, map_path)
+    report = walk.run(tmp_path, "php.method::MyForm::submit", "in", 1, (), 50, map_path)
     lines = walk.render_text(report).splitlines()
 
     at = lines.index("      | $form->submit();")
@@ -252,7 +252,7 @@ def test_a_walk_row_prints_the_description_after_the_source_line(tmp_path: Path)
 def test_a_path_step_prints_the_reached_node_description(tmp_path: Path) -> None:
     map_path = _map(tmp_path)
     report = path.run(
-        tmp_path, {}, "php.method::Helper::run", "php.method::MyForm::submit", (), 50, map_path
+        tmp_path, "php.method::Helper::run", "php.method::MyForm::submit", (), 50, map_path
     )
 
     assert "      # Saves the form values." in path.render_text(report).splitlines()

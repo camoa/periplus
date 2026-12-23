@@ -87,7 +87,7 @@ def _site(tmp_path: Path) -> Path:
 
 
 def test_a_unique_short_name_resolves_and_says_so(tmp_path: Path) -> None:
-    report = walk.run(_site(tmp_path), {}, "MyForm", "out", 1, [], 50, None)
+    report = walk.run(_site(tmp_path), "MyForm", "out", 1, [], 50, None)
 
     assert report.start == FORM
     assert report.problems == ()
@@ -97,7 +97,7 @@ def test_a_unique_short_name_resolves_and_says_so(tmp_path: Path) -> None:
 
 
 def test_a_class_and_method_tail_resolves_to_the_method(tmp_path: Path) -> None:
-    report = show.run(_site(tmp_path), {}, "MyForm::buildForm", 50, None)
+    report = show.run(_site(tmp_path), "MyForm::buildForm", 50, None)
 
     assert report.id == BUILD
     assert report.warnings == (f"resolved 'MyForm::buildForm' to {BUILD}",)
@@ -105,21 +105,21 @@ def test_a_class_and_method_tail_resolves_to_the_method(tmp_path: Path) -> None:
 
 
 def test_short_names_match_without_regard_to_case(tmp_path: Path) -> None:
-    report = path.run(_site(tmp_path), {}, "myform", "HELPER", [], 50, None)
+    report = path.run(_site(tmp_path), "myform", "HELPER", [], 50, None)
 
     assert (report.source, report.target) == (FORM, HELPER)
     assert report.problems == ()
 
 
 def test_a_full_id_wins_over_a_short_name_it_also_is(tmp_path: Path) -> None:
-    report = show.run(_site(tmp_path), {}, "x::a", 50, None)
+    report = show.run(_site(tmp_path), "x::a", 50, None)
 
     assert report.id == "x::a"
     assert report.warnings == ()
 
 
 def test_a_tie_lists_the_candidates_and_walks_nothing(tmp_path: Path) -> None:
-    report = walk.run(_site(tmp_path), {}, "submitForm", "in", 1, [], 50, None)
+    report = walk.run(_site(tmp_path), "submitForm", "in", 1, [], 50, None)
 
     assert report.exit_code == ExitCode.NODE_NOT_FOUND
     assert report.rows.items == ()
@@ -134,7 +134,7 @@ def test_a_tie_lists_the_candidates_and_walks_nothing(tmp_path: Path) -> None:
 
 def test_a_tie_of_more_than_twenty_lists_twenty_and_counts_the_rest(tmp_path: Path) -> None:
     nodes = [_node(f"t::n{i:02}::run", line=1, file=FILE) for i in range(25)]
-    report = show.run(_project(tmp_path, nodes, []), {}, "run", 50, None)
+    report = show.run(_project(tmp_path, nodes, []), "run", 50, None)
 
     lines = show.render_text(report).splitlines()
     assert lines[1] == "31 'run' matches 25 nodes; give one of these ids"
@@ -145,10 +145,10 @@ def test_a_tie_of_more_than_twenty_lists_twenty_and_counts_the_rest(tmp_path: Pa
 def test_a_tie_is_the_same_bytes_on_every_run(tmp_path: Path) -> None:
     site = _site(tmp_path)
     first = slice.render_json(
-        slice.run(site, {}, slice.SliceOptions((), [], out=Path("s.json"), from_ids=["submitForm"]))
+        slice.run(site, slice.SliceOptions((), [], out=Path("s.json"), from_ids=["submitForm"]))
     )
     second = slice.render_json(
-        slice.run(site, {}, slice.SliceOptions((), [], out=Path("s.json"), from_ids=["submitForm"]))
+        slice.run(site, slice.SliceOptions((), [], out=Path("s.json"), from_ids=["submitForm"]))
     )
 
     assert first == second
@@ -156,7 +156,7 @@ def test_a_tie_is_the_same_bytes_on_every_run(tmp_path: Path) -> None:
 
 
 def test_no_match_keeps_the_unknown_id_error_and_hints_at_find(tmp_path: Path) -> None:
-    report = show.run(_site(tmp_path), {}, "MyFrom", 50, None)
+    report = show.run(_site(tmp_path), "MyFrom", 50, None)
 
     assert report.exit_code == ExitCode.NODE_NOT_FOUND
     lines = show.render_text(report).splitlines()
@@ -168,7 +168,7 @@ def test_no_match_keeps_the_unknown_id_error_and_hints_at_find(tmp_path: Path) -
 
 
 def _walk_rows(tmp_path: Path, start: str, direction: str) -> dict[str, walk.WalkRow]:
-    report = walk.run(_site(tmp_path), {}, start, direction, 1, [], 50, None)
+    report = walk.run(_site(tmp_path), start, direction, 1, [], 50, None)
     return {row.id: row for row in report.rows.items}
 
 
@@ -205,7 +205,7 @@ def test_a_long_source_line_is_cut_to_160_characters(tmp_path: Path) -> None:
 
 
 def test_the_walk_row_text_and_json_carry_location_and_source(tmp_path: Path) -> None:
-    report = walk.run(_site(tmp_path), {}, BUILD, "in", 1, [], 50, None)
+    report = walk.run(_site(tmp_path), BUILD, "in", 1, [], 50, None)
 
     lines = walk.render_text(report).splitlines()
     escaped = OTHER.replace("\\", "\\\\")
@@ -224,7 +224,7 @@ def test_the_walk_row_text_and_json_carry_location_and_source(tmp_path: Path) ->
 
 
 def test_show_edge_rows_carry_the_source_line(tmp_path: Path) -> None:
-    report = show.run(_site(tmp_path), {}, FORM, 50, None)
+    report = show.run(_site(tmp_path), FORM, 50, None)
 
     lines = show.render_text(report).splitlines()
     at = lines.index(
@@ -241,7 +241,7 @@ def test_show_edge_rows_carry_the_source_line(tmp_path: Path) -> None:
 
 
 def test_show_says_no_location_when_neither_end_has_one(tmp_path: Path) -> None:
-    report = show.run(_site(tmp_path), {}, BUILD, 50, None)
+    report = show.run(_site(tmp_path), BUILD, 50, None)
 
     lines = show.render_text(report).splitlines()
     helper = next(line for line in lines if line.startswith(f"    {HELPER}"))
@@ -249,7 +249,7 @@ def test_show_says_no_location_when_neither_end_has_one(tmp_path: Path) -> None:
 
 
 def test_path_steps_carry_location_and_source(tmp_path: Path) -> None:
-    report = path.run(_site(tmp_path), {}, FORM, BUILD, [], 50, None)
+    report = path.run(_site(tmp_path), FORM, BUILD, [], 50, None)
 
     lines = path.render_text(report).splitlines()
     assert lines[-2].endswith(f"  {FILE}:7")
@@ -259,7 +259,7 @@ def test_path_steps_carry_location_and_source(tmp_path: Path) -> None:
 
 
 def test_find_rows_carry_the_declaration_line(tmp_path: Path) -> None:
-    report = find.run(_site(tmp_path), {}, find.FindOptions("MyForm", (), 0, None))
+    report = find.run(_site(tmp_path), find.FindOptions("MyForm", (), 0, None))
 
     lines = find.render_text(report).splitlines()
     row = lines.index("") + 1
@@ -274,9 +274,7 @@ def test_a_map_given_by_path_reads_source_under_its_project(tmp_path: Path) -> N
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
 
-    report = find.run(
-        elsewhere, {}, find.FindOptions("MyForm", (), 0, site / ".periplus" / "map.json")
-    )
+    report = find.run(elsewhere, find.FindOptions("MyForm", (), 0, site / ".periplus" / "map.json"))
 
     assert report.matches.items[0].source == "class MyForm extends FormBase {"
 
@@ -285,7 +283,7 @@ def test_a_map_given_by_path_reads_source_under_its_project(tmp_path: Path) -> N
 
 
 def test_affected_on_an_unknown_id_prints_its_own_header(tmp_path: Path) -> None:
-    report = walk.run(_site(tmp_path), {}, "nothing_like_it", "in", 1, [], 50, None)
+    report = walk.run(_site(tmp_path), "nothing_like_it", "in", 1, [], 50, None)
 
     assert walk.render_text(report).splitlines()[0] == "periplus affected"
 
@@ -367,7 +365,7 @@ def test_a_source_line_holding_control_characters_is_escaped_in_text(tmp_path: P
         "\n".join(["x"] * 4 + ["class \x1b[2KMyForm  {"]) + "\n", encoding="utf-8"
     )
 
-    report = find.run(site, {}, find.FindOptions("MyForm", (), 0, None))
+    report = find.run(site, find.FindOptions("MyForm", (), 0, None))
 
     assert report.matches.items[0].source == "class \x1b[2KMyForm  {"
     lines = find.render_text(report).splitlines()
@@ -379,7 +377,7 @@ def test_a_source_line_holding_control_characters_is_escaped_in_text(tmp_path: P
 
 def test_json_tie_candidates_are_structured_and_unescaped(tmp_path: Path) -> None:
     nodes = [_node("t::A\\B\\run", line=1, file=FILE), _node("t::C\\D\\run")]
-    report = show.run(_project(tmp_path, nodes, []), {}, "run", 50, None)
+    report = show.run(_project(tmp_path, nodes, []), "run", 50, None)
 
     detail = json.loads(show.render_json(report))["problems"][0]["detail"]
     assert detail["candidates"] == [
@@ -399,9 +397,9 @@ def test_json_tie_candidates_are_structured_and_unescaped(tmp_path: Path) -> Non
 def test_a_short_name_starts_after_any_punctuation_and_never_inside_a_word(tmp_path: Path) -> None:
     site = _project(tmp_path, [_node("rb.method::Foo#bar", line=1, file=FILE)], [])
 
-    assert show.run(site, {}, "bar", 50, None).id == "rb.method::Foo#bar"
-    assert show.run(site, {}, "ar", 50, None).exit_code == ExitCode.NODE_NOT_FOUND
-    assert show.run(site, {}, "o#bar", 50, None).exit_code == ExitCode.NODE_NOT_FOUND
+    assert show.run(site, "bar", 50, None).id == "rb.method::Foo#bar"
+    assert show.run(site, "ar", 50, None).exit_code == ExitCode.NODE_NOT_FOUND
+    assert show.run(site, "o#bar", 50, None).exit_code == ExitCode.NODE_NOT_FOUND
 
 
 # --- a space does not start a short name -----------------------------------------------------
@@ -415,8 +413,8 @@ def test_a_name_with_spaces_resolves_whole_and_not_from_after_a_space(tmp_path: 
         tmp_path, [_node(SPACED, "t.pattern"), _node(USER, "t.task", line=1, file=FILE)], []
     )
 
-    assert show.run(site, {}, "joined query", 50, None).id == SPACED
-    assert show.run(site, {}, "query", 50, None).exit_code == ExitCode.NODE_NOT_FOUND
+    assert show.run(site, "joined query", 50, None).id == SPACED
+    assert show.run(site, "query", 50, None).exit_code == ExitCode.NODE_NOT_FOUND
 
 
 def test_a_row_prints_a_name_with_spaces_whole(tmp_path: Path) -> None:
@@ -429,7 +427,7 @@ def test_a_row_prints_a_name_with_spaces_whole(tmp_path: Path) -> None:
     document = json.loads(map_file.read_text(encoding="utf-8"))
     map_file.write_text(json.dumps({**document, "cause_from_kinds": ["uses"]}), encoding="utf-8")
 
-    text = walk.render_text(walk.run_cause(site, {}, [USER], "off", None, [], None, None))
+    text = walk.render_text(walk.run_cause(site, [USER], "off", None, [], None, None))
 
     assert "  joined query  t.pattern" in text
     assert "  query  t.pattern" not in text
@@ -438,5 +436,5 @@ def test_a_row_prints_a_name_with_spaces_whole(tmp_path: Path) -> None:
 def test_punctuation_after_a_space_still_starts_a_short_name(tmp_path: Path) -> None:
     site = _project(tmp_path, [_node("t.x::a b.c", line=1, file=FILE)], [])
 
-    assert show.run(site, {}, "c", 50, None).id == "t.x::a b.c"
-    assert show.run(site, {}, "b.c", 50, None).exit_code == ExitCode.NODE_NOT_FOUND
+    assert show.run(site, "c", 50, None).id == "t.x::a b.c"
+    assert show.run(site, "b.c", 50, None).exit_code == ExitCode.NODE_NOT_FOUND

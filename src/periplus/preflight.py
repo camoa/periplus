@@ -49,6 +49,7 @@ REQUIRED: tuple[str, ...] = (
     "ruamel.yaml",
     "platformdirs",
     "jsonschema",
+    "packaging",
     "tree-sitter",
 )
 

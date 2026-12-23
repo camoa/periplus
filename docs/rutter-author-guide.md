@@ -90,6 +90,9 @@ Before you write a workaround, check whether one of these abilities states the s
   ([A project that is one unit at its root](rutter-author-guide-text.md#a-project-that-is-one-unit-at-its-root)).
 - A data rule whose filter leaves out every value: the map report lists it under Rules that fired
   and made nothing ([Two skipped rows](rutter-author-guide-text.md#two-skipped-rows)).
+- A grammar whose package, module or function is not named `tree-sitter-<language>`,
+  `tree_sitter_<language>` or `language_<language>`: `distribution`, `module` and `function` in
+  the `grammar` block ([Pinning a grammar](#pinning-a-grammar)).
 
 ## The files of a rutter, and how a project loads one
 
@@ -131,6 +134,111 @@ $ mkdir -p .periplus/packs
 $ cp -r "$REPO"/examples/second-stack/packs/. .periplus/packs/
 $ cp "$REPO"/examples/second-stack/settings.yml .periplus/settings.yml
 ```
+
+## Pinning a grammar
+
+A rutter that reads a file as a tree pins its grammar in the manifest's `grammar` block: the
+parser runtime and its version, `provider` and `provider_version`, and the grammar's `language`
+and `grammar_version`. Three more keys name the grammar in full. Each is optional:
+
+| Key | What it names | Without it |
+|---|---|---|
+| `distribution` | the package on PyPI whose version is `grammar_version` | `tree-sitter-<language>` |
+| `module` | the Python module imported for the grammar | `tree_sitter_<language>` |
+| `function` | the function of that module that gives the language | `language_<language>`, or `language` when the module has no such function |
+
+A grammar whose names follow the defaults, such as `tree-sitter-go`, needs only `language`. One
+that does not must name them. `tree-sitter-typescript` holds two grammars, `language_typescript`
+and `language_tsx`. This rutter reads `.tsx` files with the second:
+
+<!-- example tsx-grammar: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - tsx_components@0.0.1
+```
+
+<!-- example tsx-grammar: .periplus/packs/tsx_components@0.0.1/pack.yaml -->
+```yaml
+pack: tsx_components
+version: 0.0.1
+depends: []
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: tsx
+  grammar_version: "0.23.2"
+  distribution: tree-sitter-typescript
+  module: tree_sitter_typescript
+  function: language_tsx
+folders:
+  tsx_source: ./**
+files:
+  exclude: ['**/node_modules/**']
+  types:
+    tsx:
+      endings: [tsx]
+      reader: tree
+      path_values:
+        component_file:
+          pattern: '^(?<file>.+)$'
+          template: '{file}'
+identity:
+  qualified_name:
+    parts: [namespace, declared_name]
+    separator: ":"
+  namespace:
+    path_value: component_file
+  written_names: [identifier]
+  comment: comment
+```
+
+<!-- example tsx-grammar: .periplus/packs/tsx_components@0.0.1/rules/components.yaml -->
+```yaml
+node_types:
+- {name: tsx.function, id_namespace: tsx.function}
+rules:
+- rule: function_declaration
+  reads: file
+  in: [tsx_source]
+  match: {declaration: function_declaration, name_child: name, filetype: tsx}
+  id: {from: qualified_name}
+  emits: [{node: {type: tsx.function}}]
+  confidence: declared
+```
+
+Take the three names from the grammar's own package, not from memory: its name on PyPI, the
+module it installs, and the `language_` functions that module defines. Pin `distribution` and
+`grammar_version` first and run `periplus grammars install`; `periplus status` then lists the
+grammar's folder under Grammars, and the module is the package in it. The names are part of the
+pin, so a rutter that extends another and pins the same grammar gives the same names, each
+compared with its default applied.
+
+### How a grammar is installed
+
+Periplus looks for the pinned grammar in the Python environment it runs in, then in a folder of
+its own: `<distribution>-<version>` under `grammars` in the user cache folder, or under
+`PERIPLUS_GRAMMAR_DIR` when that is set. A grammar installed with `pip` at the pinned version is
+used first. Two projects that pin two versions of one grammar each get their own.
+
+`periplus map` and `periplus validate` install a missing grammar before they read a file, and
+print one line for each. So do `periplus init`, `periplus update` when it moves a pin, and
+`periplus upgrade` run in a project. `periplus grammars install` installs every grammar the
+project's pinned rutters need, and says so when all are present. Each install takes the wheel
+PyPI holds for this machine at the pinned version, and checks it against the SHA-256 PyPI lists.
+The bundled rutters get their grammars the same way.
+
+`--no-install` on `map`, `validate` and `update`, or `PERIPLUS_NO_INSTALL=1`, turns the install
+off. A missing grammar then stops `map` and `validate` with exit 28. Run without the tsx grammar,
+`periplus validate tsx_components` prints:
+
+```
+Problems:
+  28  tsx_components/pack.yaml pins tree-sitter-typescript 0.23.2, and the version found is none; run periplus grammars install
+```
+
+[Settings and exit codes](settings-and-exit-codes.md#grammars) lists the variables, and how to
+install grammars on a machine with no access to PyPI.
 
 ## Adding grammar keys to a rutter you extend
 

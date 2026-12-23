@@ -31,7 +31,7 @@ def _write(root: Path, edges: list[tuple[Any, ...]] = EDGES) -> Path:
 
 
 def _cut_line(root: Path, ids: list[str], piped: bool = False) -> str:
-    report = walk.run_cause(root, {}, ids, "off", 1, (), 0, _write(root), piped=piped)
+    report = walk.run_cause(root, ids, "off", 1, (), 0, _write(root), piped=piped)
     return walk.render_text(report).splitlines()[0]
 
 
@@ -52,13 +52,13 @@ def test_starts_read_from_standard_input_print_a_dash_however_few(tmp_path: Path
 
 
 def test_depth_touching_lines_follow_the_same_rule(tmp_path: Path) -> None:
-    lines = depth.render_text(depth.run(tmp_path, {}, FOUR, _write(tmp_path))).splitlines()
+    lines = depth.render_text(depth.run(tmp_path, FOUR, _write(tmp_path))).splitlines()
     touching = next(line for line in lines if line.startswith("touching:"))
     on = f"--map {tmp_path / 'map.json'}"
     piped = f"see periplus affected - --touch {on} (with the same ids piped in)"
 
     assert touching.endswith(piped)
-    one = depth.render_text(depth.run(tmp_path, {}, FOUR[:1], _write(tmp_path), piped=True))
+    one = depth.render_text(depth.run(tmp_path, FOUR[:1], _write(tmp_path), piped=True))
     assert piped in one
 
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -103,14 +102,40 @@ def _fingerprint(places: Places, source: SourceLines, node_id: str) -> str | Non
     return hashlib.sha256("\n".join(chunk).encode("utf-8")).hexdigest()[:DIGITS]
 
 
-def _setup(start: Path, env: Mapping[str, str], map_path: Path | None) -> tuple[Any, ...]:
-    index = load_map(start, env, map_path)
+def _setup(start: Path, map_path: Path | None) -> tuple[Any, ...]:
+    index = load_map(start, map_path)
     path, document, problems = read_descriptions(start, map_path)
     places = Places(index, Names(index))
     return index, path, document, problems, places, SourceLines(start, map_path)
 
 
-def stamp(start: Path, env: Mapping[str, str], every: bool, map_path: Path | None) -> StampReport:
+def _stamp_entries(
+    index: MapIndex,
+    places: Places,
+    source: SourceLines,
+    lines: list[str],
+    entries: Any,
+    expected: dict[str, dict[str, Any]],
+    every: bool,
+) -> tuple[int, int, list[tuple[str, str]]]:
+    """Stamp each entry, setting its fingerprint in ``expected`` too; how many were stamped and
+    kept, and each skipped entry with why."""
+    stamped = kept = 0
+    skipped: list[tuple[str, str]] = []
+    for node_id, entry in entries.items():
+        if "fingerprint" in entry and not every:
+            kept += 1
+            continue
+        said = _stamp_one(index, places, source, lines, node_id, entry)
+        if said is None:
+            stamped += 1
+            expected[node_id]["fingerprint"] = entry["fingerprint"]
+        else:
+            skipped.append((node_id, said))
+    return stamped, kept, skipped
+
+
+def stamp(start: Path, every: bool, map_path: Path | None) -> StampReport:
     """Write a fingerprint into each node entry that has none, or into all with ``every``.
 
     Each fingerprint is a line ``fingerprint: '<digits>'``, quoted so that digits alone stay a
@@ -120,7 +145,7 @@ def stamp(start: Path, env: Mapping[str, str], every: bool, map_path: Path | Non
     back is not the old file with the fingerprints set.
     """
     try:
-        index, path, document, problems, places, source = _setup(start, env, map_path)
+        index, path, document, problems, places, source = _setup(start, map_path)
     except HarnessError as error:
         return StampReport(problems=(error.problem(),))
     if problems:
@@ -134,19 +159,10 @@ def stamp(start: Path, env: Mapping[str, str], every: bool, map_path: Path | Non
             raw = path.read_bytes().decode("utf-8")
             entries = YAML().load(raw)["nodes"]
             lines = raw.splitlines(keepends=True)
-            stamped = kept = 0
-            skipped: list[tuple[str, str]] = []
             expected = {i: dict(e) for i, e in document["nodes"].items()}
-            for node_id, entry in entries.items():
-                if "fingerprint" in entry and not every:
-                    kept += 1
-                    continue
-                said = _stamp_one(index, places, source, lines, node_id, entry)
-                if said is None:
-                    stamped += 1
-                    expected[node_id]["fingerprint"] = entry["fingerprint"]
-                else:
-                    skipped.append((node_id, said))
+            stamped, kept, skipped = _stamp_entries(
+                index, places, source, lines, entries, expected, every
+            )
     except HarnessError as error:
         return StampReport(problems=(error.problem(),))
     except (YAMLError, UnicodeDecodeError, OSError) as error:
@@ -207,11 +223,11 @@ def _problem(error: Exception, path: Path) -> Problem:
     return Problem(ExitCode.NOT_A_MAP, f"{path} is not readable YAML", {"path": str(path)})
 
 
-def stale(start: Path, env: Mapping[str, str], map_path: Path | None) -> StaleReport:
+def stale(start: Path, map_path: Path | None) -> StaleReport:
     """Compare each node entry's fingerprint with its code now, and find each term id the map no
     longer holds."""
     try:
-        index, path, document, problems, places, source = _setup(start, env, map_path)
+        index, path, document, problems, places, source = _setup(start, map_path)
         if problems:
             return StaleReport(problems=problems)
         if not path.is_file():

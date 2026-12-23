@@ -56,7 +56,7 @@ def _valid(text: str) -> None:
 
 
 def test_in_lists_a_files_things_in_line_order(tmp_path: Path) -> None:
-    report = inside.run(tmp_path, {}, ["m/C.php"], [], _write(tmp_path))
+    report = inside.run(tmp_path, ["m/C.php"], [], _write(tmp_path))
 
     assert inside.render_text(report).splitlines() == [
         "periplus in",
@@ -71,20 +71,20 @@ def test_in_lists_a_files_things_in_line_order(tmp_path: Path) -> None:
 
 
 def test_in_keeps_one_type_and_its_subtypes(tmp_path: Path) -> None:
-    report = inside.run(tmp_path, {}, ["./m/C.php"], ["t.method"], _write(tmp_path))
+    report = inside.run(tmp_path, ["./m/C.php"], ["t.method"], _write(tmp_path))
 
     assert inside.listed(report) == ("meth::C::run", "meth::C::go")
 
 
 def test_in_says_a_file_holds_nothing(tmp_path: Path) -> None:
-    report = inside.run(tmp_path, {}, ["m/none.php"], [], _write(tmp_path))
+    report = inside.run(tmp_path, ["m/none.php"], [], _write(tmp_path))
 
     assert report.exit_code == 0
     assert inside.render_text(report).splitlines()[1] == "m/none.php: nothing mapped"
 
 
 def test_in_json_matches_the_schema(tmp_path: Path) -> None:
-    text = inside.render_json(inside.run(tmp_path, {}, ["m/a.php"], [], _write(tmp_path)))
+    text = inside.render_json(inside.run(tmp_path, ["m/a.php"], [], _write(tmp_path)))
 
     _valid(text)
     assert json.loads(text)["files"][0]["things"][0]["location"] == "m/a.php:5"
@@ -101,7 +101,7 @@ def test_in_prints_ids(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> No
 
 
 def test_at_gives_the_thing_nearest_above_then_what_holds_it(tmp_path: Path) -> None:
-    report = at.run(tmp_path, {}, [("m/C.php", 15)], _write(tmp_path))
+    report = at.run(tmp_path, [("m/C.php", 15)], _write(tmp_path))
 
     assert at.render_text(report).splitlines() == [
         "periplus at",
@@ -114,14 +114,14 @@ def test_at_gives_the_thing_nearest_above_then_what_holds_it(tmp_path: Path) -> 
 
 
 def test_at_a_line_with_two_things_puts_the_inner_one_first(tmp_path: Path) -> None:
-    report = at.run(tmp_path, {}, [("m/C.php", 10)], _write(tmp_path))
+    report = at.run(tmp_path, [("m/C.php", 10)], _write(tmp_path))
 
     assert at.listed(report) == ("par::C::run::$x", "meth::C::run", "cls::C", "mod::m")
     assert at.render_text(report).splitlines()[1] == "m/C.php:10"
 
 
 def test_at_says_when_nothing_is_at_or_above_the_line(tmp_path: Path) -> None:
-    report = at.run(tmp_path, {}, [("m/C.php", 2), ("./m/none.php", 4)], _write(tmp_path))
+    report = at.run(tmp_path, [("m/C.php", 2), ("./m/none.php", 4)], _write(tmp_path))
 
     assert at.render_text(report).splitlines()[1:] == [
         "m/C.php:2  nothing mapped at or above this line",
@@ -130,7 +130,7 @@ def test_at_says_when_nothing_is_at_or_above_the_line(tmp_path: Path) -> None:
 
 
 def test_at_json_matches_the_schema(tmp_path: Path) -> None:
-    text = at.render_json(at.run(tmp_path, {}, [("m/C.php", 15)], _write(tmp_path)))
+    text = at.render_json(at.run(tmp_path, [("m/C.php", 15)], _write(tmp_path)))
 
     _valid(text)
     first = json.loads(text)["places"][0]
@@ -152,7 +152,7 @@ def test_at_without_a_line_is_a_usage_error(tmp_path: Path) -> None:
 
 def test_files_counts_the_set_by_file_most_first(tmp_path: Path) -> None:
     ids = ["meth::C::run", "cls::C", "fn::helper", "fn::lost", "mod::m", "meth::C::go"]
-    report = files.run(tmp_path, {}, ids, _write(tmp_path))
+    report = files.run(tmp_path, ids, _write(tmp_path))
 
     assert files.render_text(report).splitlines() == [
         "periplus files",
@@ -165,7 +165,7 @@ def test_files_counts_the_set_by_file_most_first(tmp_path: Path) -> None:
 
 
 def test_files_puts_the_file_with_most_first_whatever_its_name(tmp_path: Path) -> None:
-    report = files.run(tmp_path, {}, ["cls::C", "fn::late", "fn::later"], _write(tmp_path))
+    report = files.run(tmp_path, ["cls::C", "fn::late", "fn::later"], _write(tmp_path))
 
     assert report.files == (("m/z.php", 2), ("m/C.php", 1))
 

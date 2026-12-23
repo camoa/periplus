@@ -53,7 +53,7 @@ def write_map(root: Path, document: dict[str, Any] = DOCUMENT) -> Path:
 
 
 def _report(root: Path, **given: Any) -> legend.LegendReport:
-    return legend.run(root, {}, write_map(root), **given)
+    return legend.run(root, write_map(root), **given)
 
 
 def test_kinds_and_types_come_most_frequent_first_with_their_text(tmp_path: Path) -> None:
@@ -83,7 +83,7 @@ def test_one_end_shows_two_types_and_counts_the_rest(tmp_path: Path) -> None:
     nodes = [_node(f"t.{n}::x", f"t.{n}") for n in "abcd"]
     edges = [_edge("uses", f"t.{n}::x", "t.a::x") for n in "abcd"]
     path = write_map(tmp_path, {**DOCUMENT, "nodes": nodes, "edges": edges})
-    report = legend.run(tmp_path, {}, path)
+    report = legend.run(tmp_path, path)
 
     assert "uses  4  t.a, t.b +2 -> t.a" in legend.render_text(report)
 
@@ -99,7 +99,7 @@ def test_the_default_text_stays_within_its_bytes_and_counts_what_it_left_out(
     ]
     texts = {f"kind_{i:02}": f"the thing number {i} reaches that other thing" for i in range(80)}
     document = {**DOCUMENT, "nodes": nodes, "edges": edges, "legend": {"edge_kinds": texts}}
-    report = legend.run(tmp_path, {}, write_map(tmp_path, document))
+    report = legend.run(tmp_path, write_map(tmp_path, document))
     text = legend.render_text(report)
 
     assert len(text.encode()) <= legend.BYTE_LIMIT
@@ -108,7 +108,7 @@ def test_the_default_text_stays_within_its_bytes_and_counts_what_it_left_out(
     assert "--all" in text
     # The most frequent kinds stay.
     assert "kind_04  5" in text
-    whole = legend.run(tmp_path, {}, write_map(tmp_path, document), everything=True)
+    whole = legend.run(tmp_path, write_map(tmp_path, document), everything=True)
     assert whole.left_out == 0
     assert len(whole.edge_kinds) == 80
 
@@ -166,7 +166,7 @@ def test_json_carries_the_rows(tmp_path: Path) -> None:
 
 
 def test_a_missing_map_is_a_problem(tmp_path: Path) -> None:
-    report = legend.run(tmp_path, {}, None)
+    report = legend.run(tmp_path, None)
 
     assert report.exit_code is ExitCode.MAP_NOT_FOUND
 

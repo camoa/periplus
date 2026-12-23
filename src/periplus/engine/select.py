@@ -649,6 +649,43 @@ def _followed_mode(link: Path) -> int:
         raise
 
 
+def _examined(listings: Listings, directory: str) -> list[tuple[str, bool, bool, bool]] | None:
+    """Each child of the folder with whether it is a file, a folder and a link, or None when the
+    folder cannot be listed or a child cannot be examined."""
+    try:
+        # From 3.13 is_file, is_dir and is_symlink return False on any OSError; lstat and
+        # stat still raise for a child of a folder that cannot be searched.
+        modes = [(child, child.lstat().st_mode) for child in listings.held(directory)]
+        return [
+            (
+                posixpath.join(directory, child.name),
+                S_ISREG(kind := _followed_mode(child) if S_ISLNK(mode) else mode),
+                S_ISDIR(kind),
+                S_ISLNK(mode),
+            )
+            for child, mode in modes
+        ]
+    except (SourceUnreadable, OSError):
+        return None
+
+
+def _take(
+    children: list[tuple[str, bool, bool, bool]],
+    selection: Selection,
+    found: set[str],
+    pending: list[str],
+) -> None:
+    """Adds each file to ``found`` and each folder to enter to ``pending``, outside the project's
+    own folder."""
+    for path, is_file, is_dir, is_link in children:
+        if _own(path):
+            continue
+        if is_file:
+            found.add(path)
+        elif is_dir and not is_link and not selection.skips(path):
+            pending.append(path)
+
+
 def files_in(
     listings: Listings, directories: Sequence[str], selection: Selection
 ) -> tuple[list[str], list[str]]:
@@ -670,29 +707,11 @@ def files_in(
         if directory in walked:
             continue
         walked.add(directory)
-        try:
-            # From 3.13 is_file, is_dir and is_symlink return False on any OSError; lstat and
-            # stat still raise for a child of a folder that cannot be searched.
-            modes = [(child, child.lstat().st_mode) for child in listings.held(directory)]
-            children = [
-                (
-                    posixpath.join(directory, child.name),
-                    S_ISREG(kind := _followed_mode(child) if S_ISLNK(mode) else mode),
-                    S_ISDIR(kind),
-                    S_ISLNK(mode),
-                )
-                for child, mode in modes
-            ]
-        except (SourceUnreadable, OSError):
+        children = _examined(listings, directory)
+        if children is None:
             unlisted.add(directory)
             continue
-        for path, is_file, is_dir, is_link in children:
-            if _own(path):
-                continue
-            if is_file:
-                found.add(path)
-            elif is_dir and not is_link and not selection.skips(path):
-                pending.append(path)
+        _take(children, selection, found, pending)
     return sorted(path for path in found if selection.reads(path)), sorted(unlisted)
 
 

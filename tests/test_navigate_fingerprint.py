@@ -96,7 +96,7 @@ def _valid(text: str) -> None:
 
 
 def test_stamp_adds_one_line_per_entry_and_changes_no_other_byte(tmp_path: Path) -> None:
-    report = fingerprint.stamp(tmp_path, {}, False, _project(tmp_path))
+    report = fingerprint.stamp(tmp_path, False, _project(tmp_path))
 
     at_go = "    line: 8   # where it starts\n"
     expected = DESCRIBED.replace("    line: 4\n", f"    line: 4\n    fingerprint: '{RUN}'\n")
@@ -106,7 +106,7 @@ def test_stamp_adds_one_line_per_entry_and_changes_no_other_byte(tmp_path: Path)
 
 
 def test_the_span_ends_before_the_next_mapped_thing_it_does_not_hold(tmp_path: Path) -> None:
-    fingerprint.stamp(tmp_path, {}, False, _project(tmp_path))
+    fingerprint.stamp(tmp_path, False, _project(tmp_path))
 
     # run holds the call on line 5; the boundary node on line 6 is not mapped; go starts line 8.
     assert f"fingerprint: '{RUN}'" in _described(tmp_path)
@@ -117,7 +117,7 @@ def test_a_stamped_file_still_matches_the_schema_and_keeps_its_line_endings(
 ) -> None:
     path = _project(tmp_path, DESCRIBED.replace("\n", "\r\n"))
 
-    fingerprint.stamp(tmp_path, {}, False, path)
+    fingerprint.stamp(tmp_path, False, path)
 
     assert f"    fingerprint: '{RUN}'\r\n" in _described(tmp_path)
     assert "\n" not in _described(tmp_path).replace("\r\n", "")
@@ -128,11 +128,11 @@ def test_stamp_keeps_a_fingerprint_unless_all(tmp_path: Path) -> None:
     old = DESCRIBED.replace("    line: 4\n", "    line: 4\n    fingerprint: '0000000000000000'\n")
     path = _project(tmp_path, old)
 
-    kept = fingerprint.stamp(tmp_path, {}, False, path)
+    kept = fingerprint.stamp(tmp_path, False, path)
     assert (kept.stamped, kept.kept) == (1, 1)
     assert "fingerprint: '0000000000000000'" in _described(tmp_path)
 
-    fingerprint.stamp(tmp_path, {}, True, path)
+    fingerprint.stamp(tmp_path, True, path)
     assert f"    fingerprint: '{RUN}'\n" in _described(tmp_path)
     assert "0000000000000000" not in _described(tmp_path)
 
@@ -142,7 +142,7 @@ def test_the_fingerprint_line_takes_the_indent_of_the_entry_keys(tmp_path: Path)
         "nodes:\n    meth::C::go:\n        text: Returns one.\n        file: m/C.php\n"
         "        line: 8\n"
     )
-    fingerprint.stamp(tmp_path, {}, False, _project(tmp_path, wide))
+    fingerprint.stamp(tmp_path, False, _project(tmp_path, wide))
 
     assert _described(tmp_path) == wide + f"        fingerprint: '{GO}'\n"
 
@@ -160,7 +160,7 @@ def test_nothing_is_written_when_other_text_would_change(
         return placed(*args)  # type: ignore[arg-type]
 
     monkeypatch.setattr(fingerprint, "_stamp_one", careless)
-    report = fingerprint.stamp(tmp_path, {}, False, path)
+    report = fingerprint.stamp(tmp_path, False, path)
 
     assert report.exit_code == 30
     assert _described(tmp_path) == DESCRIBED
@@ -172,14 +172,14 @@ def test_a_fingerprint_of_digits_alone_stays_a_string(
     path = _project(tmp_path)
     monkeypatch.setattr(fingerprint, "_fingerprint", lambda *args: "1234567890123456")
 
-    assert fingerprint.stamp(tmp_path, {}, False, path).stamped == 2
+    assert fingerprint.stamp(tmp_path, False, path).stamped == 2
     entries = show.read_descriptions(tmp_path, path)[1]["nodes"]
     assert entries["meth::C::go"]["fingerprint"] == "1234567890123456"
 
 
 def test_stamp_skips_an_entry_written_inline(tmp_path: Path) -> None:
     inline = "nodes:\n  meth::C::go: {text: Returns one., file: m/C.php, line: 8}\n"
-    report = fingerprint.stamp(tmp_path, {}, False, _project(tmp_path, inline))
+    report = fingerprint.stamp(tmp_path, False, _project(tmp_path, inline))
 
     assert report.skipped == (("meth::C::go", "written inline"),)
     assert _described(tmp_path) == inline
@@ -187,10 +187,10 @@ def test_stamp_skips_an_entry_written_inline(tmp_path: Path) -> None:
 
 def test_stale_lists_changed_code_and_gone_nodes(tmp_path: Path) -> None:
     path = _project(tmp_path)
-    fingerprint.stamp(tmp_path, {}, False, path)
+    fingerprint.stamp(tmp_path, False, path)
     (tmp_path / "m/C.php").write_text(SOURCE.replace("return 1;", "return 2;"), encoding="utf-8")
 
-    report = fingerprint.stale(tmp_path, {}, path)
+    report = fingerprint.stale(tmp_path, path)
 
     assert fingerprint.render_stale_text(report).splitlines() == [
         "periplus stale",
@@ -205,14 +205,14 @@ def test_stale_lists_changed_code_and_gone_nodes(tmp_path: Path) -> None:
 
 def test_blank_lines_after_a_thing_do_not_make_it_stale(tmp_path: Path) -> None:
     path = _project(tmp_path)
-    fingerprint.stamp(tmp_path, {}, False, path)
+    fingerprint.stamp(tmp_path, False, path)
     (tmp_path / "m/C.php").write_text(SOURCE.replace("  }\n\n", "  }\n   \n"), encoding="utf-8")
 
-    assert fingerprint.stale(tmp_path, {}, path).changed == ()
+    assert fingerprint.stale(tmp_path, path).changed == ()
 
 
 def test_stale_counts_entries_with_no_fingerprint(tmp_path: Path) -> None:
-    report = fingerprint.stale(tmp_path, {}, _project(tmp_path))
+    report = fingerprint.stale(tmp_path, _project(tmp_path))
 
     assert (report.unstamped, report.changed, report.gone) == (2, (), ("gone::x",))
 
@@ -220,8 +220,8 @@ def test_stale_counts_entries_with_no_fingerprint(tmp_path: Path) -> None:
 def test_stale_json_and_stamp_json_match_the_schema(tmp_path: Path) -> None:
     path = _project(tmp_path)
 
-    _valid(fingerprint.render_stamp_json(fingerprint.stamp(tmp_path, {}, False, path)))
-    _valid(fingerprint.render_stale_json(fingerprint.stale(tmp_path, {}, path)))
+    _valid(fingerprint.render_stamp_json(fingerprint.stamp(tmp_path, False, path)))
+    _valid(fingerprint.render_stale_json(fingerprint.stale(tmp_path, path)))
 
 
 def test_the_map_is_not_read_for_descriptions_and_a_file_without_one_is_fine(

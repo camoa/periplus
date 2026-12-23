@@ -17,7 +17,16 @@ from tree_sitter import Query, QueryError
 from periplus.engine.pattern import compile_pattern, compile_unfilled, value_names
 from periplus.engine.select import FileTypes, FolderUnresolved, holds_double_star
 from periplus.engine.source import split_item
-from periplus.engine.tree import STEPS, AnnotationSyntax, Grammar, ImportRule, Step, _parser
+from periplus.engine.tree import (
+    STEPS,
+    AnnotationSyntax,
+    Grammar,
+    GrammarName,
+    ImportRule,
+    Step,
+    _parser,
+    named_grammar,
+)
 from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.manifest import MANIFEST_FILENAME, LoadedPack
 from periplus.validate import MANIFEST_SCHEMA, PACK_FILE_SCHEMA, _schema, pack_files
@@ -64,9 +73,22 @@ _EACH_CHILD = "match.each.child"
 _NAMESPACE = "identity.namespace"
 _ATTRIBUTE = "identity.attribute"
 
+#: Key path segments that several entries of the key tables below share.
+_KEY_NAME = ".name"
+_KEY_PATTERN = ".pattern"
+_KEY_RESOLVE = ".resolve"
+_KEY_TYPES = ".types"
+_KEY_NORMALIZE = ".normalize"
+_EACH_NAME = ".*.name"
+_EACH_TEMPLATE = ".*.template"
+_EACH_FROM = ".*.from"
+
+#: The JSON Schema keyword that holds a schema's shared definitions.
+_DEFS = "$defs"
+
 #: The key paths, below their holder, of resolution steps and the separator beside them.
 _RESOLVE = (
-    *(".resolve", ".resolve.*.full_if_prefixed", ".resolve.*.prefix_with"),
+    *(_KEY_RESOLVE, ".resolve.*.full_if_prefixed", ".resolve.*.prefix_with"),
     *(".resolve.*.prefix_bare_with", ".separator"),
 )
 
@@ -141,58 +163,62 @@ EXECUTED_KEYS = frozenset(
             f"manifest.grammar{k}"
             for k in ("", ".provider", ".provider_version", ".language", ".grammar_version")
         ),
+        *(f"manifest.grammar.{k}" for k in ("distribution", "module", "function")),
         *(
             f"manifest.grammar.constant_access{k}"
-            for k in ("", ".node", ".scope", ".name", ".enclosing", ".names_scope")
+            for k in ("", ".node", ".scope", _KEY_NAME, ".enclosing", ".names_scope")
         ),
-        *(f"manifest.grammar.constant_declaration{k}" for k in ("", ".node", ".name", ".value")),
+        *(f"manifest.grammar.constant_declaration{k}" for k in ("", ".node", _KEY_NAME, ".value")),
         *(
             f"manifest.files{k}"
             for k in (
                 *("", ".extends", ".extensions", ".add_extensions", ".exclude", ".add_excludes"),
                 ".supporting",
-                *(".types", ".types.*.endings", ".types.*.names", ".types.*.reader"),
+                *(_KEY_TYPES, ".types.*.endings", ".types.*.names", ".types.*.reader"),
                 ".types.*.format",
-                *(f".types.*.path_values{k}" for k in ("", ".*.pattern", ".*.template")),
+                *(f".types.*.path_values{k}" for k in ("", ".*.pattern", _EACH_TEMPLATE)),
                 ".types.*.path_values.*.relative_to",
                 ".types.*.path_values.*.root_name",
-                *(f".types.*.path_values.*{k}" for k in (".case", ".normalize")),
+                *(f".types.*.path_values.*{k}" for k in (".case", _KEY_NORMALIZE)),
                 *(f".types.*.path_values.*.normalize.*{k}" for k in (".replace", ".with")),
-                *(f".types.*.sections{k}" for k in ("", ".*.name", ".*.open", ".*.close")),
-                *(f".types.*.spans{k}" for k in ("", ".*.name", ".*.open", ".*.balance")),
+                *(f".types.*.sections{k}" for k in ("", _EACH_NAME, ".*.open", ".*.close")),
+                *(f".types.*.spans{k}" for k in ("", _EACH_NAME, ".*.open", ".*.balance")),
                 *(f".types.*{k}" for k in _RESOLVE),
             )
         ),
-        *(f"file.needs{k}" for k in ("", ".types", ".roles")),
+        *(f"file.needs{k}" for k in ("", _KEY_TYPES, ".roles")),
         *("file.roles", "file.roles.*.name"),
         *(
             f"file.edge_kinds{k}"
-            for k in ("", ".*.kind", ".*.from", ".*.to", ".*.groups", ".*.realizes", ".*.cause")
+            for k in ("", ".*.kind", _EACH_FROM, ".*.to", ".*.groups", ".*.realizes", ".*.cause")
         ),
         "file.edge_kinds.*.description",
-        *(f"file.attributes{k}" for k in ("", ".*.name", ".*.on", ".*.description")),
+        *(f"file.attributes{k}" for k in ("", _EACH_NAME, ".*.on", ".*.description")),
         *(f"file.attributes{k}" for k in (".*.spreads", ".*.mark")),
-        *(f"file.edge_attributes{k}" for k in ("", ".*.name", ".*.on", ".*.description")),
+        *(f"file.edge_attributes{k}" for k in ("", _EACH_NAME, ".*.on", ".*.description")),
         *(f"file.attributes.*.spreads_along{k}" for k in ("", ".*.kind", ".*.to")),
         *(
             f"file.node_types{k}"
-            for k in ("", ".*.name", ".*.parent", ".*.abstract", ".*.id_namespace", ".*.internal")
+            for k in ("", _EACH_NAME, ".*.parent", ".*.abstract", ".*.id_namespace", ".*.internal")
         ),
         *("file.node_types.*.boundary", "file.node_types.*.description"),
         *(f"file.imports{k}" for k in ("", ".*.ast", ".*.group_ast", ".*.clause", ".*.facts")),
-        *(f"file.imports.*.bind{k}" for k in ("", ".name", ".prefix_from_group", ".strip_prefix")),
+        *(
+            f"file.imports.*.bind{k}"
+            for k in ("", _KEY_NAME, ".prefix_from_group", ".strip_prefix")
+        ),
         "file.imports.*.bind.skip_when_field_set",
-        *(f"file.imports.*.bind{k}" for k in (".unbound_aliases", ".normalize")),
+        *(f"file.imports.*.bind{k}" for k in (".unbound_aliases", _KEY_NORMALIZE)),
         *(f"file.imports.*.bind.normalize.*{k}" for k in (".replace", ".with")),
         "file.rules",
         *(f"{_RULE}{k}" for k in ("rule", "reads", "in", "confidence", "match", "id", "emits")),
         f"{_RULE}yields_to",
         *(f"{_RULE}line{k}" for k in ("", ".capture")),
-        *(f"{_RULE}values{k}" for k in ("", ".*.from", ".*.from.capture", ".*.template")),
+        *(f"{_RULE}values{k}" for k in ("", _EACH_FROM, ".*.from.capture", _EACH_TEMPLATE)),
         *(f"{_RULE}values.*{k}" for k in (".from.enclosing", ".from.excluding_own", ".join")),
         *(
             f"{_RULE}values.*{k}"
-            for k in (".normalize", ".normalize.*.replace", ".normalize.*.with")
+            for k in (_KEY_NORMALIZE, ".normalize.*.replace", ".normalize.*.with")
         ),
         f"{_RULE}values.*.case",
         *(
@@ -236,11 +262,11 @@ EXECUTED_KEYS = frozenset(
                 *(".*.with", ".*.with.field", ".*.with.kind", ".*.with.text"),
             )
         ),
-        *(f"{_RULE}match.where.*.name_matches{k}" for k in ("", ".child", ".nth", ".pattern")),
+        *(f"{_RULE}match.where.*.name_matches{k}" for k in ("", ".child", ".nth", _KEY_PATTERN)),
         *(
             f"{_RULE}match.where.*.{c}{k}"
             for c in _TABLE_CONDITIONS
-            for k in ("", ".table", ".capture", ".fill", ".pattern")
+            for k in ("", ".table", ".capture", ".fill", _KEY_PATTERN)
         ),
         *(
             f"{_RULE}id.{k}"
@@ -258,13 +284,13 @@ EXECUTED_KEYS = frozenset(
             )
         ),
         *(f"{_RULE}id{k}" for k in (*_RESOLVE, *_TABLE_STEPS)),
-        *(f"{_RULE}emits.*.binding{k}" for k in ("", ".name", ".target")),
+        *(f"{_RULE}emits.*.binding{k}" for k in ("", _KEY_NAME, ".target")),
         f"{_RULE}emits.*.withhold",
         *(f"{_RULE}emits.*.{k}" for k in ("node", "node.type", "attribute", "attribute.name")),
         *(f"{_RULE}emits.*.{k}" for k in ("attribute.from", "attribute.template", "edge")),
         f"{_RULE}emits.*.attribute.target",
         f"{_RULE}emits.*.edge.kind",
-        *(f"{_RULE}emits.*.edge.attributes{k}" for k in ("", ".*.template", ".*.from")),
+        *(f"{_RULE}emits.*.edge.attributes{k}" for k in ("", _EACH_TEMPLATE, _EACH_FROM)),
         *(
             f"{_RULE}emits.*.edge.attributes.*.from.{k}"
             for k in ("key", "attribute_argument", "annotation_key")
@@ -278,18 +304,18 @@ EXECUTED_KEYS = frozenset(
             f"{_RULE}emits.*.edge.{end}{k}"
             for end in ("from", "to")
             for k in (
-                *("", ".from", ".template", ".type", ".each", ".pattern", ".where", ".on_miss"),
+                *("", ".from", ".template", ".type", ".each", _KEY_PATTERN, ".where", ".on_miss"),
                 *(".where.*.matches", ".where.*.listed_at", ".from.key", ".from.capture"),
                 ".on_miss_name",
                 *(".boundary", ".boundary.kind", ".boundary.into"),
                 *(".boundary.into.template", ".boundary.into.type"),
                 ".where.*.not_matches",
-                *(".from.*.key", ".from.*.each", ".types", ".declared", *_RESOLVE),
+                *(".from.*.key", ".from.*.each", _KEY_TYPES, ".declared", *_RESOLVE),
                 *_TABLE_STEPS,
                 *(
-                    k.replace(".resolve", ".fallback", 1)
+                    k.replace(_KEY_RESOLVE, ".fallback", 1)
                     for k in (*_RESOLVE, *_TABLE_STEPS)
-                    if k.startswith(".resolve")
+                    if k.startswith(_KEY_RESOLVE)
                 ),
             )
         ),
@@ -303,7 +329,7 @@ def _schema_paths(schema: Mapping[str, Any], node: object, path: str) -> set[str
     if not isinstance(node, Mapping):
         return set()
     if "$ref" in node:
-        return _schema_paths(schema, schema["$defs"][node["$ref"].rsplit("/", 1)[-1]], path)
+        return _schema_paths(schema, schema[_DEFS][node["$ref"].rsplit("/", 1)[-1]], path)
     found: set[str] = set()
     for name, child in node.get("properties", {}).items():
         if name != "$schema":
@@ -1288,6 +1314,38 @@ _BOUNDARY_SHAPE = (
 )
 
 
+def _boundary_group_reasons(
+    pack: str,
+    walk: list[str],
+    spec: Mapping[str, Any],
+    kind: str,
+    namespace: str | None,
+    types: Mapping[str, TypeInfo],
+    kinds: Mapping[str, EdgeKind],
+) -> list[str]:
+    """What one boundary group names that ``pack`` cannot see or no loaded pack declares; empty
+    when the group is whole."""
+    reasons: list[str] = []
+    if kind not in types or types[kind].pack not in walk or namespace is None:
+        reasons.append(
+            f"the type {kind}, which neither {pack} nor a pack it depends on declares "
+            "with an id_namespace"
+        )
+    else:
+        reasons.extend(
+            f"the names value {value} for {name}, which neither {pack} nor a pack it "
+            "depends on declares"
+            for name, value in spec["names"].items()
+            if value is not None and (value not in types or types[value].pack not in walk)
+        )
+    reasons.extend(
+        f"the ancestry kind {edge}, which no loaded pack declares"
+        for edge in spec["ancestry"]
+        if edge not in kinds
+    )
+    return reasons
+
+
 def _boundary_entries(
     packs: Sequence[LoadedPack],
     types: Mapping[str, TypeInfo],
@@ -1307,24 +1365,7 @@ def _boundary_entries(
         for group, spec in declared[pack].items():
             kind = str(spec["type"])
             namespace = namespace_of(types, kind)
-            reasons: list[str] = []
-            if kind not in types or types[kind].pack not in walk or namespace is None:
-                reasons.append(
-                    f"the type {kind}, which neither {pack} nor a pack it depends on declares "
-                    "with an id_namespace"
-                )
-            else:
-                reasons.extend(
-                    f"the names value {value} for {name}, which neither {pack} nor a pack it "
-                    "depends on declares"
-                    for name, value in spec["names"].items()
-                    if value is not None and (value not in types or types[value].pack not in walk)
-                )
-            reasons.extend(
-                f"the ancestry kind {edge}, which no loaded pack declares"
-                for edge in spec["ancestry"]
-                if edge not in kinds
-            )
+            reasons = _boundary_group_reasons(pack, walk, spec, kind, namespace, types, kinds)
             for reason in reasons:
                 conflicts.append(
                     Problem(
@@ -1346,6 +1387,33 @@ def _boundary_entries(
     }
 
 
+def _file_type(pack: LoadedPack, name: str, spec: Any, packs: Sequence[LoadedPack]) -> FileInfo:
+    """One pack's declaration of a file type: its path values, sections, resolution steps and
+    spans, the separator left empty. Raises ``PackRulesUnreadable`` as ``_file_info`` does."""
+    try:
+        values = tuple(
+            _read_value(str(key), value, path=True)
+            for key, value in spec.get("path_values", {}).items()
+        )
+        sections = tuple(
+            (str(s["name"]), _regex(s["open"]), _closing(s["close"], s["open"]))
+            for s in spec.get("sections", [])
+        )
+        steps = _read_steps(spec.get("resolve", []))
+        spans = tuple(
+            (pack.name.pack, str(s["name"]), _regex(s["open"]), *_balance(s["balance"]))
+            for s in spec.get("spans", [])
+        )
+        for value in values:
+            _flat_folder(value, packs)
+    except _Unsupported as reason:
+        raise PackRulesUnreadable(
+            f"{pack.name.pack}/{MANIFEST_FILENAME}: the file type {name}: {reason}",
+            {"pack": pack.name.pack, "file": MANIFEST_FILENAME, "name": str(name)},
+        ) from reason
+    return FileInfo(values, sections, steps, "", spans)
+
+
 def _file_info(packs: Sequence[LoadedPack]) -> dict[str, FileInfo]:
     """Each declared file type's path values, sections and spans, by type name.
 
@@ -1358,34 +1426,14 @@ def _file_info(packs: Sequence[LoadedPack]) -> dict[str, FileInfo]:
         files = pack.manifest.document.get("files")
         declared = files.get("types") if isinstance(files, Mapping) else None
         for name, spec in declared.items() if isinstance(declared, Mapping) else ():
-            try:
-                values = tuple(
-                    _read_value(str(key), value, path=True)
-                    for key, value in spec.get("path_values", {}).items()
-                )
-                sections = tuple(
-                    (str(s["name"]), _regex(s["open"]), _closing(s["close"], s["open"]))
-                    for s in spec.get("sections", [])
-                )
-                steps = _read_steps(spec.get("resolve", []))
-                spans = tuple(
-                    (pack.name.pack, str(s["name"]), _regex(s["open"]), *_balance(s["balance"]))
-                    for s in spec.get("spans", [])
-                )
-                for value in values:
-                    _flat_folder(value, packs)
-            except _Unsupported as reason:
-                raise PackRulesUnreadable(
-                    f"{pack.name.pack}/{MANIFEST_FILENAME}: the file type {name}: {reason}",
-                    {"pack": pack.name.pack, "file": MANIFEST_FILENAME, "name": str(name)},
-                ) from reason
+            own = _file_type(pack, name, spec, packs)
             known = found.get(name, FileInfo())
             found[name] = FileInfo(
-                known.path_values + values,
-                known.sections + sections,
-                known.resolve or steps,
+                known.path_values + own.path_values,
+                known.sections + own.sections,
+                known.resolve or own.resolve,
                 known.separator if known.resolve else str(spec.get("separator", "")),
-                known.spans + spans,
+                known.spans + own.spans,
             )
     return found
 
@@ -1746,19 +1794,22 @@ def _unknown_fields(rule: Rule, source: str, grammar: Grammar) -> list[Problem]:
     the grammar, naming the rule, the template and the name. A grammar that cannot be imported
     is left to the grammar check."""
     try:
-        language = _parser(grammar.language).language
+        language = _parser(grammar.name.module, grammar.name.functions).language
     except Exception:  # noqa: BLE001 - any failure of a grammar's import, reported elsewhere
         language = None
     if language is None:
         return []
     head = f"{rule.pack}/{source}: the rule {rule.name} has the id template {rule.id_template}"
     found = [
-        (name, f"no field of the {grammar.language} grammar, path value or settings value")
+        (name, f"no field of the {grammar.name.language} grammar, path value or settings value")
         if language.field_id_for_name(name) is None
-        else (name, f"a field {rule.declaration} does not have in the {grammar.language} grammar")
+        else (
+            name,
+            f"a field {rule.declaration} does not have in the {grammar.name.language} grammar",
+        )
         for name in rule.fields
         if language.field_id_for_name(name) is None
-        or _field_impossible(grammar.language, rule.declaration, name)
+        or _field_impossible(grammar.name, rule.declaration, name)
     ]
     return [
         Problem(
@@ -1794,13 +1845,13 @@ def _undefined_names(language: Any, names: Iterable[str], what: str) -> tuple[se
     return unknown, supertypes
 
 
-def _undefined(language_name: str, keys: Iterable[tuple[str, Iterable[str], str]]) -> list[str]:
+def _undefined(grammar: GrammarName, keys: Iterable[tuple[str, Iterable[str], str]]) -> list[str]:
     """For each key, given with the names it holds and what it reads them as, ``node type``,
-    ``field`` or ``field or node type``, the sentences naming those the grammar ``language_name``
+    ``field`` or ``field or node type``, the sentences naming those the grammar
     defines as no such thing. A supertype counts as no node type, since no node has it as its own
     type. Empty when the grammar cannot be imported: the grammar check reports that."""
     try:
-        language = _parser(language_name).language
+        language = _parser(grammar.module, grammar.functions).language
     except Exception:  # noqa: BLE001 - any failure of a grammar's import, reported elsewhere
         return []
     if language is None:
@@ -1808,7 +1859,7 @@ def _undefined(language_name: str, keys: Iterable[tuple[str, Iterable[str], str]
     found = []
     for key, names, what in keys:
         unknown, supertypes = _undefined_names(language, names, what)
-        head = f"{key} names {{}}, no {what} of the {language_name} grammar"
+        head = f"{key} names {{}}, no {what} of the {grammar.language} grammar"
         if unknown:
             found.append(head.format(", ".join(sorted(unknown))))
         if supertypes:
@@ -1858,7 +1909,8 @@ def _unknown_kinds(rule: Rule, grammars: Mapping[str, Grammar]) -> str:
         *((key, sorted({t[1] for _, t in tests if t[1]}), _TYPE) for key, tests in with_tests),
         *((key, sorted({t[0] for _, t in tests}), _FIELD) for key, tests in with_tests),
     ]
-    language = grammars[rule.filetype].language
+    named = grammars[rule.filetype].name
+    language = named.language
     placed = [
         *((_NAME_CHILD, rule.declaration, name) for name in field),
         *(
@@ -1877,12 +1929,12 @@ def _unknown_kinds(rule: Rule, grammars: Mapping[str, Grammar]) -> str:
     ]
     return "; ".join(
         [
-            *_undefined(language, keys),
+            *_undefined(named, keys),
             *(
                 f"{key} names the field {name}, which {kind} does not have in the {language} "
                 "grammar"
                 for key, kind, name in placed
-                if _field_impossible(language, kind, name)
+                if _field_impossible(named, kind, name)
             ),
             *(
                 f"{key} names {{{name}}} in a with text, which no name_matches pattern of the rule "
@@ -1899,8 +1951,8 @@ def _unknown_kinds(rule: Rule, grammars: Mapping[str, Grammar]) -> str:
                 for key, tests in with_tests
                 for kind, t in sorted({(kind, t[:2]) for kind, t in tests})
                 if t[1]
-                and not _field_impossible(language, kind, t[0])
-                and _kind_impossible(language, kind, t[0], t[1])
+                and not _field_impossible(named, kind, t[0])
+                and _kind_impossible(named, kind, t[0], t[1])
             ),
         ]
     )
@@ -1908,14 +1960,14 @@ def _unknown_kinds(rule: Rule, grammars: Mapping[str, Grammar]) -> str:
 
 @cache
 def _field_impossible(
-    language_name: str, node_type: str, field_name: str, child: str = "_"
+    grammar: GrammarName, node_type: str, field_name: str, child: str = "_"
 ) -> bool:
     """Whether the grammar rules out a child in that field under a node of that type, a child of
     the query form ``child``: it refuses the query for that pattern as impossible. ``False`` when
     the query fails for any other reason, such as a name the grammar lacks, which the grammar-wide
     check reports."""
     try:
-        language = _parser(language_name).language
+        language = _parser(grammar.module, grammar.functions).language
         if language is not None:
             Query(language, f"({node_type} {field_name}: {child})")
     except QueryError as error:
@@ -1925,12 +1977,12 @@ def _field_impossible(
     return False
 
 
-def _kind_impossible(language_name: str, node_type: str, field_name: str, kind: str) -> bool:
+def _kind_impossible(grammar: GrammarName, node_type: str, field_name: str, kind: str) -> bool:
     """Whether the grammar rules out a child of that kind in that field under a node of that type:
     each form the kind has in the grammar, named or anonymous, is impossible there. ``False`` for
     a kind the grammar lacks, which the grammar-wide check reports."""
     try:
-        language = _parser(language_name).language
+        language = _parser(grammar.module, grammar.functions).language
     except Exception:  # noqa: BLE001 - any failure of a grammar's import, reported elsewhere
         return False
     if language is None:
@@ -1941,7 +1993,7 @@ def _kind_impossible(language_name: str, node_type: str, field_name: str, kind: 
         *([f'"{quoted}"'] if language.id_for_node_kind(kind, False) is not None else []),
     ]
     return bool(forms) and all(
-        _field_impossible(language_name, node_type, field_name, form) for form in forms
+        _field_impossible(grammar, node_type, field_name, form) for form in forms
     )
 
 
@@ -1988,7 +2040,7 @@ def _unknown_grammar_kinds(
             ("identity", identity, "call_argument_name"),
         ]
         keys += [(f"{prefix}.{key}", _names(block, key), _FIELD) for prefix, block, key in fields]
-        language = str(grammar["language"])
+        named = GrammarName.of(grammar)
         # Each field read on a node type the block names; a key with no such type is left out.
         typed = [
             (_NAMESPACE, "namespace", "name_child", "declaration"),
@@ -1998,11 +2050,11 @@ def _unknown_grammar_kinds(
         ]
         ruled_out = [
             f"{prefix}.{key} names the field {name}, which {' or '.join(types)} does not have in "
-            f"the {language} grammar"
+            f"the {named.language} grammar"
             for prefix, inner, key, on in typed
             for types in [_names(whole.get(inner) if inner else whole, on)]
             for name in _names(identity.get(inner) if inner else identity, key)
-            if types and all(_field_impossible(language, kind, name) for kind in types)
+            if types and all(_field_impossible(named, kind, name) for kind in types)
         ]
         problems.extend(
             Problem(
@@ -2010,7 +2062,7 @@ def _unknown_grammar_kinds(
                 f"{pack.name.pack}/{MANIFEST_FILENAME}: {reason}",
                 {"pack": pack.name.pack, "file": MANIFEST_FILENAME},
             )
-            for reason in [*_undefined(language, keys), *ruled_out]
+            for reason in [*_undefined(named, keys), *ruled_out]
         )
         for source, entry in imports.get(pack.name.pack, []):
             kinds = ("ast", "group_ast", "clause")
@@ -2022,7 +2074,7 @@ def _unknown_grammar_kinds(
                     f"{source}: {reason}",
                     {"pack": pack.name.pack, "file": source.split("/", 1)[1]},
                 )
-                for reason in _undefined(language, found)
+                for reason in _undefined(named, found)
             )
     return problems
 
@@ -2348,7 +2400,15 @@ _DEFAULTS: Mapping[str, tuple[object, str]] = {
 }
 
 #: The keys of the grammar block that pin the grammar; the others describe it.
-_PIN = ("provider", "provider_version", "language", "grammar_version")
+_PIN = (
+    "provider",
+    "provider_version",
+    "language",
+    "grammar_version",
+    "distribution",
+    "module",
+    "function",
+)
 
 #: A key two blocks set to different values: its path, the first file and its value, the second
 #: file and its value.
@@ -2454,26 +2514,27 @@ def _grammar_blocks(
     filetype: str, packs: Sequence[LoadedPack], clashes: list[Clash]
 ) -> tuple[list[LoadedPack], dict[str, Any], dict[str, Any]]:
     """The packs that declare the file type and pin a grammar, in load order, and their
-    ``grammar`` and ``identity`` blocks combined by ``_merged``."""
+    ``grammar`` and ``identity`` blocks combined by ``_merged``. The first grammar block's names
+    left out are given by ``named_grammar``, so a later pack that names them is compared with the
+    defaults."""
     owners = {kind.pack for kind in FileTypes.build(packs, {}).named(filetype)}
     owned = [
         pack
         for pack in packs
         if pack.name.pack in owners and isinstance(pack.manifest.document.get("grammar"), Mapping)
     ]
-    grammar, identity = (
-        _merged(
-            [
-                (f"{pack.name.pack}/{MANIFEST_FILENAME}", block)
-                for pack in owned
-                if isinstance(block := pack.manifest.document.get(name), Mapping)
-            ],
-            name,
-            clashes,
-        )
+    grammars, identities = (
+        [
+            (f"{pack.name.pack}/{MANIFEST_FILENAME}", block)
+            for pack in owned
+            if isinstance(block := pack.manifest.document.get(name), Mapping)
+        ]
         for name in ("grammar", "identity")
     )
-    return owned, grammar, identity
+    if grammars:
+        grammars[0] = (grammars[0][0], named_grammar(grammars[0][1]))
+    grammar = _merged(grammars, "grammar", clashes)
+    return owned, grammar, _merged(identities, "identity", clashes)
 
 
 def _grammar_clashes(
@@ -2580,7 +2641,7 @@ def _grammar(
             if "path_value" in namespace:
                 namespace = {"declaration": "", "name_child": "", **namespace}
             return Grammar(
-                language=str(grammar["language"]),
+                name=GrammarName.of(grammar),
                 parts=tuple(str(part) for part in qualified["parts"]),
                 separator=str(qualified["separator"]),
                 namespace=str(namespace["declaration"]),
@@ -4056,7 +4117,7 @@ def _read_follow(
 def _follow_step_schema() -> Draft202012Validator:
     """A validator of one follow step, as the pack schema gives it at the top of follow."""
     schema = _schema(PACK_FILE_SCHEMA)
-    return Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/followStep"})
+    return Draft202012Validator({_DEFS: schema[_DEFS], "$ref": "#/$defs/followStep"})
 
 
 def _table_values(steps: Sequence[tuple[str, Any]]) -> set[str]:
@@ -5025,6 +5086,20 @@ def _qualified(source: Mapping[str, Any]) -> str:
     return source["qualified"]
 
 
+def _refuse_stray_docblock_keys(found: Mapping[str, Any]) -> None:
+    """Refuse an ``each`` or a ``split`` in a source that is no docblock source."""
+    if "each" in found:
+        raise _Unsupported(
+            "each belongs in a docblock source, as {docblock: <pattern>, each: true} or that "
+            "wrapped in qualified"
+        )
+    if "split" in found:
+        raise _Unsupported(
+            "split belongs in a docblock source, as {docblock: <pattern>, split: {group, on}} "
+            "or that wrapped in qualified"
+        )
+
+
 def _docblock(
     source: Mapping[str, Any],
 ) -> tuple[re.Pattern[str], bool, bool, tuple[str, re.Pattern[str]] | None] | None:
@@ -5035,16 +5110,7 @@ def _docblock(
     wrapped = isinstance(inner, Mapping) and set(source) == {"qualified"}
     found: Mapping[str, Any] = inner if wrapped and isinstance(inner, Mapping) else source
     if set(found) - {"each", "split"} != {"docblock"}:
-        if "each" in found:
-            raise _Unsupported(
-                "each belongs in a docblock source, as {docblock: <pattern>, each: true} or that "
-                "wrapped in qualified"
-            )
-        if "split" in found:
-            raise _Unsupported(
-                "split belongs in a docblock source, as {docblock: <pattern>, split: {group, on}} "
-                "or that wrapped in qualified"
-            )
+        _refuse_stray_docblock_keys(found)
         return None
     each = found.get("each", False)
     if not isinstance(each, bool):
@@ -5207,43 +5273,52 @@ def _key_path(source: object) -> str:
     return source["key"]
 
 
+def _where_condition(condition: object) -> Condition | None:
+    """The condition one match.where entry names; ``None`` for an in_table or not_in_table, which
+    is read with the tables. Refuses any other entry."""
+    name, found = (
+        next(iter(condition.items()))
+        if isinstance(condition, dict) and len(condition) == 1
+        else (None, None)
+    )
+    if (
+        name == "key"
+        and isinstance(found, dict)
+        and set(found) in ({"name", "equals"}, {"name", "not_equals"})
+        and isinstance(found["name"], str)
+        and not isinstance(found.get("equals", found.get("not_equals")), (dict, list))
+    ):
+        negate = "not_equals" in found
+        value = found["not_equals" if negate else "equals"]
+        return KeyEquals(found["name"], value, negate)
+    if (
+        name == "has_key"
+        and isinstance(found, dict)
+        and set(found) == {"path"}
+        and isinstance(found["path"], str)
+    ):
+        return HasKey(found["path"])
+    if name == "id_matches":
+        return IdMatches(_regex(found))
+    if name == "is_mapping" and isinstance(found, bool):
+        return IsMapping(found)
+    if name not in _TABLE_CONDITIONS:
+        raise _Unsupported(
+            "a match.where condition is not a key with name and equals or not_equals, "
+            "a has_key with one path, an id_matches, an is_mapping of true or false, or an "
+            "in_table or not_in_table"
+        )
+    return None
+
+
 def _read_where(
     where: object, tables: Mapping[str, Mapping[str, str]] = _NO_TABLES
 ) -> tuple[Condition, ...]:
     conditions: list[Condition] = []
     for condition in where if isinstance(where, list) else [None]:
-        name, found = (
-            next(iter(condition.items()))
-            if isinstance(condition, dict) and len(condition) == 1
-            else (None, None)
-        )
-        if (
-            name == "key"
-            and isinstance(found, dict)
-            and set(found) in ({"name", "equals"}, {"name", "not_equals"})
-            and isinstance(found["name"], str)
-            and not isinstance(found.get("equals", found.get("not_equals")), (dict, list))
-        ):
-            negate = "not_equals" in found
-            value = found["not_equals" if negate else "equals"]
-            conditions.append(KeyEquals(found["name"], value, negate))
-        elif (
-            name == "has_key"
-            and isinstance(found, dict)
-            and set(found) == {"path"}
-            and isinstance(found["path"], str)
-        ):
-            conditions.append(HasKey(found["path"]))
-        elif name == "id_matches":
-            conditions.append(IdMatches(_regex(found)))
-        elif name == "is_mapping" and isinstance(found, bool):
-            conditions.append(IsMapping(found))
-        elif name not in _TABLE_CONDITIONS:
-            raise _Unsupported(
-                "a match.where condition is not a key with name and equals or not_equals, "
-                "a has_key with one path, an id_matches, an is_mapping of true or false, or an "
-                "in_table or not_in_table"
-            )
+        read = _where_condition(condition)
+        if read is not None:
+            conditions.append(read)
     listed = where if isinstance(where, list) else []
     patterns = [c.pattern for c in conditions if isinstance(c, IdMatches)]
     return (*conditions, *_table_conditions(listed, tables, patterns, "id_matches"))

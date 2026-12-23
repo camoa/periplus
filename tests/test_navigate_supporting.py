@@ -72,7 +72,7 @@ def _piece(root: Path, *words: str, **kw: Any) -> slicing.SliceReport:
         "map_path": None,
     }
     args.update(kw)
-    return slicing.run(root, {}, slicing.SliceOptions(words, **args))
+    return slicing.run(root, slicing.SliceOptions(words, **args))
 
 
 def _valid(document: Any, name: str) -> list[Any]:
@@ -132,7 +132,7 @@ def test_the_piece_json_counts_supporting_code_and_fits_the_schema(tmp_path: Pat
 
 
 def test_find_marks_supporting_rows_and_sorts_them_last(tmp_path: Path) -> None:
-    report = find.run(tmp_path, {}, find.FindOptions("send", (), 0, _map(tmp_path)))
+    report = find.run(tmp_path, find.FindOptions("send", (), 0, _map(tmp_path)))
     lines = find.render_text(report).splitlines()
 
     assert [row.id for row in report.matches.items] == [SEND, FAKE, SEND_TEST]
@@ -142,7 +142,7 @@ def test_find_marks_supporting_rows_and_sorts_them_last(tmp_path: Path) -> None:
 
 
 def test_show_prints_supporting_edges_last_under_a_heading(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, SEND, 50, _map(tmp_path))
+    report = show.run(tmp_path, SEND, 50, _map(tmp_path))
     lines = show.render_text(report).splitlines()
 
     def at(start: str) -> int:
@@ -156,7 +156,7 @@ def test_show_prints_supporting_edges_last_under_a_heading(tmp_path: Path) -> No
 
 
 def test_affected_prints_supporting_rows_last_under_a_heading(tmp_path: Path) -> None:
-    report = walk.run(tmp_path, {}, SEND, "in", 2, [], 50, _map(tmp_path))
+    report = walk.run(tmp_path, SEND, "in", 2, [], 50, _map(tmp_path))
     lines = walk.render_text(report).splitlines()
 
     assert [row.id for row in report.rows.items] == [RUN, FAKE, SEND_TEST, RUN_TEST]

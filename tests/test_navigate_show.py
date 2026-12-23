@@ -53,7 +53,7 @@ def _map(root: Path) -> Path:
 
 
 def test_the_node_is_shown_with_its_roles_attributes_and_provenance(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, "php.method::A::go", 50, _map(tmp_path))
+    report = show.run(tmp_path, "php.method::A::go", 50, _map(tmp_path))
 
     assert (report.id, report.type, report.state) == ("php.method::A::go", "php.method", "mapped")
     assert report.roles == ("entry",)
@@ -64,7 +64,7 @@ def test_the_node_is_shown_with_its_roles_attributes_and_provenance(tmp_path: Pa
 
 
 def test_outgoing_edges_are_grouped_by_kind_then_other_end(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, "php.method::A::go", 50, _map(tmp_path))
+    report = show.run(tmp_path, "php.method::A::go", 50, _map(tmp_path))
 
     assert [(r.kind, r.other) for r in report.outgoing.items] == [
         ("calls", "php.method::B::run"),
@@ -80,13 +80,13 @@ def test_outgoing_edges_are_grouped_by_kind_then_other_end(tmp_path: Path) -> No
 
 
 def test_the_other_end_state_shows_a_call_that_leaves_the_mapped_code(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, "php.method::A::go", 50, _map(tmp_path))
+    report = show.run(tmp_path, "php.method::A::go", 50, _map(tmp_path))
 
     assert report.outgoing.items[1].other_state == "referenced"
 
 
 def test_incoming_edges_name_the_other_end_that_arrives(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, "php.method::A::go", 50, _map(tmp_path))
+    report = show.run(tmp_path, "php.method::A::go", 50, _map(tmp_path))
 
     assert [(r.kind, r.other) for r in report.incoming.items] == [
         ("calls", "php.method::B::run"),
@@ -95,7 +95,7 @@ def test_incoming_edges_name_the_other_end_that_arrives(tmp_path: Path) -> None:
 
 
 def test_limit_applies_to_each_side_with_its_own_total(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, "php.method::A::go", 1, _map(tmp_path))
+    report = show.run(tmp_path, "php.method::A::go", 1, _map(tmp_path))
 
     assert (report.outgoing.shown, report.outgoing.total) == (1, 2)
     assert (report.incoming.shown, report.incoming.total) == (1, 2)
@@ -103,7 +103,7 @@ def test_limit_applies_to_each_side_with_its_own_total(tmp_path: Path) -> None:
 
 
 def test_an_unknown_id_exits_node_not_found_naming_the_id_and_find(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, "php.method::A::gone", 50, _map(tmp_path))
+    report = show.run(tmp_path, "php.method::A::gone", 50, _map(tmp_path))
 
     assert report.exit_code is ExitCode.NODE_NOT_FOUND
     message = report.problems[0].message
@@ -112,7 +112,7 @@ def test_an_unknown_id_exits_node_not_found_naming_the_id_and_find(tmp_path: Pat
 
 
 def test_text_and_json_carry_the_same_edges(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, "php.method::A::go", 50, _map(tmp_path))
+    report = show.run(tmp_path, "php.method::A::go", 50, _map(tmp_path))
     text = show.render_text(report)
     document = json.loads(show.render_json(report))
 
@@ -153,7 +153,7 @@ def test_an_attribute_value_is_escaped_once_as_json(tmp_path: Path) -> None:
     document["nodes"][0]["attributes"] = {"class": "A\\B\nC\x1b"}
     (tmp_path / "map.json").write_text(json.dumps(document), encoding="utf-8")
 
-    text = show.render_text(show.run(tmp_path, {}, "php.method::A::go", 50, tmp_path / "map.json"))
+    text = show.render_text(show.run(tmp_path, "php.method::A::go", 50, tmp_path / "map.json"))
 
     assert 'attribute class: "A\\\\B\\nC\\u001b"\n' in text
 
@@ -163,7 +163,7 @@ def test_a_map_state_with_a_newline_cannot_forge_a_line_in_the_text_report(tmp_p
     document["nodes"][0]["state"] = "mapped\nFAKE LINE"
     (tmp_path / "map.json").write_text(json.dumps(document), encoding="utf-8")
 
-    report = show.run(tmp_path, {}, "php.method::A::go", 50, tmp_path / "map.json")
+    report = show.run(tmp_path, "php.method::A::go", 50, tmp_path / "map.json")
     text = show.render_text(report)
 
     assert "FAKE LINE" not in text.splitlines()

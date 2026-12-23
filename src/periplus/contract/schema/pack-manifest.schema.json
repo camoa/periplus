@@ -57,6 +57,9 @@
         "provider_version": {"$ref": "#/$defs/exactVersion"},
         "language":         {"type": "string"},
         "grammar_version":  {"$ref": "#/$defs/exactVersion"},
+        "distribution": {"type": "string", "minLength": 1, "description": "The installed distribution whose version must be grammar_version. Without it, the provider and the language joined by a hyphen: tree-sitter-<language>. It is part of the pin: packs that combine this block compare it with that default applied."},
+        "module": {"type": "string", "minLength": 1, "description": "The module imported for the grammar. Without it, tree_sitter_<language>. It is part of the pin, compared with that default applied."},
+        "function": {"type": "string", "minLength": 1, "description": "The function of the module that gives the language. Without it, language_<language>, or language when the module has no such function. It is part of the pin, compared with that default applied."},
         "constant_access": {
           "type": "object",
           "additionalProperties": false,

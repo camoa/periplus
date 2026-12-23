@@ -33,7 +33,7 @@ def _write(root: Path, edges: list[tuple[Any, ...]] = EDGES) -> Path:
 
 
 def _pieces(root: Path, *ids: str) -> list[list[str]]:
-    report = pieces.run(root, {}, list(ids), _write(root))
+    report = pieces.run(root, list(ids), _write(root))
     return [[t.id for t in piece] for piece in report.pieces]
 
 
@@ -58,7 +58,7 @@ def test_pieces_go_largest_first_then_by_smallest_id(tmp_path: Path) -> None:
 
 
 def test_the_text_heads_each_piece_with_its_size(tmp_path: Path) -> None:
-    text = pieces.render_text(pieces.run(tmp_path, {}, ["x::c", "x::d", "x::e"], _write(tmp_path)))
+    text = pieces.render_text(pieces.run(tmp_path, ["x::c", "x::d", "x::e"], _write(tmp_path)))
 
     assert text.splitlines() == [
         "periplus pieces",
@@ -86,13 +86,13 @@ def test_a_row_ends_with_its_marks(tmp_path: Path) -> None:
     document["marks"] = {"installed": "not installed"}
     document["nodes"][4]["attributes"] = {"installed": "no"}
     path.write_text(json.dumps(document))
-    text = pieces.render_text(pieces.run(tmp_path, {}, ["x::e"], path))
+    text = pieces.render_text(pieces.run(tmp_path, ["x::e"], path))
 
     assert text.splitlines()[3] == "  e  t.x  mapped  src/a.php:1  [not installed]"
 
 
 def test_the_json_matches_the_navigation_schema(tmp_path: Path) -> None:
-    report = pieces.run(tmp_path, {}, ["x::c", "x::d", "x::e"], _write(tmp_path))
+    report = pieces.run(tmp_path, ["x::c", "x::d", "x::e"], _write(tmp_path))
     document = json.loads(pieces.render_json(report))
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
 

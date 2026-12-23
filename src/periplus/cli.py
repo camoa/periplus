@@ -180,6 +180,7 @@ CATALOGUE: tuple[tuple[str, tuple[str, ...]], ...] = (
             "check-map",
             "fresh",
             "skills",
+            "grammars",
             "upgrade",
         ),
     ),
@@ -226,6 +227,13 @@ def add_format(parser: argparse.ArgumentParser) -> None:
         default="text",
         help=FORMAT_HELP,
     )
+
+
+#: The help of ``--no-install``.
+NO_INSTALL_HELP = (
+    "install no missing grammar; PERIPLUS_NO_INSTALL=1 does the same, and periplus grammars "
+    "install installs them"
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -320,6 +328,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="text",
         help="how to print the findings (default: text)",
     )
+    check.add_argument("--no-install", action="store_true", help=NO_INSTALL_HELP)
     refresh = subcommands.add_parser(
         "update",
         help="move this project's pins to the rutter versions that are installed",
@@ -332,6 +341,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="text",
         help=FORMAT_HELP,
     )
+    refresh.add_argument("--no-install", action="store_true", help=NO_INSTALL_HELP)
     extract = subcommands.add_parser(
         "map",
         help="extract the map of this project and write it",
@@ -367,6 +377,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="name on standard error a rule or span that runs longer than this on one file "
         f"(default: {DEFAULT_SLOW_AFTER:g})",
     )
+    extract.add_argument("--no-install", action="store_true", help=NO_INSTALL_HELP)
     types = subcommands.add_parser(
         "types",
         help="list the node types and edge kinds in the written map",
@@ -1112,6 +1123,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="copy the skills into ~/.claude/skills, replacing older copies",
         description="Copy every shipped skill into ~/.claude/skills, and stop.",
     )
+    grammars = subcommands.add_parser(
+        "grammars",
+        help="install the grammars this project's rutters pin",
+        description="Manage the grammars this project's rutters pin.",
+    )
+    grammars_actions = grammars.add_subparsers(dest="grammars_command", required=True)
+    grammars_actions.add_parser(
+        "install",
+        help="install each grammar the pinned rutters need and is missing",
+        description="Install each grammar the pinned rutters need that is missing, and stop.",
+    )
     upgrade = subcommands.add_parser(
         "upgrade",
         help="upgrade Periplus to the newest release on PyPI, and refresh installed skills",
@@ -1178,7 +1200,15 @@ def _run_upgrade(call: _Call) -> int:
     args = call.args
     from periplus.upgrade import upgrade
 
-    return upgrade(check=args.check, home=Path.home())
+    return upgrade(check=args.check, home=Path.home(), start=Path.cwd())
+
+
+# Imported here because `periplus.grammars` reaches `ruamel.yaml` through `resolution`.
+def _run_grammars(call: _Call) -> int:
+    """Run ``periplus grammars``."""
+    from periplus.grammars import install_pinned
+
+    return install_pinned(Path.cwd(), os.environ, call.dependencies, sys.stdout)
 
 
 # This lazy import is load-bearing, not tidiness. `init.py` imports `_escape`
@@ -1198,6 +1228,7 @@ def _run_init(call: _Call) -> int:
     """Run ``periplus init``."""
     dependencies = call.dependencies
     from periplus.detect import detect, place, root_names_in
+    from periplus.grammars import automatic, install_pinned
     from periplus.init import initialise_project, render_text
 
     # Detection runs here rather than inside `initialise_project`, so that the command that
@@ -1217,6 +1248,8 @@ def _run_init(call: _Call) -> int:
         root_names=root_names_in(here, os.environ, dependencies, detected),
     )
     sys.stdout.write(render_text(created))
+    if created.exit_code == ExitCode.OK and automatic(os.environ):
+        return install_pinned(here, os.environ, dependencies, sys.stdout)
     return created.exit_code
 
 
@@ -1258,6 +1291,7 @@ def _run_validate(call: _Call) -> int:
     """Run ``periplus validate``."""
     args = call.args
     dependencies = call.dependencies
+    from periplus.grammars import automatic
     from periplus.validate import RENDERERS as VALIDATE_RENDERERS
     from periplus.validate import validate
 
@@ -1266,6 +1300,7 @@ def _run_validate(call: _Call) -> int:
         env=os.environ,
         dependencies=dependencies,
         requested=args.pack,
+        install=not args.no_install and automatic(os.environ),
     )
     sys.stdout.write(VALIDATE_RENDERERS[args.format](findings))
     return findings.exit_code
@@ -1276,11 +1311,16 @@ def _run_update(call: _Call) -> int:
     """Run ``periplus update``."""
     args = call.args
     dependencies = call.dependencies
+    from periplus.grammars import automatic, install_pinned
     from periplus.update import RENDERERS as UPDATE_RENDERERS
     from periplus.update import update_pins
 
     updated = update_pins(start=Path.cwd(), env=os.environ, dependencies=dependencies)
     sys.stdout.write(UPDATE_RENDERERS[args.format](updated))
+    if updated.changed and not args.no_install and automatic(os.environ):
+        # Standard error under json, so the report stays one document.
+        stream = sys.stdout if args.format == "text" else sys.stderr
+        return updated.exit_code or install_pinned(Path.cwd(), os.environ, dependencies, stream)
     return updated.exit_code
 
 
@@ -1289,6 +1329,7 @@ def _run_map(call: _Call) -> int:
     """Run ``periplus map``."""
     args = call.args
     dependencies = call.dependencies
+    from periplus.grammars import automatic
     from periplus.map import RENDERERS as MAP_RENDERERS
     from periplus.map import run
 
@@ -1299,6 +1340,7 @@ def _run_map(call: _Call) -> int:
         settings_path=args.settings,
         output=args.output,
         slow_after=args.slow_after,
+        install=not args.no_install and automatic(os.environ),
     )
     sys.stdout.write(MAP_RENDERERS[args.format](written))
     return written.exit_code
@@ -1311,7 +1353,7 @@ def _run_types(call: _Call) -> int:
     from periplus.navigate.types import RENDERERS as TYPES_RENDERERS
     from periplus.navigate.types import run as run_types
 
-    listed = run_types(start=Path.cwd(), env=os.environ, map_path=args.map)
+    listed = run_types(start=Path.cwd(), map_path=args.map)
     sys.stdout.write(TYPES_RENDERERS[args.format](listed))
     return listed.exit_code
 
@@ -1324,7 +1366,6 @@ def _run_legend(call: _Call) -> int:
 
     told = run_legend(
         start=Path.cwd(),
-        env=os.environ,
         map_path=args.map,
         kinds=args.kind,
         types=args.type,
@@ -1340,7 +1381,7 @@ def _run_check_map(call: _Call) -> int:
     from periplus.checkmap import RENDERERS as CHECK_RENDERERS
     from periplus.checkmap import run as run_check
 
-    checked = run_check(start=Path.cwd(), env=os.environ, map_path=args.map)
+    checked = run_check(start=Path.cwd(), map_path=args.map)
     sys.stdout.write(CHECK_RENDERERS[args.format](checked))
     return checked.exit_code
 
@@ -1385,7 +1426,7 @@ def _run_find(call: _Call) -> int:
         kinds=args.kinds,
         source=args.source,
     )
-    found = run_find(start=Path.cwd(), env=os.environ, options=options)
+    found = run_find(start=Path.cwd(), options=options)
     return _emit(args, FIND_RENDERERS, found, find_listed)
 
 
@@ -1398,7 +1439,6 @@ def _run_show(call: _Call) -> int:
 
     shown = run_show(
         start=Path.cwd(),
-        env=os.environ,
         ids=args.id,
         limit=0 if args.ids else args.limit,
         map_path=args.map,
@@ -1418,7 +1458,6 @@ def _run_depth(call: _Call) -> int:
         parser.error("--ids prints the entrances; give --entrances too")
     measured = run_depth(
         start=Path.cwd(),
-        env=os.environ,
         ids=args.id,
         map_path=args.map,
         hub=HUB if args.hub is None else args.hub,
@@ -1438,7 +1477,6 @@ def _run_reach(call: _Call) -> int:
 
     reached = run_reach(
         start=Path.cwd(),
-        env=os.environ,
         ids=args.id,
         map_path=args.map,
         direction=args.direction,
@@ -1465,7 +1503,6 @@ def _raw_walk(call: _Call) -> Any:
     limit = 50 if args.limit is None else args.limit
     return run_walk(
         start=Path.cwd(),
-        env=os.environ,
         node_id=args.id[0],
         direction="out" if args.command == "neighbors" else "in",
         depth=args.depth,
@@ -1486,7 +1523,6 @@ def _run_neighbors(call: _Call) -> int:
         return _emit(args, WALK_RENDERERS, _raw_walk(call), walk_listed)
     walked = run_cause(
         start=Path.cwd(),
-        env=os.environ,
         ids=args.id,
         toward="off" if args.command == "neighbors" else "by",
         depth=args.depth,
@@ -1511,7 +1547,6 @@ def _run_only(call: _Call) -> int:
 
     kept = run_only(
         start=Path.cwd(),
-        env=os.environ,
         ids=args.id,
         map_path=args.map,
         hub=HUB if args.hub is None else args.hub,
@@ -1529,7 +1564,6 @@ def _run_hubs(call: _Call) -> int:
 
     stopped = run_hubs(
         start=Path.cwd(),
-        env=os.environ,
         ids=args.id,
         toward=args.direction,
         depth=args.depth,
@@ -1547,9 +1581,7 @@ def _run_members(call: _Call) -> int:
     from periplus.navigate.members import listed as members_listed
     from periplus.navigate.members import run as run_members
 
-    held = run_members(
-        start=Path.cwd(), env=os.environ, ids=args.id, types=args.type, map_path=args.map
-    )
+    held = run_members(start=Path.cwd(), ids=args.id, types=args.type, map_path=args.map)
     return _emit(args, MEMBERS_RENDERERS, held, members_listed)
 
 
@@ -1560,7 +1592,7 @@ def _run_pieces(call: _Call) -> int:
     from periplus.navigate.pieces import listed as pieces_listed
     from periplus.navigate.pieces import run as run_pieces
 
-    split = run_pieces(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
+    split = run_pieces(start=Path.cwd(), ids=args.id, map_path=args.map)
     return _emit(args, PIECES_RENDERERS, split, pieces_listed, grouped=True)
 
 
@@ -1570,7 +1602,7 @@ def _run_count(call: _Call) -> int:
     from periplus.navigate.count import RENDERERS as COUNT_RENDERERS
     from periplus.navigate.count import run as run_count
 
-    counted = run_count(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
+    counted = run_count(start=Path.cwd(), ids=args.id, map_path=args.map)
     sys.stdout.write(COUNT_RENDERERS[args.format](counted))
     return counted.exit_code
 
@@ -1582,9 +1614,7 @@ def _run_in(call: _Call) -> int:
     from periplus.navigate.inside import listed as in_listed
     from periplus.navigate.inside import run as run_in
 
-    found_in = run_in(
-        start=Path.cwd(), env=os.environ, paths=args.file, types=args.type, map_path=args.map
-    )
+    found_in = run_in(start=Path.cwd(), paths=args.file, types=args.type, map_path=args.map)
     return _emit(args, IN_RENDERERS, found_in, in_listed)
 
 
@@ -1595,7 +1625,7 @@ def _run_at(call: _Call) -> int:
     from periplus.navigate.at import listed as at_listed
     from periplus.navigate.at import run as run_at
 
-    found_at = run_at(start=Path.cwd(), env=os.environ, places=args.place, map_path=args.map)
+    found_at = run_at(start=Path.cwd(), places=args.place, map_path=args.map)
     return _emit(args, AT_RENDERERS, found_at, at_listed)
 
 
@@ -1605,7 +1635,7 @@ def _run_files(call: _Call) -> int:
     from periplus.navigate.files import RENDERERS as FILES_RENDERERS
     from periplus.navigate.files import run as run_files
 
-    holding = run_files(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
+    holding = run_files(start=Path.cwd(), ids=args.id, map_path=args.map)
     sys.stdout.write(FILES_RENDERERS[args.format](holding))
     return holding.exit_code
 
@@ -1619,7 +1649,6 @@ def _run_undescribed(call: _Call) -> int:
 
     bare = run_bare(
         start=Path.cwd(),
-        env=os.environ,
         ids=args.id,
         by=args.by,
         map_path=args.map,
@@ -1634,7 +1663,7 @@ def _run_stamp(call: _Call) -> int:
     from periplus.navigate.fingerprint import STAMP_RENDERERS
     from periplus.navigate.fingerprint import stamp as run_stamp
 
-    stamped = run_stamp(start=Path.cwd(), env=os.environ, every=args.all, map_path=args.map)
+    stamped = run_stamp(start=Path.cwd(), every=args.all, map_path=args.map)
     sys.stdout.write(STAMP_RENDERERS[args.format](stamped))
     return stamped.exit_code
 
@@ -1646,7 +1675,7 @@ def _run_stale(call: _Call) -> int:
     from periplus.navigate.fingerprint import listed as stale_listed
     from periplus.navigate.fingerprint import stale as run_stale
 
-    aged = run_stale(start=Path.cwd(), env=os.environ, map_path=args.map)
+    aged = run_stale(start=Path.cwd(), map_path=args.map)
     return _emit(args, STALE_RENDERERS, aged, stale_listed)
 
 
@@ -1657,7 +1686,7 @@ def _run_order(call: _Call) -> int:
     from periplus.navigate.order import listed as order_listed
     from periplus.navigate.order import run as run_order
 
-    ordered = run_order(start=Path.cwd(), env=os.environ, ids=args.id, map_path=args.map)
+    ordered = run_order(start=Path.cwd(), ids=args.id, map_path=args.map)
     return _emit(args, ORDER_RENDERERS, ordered, order_listed)
 
 
@@ -1697,7 +1726,7 @@ def _run_slice(call: _Call) -> int:
         through=args.through,
         touch=args.touch,
     )
-    sliced = run_slice(start=Path.cwd(), env=os.environ, options=options)
+    sliced = run_slice(start=Path.cwd(), options=options)
     return _emit(args, SLICE_RENDERERS, sliced, slice_listed)
 
 
@@ -1707,9 +1736,7 @@ def _run_extract(call: _Call) -> int:
     from periplus.navigate.extract import RENDERERS as EXTRACT_RENDERERS
     from periplus.navigate.extract import run as run_extract
 
-    taken = run_extract(
-        start=Path.cwd(), env=os.environ, ids=args.id, out=args.out, map_path=args.map
-    )
+    taken = run_extract(start=Path.cwd(), ids=args.id, out=args.out, map_path=args.map)
     sys.stdout.write(EXTRACT_RENDERERS[args.format](taken))
     return taken.exit_code
 
@@ -1721,9 +1748,7 @@ def _run_join(call: _Call) -> int:
     from periplus.navigate.sets import listed as sets_listed
     from periplus.navigate.sets import run as run_sets
 
-    combined = run_sets(
-        start=Path.cwd(), env=os.environ, command=args.command, paths=args.maps, out=args.out
-    )
+    combined = run_sets(start=Path.cwd(), command=args.command, paths=args.maps, out=args.out)
     return _emit(args, SETS_RENDERERS, combined, sets_listed)
 
 
@@ -1742,7 +1767,6 @@ def _run_diff(call: _Call) -> int:
         parser.error("--by-rule groups the report; --ids prints ids only, so give one")
     compared = run_diff(
         start=Path.cwd(),
-        env=os.environ,
         old=args.old,
         new=args.new,
         limit=0 if args.ids else args.limit,
@@ -1758,7 +1782,7 @@ def _run_export(call: _Call) -> int:
     from periplus.navigate.export import RENDERERS as EXPORT_RENDERERS
     from periplus.navigate.export import run as run_export
 
-    exported = run_export(start=Path.cwd(), env=os.environ, format=args.format, map_path=args.map)
+    exported = run_export(start=Path.cwd(), format=args.format, map_path=args.map)
     sys.stdout.write(exported.text)
     sys.stderr.write(EXPORT_RENDERERS[args.report](exported))
     return exported.exit_code
@@ -1772,7 +1796,6 @@ def _run_path(call: _Call) -> int:
 
     chained = run_path(
         start=Path.cwd(),
-        env=os.environ,
         from_id=args.source,
         to_id=args.target,
         kinds=args.kind,
@@ -1786,6 +1809,7 @@ def _run_path(call: _Call) -> int:
 #: The commands answered before the options the map commands share are checked.
 _FIRST_COMMANDS: dict[str, Callable[[_Call], int]] = {
     "skills": _run_skills,
+    "grammars": _run_grammars,
     "upgrade": _run_upgrade,
     "init": _run_init,
     "spec": _run_spec,

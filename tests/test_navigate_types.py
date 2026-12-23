@@ -44,7 +44,7 @@ def write_map(root: Path) -> Path:
 
 
 def _report(root: Path) -> types.TypesReport:
-    return types.run(root, {}, write_map(root))
+    return types.run(root, write_map(root))
 
 
 def test_every_type_and_kind_present_is_counted_with_its_parent(tmp_path: Path) -> None:
@@ -91,7 +91,7 @@ def test_text_lists_each_type_with_its_count_and_parent(tmp_path: Path) -> None:
 
 
 def test_a_missing_map_is_a_problem_report_with_its_exit_code(tmp_path: Path) -> None:
-    report = types.run(tmp_path, {}, None)
+    report = types.run(tmp_path, None)
 
     assert report.exit_code is ExitCode.MAP_NOT_FOUND
     assert "map" in types.render_text(report)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -47,13 +47,11 @@ class PiecesReport:
         return min((problem.code for problem in self.problems), default=ExitCode.OK)
 
 
-def run(
-    start: Path, env: Mapping[str, str], ids: Sequence[str], map_path: Path | None
-) -> PiecesReport:
+def run(start: Path, ids: Sequence[str], map_path: Path | None) -> PiecesReport:
     """Split the things ``ids`` name into pieces: two share a piece when an edge of any kind
     joins them directly, or a chain of such edges does through other things of the set."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
         with reading_fields(start, map_path):
             things, notes = resolve_all(index, ids)
             top = joined(index, things)

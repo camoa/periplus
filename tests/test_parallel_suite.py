@@ -24,10 +24,8 @@ RUNTIME_DEPENDENCIES = [
     "ruamel.yaml.clib==0.2.15; platform_python_implementation == 'CPython'",
     "platformdirs==4.11.5",
     "jsonschema==4.26.0",
+    "packaging==26.3",
     "tree-sitter==0.26.0",
-    "tree-sitter-php==0.24.1",
-    "tree-sitter-go==0.25.0",
-    "tree-sitter-javascript==0.25.0",
 ]
 
 

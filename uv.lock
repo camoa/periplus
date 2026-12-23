@@ -468,13 +468,11 @@ version = "0.14.1"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },
+    { name = "packaging" },
     { name = "platformdirs" },
     { name = "ruamel-yaml" },
     { name = "ruamel-yaml-clib", marker = "platform_python_implementation == 'CPython'" },
     { name = "tree-sitter" },
-    { name = "tree-sitter-go" },
-    { name = "tree-sitter-javascript" },
-    { name = "tree-sitter-php" },
 ]
 
 [package.optional-dependencies]
@@ -484,6 +482,9 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "tree-sitter-go" },
+    { name = "tree-sitter-javascript" },
+    { name = "tree-sitter-php" },
     { name = "types-jsonschema" },
 ]
 
@@ -491,6 +492,7 @@ dev = [
 requires-dist = [
     { name = "jsonschema", specifier = "==4.26.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==2.3.1" },
+    { name = "packaging", specifier = "==26.3" },
     { name = "platformdirs", specifier = "==4.11.5" },
     { name = "pytest", marker = "extra == 'dev'", specifier = "==9.1.1" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = "==7.1.0" },
@@ -499,9 +501,9 @@ requires-dist = [
     { name = "ruamel-yaml-clib", marker = "platform_python_implementation == 'CPython'", specifier = "==0.2.15" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.15.0" },
     { name = "tree-sitter", specifier = "==0.26.0" },
-    { name = "tree-sitter-go", specifier = "==0.25.0" },
-    { name = "tree-sitter-javascript", specifier = "==0.25.0" },
-    { name = "tree-sitter-php", specifier = "==0.24.1" },
+    { name = "tree-sitter-go", marker = "extra == 'dev'", specifier = "==0.25.0" },
+    { name = "tree-sitter-javascript", marker = "extra == 'dev'", specifier = "==0.25.0" },
+    { name = "tree-sitter-php", marker = "extra == 'dev'", specifier = "==0.24.1" },
     { name = "types-jsonschema", marker = "extra == 'dev'", specifier = "==4.26.0.20260518" },
 ]
 provides-extras = ["dev"]

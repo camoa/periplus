@@ -14,6 +14,7 @@ import json
 import os
 import posixpath
 import re
+import sys
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
@@ -57,6 +58,7 @@ from periplus.engine.slow import (
 )
 from periplus.engine.source import read_file
 from periplus.errors import ExitCode, HarnessError, Problem
+from periplus.grammars import provide
 from periplus.layout import PROJECT_MARKER, SETTINGS_FILENAME
 from periplus.manifest import LoadedPack, resolve_pack_order
 from periplus.mapshared import _DEFAULT_MAP as _DEFAULT_MAP
@@ -69,8 +71,8 @@ from periplus.navigate.nesting import Places
 from periplus.packs import folder_digest
 from periplus.preflight import DependencyStatus
 from periplus.report import _escape, _json_problem, _json_value, amount
-from periplus.resolution import folder_overrides, resolve, settings_values
-from periplus.settings import ResolvedSettings
+from periplus.resolution import ResolutionReport, folder_overrides, resolve, settings_values
+from periplus.settings import ResolvedSettings, SettingsSource
 from periplus.validate import _schema
 
 __all__ = [
@@ -285,27 +287,12 @@ class Prepared:
         return Path(os.path.relpath(self.settings_path, self.root)).as_posix()
 
 
-def prepare(
-    start: Path,
-    env: Mapping[str, str],
-    dependencies: tuple[DependencyStatus, ...],
-    settings_path: Path | None = None,
-) -> Prepared | tuple[Problem, ...]:
-    """Resolve the project, load and check its rules, and find the folders they read; or the
-    problems that stop ``map`` before it reads a file.
-
-    A problem the resolution already carries comes first. A project with no settings file is
-    ``NO_SETTINGS``. A pack that fails its schema does not hide the problems of the packs that do
-    not depend on it.
-    """
-    resolution = resolve(
-        start=start, env=env, dependencies=dependencies, settings_path=settings_path
-    )
+def _resolution_problems(
+    resolution: ResolutionReport, project: SettingsSource | None
+) -> list[Problem]:
+    """The problems the resolution carries, or ``NO_SETTINGS`` when it carries none and found no
+    project settings file."""
     problems = list(resolution.problems)
-    project = next(
-        (s for s in resolution.settings_sources if s.kind == "project" and s.status == "used"),
-        None,
-    )
     if not problems and (project is None or resolution.settings is None):
         problems.append(
             Problem(
@@ -314,6 +301,61 @@ def prepare(
                 {},
             )
         )
+    return problems
+
+
+def _recorded_settings(
+    settings: ResolvedSettings, resolution: ResolutionReport
+) -> ResolvedSettings:
+    """The settings with each pack pin replaced by the version it resolved to."""
+    if settings.packs is not None:
+        # The record holds the version each pin resolved to, so `@latest` and the exact pin it
+        # resolves to give one record.
+        entries = tuple(match.entry for match in resolution.packs)
+        settings = replace(settings, packs=replace(settings.packs, value=entries))
+    return settings
+
+
+def _selection(packs: tuple[LoadedPack, ...], settings: ResolvedSettings) -> Selection:
+    """The file selection the packs and the settings' extensions, first-party folders,
+    exclusions and re-inclusions make."""
+    first_party = settings.first_party.value if settings.first_party else None
+    return Selection.build(
+        packs,
+        {name: setting.value for name, setting in settings.extensions.items()},
+        first_party.include if first_party else (),
+        first_party.exclude if first_party else (),
+        settings.exclude.value if settings.exclude else (),
+        settings.re_include.value if settings.re_include else (),
+    )
+
+
+def prepare(
+    start: Path,
+    env: Mapping[str, str],
+    dependencies: tuple[DependencyStatus, ...],
+    settings_path: Path | None = None,
+    install: bool = False,
+) -> Prepared | tuple[Problem, ...]:
+    """Resolve the project, load and check its rules, and find the folders they read; or the
+    problems that stop ``map`` before it reads a file.
+
+    With ``install``, a grammar the packs pin and nothing holds is installed first, one line on
+    standard error each. The command line passes it off for ``--no-install`` and for
+    ``PERIPLUS_NO_INSTALL``.
+
+    A problem the resolution already carries comes first. A project with no settings file is
+    ``NO_SETTINGS``. A pack that fails its schema does not hide the problems of the packs that do
+    not depend on it.
+    """
+    resolution = resolve(
+        start=start, env=env, dependencies=dependencies, settings_path=settings_path
+    )
+    project = next(
+        (s for s in resolution.settings_sources if s.kind == "project" and s.status == "used"),
+        None,
+    )
+    problems = _resolution_problems(resolution, project)
     if problems or project is None or resolution.settings is None:
         return tuple(problems)
     if not resolution.packs:
@@ -328,6 +370,7 @@ def prepare(
         return pack_problems
     root = project.root
     values, origins = settings_values(resolution.settings)
+    provide(packs, env, sys.stderr, installing=install)
     rule_set, refused = checked(packs, values, origins)
     if rule_set is None or refused:
         return tuple(refused)
@@ -335,21 +378,8 @@ def prepare(
     # A path value relative to a folder needs its directories; the unread walk stays on rules.
     relative = {v.relative_to for i in rule_set.files.values() for v in i.path_values}
     overrides = folder_overrides(resolution.settings)
-    settings = resolution.settings
-    if settings.packs is not None:
-        # The record holds the version each pin resolved to, so `@latest` and the exact pin it
-        # resolves to give one record.
-        entries = tuple(match.entry for match in resolution.packs)
-        settings = replace(settings, packs=replace(settings.packs, value=entries))
-    first_party = settings.first_party.value if settings.first_party else None
-    selection = Selection.build(
-        packs,
-        {name: setting.value for name, setting in settings.extensions.items()},
-        first_party.include if first_party else (),
-        first_party.exclude if first_party else (),
-        settings.exclude.value if settings.exclude else (),
-        settings.re_include.value if settings.re_include else (),
-    )
+    settings = _recorded_settings(resolution.settings, resolution)
+    selection = _selection(packs, settings)
     folder_refused = unknown_folder_settings(packs, overrides) or folder_problems(
         rule_set, packs, overrides
     )
@@ -385,6 +415,7 @@ def run(
     settings_path: Path | None = None,
     output: Path | None = None,
     slow_after: float = DEFAULT_SLOW_AFTER,
+    install: bool = False,
 ) -> MapReport:
     """Resolve the project, run its rules, validate the document and write it, with the inputs
     record beside it.
@@ -392,9 +423,9 @@ def run(
     A problem ``prepare`` finds ends the run with its code before any file is selected. Nothing is
     written on any failure before the map is; a record that cannot be written is a problem of a
     written map. A rule or span that runs longer than ``slow_after`` seconds on one file
-    is named on standard error, and never in the report.
+    is named on standard error, and never in the report. ``install`` is ``prepare``'s.
     """
-    prepared = prepare(start, env, dependencies, settings_path)
+    prepared = prepare(start, env, dependencies, settings_path, install)
     if not isinstance(prepared, Prepared):
         return _failed(prepared)
     root, packs, rule_set, settings = (
@@ -665,10 +696,10 @@ _WHERE_HELD = {
 }
 
 
-def render_text(report: MapReport) -> str:
-    """The report as lines a person reads. Every outside string goes through ``_escape``. Packs
-    that selected no file come first, and only when there are some."""
-    lines = ["periplus map"]
+def _opening_lines(report: MapReport) -> list[str]:
+    """The report's first sections: packs that selected no file and folders whose values add up,
+    each only when there are some, then the map."""
+    lines: list[str] = []
     if report.empty_packs:
         lines += _section(
             "Packs that selected no file",
@@ -709,6 +740,12 @@ def render_text(report: MapReport) -> str:
             ),
         ],
     )
+    return lines
+
+
+def _boundary_lines(report: MapReport) -> list[str]:
+    """The sections on boundaries, unknown boundaries and type conflicts."""
+    lines: list[str] = []
     shown_boundaries = [f"{_escape(node)} {n}" for node, n in report.boundaries[:10]]
     if len(report.boundaries) > 10:
         shown_boundaries.append(
@@ -742,6 +779,15 @@ def render_text(report: MapReport) -> str:
             *shown_conflicts,
         ],
     )
+    return lines
+
+
+def render_text(report: MapReport) -> str:
+    """The report as lines a person reads. Every outside string goes through ``_escape``. Packs
+    that selected no file come first, and only when there are some."""
+    lines = ["periplus map"]
+    lines += _opening_lines(report)
+    lines += _boundary_lines(report)
     lines += _section(
         "Files",
         [

@@ -60,7 +60,7 @@ def _piece(root: Path, *ids: str, texts: dict[str, str] = TEXTS, **kw: Any) -> s
         "map_path": None,
     }
     args.update(kw)
-    return slicing.run(root, {}, slicing.SliceOptions(ids, **args))
+    return slicing.run(root, slicing.SliceOptions(ids, **args))
 
 
 def test_the_piece_ends_with_the_texts_of_its_link_kinds_alone(tmp_path: Path) -> None:
@@ -118,7 +118,7 @@ def test_a_written_slice_keeps_the_texts_of_its_own_kinds_and_types(tmp_path: Pa
     (tmp_path / ".periplus" / "map.json").write_text(json.dumps(document), encoding="utf-8")
     common = {"prefixes": (), "kinds": (), "limit": None, "map_path": None, "depth": 1}
     slicing.run(
-        tmp_path, {}, slicing.SliceOptions([X], direction="off", out=Path("piece.json"), **common)
+        tmp_path, slicing.SliceOptions([X], direction="off", out=Path("piece.json"), **common)
     )
     piece = json.loads((tmp_path / "piece.json").read_text())
 
@@ -127,7 +127,7 @@ def test_a_written_slice_keeps_the_texts_of_its_own_kinds_and_types(tmp_path: Pa
         "node_types": {"t.class": "a class", "t.method": "a method"},
     }
     slicing.run(
-        tmp_path, {}, slicing.SliceOptions([S], direction="off", out=Path("lone.json"), **common)
+        tmp_path, slicing.SliceOptions([S], direction="off", out=Path("lone.json"), **common)
     )
     assert json.loads((tmp_path / "lone.json").read_text())["legend"] == {
         "node_types": {"t.service": "a service"}

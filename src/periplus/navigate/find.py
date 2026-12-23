@@ -278,7 +278,7 @@ class FindOptions:
     source: bool = True
 
 
-def run(start: Path, env: Mapping[str, str], options: FindOptions) -> FindReport:
+def run(start: Path, options: FindOptions) -> FindReport:
     """Find the things and edges that hold the words of ``text``; a load failure is a problem.
 
     Each word, split at white space, must match a thing's id, attributes or description, or
@@ -296,7 +296,7 @@ def run(start: Path, env: Mapping[str, str], options: FindOptions) -> FindReport
     kinds, source = options.kinds, options.source
     words = list(dict.fromkeys(text.casefold().split())) or [text.casefold()]
     try:
-        document = load_document(start, env, map_path)[1]
+        document = load_document(start, map_path)[1]
         _, told, problems = read_descriptions(start, map_path)
         with reading_fields(start, map_path):
             index = MapIndex(document, map_path)
@@ -488,6 +488,29 @@ def _things(
     return FindReport(cut(rows, 0), by_type, containers=containers, warnings=tuple(warnings))
 
 
+def _edge_reason(
+    edge: Mapping[str, Any],
+    entry: str | None,
+    named: str | None,
+    source: bool,
+    lines: SourceLines,
+    holds: Callable[[str], bool],
+    kinds: Collection[str],
+    at: str | None,
+) -> tuple[str, str | None] | None:
+    """Why the edge matches and the place to show it at, the first of description, attribute,
+    code line and kind that holds the words; None when none does."""
+    if entry is not None and holds(entry):
+        return "description", at
+    if named is not None:
+        return "attribute", at
+    if source and (line := _code(edge, lines, holds)) is not None:
+        return "source", line
+    if edge["kind"] in kinds:
+        return "kind", at
+    return None
+
+
 def _edges(
     index: MapIndex,
     names: Names,
@@ -520,16 +543,10 @@ def _edges(
         at = where(edge, index.nodes[edge["from"]])
         attributes = edge_attributes(edge)
         named = _edge_attribute(attributes, holds)
-        if entry is not None and holds(entry):
-            matched = "description"
-        elif named is not None:
-            matched = "attribute"
-        elif source and (line := _code(edge, lines, holds)) is not None:
-            matched, at = "source", line
-        elif edge["kind"] in kinds:
-            matched = "kind"
-        else:
+        reason = _edge_reason(edge, entry, named, source, lines, holds, kinds, at)
+        if reason is None:
             continue
+        matched, at = reason
         found.append(
             EdgeMatch(
                 as_text(edge["kind"]),
@@ -666,6 +683,19 @@ def row_lines(row: FindRow) -> list[str]:
     return lines + description_line(row.description)
 
 
+def _term_parts(term: TermMatch) -> list[str]:
+    """The words and old names a term matched, its origin and its ids, one part each."""
+    said = [word for word in term.matched if word in term.words]
+    old = [word for word in term.matched if word not in term.words]
+    words = "words" if len(said) > 1 else "word"
+    old_names = "old names" if len(old) > 1 else "old name"
+    parts = [f"{words}: {', '.join(said)}"] if said else []
+    parts += [f"{old_names}: {', '.join(old)}"] if old else []
+    parts += [f"origin: {term.origin}"] if term.origin else []
+    parts.append(f"ids: {', '.join(term.ids)}")
+    return parts
+
+
 def _term_lines(terms: Sequence[TermMatch]) -> list[str]:
     """Each matching term with its text, then the words it matched, its origin and its ids, then
     each matched word that more than one of them holds, with its meanings."""
@@ -674,14 +704,7 @@ def _term_lines(terms: Sequence[TermMatch]) -> list[str]:
     lines = [f"terms matching the words: {len(terms)}"]
     meanings: dict[str, list[str]] = {}
     for term in terms:
-        said = [word for word in term.matched if word in term.words]
-        old = [word for word in term.matched if word not in term.words]
-        words = "words" if len(said) > 1 else "word"
-        old_names = "old names" if len(old) > 1 else "old name"
-        parts = [f"{words}: {', '.join(said)}"] if said else []
-        parts += [f"{old_names}: {', '.join(old)}"] if old else []
-        parts += [f"origin: {term.origin}"] if term.origin else []
-        parts.append(f"ids: {', '.join(term.ids)}")
+        parts = _term_parts(term)
         lines += [
             f"  {_escape(term.name)}: {_escape(term.text)}",
             f"    {_escape('; '.join(parts))}",
@@ -769,6 +792,31 @@ def _head(report: FindReport) -> list[str]:
     return lines + ([f"edges by kind: {_counted(kinds, 'kind')}"] if kinds else [])
 
 
+def _listed_lines(listed: Sequence[FindRow]) -> list[str]:
+    """The listed rows as text, with a ``not main:`` line where a main row is followed by one
+    that is not."""
+    body: list[str] = []
+    for n, row in enumerate(listed):
+        if row.group != "main" and n and listed[n - 1].group == "main":
+            body.append("not main:")
+        body += row_lines(row)
+    return body
+
+
+def _edge_section(report: FindReport, fold_edges: bool) -> list[str]:
+    """The edges as counts by kind when ``fold_edges`` is on, otherwise listed; nothing when
+    there are none."""
+    if report.edges and fold_edges:
+        return [
+            f"edges, not listed: {len(report.edges)}",
+            f"  by kind: {_counted(Counter(e.kind for e in report.edges), 'kind')}",
+            f"  list them: {_escape(_command(report, '--limit', '0'))}",
+        ]
+    if report.edges:
+        return ["edges:", *_edge_rows(report.edges)]
+    return []
+
+
 def _text(report: FindReport, fold: bool, fold_edges: bool, keep: int | None) -> str:
     """The text with what is not main folded or not, the edges folded or not, and the first
     ``keep`` listed rows (``None``: all)."""
@@ -785,11 +833,7 @@ def _text(report: FindReport, fold: bool, fold_edges: bool, keep: int | None) ->
         )
         listed = listed[:keep]
     head += _term_lines(report.terms)
-    body: list[str] = []
-    for n, row in enumerate(listed):
-        if row.group != "main" and n and listed[n - 1].group == "main":
-            body.append("not main:")
-        body += row_lines(row)
+    body = _listed_lines(listed)
     if fold and rest:
         containers = Counter((report.containers or {}).get(row.id) for row in rest)
         body += [
@@ -798,15 +842,7 @@ def _text(report: FindReport, fold: bool, fold_edges: bool, keep: int | None) ->
             f"  list them: {_escape(_command(report, '--parts'))}",
         ]
     body += [""] if body and report.edges else []
-    if report.edges and fold_edges:
-        body += [
-            f"edges, not listed: {len(report.edges)}",
-            f"  by kind: {_counted(Counter(e.kind for e in report.edges), 'kind')}",
-            f"  list them: {_escape(_command(report, '--limit', '0'))}",
-        ]
-    elif report.edges:
-        body.append("edges:")
-        body += _edge_rows(report.edges)
+    body += _edge_section(report, fold_edges)
     notes = [f"warning: {_escape(w)}" for w in report.warnings]
     notes += [f"{int(p.code)} {_escape(p.message)}" for p in report.problems]
     return "\n".join([*head, "", *(body or ["no matches"]), *notes]) + "\n"

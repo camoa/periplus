@@ -2258,6 +2258,18 @@ def _spans(
     return sorted(found, key=lambda span: (span[1], span[2], span[0]))
 
 
+def _next_token(
+    rise: re.Match[str] | None, fall: re.Match[str] | None
+) -> tuple[re.Match[str], int] | None:
+    """The opening token with step 1 or the closing token with step -1, whichever starts first, the
+    opening on a tie; ``None`` when neither is left."""
+    if rise is not None and (fall is None or rise.start() <= fall.start()):
+        return rise, 1
+    if fall is not None:
+        return fall, -1
+    return None
+
+
 def _tokens(
     text: str,
     at: int,
@@ -2272,12 +2284,10 @@ def _tokens(
     sections, starts = held
     rise, fall = up.search(text, at), down.search(text, at)
     while True:
-        if rise is not None and (fall is None or rise.start() <= fall.start()):
-            token, step = rise, 1
-        elif fall is not None:
-            token, step = fall, -1
-        else:
+        chosen = _next_token(rise, fall)
+        if chosen is None:
             return
+        token, step = chosen
         index = bisect_right(starts, token.start()) - 1
         if index >= 0 and token.start() < sections[index][2]:
             at = sections[index][2]
@@ -2318,6 +2328,23 @@ def _value(
     return None if found is None else _reshape(found, value.normalize, value.case, known)
 
 
+def _path_value_path(
+    file: str, value: Value, rule_set: RuleSet, folders: Mapping[str, tuple[str, ...]]
+) -> str | None:
+    """The path a path value searches, as ``_path_values`` describes; ``None`` when the value is
+    ``relative_to`` a folder none of whose directories holds the file."""
+    path: str | None = file
+    deepest: str | None = ""
+    if value.relative_to:
+        holders = [d for d in folders.get(value.relative_to, ()) if _below(file, d)]
+        deepest = max(holders, key=len, default=None)
+        path = None if deepest is None else file.removeprefix(deepest.rstrip("/") + "/")
+    root = value.root_name
+    if path and deepest in ("", ".") and root is not None and root in rule_set.values:
+        path = f"{rule_set.values[root]}/{path}"
+    return path
+
+
 def _path_values(
     file: str, info: FileInfo, rule_set: RuleSet, folders: Mapping[str, tuple[str, ...]]
 ) -> dict[str, str]:
@@ -2330,15 +2357,7 @@ def _path_values(
     """
     found: dict[str, str] = {}
     for value in info.path_values:
-        path: str | None = file
-        deepest: str | None = ""
-        if value.relative_to:
-            holders = [d for d in folders.get(value.relative_to, ()) if _below(file, d)]
-            deepest = max(holders, key=len, default=None)
-            path = None if deepest is None else file.removeprefix(deepest.rstrip("/") + "/")
-        root = value.root_name
-        if path and deepest in ("", ".") and root is not None and root in rule_set.values:
-            path = f"{rule_set.values[root]}/{path}"
+        path = _path_value_path(file, value, rule_set, folders)
         match = value.pattern.search(path) if value.pattern is not None and path else None
         if match is not None:
             captured = {k: v for k, v in match.groupdict().items() if v is not None}
@@ -3847,6 +3866,32 @@ _holders_of: tuple[
 ] = ((), {})
 
 
+def _mint_candidate(
+    rule: Rule,
+    node: Node,
+    filetype: str,
+    rule_set: RuleSet,
+    within: frozenset[str],
+    grammar: Grammar,
+    parsed: ParsedFile,
+    node_type: str,
+    keep: Callable[[str], bool] | None,
+    holders: Mapping[str, tuple[Rule, ...]],
+) -> bool:
+    """Whether the node rule is one ``_minted`` tries on the tree node: supported, of the wanted
+    type, for the node's declaration, file type and packs, and firing there."""
+    return bool(
+        rule.supported
+        and rule.node_type
+        and rule.node_type == (node_type or rule.node_type)
+        and (keep is None or keep(rule.node_type))
+        and rule.declaration == node.type
+        and rule.filetype == filetype
+        and rule.pack in within
+        and _fires(rule, node, holders, rule_set, grammar, parsed)
+    )
+
+
 def _minted(
     node: Node,
     holder: str | None,
@@ -3867,15 +3912,8 @@ def _minted(
     """
     holders = _holder_rules(rule_set, filetype, within)
     for rule in rule_set.rules:
-        if not (
-            rule.supported
-            and rule.node_type
-            and rule.node_type == (node_type or rule.node_type)
-            and (keep is None or keep(rule.node_type))
-            and rule.declaration == node.type
-            and rule.filetype == filetype
-            and rule.pack in within
-            and _fires(rule, node, holders, rule_set, grammar, parsed)
+        if not _mint_candidate(
+            rule, node, filetype, rule_set, within, grammar, parsed, node_type, keep, holders
         ):
             continue
         values = _names(node, rule, grammar, parsed)
@@ -4113,6 +4151,33 @@ def _items(value: str, on: re.Pattern[str]) -> list[tuple[int, int, str]]:
     return [(n, a, value[a:b]) for n, (a, b) in enumerate(pieces, 1) if b > a]
 
 
+def _docblock_match_reads(
+    found: re.Match[str],
+    index: int,
+    written: str,
+    group: str,
+    before: Node,
+    text: str,
+    rule: Rule,
+    grammar: Grammar,
+    parsed: ParsedFile,
+) -> list[dict[str, Any]]:
+    """The reads of one docblock match, ``index`` its number from 1 and ``written`` its group's
+    value: one read, or with a split one per item."""
+    items = _items(written, rule.split[1]) if rule.split else [(index, 0, written)]
+    reads = []
+    for number, _, item in items:
+        resolved = parsed.resolve(before, grammar, item) if rule.docblock_qualified else None
+        read: dict[str, Any] = {group: resolved or item}
+        if rule.docblock_each:
+            at = line_of(before) + text.count("\n", 0, found.start())
+            read |= {FIRE_INDEX: str(index), FIRE_LINE: at}
+        elif rule.split:
+            read |= {FIRE_INDEX: str(number)}
+        reads.append(read)
+    return reads
+
+
 def _docblock_reads(
     node: Node, rule: Rule, grammar: Grammar, parsed: ParsedFile
 ) -> list[dict[str, Any]]:
@@ -4133,32 +4198,16 @@ def _docblock_reads(
     reads = []
     for index, found in enumerate(matches, 1):
         written = found.group(group)
-        if not written:
-            continue
-        items = _items(written, rule.split[1]) if rule.split else [(index, 0, written)]
-        for number, _, item in items:
-            resolved = parsed.resolve(before, grammar, item) if rule.docblock_qualified else None
-            read: dict[str, Any] = {group: resolved or item}
-            if rule.docblock_each:
-                at = line_of(before) + text.count("\n", 0, found.start())
-                read |= {FIRE_INDEX: str(index), FIRE_LINE: at}
-            elif rule.split:
-                read |= {FIRE_INDEX: str(number)}
-            reads.append(read)
+        if written:
+            reads += _docblock_match_reads(
+                found, index, written, group, before, text, rule, grammar, parsed
+            )
     return reads
 
 
-def _children_reads(node: Node, rule: Rule) -> list[dict[str, Any]]:
-    """With ``match.each``, the children the rule fires on, in order, each the value its pattern's
-    group takes in the child's whole text, with ``index``, the child's number from 1, and ``line``,
-    its line. The path walks every step but its last as ``name_child`` does. The last step reaches
-    the members of that field, or else the first named child of that type: when a member is of an
-    ``of`` type, every member is a child; otherwise the children are the named children of the
-    first member. A comment or other extra is no child. A child of a type outside ``of``, that the
-    pattern does not fit, or whose group is empty or took no part, reads nothing and still counts;
-    an absent step reads nothing."""
-    if rule.each_pattern is None:
-        return []
+def _each_members(node: Node, rule: Rule) -> list[Node]:
+    """The nodes ``match.each`` counts as children, comments and other extras still among them;
+    none when a step is absent."""
     steps = rule.each_path or (rule.each_child,)
     held: Node | None = node
     for step in steps[:-1]:
@@ -4173,6 +4222,23 @@ def _children_reads(node: Node, rule: Rule) -> list[dict[str, Any]]:
         return []
     if not any(member.type in rule.each_of for member in members):
         members = members[0].named_children
+    return members
+
+
+def _children_reads(node: Node, rule: Rule) -> list[dict[str, Any]]:
+    """With ``match.each``, the children the rule fires on, in order, each the value its pattern's
+    group takes in the child's whole text, with ``index``, the child's number from 1, and ``line``,
+    its line. The path walks every step but its last as ``name_child`` does. The last step reaches
+    the members of that field, or else the first named child of that type: when a member is of an
+    ``of`` type, every member is a child; otherwise the children are the named children of the
+    first member. A comment or other extra is no child. A child of a type outside ``of``, that the
+    pattern does not fit, or whose group is empty or took no part, reads nothing and still counts;
+    an absent step reads nothing."""
+    if rule.each_pattern is None:
+        return []
+    members = _each_members(node, rule)
+    if not members:
+        return []
     [group] = rule.each_pattern.groupindex
     reads = []
     counted = (child for child in members if not child.is_extra)
@@ -4915,6 +4981,21 @@ def _written_in(node: Node, grammar: Grammar) -> Node | None:
     return next(filter(None, (_written_in(c, grammar) for c in node.named_children)), None)
 
 
+def _first_fired(
+    node: Node,
+    declared: Mapping[str, Sequence[tuple[Rule, Mapping[str, tuple[Rule, ...]]]]],
+    rule_set: RuleSet,
+    grammar: Grammar,
+    parsed: ParsedFile,
+) -> tuple[Rule | None, Mapping[str, tuple[Rule, ...]]]:
+    """The first declaration rule listed for the node's type that fires on it, with the holder
+    rules it is listed beside; ``None`` and no holders when none fires."""
+    for listed, beside in declared.get(node.type, ()):
+        if _fires(listed, node, beside, rule_set, grammar, parsed):
+            return listed, beside
+    return None, {}
+
+
 def _enclosing(
     node: Node,
     declared: Mapping[str, Sequence[tuple[Rule, Mapping[str, tuple[Rule, ...]]]]],
@@ -4929,12 +5010,7 @@ def _enclosing(
     """
     parent = node.parent
     while parent is not None:
-        rule: Rule | None = None
-        holders: Mapping[str, tuple[Rule, ...]] = {}
-        for listed, beside in declared.get(parent.type, ()):
-            if _fires(listed, parent, beside, rule_set, grammar, parsed):
-                rule, holders = listed, beside
-                break
+        rule, holders = _first_fired(parent, declared, rule_set, grammar, parsed)
         values = _names(parent, rule, grammar, parsed) if rule is not None else None
         if rule is not None and values is not None:
             holder = _holder(parent, holders, rule_set, grammar, parsed)

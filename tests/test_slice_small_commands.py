@@ -47,7 +47,7 @@ def test_the_in_full_commands_print_every_thing_the_cap_left_out(tmp_path: Path)
     printed = {
         i
         for toward in ("off", "by")
-        for i in walk.listed(walk.run_cause(tmp_path, {}, [ADD], toward, 2, (), 0, None))
+        for i in walk.listed(walk.run_cause(tmp_path, [ADD], toward, 2, (), 0, None))
     }
 
     assert cut.rows.truncated
@@ -57,7 +57,6 @@ def test_the_in_full_commands_print_every_thing_the_cap_left_out(tmp_path: Path)
 def test_more_than_three_starts_pipe_in_the_command_that_lists_them(tmp_path: Path) -> None:
     report = slicing.run(
         _site(tmp_path),
-        {},
         slicing.SliceOptions(
             (), (), "both", 2, (), 1, None, None, from_ids=[ADD, TOTAL, SEND, DEEP]
         ),
@@ -92,7 +91,6 @@ def test_from_starts_at_the_ids_alone_and_searches_no_words(tmp_path: Path) -> N
     site = _site(tmp_path / "b")
     given = slicing.run(
         site,
-        {},
         slicing.SliceOptions((), (), "both", None, (), None, None, None, from_ids=["Cart", "add"]),
     )
 

@@ -105,6 +105,31 @@ def load_text(path: Path, name: str) -> str:
         raise SourceUnreadable(f"{name} cannot be read as text: {error}", {"file": name}) from error
 
 
+def _mapping(node: MappingNode, name: str, inside: tuple[int, ...]) -> dict[str, Entry]:
+    """The mapping's entries by key text. Raises ``SourceUnreadable`` for a key tag outside the
+    core set, a key that is not a scalar, and a key written twice."""
+    mapping: dict[str, Entry] = {}
+    for key, item in node.value:
+        if key.tag not in _TAGS:
+            raise SourceUnreadable(
+                f"{name} line {key.start_mark.line + 1} holds the key tag {key.tag}",
+                {"file": name},
+            )
+        if not isinstance(key, ScalarNode):
+            raise SourceUnreadable(
+                f"{name} line {key.start_mark.line + 1} uses a key that is not a scalar",
+                {"file": name},
+            )
+        text = str(key.value)
+        if text in mapping:
+            raise SourceUnreadable(
+                f"{name} line {key.start_mark.line + 1} writes the key {text!r} twice",
+                {"file": name},
+            )
+        mapping[text] = Entry(_convert(item, name, inside), key.start_mark.line + 1)
+    return mapping
+
+
 def _convert(node: Node, name: str, active: tuple[int, ...]) -> Any:
     local = str(node.tag).startswith("!")
     if (node.tag not in _TAGS and not local) or id(node) in active:
@@ -115,26 +140,7 @@ def _convert(node: Node, name: str, active: tuple[int, ...]) -> Any:
         )
     inside = (*active, id(node))
     if isinstance(node, MappingNode):
-        mapping: dict[str, Entry] = {}
-        for key, item in node.value:
-            if key.tag not in _TAGS:
-                raise SourceUnreadable(
-                    f"{name} line {key.start_mark.line + 1} holds the key tag {key.tag}",
-                    {"file": name},
-                )
-            if not isinstance(key, ScalarNode):
-                raise SourceUnreadable(
-                    f"{name} line {key.start_mark.line + 1} uses a key that is not a scalar",
-                    {"file": name},
-                )
-            text = str(key.value)
-            if text in mapping:
-                raise SourceUnreadable(
-                    f"{name} line {key.start_mark.line + 1} writes the key {text!r} twice",
-                    {"file": name},
-                )
-            mapping[text] = Entry(_convert(item, name, inside), key.start_mark.line + 1)
-        return mapping
+        return _mapping(node, name, inside)
     if isinstance(node, SequenceNode):
         return [
             Entry(_convert(item, name, inside), item.start_mark.line + 1) for item in node.value

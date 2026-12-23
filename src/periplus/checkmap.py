@@ -35,7 +35,7 @@ class CheckReport:
         return min((problem.code for problem in self.problems), default=ExitCode.OK)
 
 
-def run(start: Path, env: Mapping[str, str], map_path: Path | None) -> CheckReport:
+def run(start: Path, map_path: Path | None) -> CheckReport:
     """Check the map at ``map_path``, or at ``<root>/.periplus/map.json`` when none is given."""
     try:
         path, document = _read(start, map_path)

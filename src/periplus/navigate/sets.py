@@ -114,9 +114,9 @@ class Loaded:
     edges: Mapping[EdgeKey, dict[str, Any]]
 
 
-def load(start: Path, env: Mapping[str, str], path: Path) -> Loaded:
+def load(start: Path, path: Path) -> Loaded:
     """Read the map at ``path``; ``NotAMap`` when it has no map's outline or a malformed row."""
-    _, document = load_document(start, env, path)
+    _, document = load_document(start, path)
     with reading_fields(start, path):
         nodes = {as_text(node["id"]): node for node in document["nodes"]}
         edges = {edge_key(edge): edge for edge in document["edges"]}
@@ -154,9 +154,7 @@ class SetReport:
         return min((problem.code for problem in self.problems), default=ExitCode.OK)
 
 
-def run(
-    start: Path, env: Mapping[str, str], command: str, paths: Sequence[Path], out: Path | None
-) -> SetReport:
+def run(start: Path, command: str, paths: Sequence[Path], out: Path | None) -> SetReport:
     """``join`` (in any input), ``common`` (in every input) or ``minus`` (in the first input and
     in no other) of the maps at ``paths``; write the result to ``out`` when given.
 
@@ -169,7 +167,7 @@ def run(
     rest = sorted(paths[1:], key=str)
     ordered = [paths[0], *rest] if command == "minus" else sorted(paths, key=str)
     try:
-        maps = [load(start, env, path) for path in ordered]
+        maps = [load(start, path) for path in ordered]
         one_version(maps)
         target = None if out is None else start / out
         if target is not None and any(target.resolve() == Path(m.path).resolve() for m in maps):

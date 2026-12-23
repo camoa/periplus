@@ -48,7 +48,7 @@ def _write(root: Path) -> Path:
 
 
 def _report(root: Path, types: list[str] | None = None) -> members.MembersReport:
-    return members.run(root, {}, ["mod::m"], types or [], _write(root))
+    return members.run(root, ["mod::m"], types or [], _write(root))
 
 
 def test_members_are_the_from_ends_of_grouping_edges_each_once(tmp_path: Path) -> None:
@@ -86,7 +86,7 @@ def test_the_text_has_the_count_line_then_a_row_a_member(tmp_path: Path) -> None
 
 
 def test_a_thing_with_no_members_says_zero(tmp_path: Path) -> None:
-    report = members.run(tmp_path, {}, ["fn::other"], [], _write(tmp_path))
+    report = members.run(tmp_path, ["fn::other"], [], _write(tmp_path))
 
     assert members.render_text(report).splitlines()[1] == "members of other: 0"
 
@@ -97,7 +97,7 @@ def test_a_row_ends_with_its_marks_and_supporting_code(tmp_path: Path) -> None:
     document |= {"marks": {"installed": "not installed"}, "supporting_paths": ["m/C.php"]}
     document["nodes"][1]["attributes"] = {"installed": "no"}
     path.write_text(json.dumps(document))
-    lines = members.render_text(members.run(tmp_path, {}, ["mod::m"], [], path)).splitlines()
+    lines = members.render_text(members.run(tmp_path, ["mod::m"], [], path)).splitlines()
 
     assert lines[2:] == [
         "  f2  t.function  mapped  m/a.php:9  [not installed]",

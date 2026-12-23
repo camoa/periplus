@@ -27,7 +27,7 @@ classifiers = [
 # what this file says by construction rather than by two places agreeing.
 version = "0.14.1"
 
-# Five runtime distributions. The count is still a decision, not an accident, and this comment
+# Six runtime distributions. The count is still a decision, not an accident, and this comment
 # said "two runtime distributions, zero transitive" until `periplus validate` needed a validator.
 # ruamel.yaml is here because it is YAML 1.2 and PyYAML is 1.1, which changes what every pack file
 # means. platformdirs is here because XDG is the Python convention and hand-rolling it gets the
@@ -51,12 +51,11 @@ dependencies = [
   "ruamel.yaml.clib==0.2.15; platform_python_implementation == 'CPython'",
   "platformdirs==4.11.5",
   "jsonschema==4.26.0",
-  # The fourth: the parser runtime. Then the grammars the bundled packs php_basic, go_basic and
-  # js_basic pin, so one install serves every bundled rutter.
+  # Picks the wheel of a grammar Periplus installs itself, by this interpreter's tags.
+  "packaging==26.3",
+  # The parser runtime every tree rutter uses. No grammar is here: a grammar comes from the
+  # rutter that pins it, and Periplus installs it into its own folder when a project needs it.
   "tree-sitter==0.26.0",
-  "tree-sitter-php==0.24.1",
-  "tree-sitter-go==0.25.0",
-  "tree-sitter-javascript==0.25.0",
 ]
 
 [project.optional-dependencies]
@@ -69,6 +68,11 @@ dev = [
   # jsonschema ships no py.typed, so mypy strict reports import-untyped without these stubs.
   "types-jsonschema==4.26.0.20260518",
   "pytest-cov==7.1.0",
+  # The grammars the bundled rutters php_basic, go_basic and js_basic pin, so the suite maps
+  # with them and never downloads one.
+  "tree-sitter-php==0.24.1",
+  "tree-sitter-go==0.25.0",
+  "tree-sitter-javascript==0.25.0",
 ]
 
 [project.scripts]

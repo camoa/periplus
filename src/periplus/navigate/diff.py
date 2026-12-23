@@ -117,7 +117,6 @@ class DiffReport:
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     old: Path,
     new: Path,
     limit: int = LIMIT,
@@ -127,7 +126,7 @@ def run(
     """Compare the map at ``old`` with the map at ``new``. A limit of 0 keeps every row;
     ``by_rule`` also groups the lists by the rule that made each record."""
     try:
-        before, after = load(start, env, old), load(start, env, new)
+        before, after = load(start, old), load(start, new)
         one_version([before, after])
         with reading_fields(start, new):
             header = differing(_header(before), _header(after))

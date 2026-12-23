@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import periplus
 from periplus.errors import ExitCode, Problem
@@ -50,6 +50,9 @@ from periplus.settings import (
     resolve_settings,
     user_config_dir,
 )
+
+if TYPE_CHECKING:
+    from periplus.grammars import Presence
 
 __all__ = ["ResolutionReport", "folder_overrides", "resolve", "settings_values"]
 
@@ -94,6 +97,8 @@ class ResolutionReport:
     dependencies: tuple[DependencyStatus, ...]
     skipped: Mapping[str, str]
     problems: tuple[Problem, ...]
+    #: Each grammar the matched packs pin, and where it is; filled with ``pack_checks``.
+    grammars: tuple[Presence, ...] = ()
 
     @property
     def exit_code(self) -> ExitCode:
@@ -175,9 +180,11 @@ def resolve(
     )
     candidates = discover_candidates(pack_roots)
     packs = _match(settings, candidates, skipped, problems)
+    grammars: tuple[Presence, ...] = ()
     if pack_checks and packs and not problems:
         values, origins = settings_values(settings)
-        problems.extend(_pack_problems(packs, candidates, values, origins))
+        found, grammars = _pack_problems(packs, candidates, env, values, origins)
+        problems.extend(found)
 
     return ResolutionReport(
         tool_version=periplus.__version__,
@@ -197,6 +204,7 @@ def resolve(
         # Sorted by name. Every mapping that reaches a renderer is emitted in name order, and a
         # mapping that arrives already sorted is not a reason for the renderer to assume it.
         skipped=dict(sorted(skipped.items())),
+        grammars=grammars,
     )
 
 
@@ -366,17 +374,26 @@ def folder_overrides(settings: ResolvedSettings | None) -> dict[str, str | tuple
 def _pack_problems(
     packs: tuple[MatchedPack, ...],
     candidates: tuple[PackCandidate, ...],
+    env: Mapping[str, str],
     values: Mapping[str, str] | None = None,
     origins: Mapping[str, str] | None = None,
-) -> list[Problem]:
+) -> tuple[list[Problem], tuple[Presence, ...]]:
     """The problems ``periplus map`` finds in the matched packs before it reads a source file,
-    given the project's settings values and the settings file of each."""
-    # Imported here: `periplus.validate`, which the pack checks read, imports this module.
+    given the project's settings values and the settings file of each, and where each grammar the
+    packs pin is. Nothing is installed."""
+    # Imported here: `periplus.validate`, which the pack checks read, and `periplus.grammars`
+    # import this module.
     from periplus.engine.check import checked
+    from periplus.grammars import activate, grammar_folder, needed, presence
     from periplus.manifest import resolve_pack_order
 
     loaded, problems = resolve_pack_order(packs, candidates)
-    return list(problems) if problems else checked(loaded, values, origins)[1]
+    if problems:
+        return list(problems), ()
+    wanted, folder = needed(loaded), grammar_folder(env)
+    grammars = presence(wanted, folder)
+    activate(wanted, folder)
+    return checked(loaded, values, origins)[1], grammars
 
 
 def _match(

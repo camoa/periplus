@@ -426,27 +426,27 @@ def test_each_command_prints_the_json_it_printed_before_rows_were_dataclasses_c2
 
 
 def _type_row(root: Path) -> Any:
-    return types.run(root, {}, _map(root)).node_types[0]
+    return types.run(root, _map(root)).node_types[0]
 
 
 def _kind_row(root: Path) -> Any:
-    return types.run(root, {}, _map(root)).edge_kinds[0]
+    return types.run(root, _map(root)).edge_kinds[0]
 
 
 def _find_row(root: Path) -> Any:
-    return find.run(root, {}, find.FindOptions("run", (), 50, _map(root))).matches.items[0]
+    return find.run(root, find.FindOptions("run", (), 50, _map(root))).matches.items[0]
 
 
 def _walk_row(root: Path) -> Any:
-    return walk.run(root, {}, GO, "out", 1, [], 50, _map(root)).rows.items[0]
+    return walk.run(root, GO, "out", 1, [], 50, _map(root)).rows.items[0]
 
 
 def _edge_row(root: Path) -> Any:
-    return show.run(root, {}, GO, 50, _map(root)).outgoing.items[0]
+    return show.run(root, GO, 50, _map(root)).outgoing.items[0]
 
 
 def _step(root: Path) -> Any:
-    return path.run(root, {}, GO, RUN_B, [], 10, _map(root)).chains.items[0][0]
+    return path.run(root, GO, RUN_B, [], 10, _map(root)).chains.items[0][0]
 
 
 ROWS: list[tuple[Callable[[Path], Any], dict[str, Any]]] = [
@@ -479,13 +479,13 @@ def test_every_navigation_row_is_a_frozen_dataclass_with_named_attributes_c2(
 
 
 def test_an_outgoing_edge_row_holds_the_file_and_line_the_map_holds_c2(tmp_path: Path) -> None:
-    row = show.run(tmp_path, {}, GO, 50, _map(tmp_path)).outgoing.items[0]
+    row = show.run(tmp_path, GO, 50, _map(tmp_path)).outgoing.items[0]
 
     assert [(loc.file, loc.line) for loc in row.locations] == [("src/a.php", 7)]
 
 
 def test_an_edge_row_is_frozen_all_the_way_down_wo2(tmp_path: Path) -> None:
-    row = show.run(tmp_path, {}, GO, 50, _map(tmp_path)).outgoing.items[0]
+    row = show.run(tmp_path, GO, 50, _map(tmp_path)).outgoing.items[0]
 
     assert dataclasses.is_dataclass(type(row))
     assert isinstance(row.locations, tuple)

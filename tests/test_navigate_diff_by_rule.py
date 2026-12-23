@@ -72,7 +72,7 @@ def _groups(report: diff.DiffReport) -> dict[str, dict[str, list[str]]]:
 
 
 def test_each_rule_lists_the_things_it_made_that_changed(tmp_path: Path) -> None:
-    report = diff.run(tmp_path, {}, *_pair(tmp_path), by_rule=True)
+    report = diff.run(tmp_path, *_pair(tmp_path), by_rule=True)
 
     assert _groups(report) == {
         "a/y": {"added": ["f::new"], "changed": ["f::sure"]},
@@ -82,14 +82,14 @@ def test_each_rule_lists_the_things_it_made_that_changed(tmp_path: Path) -> None
 
 
 def test_rules_are_sorted_by_pack_then_rule(tmp_path: Path) -> None:
-    report = diff.run(tmp_path, {}, *_pair(tmp_path), by_rule=True)
+    report = diff.run(tmp_path, *_pair(tmp_path), by_rule=True)
     assert report.rules is not None
 
     assert [(g.pack, g.rule) for g in report.rules] == [("a", "y"), ("a", "z"), ("a.b", "c")]
 
 
 def test_edges_are_grouped_by_their_rule(tmp_path: Path) -> None:
-    report = diff.run(tmp_path, {}, *_pair(tmp_path), by_rule=True)
+    report = diff.run(tmp_path, *_pair(tmp_path), by_rule=True)
     assert report.rules is not None
 
     assert {
@@ -103,7 +103,7 @@ def test_edges_are_grouped_by_their_rule(tmp_path: Path) -> None:
 def test_text_gives_each_rule_its_counts_then_its_lists(tmp_path: Path) -> None:
     old, new = _pair(tmp_path)
 
-    lines = diff.render_text(diff.run(tmp_path, {}, old, new, by_rule=True)).splitlines()
+    lines = diff.render_text(diff.run(tmp_path, old, new, by_rule=True)).splitlines()
 
     start = lines.index("by rule: 3 rules")
     assert lines[start:] == [
@@ -137,14 +137,14 @@ def test_text_gives_each_rule_its_counts_then_its_lists(tmp_path: Path) -> None:
 def test_text_without_the_option_has_no_rule_groups(tmp_path: Path) -> None:
     old, new = _pair(tmp_path)
 
-    text = diff.render_text(diff.run(tmp_path, {}, old, new))
+    text = diff.render_text(diff.run(tmp_path, old, new))
 
     assert "by rule" not in text
     assert "things added:\n  f::new  t.function\n" in text
 
 
 def test_json_carries_the_groups_and_each_records_provenance(tmp_path: Path) -> None:
-    report = diff.run(tmp_path, {}, *_pair(tmp_path), by_rule=True)
+    report = diff.run(tmp_path, *_pair(tmp_path), by_rule=True)
 
     document = json.loads(diff.render_json(report))
 
@@ -163,7 +163,7 @@ def test_json_carries_the_groups_and_each_records_provenance(tmp_path: Path) -> 
 
 
 def test_json_without_the_option_has_no_rule_groups(tmp_path: Path) -> None:
-    document = json.loads(diff.render_json(diff.run(tmp_path, {}, *_pair(tmp_path))))
+    document = json.loads(diff.render_json(diff.run(tmp_path, *_pair(tmp_path))))
 
     assert "by_rule" not in document
 

@@ -73,7 +73,7 @@ def _ids(path: Path) -> tuple[list[str], list[tuple[str, str, str]]]:
 
 
 def test_extract_writes_exactly_the_things_and_the_edges_among_them(tmp_path: Path) -> None:
-    report = extract.run(tmp_path, {}, ["f::a", "c::B"], Path("out.json"), _whole(tmp_path))
+    report = extract.run(tmp_path, ["f::a", "c::B"], Path("out.json"), _whole(tmp_path))
 
     assert report.problems == ()
     assert _ids(tmp_path / "out.json") == (["f::a", "c::B"], [("uses", "f::a", "c::B")])
@@ -81,22 +81,22 @@ def test_extract_writes_exactly_the_things_and_the_edges_among_them(tmp_path: Pa
 
 def test_extract_writes_what_slice_writes_for_the_same_things(tmp_path: Path) -> None:
     whole = _whole(tmp_path)
-    run_slice(tmp_path, {}, SliceOptions(["f::a"], [], "both", 1, [], 0, Path("slice.json"), whole))
+    run_slice(tmp_path, SliceOptions(["f::a"], [], "both", 1, [], 0, Path("slice.json"), whole))
     held = _ids(tmp_path / "slice.json")[0]
 
-    extract.run(tmp_path, {}, held, Path("out.json"), whole)
+    extract.run(tmp_path, held, Path("out.json"), whole)
 
     assert (tmp_path / "out.json").read_bytes() == (tmp_path / "slice.json").read_bytes()
 
 
 def test_extract_writes_a_map_valid_against_the_map_schema(tmp_path: Path) -> None:
-    extract.run(tmp_path, {}, ["f::a", "f::b"], Path("out.json"), _whole(tmp_path))
+    extract.run(tmp_path, ["f::a", "f::b"], Path("out.json"), _whole(tmp_path))
 
     assert _map_errors(tmp_path / "out.json") == []
 
 
 def test_extract_refuses_an_id_that_names_no_node_and_writes_nothing(tmp_path: Path) -> None:
-    report = extract.run(tmp_path, {}, ["f::a", "nope"], Path("out.json"), _whole(tmp_path))
+    report = extract.run(tmp_path, ["f::a", "nope"], Path("out.json"), _whole(tmp_path))
 
     assert (report.exit_code, (tmp_path / "out.json").exists()) == (31, False)
 
@@ -105,7 +105,7 @@ def test_extract_refuses_to_write_over_the_map_it_reads(tmp_path: Path) -> None:
     whole = _whole(tmp_path)
     before = whole.read_bytes()
 
-    report = extract.run(tmp_path, {}, ["f::a"], Path("map.json"), whole)
+    report = extract.run(tmp_path, ["f::a"], Path("map.json"), whole)
 
     assert (report.exit_code, whole.read_bytes()) == (27, before)
 
@@ -122,7 +122,7 @@ def test_extract_reads_ids_from_standard_input(
 
 
 def test_extract_json_matches_the_navigation_schema(tmp_path: Path) -> None:
-    report = extract.run(tmp_path, {}, ["f::a"], Path("out.json"), _whole(tmp_path))
+    report = extract.run(tmp_path, ["f::a"], Path("out.json"), _whole(tmp_path))
 
     assert (
         list(Draft202012Validator(NAV).iter_errors(json.loads(extract.render_json(report)))) == []
@@ -135,15 +135,15 @@ def test_extract_json_matches_the_navigation_schema(tmp_path: Path) -> None:
 def _two(root: Path) -> tuple[Path, Path]:
     """A holds a, b, B; B holds b, B, c. They share b, B and the edge b calls B."""
     whole = _whole(root)
-    extract.run(root, {}, ["f::a", "f::b", "c::B"], Path("a.json"), whole)
-    extract.run(root, {}, ["f::b", "c::B", "f::c"], Path("b.json"), whole)
+    extract.run(root, ["f::a", "f::b", "c::B"], Path("a.json"), whole)
+    extract.run(root, ["f::b", "c::B", "f::c"], Path("b.json"), whole)
     return root / "a.json", root / "b.json"
 
 
 def test_join_holds_the_things_and_edges_of_any_input(tmp_path: Path) -> None:
     a, b = _two(tmp_path)
 
-    report = sets.run(tmp_path, {}, "join", [a, b], Path("out.json"))
+    report = sets.run(tmp_path, "join", [a, b], Path("out.json"))
 
     assert report.problems == ()
     assert _ids(tmp_path / "out.json") == (
@@ -165,7 +165,7 @@ def test_join_out_creates_the_missing_folders(
 def test_common_holds_the_things_and_edges_of_every_input(tmp_path: Path) -> None:
     a, b = _two(tmp_path)
 
-    sets.run(tmp_path, {}, "common", [a, b], Path("out.json"))
+    sets.run(tmp_path, "common", [a, b], Path("out.json"))
 
     assert _ids(tmp_path / "out.json") == (["c::B", "f::b"], [("calls", "f::b", "c::B")])
 
@@ -174,7 +174,7 @@ def test_common_leaves_out_an_edge_one_input_lacks_between_shared_things(tmp_pat
     a = _write(tmp_path / "a.json", NODES[:2], EDGES[:1])
     b = _write(tmp_path / "b.json", NODES[:2], [])
 
-    report = sets.run(tmp_path, {}, "common", [a, b], None)
+    report = sets.run(tmp_path, "common", [a, b], None)
 
     assert (report.things, report.edges) == (2, 0)
 
@@ -182,7 +182,7 @@ def test_common_leaves_out_an_edge_one_input_lacks_between_shared_things(tmp_pat
 def test_minus_holds_the_first_inputs_things_no_other_holds(tmp_path: Path) -> None:
     a, b = _two(tmp_path)
 
-    sets.run(tmp_path, {}, "minus", [a, b], Path("out.json"))
+    sets.run(tmp_path, "minus", [a, b], Path("out.json"))
 
     assert _ids(tmp_path / "out.json") == (["f::a"], [])
 
@@ -191,7 +191,7 @@ def test_minus_keeps_the_edges_among_the_things_it_keeps(tmp_path: Path) -> None
     whole = _whole(tmp_path)
     b = _write(tmp_path / "b.json", [NODES[2]], [])
 
-    sets.run(tmp_path, {}, "minus", [whole, b], Path("out.json"))
+    sets.run(tmp_path, "minus", [whole, b], Path("out.json"))
 
     assert _ids(tmp_path / "out.json")[1] == [("calls", "f::a", "f::b"), ("calls", "f::c", "f::a")]
 
@@ -200,10 +200,10 @@ def test_minus_keeps_the_edges_among_the_things_it_keeps(tmp_path: Path) -> None
 def test_every_result_is_a_valid_map_another_command_reads(tmp_path: Path, command: str) -> None:
     a, b = _two(tmp_path)
 
-    sets.run(tmp_path, {}, command, [a, b], Path("out.json"))
+    sets.run(tmp_path, command, [a, b], Path("out.json"))
 
     assert _map_errors(tmp_path / "out.json") == []
-    assert sets.run(tmp_path, {}, "join", [tmp_path / "out.json", a], None).problems == ()
+    assert sets.run(tmp_path, "join", [tmp_path / "out.json", a], None).problems == ()
 
 
 @pytest.mark.parametrize("command", ["join", "common"])
@@ -211,8 +211,8 @@ def test_the_order_of_the_inputs_changes_no_byte(tmp_path: Path, command: str) -
     a, b = _two(tmp_path)
     c = _write(tmp_path / "c.json", NODES[1:2], [], generated_by="periplus 0.9.0")
 
-    first = sets.run(tmp_path, {}, command, [a, b, c], Path("one.json"))
-    second = sets.run(tmp_path, {}, command, [c, b, a], Path("two.json"))
+    first = sets.run(tmp_path, command, [a, b, c], Path("one.json"))
+    second = sets.run(tmp_path, command, [c, b, a], Path("two.json"))
 
     assert (tmp_path / "one.json").read_bytes() == (tmp_path / "two.json").read_bytes()
     assert sets.render_text(first).splitlines()[:-1] == sets.render_text(second).splitlines()[:-1]
@@ -226,8 +226,8 @@ def test_a_thing_whose_copies_differ_is_kept_once_and_counted(tmp_path: Path) ->
     c = _write(tmp_path / "c.json", [moved], [])
     d = _write(tmp_path / "d.json", [NODES[0]], [])
 
-    one = sets.run(tmp_path, {}, "join", [a, b], Path("one.json"))
-    sets.run(tmp_path, {}, "join", [c, d], Path("two.json"))
+    one = sets.run(tmp_path, "join", [a, b], Path("one.json"))
+    sets.run(tmp_path, "join", [c, d], Path("two.json"))
 
     assert one.things == 1
     assert one.warnings[0].startswith("1 thing and 0 edges differ between the maps, as f::a;")
@@ -244,7 +244,7 @@ def test_the_header_merges_packs_and_builds_and_keeps_the_held_legend(tmp_path: 
         packs=[{"pack": "go", "version": "1.0.0"}],
     )
 
-    sets.run(tmp_path, {}, "join", [a, c], Path("out.json"))
+    sets.run(tmp_path, "join", [a, c], Path("out.json"))
     document = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
 
     assert document["generated_by"] == "periplus 0.8.0; periplus 0.9.0"
@@ -260,7 +260,7 @@ def test_the_header_merges_packs_and_builds_and_keeps_the_held_legend(tmp_path: 
 def test_without_out_it_counts_and_writes_nothing(tmp_path: Path) -> None:
     a, b = _two(tmp_path)
 
-    text = sets.render_text(sets.run(tmp_path, {}, "join", [a, b], None))
+    text = sets.render_text(sets.run(tmp_path, "join", [a, b], None))
 
     assert text.splitlines() == [
         "periplus join",
@@ -286,7 +286,7 @@ def test_a_file_that_is_not_a_map_is_refused(tmp_path: Path) -> None:
     a, _ = _two(tmp_path)
     (tmp_path / "x.json").write_text('{"nodes": []}', encoding="utf-8")
 
-    report = sets.run(tmp_path, {}, "join", [a, tmp_path / "x.json"], Path("out.json"))
+    report = sets.run(tmp_path, "join", [a, tmp_path / "x.json"], Path("out.json"))
 
     assert (report.exit_code, (tmp_path / "out.json").exists()) == (30, False)
 
@@ -295,34 +295,34 @@ def test_a_map_with_a_malformed_node_is_refused(tmp_path: Path) -> None:
     a, _ = _two(tmp_path)
     bad = _write(tmp_path / "bad.json", [{"type": "t.x"}], [])
 
-    assert sets.run(tmp_path, {}, "join", [a, bad], None).exit_code == 30
+    assert sets.run(tmp_path, "join", [a, bad], None).exit_code == 30
 
 
 def test_maps_of_different_versions_are_refused(tmp_path: Path) -> None:
     a, _ = _two(tmp_path)
     b = _write(tmp_path / "b1.json", NODES[:1], [], periplus_map_version=1)
 
-    assert sets.run(tmp_path, {}, "join", [a, b], None).exit_code == 2
+    assert sets.run(tmp_path, "join", [a, b], None).exit_code == 2
 
 
 def test_one_input_is_refused(tmp_path: Path) -> None:
     a, _ = _two(tmp_path)
 
-    assert sets.run(tmp_path, {}, "join", [a], None).exit_code == 2
+    assert sets.run(tmp_path, "join", [a], None).exit_code == 2
 
 
 def test_out_on_an_input_is_refused(tmp_path: Path) -> None:
     a, b = _two(tmp_path)
     before = a.read_bytes()
 
-    report = sets.run(tmp_path, {}, "join", [a, b], Path("a.json"))
+    report = sets.run(tmp_path, "join", [a, b], Path("a.json"))
 
     assert (report.exit_code, a.read_bytes()) == (27, before)
 
 
 def test_sets_json_matches_the_navigation_schema(tmp_path: Path) -> None:
     a, b = _two(tmp_path)
-    document = json.loads(sets.render_json(sets.run(tmp_path, {}, "minus", [a, b], None)))
+    document = json.loads(sets.render_json(sets.run(tmp_path, "minus", [a, b], None)))
 
     assert document["by_kind"] == {}
     assert list(Draft202012Validator(NAV).iter_errors(document)) == []
@@ -347,7 +347,7 @@ def _old_new(root: Path) -> tuple[Path, Path]:
 
 
 def test_diff_lists_things_added_removed_and_changed_with_the_fields(tmp_path: Path) -> None:
-    report = diff.run(tmp_path, {}, *_old_new(tmp_path))
+    report = diff.run(tmp_path, *_old_new(tmp_path))
     assert report.things is not None
 
     assert {
@@ -360,7 +360,7 @@ def test_diff_lists_things_added_removed_and_changed_with_the_fields(tmp_path: P
 
 
 def test_diff_lists_edges_added_removed_and_changed(tmp_path: Path) -> None:
-    report = diff.run(tmp_path, {}, *_old_new(tmp_path))
+    report = diff.run(tmp_path, *_old_new(tmp_path))
     assert report.edges is not None
 
     assert {
@@ -376,7 +376,7 @@ def test_diff_lists_edges_added_removed_and_changed(tmp_path: Path) -> None:
 def test_diff_text_gives_the_counts_first_then_the_lists(tmp_path: Path) -> None:
     old, new = _old_new(tmp_path)
 
-    text = diff.render_text(diff.run(tmp_path, {}, old, new))
+    text = diff.render_text(diff.run(tmp_path, old, new))
 
     assert text.splitlines() == [
         "periplus diff",
@@ -410,7 +410,7 @@ def test_a_cut_list_says_how_many_it_shows_and_names_the_option_for_all(tmp_path
     old = _write(tmp_path / "old.json", [], [])
     new = _write(tmp_path / "new.json", NODES[:3], [])
 
-    lines = diff.render_text(diff.run(tmp_path, {}, old, new, limit=2)).splitlines()
+    lines = diff.render_text(diff.run(tmp_path, old, new, limit=2)).splitlines()
 
     assert lines[-5:] == [
         "things added:",
@@ -424,7 +424,7 @@ def test_a_cut_list_says_how_many_it_shows_and_names_the_option_for_all(tmp_path
 def test_a_map_against_itself_has_no_change(tmp_path: Path) -> None:
     whole = _whole(tmp_path)
 
-    lines = diff.render_text(diff.run(tmp_path, {}, whole, whole)).splitlines()
+    lines = diff.render_text(diff.run(tmp_path, whole, whole)).splitlines()
 
     assert lines[3:] == [
         "header: same",
@@ -451,9 +451,9 @@ def test_diff_of_a_whole_map_and_a_join_of_its_slices_is_what_they_left_out(
     tmp_path: Path,
 ) -> None:
     a, b = _two(tmp_path)
-    sets.run(tmp_path, {}, "join", [a, b], Path("joined.json"))
+    sets.run(tmp_path, "join", [a, b], Path("joined.json"))
 
-    report = diff.run(tmp_path, {}, tmp_path / "map.json", tmp_path / "joined.json")
+    report = diff.run(tmp_path, tmp_path / "map.json", tmp_path / "joined.json")
     assert report.edges is not None and report.things is not None
 
     assert [r.target for r in report.edges["removed"].items] == ["f::a"]
@@ -463,11 +463,11 @@ def test_diff_of_a_whole_map_and_a_join_of_its_slices_is_what_they_left_out(
 def test_diff_refuses_a_file_that_is_not_a_map(tmp_path: Path) -> None:
     (tmp_path / "x.json").write_text("not json", encoding="utf-8")
 
-    assert diff.run(tmp_path, {}, _whole(tmp_path), tmp_path / "x.json").exit_code == 30
+    assert diff.run(tmp_path, _whole(tmp_path), tmp_path / "x.json").exit_code == 30
 
 
 def test_diff_json_matches_the_navigation_schema(tmp_path: Path) -> None:
-    document = json.loads(diff.render_json(diff.run(tmp_path, {}, *_old_new(tmp_path), limit=1)))
+    document = json.loads(diff.render_json(diff.run(tmp_path, *_old_new(tmp_path), limit=1)))
 
     assert document["things"]["added"]["items"] == [
         {"id": "f::d", "type": "t.function", "fields": []}

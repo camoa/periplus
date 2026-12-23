@@ -14,11 +14,33 @@ Both take a `where` list of conditions. Before writing one, run `periplus spec <
 bundled tree rutter, as `php_basic` or `go_basic`. It lists the rutter's file types, node types
 and edge kinds, and prints the directory that holds its rules.
 
+## Pin the grammar
+
+A new tree rutter pins its grammar in full, so the engine guesses no name:
+
+```yaml
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: tsx
+  grammar_version: "0.23.2"
+  distribution: tree-sitter-typescript
+  module: tree_sitter_typescript
+  function: language_tsx
+```
+
+Take each name from the grammar's own package, never from memory. `distribution` is its name on
+PyPI. Pin it with `grammar_version`, run `periplus grammars install`, and read the folder
+`periplus status` lists under Grammars: `module` is the package in it, and `function` is one of
+the `language_` functions that module defines. A wrong module or function is refused with exit 28,
+`cannot be imported`, naming what is missing.
+
 ## Find the names of the grammar
 
 No page lists a grammar's node types and fields. Print the tree of a small sample file with the
 pinned grammar and read them off. Each parenthesis opens a node type; a word before a colon is a
-field. With the Python package of the grammar installed:
+field. With the Python package of the grammar installed, or its folder from `periplus status` on
+`PYTHONPATH`:
 
 ```text
 python3 -c "import sys, tree_sitter as ts, tree_sitter_go as g; print(ts.Parser(ts.Language(g.language())).parse(open(sys.argv[1], 'rb').read()).root_node)" sample.go

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -47,14 +47,13 @@ class AtReport:
 
 def run(
     start: Path,
-    env: Mapping[str, str],
     places: Sequence[tuple[str, int]],
     map_path: Path | None,
 ) -> AtReport:
     """For each (file, line): the mapped things on the last line at or above ``line`` that holds
     one, and what holds them, by ``Places.outward``."""
     try:
-        index = load_map(start, env, map_path)
+        index = load_map(start, map_path)
         with reading_fields(start, map_path):
             names = Names(index)
             where = Places(index, names)

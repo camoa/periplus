@@ -21,7 +21,9 @@ is opened only at the file and line a mark points to. This skill does not survey
 things the map lacks. A silent gap, code no rule looks at, leaves no mark: it shows as a wrong or
 missing answer when the map is used. Survey the code wider only when the user asks for it.
 
-Run the steps in the project root, after `periplus map`. The report has two halves, resolution
+Run the steps in the project root, after `periplus map`. Exit 28 from it means a grammar a
+rutter pins is missing or the wrong version: run the command the message names, then map again.
+Do not read the code by hand in place of the map. The report has two halves, resolution
 gaps and detail gaps, and three lists apart from both: site faults, unknown boundaries and plain
 classes.
 

@@ -93,7 +93,7 @@ def _map(root: Path, realizing: bool = True) -> Path:
 
 
 def _walk(root: Path, node: str, direction: str = "out", depth: int = 1, **kw: Any) -> Any:
-    return walk.run(root, {}, node, direction, depth, kw.get("kinds", []), 0, _map(root))
+    return walk.run(root, node, direction, depth, kw.get("kinds", []), 0, _map(root))
 
 
 def _rows(report: walk.WalkReport) -> list[tuple[str, int]]:
@@ -114,7 +114,7 @@ def test_the_rule_chains_hop_by_hop_to_the_overrides(tmp_path: Path) -> None:
 
 def test_a_map_without_realizing_kinds_walks_as_before(tmp_path: Path) -> None:
     _map(tmp_path, realizing=False)
-    report = walk.run(tmp_path, {}, RUN, "out", 1, [], 0, tmp_path / ".periplus" / "map.json")
+    report = walk.run(tmp_path, RUN, "out", 1, [], 0, tmp_path / ".periplus" / "map.json")
 
     assert _rows(report) == [(PORT, 1), (WIDE, 1)]
 
@@ -179,7 +179,7 @@ def test_walk_json_marks_a_form_row_and_fits_the_schema(tmp_path: Path) -> None:
 
 
 def test_show_lists_the_forms_in_a_short_section(tmp_path: Path) -> None:
-    report = show.run(tmp_path, {}, PORT, 50, _map(tmp_path))
+    report = show.run(tmp_path, PORT, 50, _map(tmp_path))
     lines = show.render_text(report).splitlines()
 
     at = lines.index("Realized by (2):")
@@ -190,7 +190,7 @@ def test_show_lists_the_forms_in_a_short_section(tmp_path: Path) -> None:
 
 
 def test_show_prints_no_section_for_a_node_without_forms(tmp_path: Path) -> None:
-    lines = show.render_text(show.run(tmp_path, {}, RUN, 50, _map(tmp_path))).splitlines()
+    lines = show.render_text(show.run(tmp_path, RUN, 50, _map(tmp_path))).splitlines()
 
     assert not any(line.startswith("Realized by") for line in lines)
 
@@ -207,7 +207,7 @@ def _piece(root: Path, *ids: str, **kw: Any) -> slicing.SliceReport:
         "map_path": None,
     }
     args.update(kw)
-    return slicing.run(root, {}, slicing.SliceOptions(ids, **args))
+    return slicing.run(root, slicing.SliceOptions(ids, **args))
 
 
 def test_a_printed_slice_reaches_the_overrides_within_two_hops(tmp_path: Path) -> None:
@@ -248,7 +248,7 @@ def test_affected_adds_what_a_concrete_to_end_carries_out(tmp_path: Path) -> Non
 
 
 def test_show_lists_a_concrete_to_end(tmp_path: Path) -> None:
-    lines = show.render_text(show.run(tmp_path, {}, PAGE, 50, _map(tmp_path))).splitlines()
+    lines = show.render_text(show.run(tmp_path, PAGE, 50, _map(tmp_path))).splitlines()
 
     assert lines[lines.index("Realized by (1):") + 1] == f"  {SHOW}  t.method  by handled_by"
 

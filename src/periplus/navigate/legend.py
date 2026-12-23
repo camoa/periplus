@@ -81,9 +81,53 @@ def _ranked(counter: Counter[str]) -> Counted:
     return tuple(sorted(counter.items(), key=lambda p: (-p[1], p[0])))
 
 
+Ends = dict[str, tuple[Counter[str], Counter[str]]]
+
+
+def _tally(
+    document: Mapping[str, Any], type_of: Mapping[str, str]
+) -> tuple[Counter[str], Ends, Ends]:
+    """The edges by kind, the types at each end by kind, and the kinds leaving and reaching
+    each type."""
+    edges: Counter[str] = Counter()
+    ends: Ends = {}
+    links: Ends = {}
+    for edge in document["edges"]:
+        kind = as_text(edge["kind"])
+        source, target = type_of[edge["from"]], type_of[edge["to"]]
+        edges[kind] += 1
+        at = ends.setdefault(kind, (Counter(), Counter()))
+        at[0][source] += 1
+        at[1][target] += 1
+        links.setdefault(source, (Counter(), Counter()))[0][kind] += 1
+        links.setdefault(target, (Counter(), Counter()))[1][kind] += 1
+    return edges, ends, links
+
+
+def _trimmed(
+    report: LegendReport, kind_rows: list[KindRow], type_rows: list[TypeRow], everything: bool
+) -> LegendReport:
+    """``report`` with its least frequent rows left out until its text fits ``BYTE_LIMIT``,
+    unchanged when it is ``full`` or ``everything`` was asked for."""
+    while not (report.full or everything) and len(render_text(report).encode()) > BYTE_LIMIT:
+        if not (kind_rows or type_rows):
+            break
+        # The row with the fewest edges or nodes goes first; a type before a kind on a tie.
+        if type_rows and (not kind_rows or type_rows[-1].count <= kind_rows[-1].count):
+            type_rows.pop()
+        else:
+            kind_rows.pop()
+        report = replace(
+            report,
+            edge_kinds=tuple(kind_rows),
+            node_types=tuple(type_rows),
+            left_out=report.left_out + 1,
+        )
+    return report
+
+
 def run(
     start: Path,
-    env: Mapping[str, str],
     map_path: Path | None,
     kinds: Collection[str] = (),
     types: Collection[str] = (),
@@ -92,7 +136,7 @@ def run(
     """The legend of the map. ``kinds`` and ``types`` print only those, in full; otherwise the
     least frequent rows are left out past ``BYTE_LIMIT`` unless ``everything``."""
     try:
-        document = load_document(start, env, map_path)[1]
+        document = load_document(start, map_path)[1]
         with reading_fields(start, map_path):
             texts = document.get("legend", {})
             kind_texts: Mapping[str, Any] = texts.get("edge_kinds", {})
@@ -100,18 +144,7 @@ def run(
             parents = {row["type"]: row.get("parent") for row in document.get("type_hierarchy", [])}
             type_of = {as_text(n["id"]): as_text(n["type"]) for n in document["nodes"]}
             nodes = Counter(type_of.values())
-            edges: Counter[str] = Counter()
-            ends: dict[str, tuple[Counter[str], Counter[str]]] = {}
-            links: dict[str, tuple[Counter[str], Counter[str]]] = {}
-            for edge in document["edges"]:
-                kind = as_text(edge["kind"])
-                source, target = type_of[edge["from"]], type_of[edge["to"]]
-                edges[kind] += 1
-                at = ends.setdefault(kind, (Counter(), Counter()))
-                at[0][source] += 1
-                at[1][target] += 1
-                links.setdefault(source, (Counter(), Counter()))[0][kind] += 1
-                links.setdefault(target, (Counter(), Counter()))[1][kind] += 1
+            edges, ends, links = _tally(document, type_of)
             cause = causes(document)
             kind_rows = [
                 KindRow(
@@ -137,21 +170,7 @@ def run(
         f"the map holds no node of type {t!r}" for t in sorted(set(types) - set(nodes))
     )
     report = LegendReport(tuple(kind_rows), tuple(type_rows), bool(kinds or types), 0, warnings)
-    while not (report.full or everything) and len(render_text(report).encode()) > BYTE_LIMIT:
-        if not (kind_rows or type_rows):
-            break
-        # The row with the fewest edges or nodes goes first; a type before a kind on a tie.
-        if type_rows and (not kind_rows or type_rows[-1].count <= kind_rows[-1].count):
-            type_rows.pop()
-        else:
-            kind_rows.pop()
-        report = replace(
-            report,
-            edge_kinds=tuple(kind_rows),
-            node_types=tuple(type_rows),
-            left_out=report.left_out + 1,
-        )
-    return report
+    return _trimmed(report, kind_rows, type_rows, everything)
 
 
 def _short(counted: Counted) -> str:

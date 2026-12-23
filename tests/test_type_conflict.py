@@ -156,7 +156,7 @@ def test_find_reaches_the_node_by_a_candidate_type(tmp_path: Path) -> None:
     _project(tmp_path, EDIT, LIST)
     map_project(tmp_path)
     found = run_find(
-        tmp_path, {}, FindOptions("edit_form", (), 10, tmp_path / "map.json")
+        tmp_path, FindOptions("edit_form", (), 10, tmp_path / "map.json")
     ).matches.items
     assert [(r.id, r.matched, r.matched_attribute) for r in found] == [
         ("own.thing::gamma", "attribute", "type_conflict")

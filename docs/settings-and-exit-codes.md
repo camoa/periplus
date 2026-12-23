@@ -101,6 +101,34 @@ Problems:
        path: .periplus/front.settings.yml
 ```
 
+## Grammars
+
+A rutter that reads files as a tree pins a grammar, and Periplus installs a missing one from PyPI,
+as [Writing a rutter](rutter-author-guide.md#how-a-grammar-is-installed) says. `periplus status`
+lists each grammar the pinned rutters need under Grammars, with where it is or `missing`. Three
+environment variables change the install:
+
+| Variable | What it does |
+|---|---|
+| `PERIPLUS_GRAMMAR_DIR` | The folder Periplus installs grammars into and reads them from. Without it, `grammars` in the user cache folder. |
+| `PERIPLUS_GRAMMAR_INDEX` | The index a grammar is installed from. Without it, `https://pypi.org/pypi`. The index must answer `<index>/<distribution>/<version>/json` as PyPI's JSON API does. |
+| `PERIPLUS_NO_INSTALL` | Set to anything but `0`, `map`, `validate`, `init`, `update` and `upgrade` install no grammar. |
+
+`--no-install` on `map`, `validate` and `update` does what `PERIPLUS_NO_INSTALL` does, for one
+run. `periplus grammars install` always installs. A missing grammar then stops `map` and
+`validate` with exit 28, and the message names `periplus grammars install`. An install that
+fails ends `init`, `update` and `grammars install` with exit 28 too, after the pins are written.
+
+On a machine with no access to PyPI, give it the grammars another way:
+
+- Install each grammar at its pinned version into the Python environment Periplus runs in, as
+  `pip install tree-sitter-php==0.24.1`. Under `uv tool`, run
+  `uv tool install periplus-map --with tree-sitter-php==0.24.1`; each `--with` list replaces the
+  last one, so name every grammar the projects need.
+- Set `PERIPLUS_GRAMMAR_INDEX` to a mirror of PyPI the machine can reach.
+- Copy the grammar folder from a machine of the same platform that has it, into
+  `PERIPLUS_GRAMMAR_DIR`.
+
 ## Run Periplus without the command on the path
 
 `python -m periplus` runs the same commands as `periplus`, with the Python that has Periplus
@@ -147,14 +175,14 @@ was. Fix what the message names, then run the command again.
 | 25 | Two rules of one rutter have one name. | Rename one. |
 | 26 | A rule cannot run. Most often a rutter needs a settings value the project does not give; the message names it. | Add that value under `values`. Otherwise fix the rule the message names. |
 | 27 | The map or another file cannot be written to the path. | Fix the folder's permissions, or give `--output` another path. |
-| 28 | A rutter pins a parser version other than the one installed. The message names the rutter, the package and both versions. | Install that `tree-sitter-<language>` package at the pinned version. |
+| 28 | A rutter pins a parser or grammar version other than the one installed, or one that is missing, or Periplus could not install the grammar: PyPI could not be read, it holds no wheel for this machine, or the wheel's SHA-256 is not the one it lists. The message names the rutter, the package and both versions, or why the install failed. | Run `periplus grammars install`. With no access to PyPI, see [Grammars](#grammars). |
 | 29 | A read command found no map. | Run `periplus map`, or fix `--map`. |
 | 30 | The file is not a map, or the descriptions file is not valid. | Run `periplus check-map`; build the map again. |
 | 31 | An id names no node, or a short name fits more than one. | Use the full id from `periplus find`. |
 | 32 | `slice --out` holds more things than `--limit` allows. | Narrow the slice, or raise `--limit`. |
 | 33 | No pinned rutter found a file. The section Packs that selected no file names each folder it looked in. | Set the right folders under `folders`. |
 | 34 | `periplus fresh` found the map stale, or could not tell. | Run `periplus map`. |
-| 35 | `periplus upgrade` failed: it cannot read PyPI, cannot tell how Periplus was installed, or the upgrade did not change the version. | Read the message. `periplus upgrade --check` prints the installed version and the newest, and changes nothing. |
+| 35 | `periplus upgrade` failed: it cannot read PyPI, cannot tell how Periplus was installed, the upgrade did not change the version, or the new Periplus could not install the project's grammars. | Read the message. `periplus upgrade --check` prints the installed version and the newest, and changes nothing. |
 | 36 | One match of one rutter pattern ran past `pattern_time_limit` seconds of processor time on one file. The message names the rutter, the rule, the pattern and the file. | Rewrite the pattern, as [Text spans](rutter-author-guide-text.md#patterns-that-cannot-run-away) shows, or raise `pattern_time_limit`. |
 | 141 | Standard output closed before the report was written, as when the output is piped into `head`. | Nothing. |
 

@@ -37,7 +37,7 @@ def _write(root: Path, edges: list[tuple[Any, ...]] = EDGES) -> Path:
 
 
 def _found(root: Path, toward: str = "off", depth: int | None = None) -> list[Any]:
-    report = hubs.run(root, {}, ["x::a"], toward, depth, 2, _write(root))
+    report = hubs.run(root, ["x::a"], toward, depth, 2, _write(root))
     return [(r.id, r.hop, r.hub) for r in report.hubs]
 
 
@@ -50,19 +50,19 @@ def test_depth_keeps_the_hubs_within_it(tmp_path: Path) -> None:
 
 
 def test_by_walks_what_sets_the_ids_off(tmp_path: Path) -> None:
-    report = hubs.run(tmp_path, {}, ["x::g"], "by", None, 2, _write(tmp_path))
+    report = hubs.run(tmp_path, ["x::g"], "by", None, 2, _write(tmp_path))
 
     assert [(r.id, r.hop, r.hub) for r in report.hubs] == [("x::b", 1, 4)]
 
 
 def test_the_hub_limit_decides_what_is_a_hub(tmp_path: Path) -> None:
-    report = hubs.run(tmp_path, {}, ["x::a"], "off", None, 3, _write(tmp_path))
+    report = hubs.run(tmp_path, ["x::a"], "off", None, 3, _write(tmp_path))
 
     assert report.hubs == ()
 
 
 def test_a_hub_line_is_name_type_hop_and_fan(tmp_path: Path) -> None:
-    text = hubs.render_text(hubs.run(tmp_path, {}, ["x::a"], "off", None, 2, _write(tmp_path)))
+    text = hubs.render_text(hubs.run(tmp_path, ["x::a"], "off", None, 2, _write(tmp_path)))
 
     assert text.splitlines()[1:] == [
         "sets off: 2 hubs (more than 2 links to follow)",
@@ -77,13 +77,13 @@ def test_a_hub_row_ends_with_its_marks(tmp_path: Path) -> None:
     document["marks"] = {"installed": "not installed"}
     next(n for n in document["nodes"] if n["id"] == "x::h")["attributes"] = {"installed": "no"}
     path.write_text(json.dumps(document))
-    text = hubs.render_text(hubs.run(tmp_path, {}, ["x::a"], "off", 1, 2, path))
+    text = hubs.render_text(hubs.run(tmp_path, ["x::a"], "off", 1, 2, path))
 
     assert text.splitlines()[2] == "  h  t.x  hop 1  fan 3  [not installed]"
 
 
 def test_the_json_matches_the_navigation_schema(tmp_path: Path) -> None:
-    report = hubs.run(tmp_path, {}, ["x::a"], "off", None, 2, _write(tmp_path))
+    report = hubs.run(tmp_path, ["x::a"], "off", None, 2, _write(tmp_path))
     document = json.loads(hubs.render_json(report))
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
 

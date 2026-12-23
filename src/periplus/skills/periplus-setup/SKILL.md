@@ -16,8 +16,9 @@ Run `periplus --version`. If the command is missing, tell the user how to instal
 
 To get a newer Periplus, the order is: `periplus upgrade` first, which upgrades the tool and
 refreshes the installed skills, then `periplus update` in each project, which moves that
-project's pins to the new rutter versions. A pin written `name@latest` needs no update. Then
-build the map again. Do not upgrade without asking. `periplus upgrade --check` says whether a newer release exists and changes nothing.
+project's pins to the new rutter versions. Both install the grammars the pins need; when the
+pins name rutter versions the new Periplus does not ship, `upgrade` leaves them to `update`. A pin
+written `name@latest` needs no update. Then build the map again. Do not upgrade without asking. `periplus upgrade --check` says whether a newer release exists and changes nothing.
 
 `periplus skills install` copies the skills that ship with Periplus into the Claude skills folder of your home folder,
 replacing older copies. A teammate runs it once after installing Periplus; `periplus upgrade`
@@ -34,6 +35,9 @@ Run `periplus init` in the project root, the folder that holds the code and its 
   rutter's default is written under `folders` in the settings.
 - When it prints `refused` and exit 10, the project already has a settings file. Read it and go
   on from what it says. Never delete it or write it again.
+- It installs the grammars the pinned rutters read code with, one `installed the grammar` line
+  each. Tell the user in plain words which grammars were installed. After you change the pins,
+  run `periplus grammars install`.
 
 Then run `periplus status`. Under Effective settings it shows the pins and folders now in force.
 Under Candidates it lists every rutter Periplus can load, the bundled ones included.
@@ -128,6 +132,8 @@ When it stops, the Problems section names the cause, and no map is written:
   folder it looked in. Set the right ones under `folders`.
 - exit 5: a pin names a rutter version that is not installed, as after `periplus upgrade`. Run
   `periplus update`.
+- exit 28: a grammar is missing or the wrong version. Run `periplus grammars install`. When it
+  cannot reach PyPI, tell the user; do not read the code by hand in place of the map.
 - exit 36: one rutter pattern ran too long on one file. Tell the user the rule it names; to
   finish this map, raise `pattern_time_limit` in the settings.
 
