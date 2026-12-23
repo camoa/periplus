@@ -184,8 +184,8 @@ class ItemController {
 
 The advice rule `user_roles_advice` takes its id from the call's name. A constant id,
 `id: {template: 'user_roles call'}`, is refused with exit 26: `the id block of a declaration rule
-is not from one source, or from a list with a template naming each and maybe line, and an optional
-normalize`. One source with a `normalize` step gives the same id as the edge's end.
+is not from one source, or from a list with a template naming each and maybe line and column, and
+an optional normalize`. One source with a `normalize` step gives the same id as the edge's end.
 
 `periplus find --mark deprecated --limit 0`:
 

@@ -300,6 +300,18 @@ looks a name up locally first and globally second, where the global name is the 
 order tried does not change. The key needs `on_miss` and `fallback` in the same end, or the rule is
 refused.
 
+An imports entry binds into the file's default import table, or with `bind.table: <name>` into a
+table of that name; the name is the rutter's choice. A reference rule's to end with
+`imports_table: <name>` reads that table, and no other, wherever `bound_first_segment` runs for it:
+in the grammar's identity resolve of the written name and in the end's own `resolve` and
+`fallback`. Every other end and rule reads the default table. An end naming a table no imports
+entry of its file type's grammar binds into is not executed, exit 26, naming the table. A template
+end, or an end from a call's argument, has no written name to resolve, so its table reaches only
+its own `resolve` and `fallback`; with neither, the key would do nothing, and the rule is not
+executed, exit 26. So a
+language that keeps function and class imports apart writes two entries for one declaration, and
+each end names the table its kind of name lives in.
+
 ---
 
 ## 11. A match is one kind plus a `where` list
@@ -343,8 +355,8 @@ items before item 1 are read; item 1 is not read, or is read only in part`. An `
 empty text, or that never takes a character, is refused, and so is `item` on a docblock source.
 
 Some names belong to the engine. On a tree rule, a group of a docblock or `match.each` pattern,
-a capture of an id pattern and a source of the id may not be named `line`, a name the engine
-fills, or a path value or settings value of the rule's file type, which it would hide from the
+a capture of an id pattern and a source of the id may not be named `line` or `column`, names the
+engine fills, or a path value or settings value of the rule's file type, which it would hide from the
 templates. Where a rule fires once per item, with `each: true`, `match.each` or `split`, no
 capture, value, source or group may be named `index`. A value may not be named `file_stem`, nor,
 on a data rule, `key`. Each is refused at load, and the message names the name, as `the group of
@@ -362,6 +374,14 @@ value named `line` is refused; a text rule's capture named `line` wins over it, 
 so `periplus diff` shows that node removed and added, and the edges that end on it move with it.
 Use it only for records with no stable key, one per line; a key from the record's own text is
 better. The map stays deterministic: the same files give the same ids.
+
+`column` is the 1-based column, as text, of the place a declaration rule's `line` is read at: the
+name child's start, a `match.each` child's start, or else the matched node's start. It counts
+bytes from the start of the line, as the parse tree gives it, so a tab is one column. Only a
+declaration rule's id template may name `{column}`, with or without `{line}`, wherever it may name
+`{line}`; so two nameless declarations on one line get one id each. With a docblock source's
+`each`, whose line is a line inside the comment, a template naming `column` is refused at load;
+so is a map rule's, and any other template that names it.
 
 A declaration rule's `name_child` list is a path of one step or more, each step a field or else
 the first named child of that node type; `[name]` reaches a name that has no field. A reference
@@ -541,6 +561,19 @@ as a leading backslash, is named under `near_misses`, with its state and the rul
 A text rule's id capture, or a capture its id template names, that matched empty text lists the
 skipped row `id: no value for ...`, and so does a data rule's empty key in its id; an absent
 capture and an empty value list none.
+
+A holder hands on its own id. A match's nearest holder gives `enclosing_type` its full name when
+its id is that name. A holder whose rule has no full name, or names `enclosing_type` in its id,
+as a method or an anonymous class, reads its own `enclosing_type` from the holder around it and
+gives its id. A holder whose id names `enclosing_method` reads it as its own fire does, so a
+function in a method mints the same id as a holder and as a declaration. A match with no holder
+has no enclosing type or method, which is not a gap and lists no row. A match whose nearest holder
+mints no id for want of an enclosing value lists the row `the id source <name> is absent: the
+holder at line <n> mints no id`, once per file and rule, for each enclosing value its id names. A
+match whose id names `enclosing_method`, whose nearest holder hands on its own id, as a method
+made a holder, and that sits in no member of it a rule mints, lists `the id source
+enclosing_method is absent: no member of <holder> holds it`, once per file and rule. Under a
+holder that gives its full name, as a top-level function, it lists none.
 
 **And the map does the same.** A rule that looked and failed emits a node recording what it
 searched for and what it found — not a warning, and never an edge to a name it could not

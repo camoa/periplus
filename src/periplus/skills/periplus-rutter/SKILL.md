@@ -137,10 +137,13 @@ rules apart when they differ in what they match, in their walk, or in the edge t
 | one fire per item of a list in one value | `split`, with `item` when items hold the separator | [one-fire-per-item](references/one-fire-per-item.md) |
 | one fire per entry, child, docblock line or annotation entry | `match.each`, docblock `each: true` | [one-fire-per-item](references/one-fire-per-item.md) |
 | records with no key of their own | `{line}` in the id | [one-fire-per-item](references/one-fire-per-item.md#line) |
+| two nameless declarations on one line | `{column}` beside `{line}` in a declaration rule's id | [one-fire-per-item](references/one-fire-per-item.md#column) |
 | a match only inside, or outside, some code | `within`, `not_within`, `{type, field, direct}` | [tree-rules](references/tree-rules.md#pass-a-match-only-inside-or-outside-some-code) |
 | two operators of one node type told apart | `with: {field, kind, text}`, with `{name}` | [tree-rules](references/tree-rules.md#with-test-another-child-of-that-node) |
 | a name tested against a table, or the second child | `in_table`, `fill`, `name_matches` with `nth` | [tree-rules](references/tree-rules.md#name-tests) |
 | a call's argument, a second name, a dependent's start | `{argument: N}`, `fallback`, `encloses_for` | [tree-rules](references/tree-rules.md#ends-of-a-reference-rule) |
+| two imports of one short name in separate tables, as `use function` | `bind.table` on an imports entry, `imports_table` on the end | [tree-rules](references/tree-rules.md#ends-of-a-reference-rule) |
+| code nested in a method or in an anonymous class | a holder rule whose id names `enclosing_type` | [tree-rules](references/tree-rules.md#code-nested-in-a-method-or-a-nameless-class) |
 | a grammar key the bundled rutter lacks | `files.extends` and the key in your manifest | [tree-rules](references/tree-rules.md#grammar-keys-in-a-rutter-you-extend) |
 | a name the rule computes, on a data end | `values`, `file_stem`, `key` | [text-and-data-rules](references/text-and-data-rules.md#values-a-rule-computes) |
 | a part of a value moved, as `ab-cd` to `cd.ab` | captures in the template, not `$1` | [text-and-data-rules](references/text-and-data-rules.md#normalize) |

@@ -76,6 +76,10 @@ kit/rules/settings.yaml: the rule reads_setting cannot be executed: not_within n
 - A name the engine gives, as `index`, `line` or `file_stem`, used for a group or a value: refused
   at load.
 - A map rule template that names `{line}`: refused, since a map rule's fire has no one line.
+- A template that names `{column}` anywhere but a declaration rule's id, or there with a docblock
+  source's `each`: refused at load. A source or group named `column` is refused too.
+- `imports_table` on a template end, or an end from a call's argument, with no `resolve` or
+  `fallback`: refused at load, since only those steps read the table there.
 - `split.on` or `item` that can match empty text: refused before any file is read.
 - A withhold rule that follows a kind only map rules make: `periplus validate` names the rule and
   the map rules that make the kind.

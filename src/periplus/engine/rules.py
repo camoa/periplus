@@ -19,6 +19,7 @@ from typing import Any
 from tree_sitter import Node
 
 from periplus.engine.packload import (
+    FIRE_COLUMN,
     FIRE_INDEX,
     FIRE_LINE,
     PLACEHOLDER,
@@ -60,6 +61,7 @@ from periplus.engine.tree import (
     Grammar,
     ParsedFile,
     argument_of,
+    column_of,
     line_of,
     literal_of,
     parse_file,
@@ -2474,6 +2476,19 @@ def _declaration_id(
         for name in _lacking(rule, grammar, values) - rows.absent:
             rows.absent.add(name)
             skipped.append((file, line, rule.name, f"the id source {name} is absent"))
+        # Having no holder is not a gap; a holder that mints no id is, and so is a held holder,
+        # as a method, that holds the fire in no member.
+        unheld = _ENCLOSING & set(PLACEHOLDER.findall(rule.id_template)) - set(values)
+        at = _unheld(reading, match) if holder is None and unheld - rows.absent else None
+        for name in sorted(unheld - rows.absent) if at is not None else ():
+            rows.absent.add(name)
+            row = f"the id source {name} is absent: the holder at line {at} mints no id"
+            skipped.append((file, line, rule.name, row))
+        lacked = "enclosing_method" in unheld - rows.absent
+        if holder is not None and lacked and _hands_on_id(reading, match):
+            rows.absent.add("enclosing_method")
+            row = f"the id source enclosing_method is absent: no member of {holder[0]} holds it"
+            skipped.append((file, line, rule.name, row))
     return templated
 
 
@@ -4016,14 +4031,15 @@ def _read_attributes(
 
 
 def _name_values(node: Node, rule: Rule, grammar: Grammar, values: dict[str, Any]) -> bool:
-    """Adds to ``values`` the declared name, its line and the full name ``_names`` reads from the
-    rule's name child and name path; ``False`` when the node has no such name."""
+    """Adds to ``values`` the declared name, its line and column and the full name ``_names``
+    reads from the rule's name child and name path; ``False`` when the node has no such name."""
     name = node.child_by_field_name(rule.name_child) if rule.name_child else node
     for step in rule.name_path:
         name = _child(name, step) if name is not None else None
     if name is None:
         return False
     values["declared_name"], values[FIRE_LINE] = text_of(name), line_of(name)
+    values[FIRE_COLUMN] = column_of(name)
     qualified = grammar.join(values)
     if qualified is not None:
         values["qualified_name"] = qualified
@@ -4056,8 +4072,9 @@ def _names(
 ) -> dict[str, Any] | None:
     """The file's values and the namespace in force; with a name child the declared and the full
     name; ``line``, the line of the name child, of the first of ``reads`` that holds one, or else
-    of the node, as text; the text of each node field the rule's id names, read as the name child, a
-    qualified field read at its first written name; and the value a docblock source's group takes
+    of the node, as text, and ``column``, the column of the name child or else of the node; the
+    text of each node field the rule's id names, read as the name child, a qualified field read at
+    its first written name; and the value a docblock source's group takes
     in the comment that is the node's previous sibling, or the first of ``reads`` when the caller
     read them already.
 
@@ -4080,6 +4097,7 @@ def _names(
             return None
         values.update(reads[0])
     values[FIRE_LINE] = str(values.get(FIRE_LINE) or line_of(node))
+    values[FIRE_COLUMN] = str(values.get(FIRE_COLUMN) or column_of(node))
     return values
 
 
@@ -4227,13 +4245,13 @@ def _each_members(node: Node, rule: Rule) -> list[Node]:
 
 def _children_reads(node: Node, rule: Rule) -> list[dict[str, Any]]:
     """With ``match.each``, the children the rule fires on, in order, each the value its pattern's
-    group takes in the child's whole text, with ``index``, the child's number from 1, and ``line``,
-    its line. The path walks every step but its last as ``name_child`` does. The last step reaches
-    the members of that field, or else the first named child of that type: when a member is of an
-    ``of`` type, every member is a child; otherwise the children are the named children of the
-    first member. A comment or other extra is no child. A child of a type outside ``of``, that the
-    pattern does not fit, or whose group is empty or took no part, reads nothing and still counts;
-    an absent step reads nothing."""
+    group takes in the child's whole text, with ``index``, the child's number from 1, and ``line``
+    and ``column``, its line and column. The path walks every step but its last as ``name_child``
+    does. The last step reaches the members of that field, or else the first named child of that
+    type: when a member is of an ``of`` type, every member is a child; otherwise the children are
+    the named children of the first member. A comment or other extra is no child. A child of a
+    type outside ``of``, that the pattern does not fit, or whose group is empty or took no part,
+    reads nothing and still counts; an absent step reads nothing."""
     if rule.each_pattern is None:
         return []
     members = _each_members(node, rule)
@@ -4246,8 +4264,13 @@ def _children_reads(node: Node, rule: Rule) -> list[dict[str, Any]]:
         fits = rule.each_pattern.fullmatch(text_of(child)) if child.type in rule.each_of else None
         if fits is not None and fits.group(group):
             read = {group: fits.group(group), FIRE_INDEX: str(index), FIRE_LINE: line_of(child)}
+            read[FIRE_COLUMN] = str(column_of(child))
             reads.append(read)
     return reads
+
+
+#: The values a holder gives what it holds.
+_ENCLOSING = frozenset({"enclosing_type", "enclosing_method"})
 
 
 def _lacking(rule: Rule, grammar: Grammar, values: Mapping[str, Any]) -> set[str]:
@@ -4257,7 +4280,7 @@ def _lacking(rule: Rule, grammar: Grammar, values: Mapping[str, Any]) -> set[str
     With an id pattern, its source and the values it names count too, and its captures do not; a
     source the pattern does not fit lacks nothing."""
     names = set(PLACEHOLDER.findall(rule.id_template)) - set(values)
-    names -= {"enclosing_type", "enclosing_method"}
+    names -= _ENCLOSING
     if rule.id_pattern:
         pattern, source = _id_pattern(rule, values), values.get(rule.id_source)
         if pattern is not None and source is not None and pattern.search(source) is None:
@@ -4287,6 +4310,9 @@ def _holder(
     rule mints its id. A nearer node that holds such a body but no rule fires on, an anonymous
     class, ends the walk with ``None``. With ``allowed``, an edge end's types, the id is the first
     such rule's of one of them or below one, and ``None`` when no rule of them fires there.
+
+    A holder whose rule has no full name or names ``enclosing_type`` in its id, a method or a
+    nameless class, hands on its bare id as its full name, as ``_holder_values`` reads it.
     """
     passed, firing = _holder_walk(node, holders, rule_set, grammar, parsed)
     rule = next(firing, None)
@@ -4295,12 +4321,71 @@ def _holder(
     if rule is None:
         return None
     parent = passed[-1]
-    values = _names(parent, rule, grammar, parsed)
-    node_id = _node_id(rule, values, empty_ok=True) if values is not None else None
-    if values is None or node_id is None or "qualified_name" not in values:
+    found = _holder_values(parent, rule, holders, rule_set, grammar, parsed)
+    node_id = _node_id(rule, found[0], empty_ok=True) if found is not None else None
+    if found is None or node_id is None:
         return None
+    values, held = found
     namespace = namespace_of(rule_set.types, rule.node_type)
-    return values["qualified_name"], f"{namespace}::{node_id}", parent.type
+    return node_id if held else values["qualified_name"], f"{namespace}::{node_id}", parent.type
+
+
+def _holder_values(
+    parent: Node,
+    rule: Rule,
+    holders: Mapping[str, tuple[Rule, ...]],
+    rule_set: RuleSet,
+    grammar: Grammar,
+    parsed: ParsedFile,
+) -> tuple[dict[str, Any], bool] | None:
+    """The values the holder rule mints the holder's id from, and whether the holder hands on
+    that id rather than its full name; ``None`` when the holder has no such name.
+
+    A holder whose rule has no full name or names ``enclosing_type`` in its id, a method or a
+    nameless class, reads ``enclosing_type`` from its own holder and hands on its id. One whose
+    id names ``enclosing_method`` reads it as its own fire does, with its own pack's rules."""
+    values = _names(parent, rule, grammar, parsed)
+    if values is None:
+        return None
+    named = PLACEHOLDER.findall(rule.id_template)
+    held = "qualified_name" not in values or "enclosing_type" in named
+    method = "enclosing_method" in named
+    outer = _holder(parent, holders, rule_set, grammar, parsed) if held or method else None
+    if outer is not None:
+        values["enclosing_type"] = outer[0]
+    if outer is not None and method:
+        within = rule_set.within[rule.pack]
+        member = _method(parent, outer[0], holders, rule, rule_set, within, grammar, parsed)
+        if member is not None and member[1] is not None:
+            values["enclosing_method"] = member[1]
+    return values, held
+
+
+def _unheld(reading: _Reading, match: Node) -> int | None:
+    """The line of the match's nearest holder when the holder rule that fires there names an
+    enclosing value it lacks, so it mints no id and hands on nothing; ``None`` otherwise."""
+    grammar, parsed = reading.grammar, reading.parsed
+    passed, firing = _holder_walk(match, reading.holders, reading.rule_set, grammar, parsed)
+    rule = next(firing, None)
+    if rule is None:
+        return None
+    found = _holder_values(passed[-1], rule, reading.holders, reading.rule_set, grammar, parsed)
+    lacking = _ENCLOSING & set(PLACEHOLDER.findall(rule.id_template))
+    if found is None or not lacking - set(found[0]):
+        return None
+    return line_of(passed[-1])
+
+
+def _hands_on_id(reading: _Reading, match: Node) -> bool:
+    """Whether the match's nearest holder hands on its own id rather than its full name, as
+    ``_holder_values`` decides it."""
+    grammar, parsed = reading.grammar, reading.parsed
+    passed, firing = _holder_walk(match, reading.holders, reading.rule_set, grammar, parsed)
+    rule = next(firing, None)
+    if rule is None:
+        return False
+    found = _holder_values(passed[-1], rule, reading.holders, reading.rule_set, grammar, parsed)
+    return found is not None and found[1]
 
 
 def _holder_walk(
@@ -4710,14 +4795,13 @@ def _reference_place(
     if source is None:
         skipped.append((file, line, rule.name, "no enclosing declaration is mapped"))
         return None
-    bindings = parsed.imports.get(parsed.block_at(match.start_byte), {})
     known = {"namespace": parsed.namespace_at(match)}
     values = {}
     if referring.templated:
         values = _template_values(
             match, rule, reading.holders, rule_set, reading.within, grammar, parsed
         )
-    return written, member, source, bindings, known, values
+    return written, member, source, known, values
 
 
 def _reference_name(
@@ -4746,7 +4830,7 @@ def _reference_name(
         )
         name = name or None
         return name, None, reason if name is not None else row, start
-    name = parsed.resolve(written, grammar)
+    name = parsed.resolve(written, grammar, table=spec.imports_table)
     as_written = text_of(written)
     if name is not None and member is not None:
         name = separator.join((name, text_of(member)))
@@ -4768,7 +4852,8 @@ def _reference_end(
     if name is None:
         return None, None, reason, start
     separator = spec.separator or reading.grammar.separator
-    bindings, known, tables = shared[3], shared[4], referring.tables
+    bindings = reading.parsed.bindings_at(match.start_byte, spec.imports_table)
+    known, tables = shared[3], referring.tables
     fallback = None
     if spec.fallback:
         fallback = resolve_name(
@@ -4921,7 +5006,7 @@ def _references(
         shared = placed[1]
         if shared is None:
             continue
-        values = {**shared[5], **read, FIRE_LINE: str(line)} if templated else {}
+        values = {**shared[4], **read, FIRE_LINE: str(line)} if templated else {}
         fired += _reference_fire(
             reading, referring, match, shared, line, values, listed, edges, skipped
         )

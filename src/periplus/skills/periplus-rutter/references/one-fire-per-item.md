@@ -13,6 +13,7 @@ from 1. A rule takes at most one of them.
 | one kind of line repeated in a docblock | `{docblock: <pattern>, each: true}` |
 | entries of a group in a docblock annotation | `match.each: <group>.*` |
 | records with no key of their own, one per line | `{line}` in the id |
+| two nameless declarations on one line | `{column}` beside `{line}` in a declaration rule's id |
 
 ## The worked example
 
@@ -136,6 +137,28 @@ docblock source's split.
 key on a data rule, the declared name on a tree rule. Use it only for records with no stable key.
 Such an id changes when a line above it is added or removed, so `periplus diff` shows the node as
 removed and added. A map rule cannot name `line`.
+
+## `{column}`
+
+`{column}` in a declaration rule's id template is the 1-based column of the place `{line}` is
+read at: the name child, a `match.each` child, or else the matched node. It counts bytes from the
+start of the line, so a tab is one column. Two arrow functions in one array then get one id each:
+
+```yaml
+- rule: closure
+  reads: file
+  in: [source]
+  match: {declaration: arrow_function, filetype: php}
+  id: {from: enclosing_type, template: '{enclosing_type}::closure@{line}:{column}'}
+  emits: [{node: {type: acme.closure}}]
+  confidence: declared
+```
+
+`        $a = [fn() => 1, fn() => 2];` at line 6 of `Acme\Box::run()` maps
+`acme.closure::Acme\Box::run::closure@6:15` and `acme.closure::Acme\Box::run::closure@6:26`.
+Use it only where the line alone merges two things: the id changes when text before it on its
+line changes. No other template may name `column`, nor a declaration rule's id with a docblock
+source's `each`, and no source or group may be named `column`.
 
 ## Like children of a tree node
 

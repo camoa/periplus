@@ -29,6 +29,7 @@ __all__ = [
     "ParsedFile",
     "Step",
     "argument_of",
+    "column_of",
     "grammar_problems",
     "line_of",
     "literal_of",
@@ -133,8 +134,9 @@ class ImportRule:
     ``path``; ``normalize`` reshapes the name; a fact whose text is in ``unbound_aliases`` binds
     nothing; ``prefix_from_group`` joins a clause of the grouped form to the declaration's written
     prefix; ``strip_prefix`` is stripped from the path's front; and a declaration or clause where
-    the field of the fact ``skip_when`` is set binds nothing. ``source`` names the pack and the
-    file that declare the entry, as ``pack/file``.
+    the field of the fact ``skip_when`` is set binds nothing. ``table`` names the import table the
+    entry binds into, ``""`` for the default one. ``source`` names the pack and the file that
+    declare the entry, as ``pack/file``.
     """
 
     declaration: str
@@ -147,6 +149,7 @@ class ImportRule:
     skip_when: str = ""
     normalize: tuple[tuple[re.Pattern[str], str], ...] = ()
     unbound_aliases: frozenset[str] = frozenset()
+    table: str = ""
     source: str = ""
 
 
@@ -291,6 +294,8 @@ class ParsedFile:
     #: The import table of each namespace block, keyed by the block's index in ``namespaces``;
     #: ``-1`` is the code before the first namespace declaration.
     imports: Mapping[int, Mapping[str, str]]
+    #: The same for each named import table, by its name.
+    named_imports: Mapping[str, Mapping[int, Mapping[str, str]]] = field(default_factory=dict)
     #: The file's value table: its path values and the project's settings values.
     values: Mapping[str, str] = field(default_factory=dict)
     #: The run's class constants with a text value, by the full name of their class and their
@@ -320,19 +325,27 @@ class ParsedFile:
             found = index
         return found
 
-    def resolve(self, written: Node, grammar: Grammar, text: str | None = None) -> str | None:
+    def bindings_at(self, start: int, table: str = "") -> Mapping[str, str]:
+        """The imports of the namespace block the byte is in, from the import table ``table``
+        names, the default one for ``""``."""
+        tables = self.named_imports.get(table, {}) if table else self.imports
+        return tables.get(self.block_at(start), {})
+
+    def resolve(
+        self, written: Node, grammar: Grammar, text: str | None = None, table: str = ""
+    ) -> str | None:
         """The full name a written name stands for, by the grammar's resolution steps; ``None``
         when no step holds, and the name as written when the grammar declares none.
 
-        The bindings are the imports of the name's namespace block, and the value ``namespace``
-        is the namespace in force. ``text`` stands for the name when it is not the node's own text,
-        as a name matched inside a comment node.
+        The bindings are the imports of the name's namespace block in the import table ``table``
+        names, and the value ``namespace`` is the namespace in force. ``text`` stands for the name
+        when it is not the node's own text, as a name matched inside a comment node.
         """
         return resolve_name(
             text_of(written) if text is None else text,
             grammar.resolve or (("as_written", ""),),
             grammar.separator,
-            self.imports.get(self.block_at(written.start_byte), {}),
+            self.bindings_at(written.start_byte, table),
             {"namespace": self.namespace_at(written)},
             tables={},
         )
@@ -389,15 +402,20 @@ def line_of(node: Node) -> int:
     return node.start_point[0] + 1
 
 
+def column_of(node: Node) -> int:
+    """The node's 1-based start column, counted in bytes from the start of its line."""
+    return node.start_point[1] + 1
+
+
 def parse_file(
     source: bytes,
     grammar: Grammar,
     values: Mapping[str, str],
     constants: Mapping[tuple[str, str], str],
 ) -> ParsedFile:
-    """The file parsed with the grammar, indexed by node type, with its namespaces, imports and
-    value table, and the run's constants. With ``namespace_value``, the value of that name is one
-    namespace over the whole file, and the file has none when the value is absent."""
+    """The file parsed with the grammar, indexed by node type, with its namespaces, import tables
+    and value table, and the run's constants. With ``namespace_value``, the value of that name is
+    one namespace over the whole file, and the file has none when the value is absent."""
     tree = _parser(grammar.name.module, grammar.name.functions).parse(source)
     by_type: dict[str, list[Node]] = {}
     pending = [tree.root_node]
@@ -421,12 +439,14 @@ def parse_file(
         values=values,
         constants=constants,
     )
-    imports: dict[int, dict[str, str]] = {}
+    tables: dict[str, dict[int, dict[str, str]]] = {"": {}}
     for rule in grammar.imports:
+        imports = tables.setdefault(rule.table, {})
         for declaration in by_type.get(rule.declaration, []):
             block = parsed.block_at(declaration.start_byte)
             imports.setdefault(block, {}).update(_bound(declaration, rule, grammar, values))
-    return replace(parsed, imports=imports)
+    default = tables.pop("")
+    return replace(parsed, imports=default, named_imports=tables)
 
 
 def _bound_name(

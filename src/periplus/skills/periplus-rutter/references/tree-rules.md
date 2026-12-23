@@ -283,6 +283,15 @@ name no `name_matches` pattern captures is refused with exit 26.
   rutter, or the rule is not executed. `{argument: N, qualified: true}` reads a class name
   constant, as `Name::class`, as the full name of that class; the grammar lists such constants
   under `constant_access.names_scope`.
+- `imports_table: <name>` reads the import table an imports entry fills with `bind.table:
+  <name>`, in place of the default table, for the written name and the end's own steps. A
+  language with separate tables per kind, as PHP's `use function`, gets a second imports entry for
+  the same declaration with `table: function`, and the function-call end names it. Every end
+  without the key reads the default table. A table no entry fills is refused, exit 26. On a
+  template end, or an end from a call's argument, the key needs `resolve` or `fallback`, which
+  alone read it; without them it is refused, exit 26. Both
+  entries go in the rutter that owns the imports for that node type; the example is in
+  [Named import tables](https://github.com/camoa/periplus/blob/v0.14.1/docs/rutter-author-guide-imports.md#named-import-tables).
 - `match.encloses_for: [<pack>]` on a declaration rule makes its node the start of that pack's
   reference-rule edges written inside it, in place of copying those rules.
 
@@ -297,6 +306,47 @@ name no `name_matches` pattern captures is refused with exit 26.
   statement: list the node types the walk back may pass, and a comment as `{type, pattern}`.
 - One fire per item of a repeated child, docblock line or annotation entry is in
   [One fire per item](one-fire-per-item.md).
+
+## Code nested in a method or a nameless class
+
+A holder whose id is its full name gives what it holds that name as `enclosing_type`. A holder
+whose rule has no full name, or names `enclosing_type` in its id, gives its own id. Such a holder
+is a method made a holder with `body_child`, or an anonymous class. So a function in a method, or
+a member of an anonymous class, maps under the node the holder's rule made:
+
+```yaml
+- rule: anonymous_class
+  reads: file
+  in: [source]
+  match: {declaration: anonymous_class, name_child: body, body_child: declaration_list, filetype: php}
+  id: {from: enclosing_type, template: '{enclosing_type}@{line}'}
+  emits: [{node: {type: probe.class}}]
+  confidence: declared
+- rule: method
+  reads: file
+  in: [source]
+  match: {declaration: method_declaration, name_child: name, body_child: body, filetype: php}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{node: {type: probe.method}}]
+  confidence: declared
+```
+
+In `App\Box::run()`, `return new class { public function go() {} };` at line 12 maps
+`probe.class::App\Box::run@12` and `probe.method::App\Box::run@12::go`. A function declared in
+`run` maps under `App\Box::run`.
+
+Two nameless things on one line, as two arrow functions in one array, share `{line}`. Add
+`{column}` to the id, `'{enclosing_type}::closure@{line}:{column}'`, to give each its own node; see
+[`{column}`](one-fire-per-item.md#column).
+
+A match whose holder mints no id, such as a member of an anonymous class at the top of a file,
+lists `the id source enclosing_type is absent: the holder at line N mints no id`. A match with no
+holder lists nothing. A method that is a holder is also the nearest holder of its parameters. A
+parameter rule there reads the method's id as `enclosing_type` and has no `enclosing_method`; an
+id naming it lists `the id source enclosing_method is absent: no member of <holder> holds it`.
+Where methods are not holders, a holder in a method may name `enclosing_method`, as
+`'{enclosing_type}::{enclosing_method}::{declared_name}'` on a nested function, and hands that id
+to what it holds. The full example is in the author guide, at *Code nested in a method or in a nameless holder*.
 
 ## Grammar keys in a rutter you extend
 
