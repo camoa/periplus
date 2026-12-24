@@ -1,0 +1,352 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Routes. Each registration on an engine or a group whose path is one text literal is a gin.route
+# named <file>:<line>|<METHOD> <path>, the path as written, "" included:
+# - x.GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD and QUERY, and x.Any as ANY;
+# - x.Handle("METHOD", "/path", ...), and x.Handle(http.MethodGet, "/path", ...) with each
+#   net/http method constant;
+# - x.Match([]string{...}, "/path", ...) as MATCH, the methods not read;
+# - x.Static, StaticFS, StaticFile and StaticFileFS as STATIC, which serve files and take no
+#   handlers;
+# - x.NoRoute(...) and x.NoMethod(...) on an engine, as NOROUTE and NOMETHOD, with no path.
+# x is any name, so a method of the same name on a value of another type, as another router
+# library's GET, is read as a Gin route too. The method and the path are read from the id into
+# gin_method and gin_path. The handlers of a route are read in handlers.yaml, the engine or group
+# it is registered on in receivers.yaml.
+node_types:
+- name: gin.route
+  description: "a route registered on a Gin engine or group, named <file>:<line>|<METHOD> <path>; the path below the engine is gin_full_path"
+  id_namespace: gin.route
+  parent: gin.chain
+
+attributes:
+- {name: gin_method, on: [gin.route], description: "the HTTP method, as GET; ANY for Any, MATCH for Match, STATIC for a static file route, NOROUTE and NOMETHOD for those handlers"}
+- {name: gin_path, on: [gin.route], description: "the path as the registration writes it, relative to the group it is registered on"}
+
+rules:
+- rule: route_get
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+GET'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|GET {declared_name}'
+    normalize: [{replace: '\|GET \(\s*"', with: '|GET '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_post
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+POST'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|POST {declared_name}'
+    normalize: [{replace: '\|POST \(\s*"', with: '|POST '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_put
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+PUT'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PUT {declared_name}'
+    normalize: [{replace: '\|PUT \(\s*"', with: '|PUT '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_patch
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+PATCH'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PATCH {declared_name}'
+    normalize: [{replace: '\|PATCH \(\s*"', with: '|PATCH '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_delete
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+DELETE'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|DELETE {declared_name}'
+    normalize: [{replace: '\|DELETE \(\s*"', with: '|DELETE '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_options
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+OPTIONS'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|OPTIONS {declared_name}'
+    normalize: [{replace: '\|OPTIONS \(\s*"', with: '|OPTIONS '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_head
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+HEAD'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|HEAD {declared_name}'
+    normalize: [{replace: '\|HEAD \(\s*"', with: '|HEAD '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_query
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+QUERY'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|QUERY {declared_name}'
+    normalize: [{replace: '\|QUERY \(\s*"', with: '|QUERY '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_any
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Any'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|ANY {declared_name}'
+    normalize: [{replace: '\|ANY \(\s*"', with: '|ANY '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+# Handle with the method written as a text literal, then with each net/http method constant.
+- rule: route_handle
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*"[A-Z]+"\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|{declared_name}'
+    normalize: [{replace: '\|\(\s*"', with: '|'}, {replace: '"\s*,\s*"', with: ' '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_handle_get
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodGet\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|GET {declared_name}'
+    normalize: [{replace: '\|GET \(\s*http\.MethodGet\s*,\s*"', with: '|GET '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_handle_post
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodPost\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|POST {declared_name}'
+    normalize: [{replace: '\|POST \(\s*http\.MethodPost\s*,\s*"', with: '|POST '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_handle_put
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodPut\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PUT {declared_name}'
+    normalize: [{replace: '\|PUT \(\s*http\.MethodPut\s*,\s*"', with: '|PUT '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_handle_patch
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodPatch\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PATCH {declared_name}'
+    normalize: [{replace: '\|PATCH \(\s*http\.MethodPatch\s*,\s*"', with: '|PATCH '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_handle_delete
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodDelete\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|DELETE {declared_name}'
+    normalize: [{replace: '\|DELETE \(\s*http\.MethodDelete\s*,\s*"', with: '|DELETE '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_handle_options
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodOptions\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|OPTIONS {declared_name}'
+    normalize: [{replace: '\|OPTIONS \(\s*http\.MethodOptions\s*,\s*"', with: '|OPTIONS '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_handle_head
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodHead\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|HEAD {declared_name}'
+    normalize: [{replace: '\|HEAD \(\s*http\.MethodHead\s*,\s*"', with: '|HEAD '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_handle_connect
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodConnect\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|CONNECT {declared_name}'
+    normalize: [{replace: '\|CONNECT \(\s*http\.MethodConnect\s*,\s*"', with: '|CONNECT '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_handle_trace
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodTrace\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|TRACE {declared_name}'
+    normalize: [{replace: '\|TRACE \(\s*http\.MethodTrace\s*,\s*"', with: '|TRACE '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: route_match
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Match'}}, {name_matches: '(?s)\(\s*\[\]string\s*\{[^}]*\}\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|MATCH {declared_name}'
+    normalize: [{replace: '\|MATCH \(\s*\[\]string\s*\{[^}]*\}\s*,\s*"', with: '|MATCH '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+# Static, StaticFS, StaticFile and StaticFileFS serve files from a folder or one file.
+- rule: route_static
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?:Static|StaticFS|StaticFile|StaticFileFS)'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|STATIC {declared_name}'
+    normalize: [{replace: '\|STATIC \(\s*"', with: '|STATIC '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: noroute
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+NoRoute'}]}
+  id: {from: go_file, template: '{go_file}:{line}|NOROUTE'}
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+- rule: nomethod
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+NoMethod'}]}
+  id: {from: go_file, template: '{go_file}:{line}|NOMETHOD'}
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+# The method and the path, read from the route's id.
+- rule: route_method
+  reads: map
+  match:
+    node_type: gin.route
+    where: [{id_matches: '^gin\.route::[^|]+\|(?<method>[A-Z]+)(?: .*)?$'}]
+  emits: [{attribute: {name: gin_method, template: '{method}'}}]
+  confidence: declared
+- rule: route_path
+  reads: map
+  match:
+    node_type: gin.route
+    where: [{id_matches: '^gin\.route::[^|]+\|[A-Z]+ (?<path>.*)$'}]
+  emits: [{attribute: {name: gin_path, template: '{path}'}}]
+  confidence: declared

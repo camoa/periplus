@@ -1,0 +1,94 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Action and filter hooks the site's code fires. Each do_action, do_action_ref_array,
+# do_action_deprecated, apply_filters, apply_filters_ref_array and apply_filters_deprecated call
+# whose first argument is a text literal gives the hook node a location there, and the function or
+# method that fires it a wp_fires_hook edge. A first argument built at run time,
+# "acme_status_{$status}", 'activate_' . $file or $hook, gives a hook node named by the argument
+# as written, marked resolution runtime; two places that write the same expression share that
+# node. The callbacks are in rules/hook_callbacks.yaml.
+
+node_types:
+- name: wp.hook
+  description: "a WordPress action or filter hook, named by the text the code that fires or adds it writes; a name built at run time is the argument as written, marked resolution runtime"
+  id_namespace: wp.hook
+
+edge_kinds:
+- kind: wp_fires_hook
+  cause: from
+  description: "the function or method fires that hook with do_action or apply_filters, or one of their _ref_array and _deprecated forms"
+  from: [php.function, php.method]
+  to: wp.hook
+
+rules:
+
+# A first argument that is one text literal, single or double quoted with no $ in it.
+- rule: hook_fired
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - &fire_name {name_matches: {child: function, pattern: '\\?(?:do_action(?:_ref_array|_deprecated)?|apply_filters(?:_ref_array|_deprecated)?)'}}
+    - &literal_first {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\$]|\\.)*")\s*[,)].*'}}
+  id: {from: {argument: 0}}
+  emits: [{node: {type: wp.hook}}]
+  confidence: declared
+
+- rule: hook_fired_in
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [*fire_name, *literal_first]
+  emits: [{edge: {kind: wp_fires_hook, from: enclosing_declaration, to: {from: {argument: 0}, types: [wp.hook]}}}]
+  confidence: declared
+
+# Any other first argument, read up to its comma: the hook's name is decided at run time.
+- rule: hook_fired_runtime
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where: [*fire_name]
+  id: &runtime_id
+    from: declared_name
+    pattern: &runtime_first '(?s)^\(\s*(?=\S)(?!(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\$]|\\.)*")\s*[,)])(?<rt>(?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))+?)\s*[,)].*$'
+    template: '{rt}'
+  emits: &runtime_node
+  - node: {type: wp.hook}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+
+- rule: hook_fired_runtime_in
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [*fire_name, {name_matches: {child: arguments, pattern: *runtime_first}}]
+  emits: [{edge: {kind: wp_fires_hook, from: enclosing_declaration, to: {template: '{rt}', types: [wp.hook]}}}]
+  confidence: declared
+
+# A hook name add_action or add_filter builds at run time keeps a node of its own at the call, so its
+# callbacks are joined to it. A literal name gets no node here: a hook the site's code fires is the
+# node above, one core fires is a boundary node pack.yaml lists, and any other, as a hook a plugin
+# from elsewhere fires, ends at an unknown boundary (rules/hook_callbacks.yaml).
+- rule: hook_added_runtime
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where: [{name_matches: {child: function, pattern: '\\?add_(?:action|filter)'}}]
+  id: *runtime_id
+  emits: *runtime_node
+  confidence: declared

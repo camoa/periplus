@@ -1,0 +1,24 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The model a policy is for, by Laravel's naming convention: App\Policies\AlbumPolicy is for
+# App\Models\Album, the policy's namespace with Policies replaced by Models and the name less
+# Policy. Inferred, and only when the map holds that model; a policy for another model, named in
+# a $policies array or Gate::policy(), gets no edge.
+
+edge_kinds:
+- kind: laravel_policy_for
+  cause: none
+  description: "the policy authorizes actions on that model, found by the policy's name"
+  from: laravel.policy
+  to: laravel.model
+
+rules:
+
+- rule: policy_for_model
+  reads: map
+  match:
+    node_type: laravel.policy
+    where: [{id_matches: '^laravel\.policy::(?<ns>(?:[\w\\]+\\)?)Policies\\(?<sub>(?:\w+\\)*)(?<model>\w+)Policy$'}]
+    follow: [{node: 'laravel.model::{ns}Models\{sub}{model}'}]
+  emits: [{edge: {kind: laravel_policy_for, from: this_node, to: matched_node}}]
+  confidence: inferred

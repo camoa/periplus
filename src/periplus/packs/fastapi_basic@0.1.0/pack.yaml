@@ -1,0 +1,476 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# What it maps, and what it does not map yet.
+# The basic FastAPI pack maps, beside python_basic's modules, classes, functions and calls:
+# - each application, app = FastAPI(...), and router, router = APIRouter(...), in a module or in a
+#   function, with a router's prefix= and tags= (rules/app.yaml);
+# - each path operation, @x.get(), .post(), .put(), .delete(), .patch(), .options(), .head(),
+#   .trace() or .api_route() on a function, at module level or nested in a factory, and
+#   @x.websocket() and @x.websocket_route(), with its path and methods, joined to the endpoint
+#   function and to the application or router the object before the dot holds (rules/routes.yaml);
+#   and x.add_api_route(), add_route(), add_api_websocket_route() and add_websocket_route() calls
+#   (rules/route_calls.yaml);
+# - each include_router(), from the application or router to the router it includes, with its
+#   prefix= (rules/includes.yaml), and the full path a client calls, where every prefix on the way
+#   is a string (rules/paths.yaml);
+# - dependencies: Depends() and Security() in parameters, as a default or in Annotated[], in a
+#   decorator's dependencies=[...], in a module-level FastAPI() or APIRouter() call, Depends() with
+#   no argument naming the annotated class, and a module-level Annotated alias, each joined to the
+#   function, class or variable it names, and through an alias to each function that uses it
+#   (rules/dependencies.yaml);
+# - response_model=, and a return annotation that names a model, and request bodies, an endpoint
+#   parameter annotated by a model (rules/models.yaml); models, settings classes, middleware
+#   classes and custom route classes typed by the base they descend from (rules/classes.yaml);
+# - exception handlers, middleware functions and startup and shutdown handlers by decorator, by
+#   keyword (lifespan=, on_startup=, on_shutdown=) and by call (add_exception_handler(),
+#   add_event_handler()), each joined to its application or router or to the code that registers
+#   it, an exception handler to the exception class it handles (rules/handlers.yaml);
+# - add_middleware() and FastAPI(middleware=[Middleware(...)]) to the middleware class
+#   (rules/middleware.yaml); background_tasks.add_task(f) to f (rules/background.yaml);
+# - templates below every templates folder, with their {% extends %} and {% include %}, and the
+#   templates TemplateResponse() and get_template() name (rules/templates.yaml).
+# A name of FastAPI or Starlette ends at a boundary node; a library's name, as sqlmodel.select,
+# ends unresolved.
+#
+# Not mapped yet:
+# - A path, a template or a prefix that is not a string literal gives no node or no full path; a
+#   prefix written as a name is kept as written on the fastapi_includes edge.
+# - Only the first decorator of a function is read for exception handlers, middleware functions
+#   and event handlers, and for a path operation nested in a factory; a module-level function's
+#   path operation decorators are all read.
+# - An application or router held in a class attribute, or created by a helper that returns it,
+#   gives no route_on or includes edge. include_router() and add_middleware() join only an object
+#   the calling module or function assigns. dependencies=[...] of include_router(), and keywords
+#   of a FastAPI() or APIRouter() call written inside a function, are not read.
+# - An Annotated alias written over several lines, a dependency inside a subscript other than
+#   Annotated, and a parameter annotation python_basic does not read, as list[Item] or a string,
+#   give no dependency or request body edge. A request body named only by Body(), Form() or File()
+#   is not told apart from a model parameter.
+# - add_api_route() and its kin join only an endpoint the module itself defines; methods= is read
+#   only on the call's first line. exception_handlers={...} of FastAPI() is not read, and a handler
+#   add_exception_handler() registers gets no fastapi_handles mark.
+# - app.mount(), app.frontend(), generate_unique_id_function=, response_class= and
+#   dependency_overrides give no edge; a template rendered with Jinja directly, outside a
+#   templates folder, gives no template node.
+# - add_task() is read by its method name, on any object.
+#
+# Settings to know:
+# - The pack reads every folder python_basic reads; templates are found below any folder named
+#   templates. To read templates elsewhere, set fastapi_templates in .periplus/settings.yml.
+
+# A FastAPI application: its applications, routers, path operations, dependencies, models,
+# exception handlers, middleware, lifespan and event handlers, background tasks and templates, on
+# top of python_basic's modules, classes, functions and calls.
+pack: fastapi_basic
+version: 0.1.0
+depends: [python_basic]
+
+# Detected by a requirements file or a pyproject that names FastAPI, or by a module at the project
+# folder, in a package one folder down, or in a package one folder further, that imports fastapi.
+detect:
+  any_of:
+    - path: requirements.txt
+      contains: fastapi
+    - path: requirements.txt
+      contains: FastAPI
+    - path: pyproject.toml
+      contains: '"fastapi'
+    - path: "*.py"
+      contains: "from fastapi import"
+    - path: "*.py"
+      contains: "import fastapi"
+    - path: "*/main.py"
+      contains: "from fastapi import"
+    - path: "*/*/main.py"
+      contains: "from fastapi import"
+    - path: "src/*/main.py"
+      contains: "from fastapi import"
+
+folders:
+  # Every templates folder at any depth, read with all below it; Jinja2Templates(directory=...)
+  # names the folder at run time.
+  fastapi_templates: ./**/templates/**
+
+# python_basic's grammar, pinned again so that this pack may add the keys that read a call's
+# arguments, as flask_basic and django_basic add them.
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: python
+  grammar_version: "0.25.0"
+
+identity:
+  call_arguments: arguments
+  call_literals: [string]
+  call_literal_content: [string_content]
+  call_literal_delimiters: [string_start, string_end]
+
+files:
+  extends: python_basic
+  types:
+    python: {endings: [py], reader: tree}
+    python_text:
+      endings: [py]
+      reader: text
+      spans:
+      # One module-level app = FastAPI(...) call, to its closing parenthesis; var is the name.
+      - name: fastapi_app_call
+        open: '(?m)^(?<var>[A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=[ \t]*(?:fastapi\.)?(?:applications\.)?FastAPI(?=\()'
+        balance: ['(', ')']
+      # One module-level router = APIRouter(...) call, to its closing parenthesis.
+      - name: fastapi_router_call
+        open: '(?m)^(?<var>[A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=[ \t]*(?:fastapi\.)?(?:routing\.)?APIRouter(?=\()'
+        balance: ['(', ')']
+    # A template below any templates folder, named as Jinja's loader finds it: its path below the
+    # first templates folder of its path. {# #} hides a tag, and so does {% raw %}. Named wp_html
+    # and flask_template, the names wordpress_basic, django_basic and flask_basic give these
+    # endings, since two types of different names may not claim one ending.
+    wp_html:
+      endings: [html]
+      reader: text
+      path_values: &template_path
+        fastapi_template:
+          pattern: '^(?:.*?/)?templates/(?<name>.+)$'
+          template: '{name}'
+      sections: &template_sections
+      - name: jinja_comment
+        open: '\{#'
+        close: '#\}'
+      - name: jinja_raw
+        open: '\{%-?\s*raw\s*-?%\}'
+        close: '\{%-?\s*endraw\s*-?%\}'
+    flask_template:
+      endings: [jinja, jinja2, j2]
+      reader: text
+      path_values: *template_path
+      sections: *template_sections
+
+tables:
+  # The HTTP method each path operation decorator of FastAPI and APIRouter answers.
+  fastapi_verb_methods: {get: GET, post: POST, put: PUT, delete: DELETE, patch: PATCH,
+    options: OPTIONS, head: HEAD, trace: TRACE}
+
+# FastAPI's own modules, classes and functions an application builds on and the map never reads,
+# at the package that re-exports each and at the module that defines it, as fastapi.Depends and
+# fastapi.param_functions.Depends. Read from the source of FastAPI 0.168: the names
+# fastapi/__init__.py exports, and the public names of its public modules, the internal helpers of
+# fastapi.dependencies.utils, fastapi.routing and fastapi.openapi.utils left out. A class of the
+# application that descends from APIRoute is a custom route class.
+boundary:
+  fastapi:
+    type: py.external
+    ancestry: [py_inherits]
+    names:
+      fastapi: ~
+      fastapi.APIRouter: ~
+      fastapi.BackgroundTasks: ~
+      fastapi.Body: ~
+      fastapi.Cookie: ~
+      fastapi.Depends: ~
+      fastapi.FastAPI: ~
+      fastapi.File: ~
+      fastapi.Form: ~
+      fastapi.HTTPException: ~
+      fastapi.Header: ~
+      fastapi.Path: ~
+      fastapi.Query: ~
+      fastapi.Request: ~
+      fastapi.Response: ~
+      fastapi.Security: ~
+      fastapi.UploadFile: ~
+      fastapi.WebSocket: ~
+      fastapi.WebSocketDisconnect: ~
+      fastapi.WebSocketException: ~
+      fastapi.applications: ~
+      fastapi.applications.FastAPI: ~
+      fastapi.background: ~
+      fastapi.background.BackgroundTasks: ~
+      fastapi.cli: ~
+      fastapi.concurrency: ~
+      fastapi.concurrency.asynccontextmanager: ~
+      fastapi.concurrency.contextmanager_in_threadpool: ~
+      fastapi.concurrency.iterate_in_threadpool: ~
+      fastapi.concurrency.run_in_threadpool: ~
+      fastapi.concurrency.run_until_first_complete: ~
+      fastapi.datastructures: ~
+      fastapi.datastructures.Address: ~
+      fastapi.datastructures.Default: ~
+      fastapi.datastructures.DefaultPlaceholder: ~
+      fastapi.datastructures.FormData: ~
+      fastapi.datastructures.Headers: ~
+      fastapi.datastructures.QueryParams: ~
+      fastapi.datastructures.State: ~
+      fastapi.datastructures.URL: ~
+      fastapi.datastructures.UploadFile: ~
+      fastapi.dependencies: ~
+      fastapi.dependencies.models: ~
+      fastapi.dependencies.utils: ~
+      fastapi.encoders: ~
+      fastapi.encoders.decimal_encoder: ~
+      fastapi.encoders.isoformat: ~
+      fastapi.encoders.jsonable_encoder: ~
+      fastapi.exception_handlers: ~
+      fastapi.exception_handlers.http_exception_handler: ~
+      fastapi.exception_handlers.request_validation_exception_handler: ~
+      fastapi.exception_handlers.websocket_request_validation_exception_handler: ~
+      fastapi.exceptions: ~
+      fastapi.exceptions.DependencyScopeError: ~
+      fastapi.exceptions.EndpointContext: ~
+      fastapi.exceptions.FastAPIDeprecationWarning: ~
+      fastapi.exceptions.FastAPIError: ~
+      fastapi.exceptions.HTTPException: ~
+      fastapi.exceptions.PydanticV1NotSupportedError: ~
+      fastapi.exceptions.RequestValidationError: ~
+      fastapi.exceptions.ResponseValidationError: ~
+      fastapi.exceptions.ValidationException: ~
+      fastapi.exceptions.WebSocketException: ~
+      fastapi.exceptions.WebSocketRequestValidationError: ~
+      fastapi.logger: ~
+      fastapi.middleware: ~
+      fastapi.middleware.Middleware: ~
+      fastapi.middleware.asyncexitstack: ~
+      fastapi.middleware.asyncexitstack.AsyncExitStackMiddleware: ~
+      fastapi.middleware.cors: ~
+      fastapi.middleware.cors.CORSMiddleware: ~
+      fastapi.middleware.gzip: ~
+      fastapi.middleware.gzip.GZipMiddleware: ~
+      fastapi.middleware.httpsredirect: ~
+      fastapi.middleware.httpsredirect.HTTPSRedirectMiddleware: ~
+      fastapi.middleware.trustedhost: ~
+      fastapi.middleware.trustedhost.TrustedHostMiddleware: ~
+      fastapi.middleware.wsgi: ~
+      fastapi.middleware.wsgi.WSGIMiddleware: ~
+      fastapi.openapi: ~
+      fastapi.openapi.constants: ~
+      fastapi.openapi.docs: ~
+      fastapi.openapi.docs.get_redoc_html: ~
+      fastapi.openapi.docs.get_swagger_ui_html: ~
+      fastapi.openapi.docs.get_swagger_ui_oauth2_redirect_html: ~
+      fastapi.openapi.models: ~
+      fastapi.openapi.models.APIKey: ~
+      fastapi.openapi.models.APIKeyIn: ~
+      fastapi.openapi.models.BaseModelWithConfig: ~
+      fastapi.openapi.models.Components: ~
+      fastapi.openapi.models.Contact: ~
+      fastapi.openapi.models.Discriminator: ~
+      fastapi.openapi.models.Encoding: ~
+      fastapi.openapi.models.Example: ~
+      fastapi.openapi.models.ExternalDocumentation: ~
+      fastapi.openapi.models.HTTPBase: ~
+      fastapi.openapi.models.HTTPBearer: ~
+      fastapi.openapi.models.Header: ~
+      fastapi.openapi.models.Info: ~
+      fastapi.openapi.models.License: ~
+      fastapi.openapi.models.Link: ~
+      fastapi.openapi.models.MediaType: ~
+      fastapi.openapi.models.OAuth2: ~
+      fastapi.openapi.models.OAuthFlow: ~
+      fastapi.openapi.models.OAuthFlowAuthorizationCode: ~
+      fastapi.openapi.models.OAuthFlowClientCredentials: ~
+      fastapi.openapi.models.OAuthFlowImplicit: ~
+      fastapi.openapi.models.OAuthFlowPassword: ~
+      fastapi.openapi.models.OAuthFlows: ~
+      fastapi.openapi.models.OpenAPI: ~
+      fastapi.openapi.models.OpenIdConnect: ~
+      fastapi.openapi.models.Operation: ~
+      fastapi.openapi.models.Parameter: ~
+      fastapi.openapi.models.ParameterBase: ~
+      fastapi.openapi.models.ParameterInType: ~
+      fastapi.openapi.models.PathItem: ~
+      fastapi.openapi.models.Reference: ~
+      fastapi.openapi.models.RequestBody: ~
+      fastapi.openapi.models.Response: ~
+      fastapi.openapi.models.Schema: ~
+      fastapi.openapi.models.SecurityBase: ~
+      fastapi.openapi.models.SecuritySchemeType: ~
+      fastapi.openapi.models.Server: ~
+      fastapi.openapi.models.ServerVariable: ~
+      fastapi.openapi.models.Tag: ~
+      fastapi.openapi.models.XML: ~
+      fastapi.openapi.utils: ~
+      fastapi.openapi.utils.get_openapi: ~
+      fastapi.param_functions: ~
+      fastapi.param_functions.Body: ~
+      fastapi.param_functions.Cookie: ~
+      fastapi.param_functions.Depends: ~
+      fastapi.param_functions.File: ~
+      fastapi.param_functions.Form: ~
+      fastapi.param_functions.Header: ~
+      fastapi.param_functions.Path: ~
+      fastapi.param_functions.Query: ~
+      fastapi.param_functions.Security: ~
+      fastapi.params: ~
+      fastapi.params.Body: ~
+      fastapi.params.Cookie: ~
+      fastapi.params.Depends: ~
+      fastapi.params.File: ~
+      fastapi.params.Form: ~
+      fastapi.params.Header: ~
+      fastapi.params.Param: ~
+      fastapi.params.ParamTypes: ~
+      fastapi.params.Path: ~
+      fastapi.params.Query: ~
+      fastapi.params.Security: ~
+      fastapi.requests: ~
+      fastapi.requests.HTTPConnection: ~
+      fastapi.requests.Request: ~
+      fastapi.responses: ~
+      fastapi.responses.EventSourceResponse: ~
+      fastapi.responses.FileResponse: ~
+      fastapi.responses.HTMLResponse: ~
+      fastapi.responses.JSONResponse: ~
+      fastapi.responses.ORJSONResponse: ~
+      fastapi.responses.PlainTextResponse: ~
+      fastapi.responses.RedirectResponse: ~
+      fastapi.responses.Response: ~
+      fastapi.responses.StreamingResponse: ~
+      fastapi.responses.UJSONResponse: ~
+      fastapi.routing: ~
+      fastapi.routing.APIRoute: fastapi.route_class
+      fastapi.routing.APIRouter: ~
+      fastapi.routing.APIWebSocketRoute: ~
+      fastapi.routing.Mount: ~
+      fastapi.routing.RouteContext: ~
+      fastapi.security: ~
+      fastapi.security.APIKeyCookie: ~
+      fastapi.security.APIKeyHeader: ~
+      fastapi.security.APIKeyQuery: ~
+      fastapi.security.HTTPAuthorizationCredentials: ~
+      fastapi.security.HTTPBasic: ~
+      fastapi.security.HTTPBasicCredentials: ~
+      fastapi.security.HTTPBearer: ~
+      fastapi.security.HTTPDigest: ~
+      fastapi.security.OAuth2: ~
+      fastapi.security.OAuth2AuthorizationCodeBearer: ~
+      fastapi.security.OAuth2PasswordBearer: ~
+      fastapi.security.OAuth2PasswordRequestForm: ~
+      fastapi.security.OAuth2PasswordRequestFormStrict: ~
+      fastapi.security.OpenIdConnect: ~
+      fastapi.security.SecurityScopes: ~
+      fastapi.security.api_key: ~
+      fastapi.security.api_key.APIKeyBase: ~
+      fastapi.security.api_key.APIKeyCookie: ~
+      fastapi.security.api_key.APIKeyHeader: ~
+      fastapi.security.api_key.APIKeyQuery: ~
+      fastapi.security.base: ~
+      fastapi.security.base.SecurityBase: ~
+      fastapi.security.http: ~
+      fastapi.security.http.HTTPAuthorizationCredentials: ~
+      fastapi.security.http.HTTPBase: ~
+      fastapi.security.http.HTTPBasic: ~
+      fastapi.security.http.HTTPBasicCredentials: ~
+      fastapi.security.http.HTTPBearer: ~
+      fastapi.security.http.HTTPDigest: ~
+      fastapi.security.oauth2: ~
+      fastapi.security.oauth2.OAuth2: ~
+      fastapi.security.oauth2.OAuth2AuthorizationCodeBearer: ~
+      fastapi.security.oauth2.OAuth2PasswordBearer: ~
+      fastapi.security.oauth2.OAuth2PasswordRequestForm: ~
+      fastapi.security.oauth2.OAuth2PasswordRequestFormStrict: ~
+      fastapi.security.oauth2.SecurityScopes: ~
+      fastapi.security.open_id_connect_url: ~
+      fastapi.security.open_id_connect_url.OpenIdConnect: ~
+      fastapi.security.utils: ~
+      fastapi.security.utils.get_authorization_scheme_param: ~
+      fastapi.sse: ~
+      fastapi.sse.EventSourceResponse: ~
+      fastapi.sse.ServerSentEvent: ~
+      fastapi.sse.format_sse_event: ~
+      fastapi.staticfiles: ~
+      fastapi.staticfiles.StaticFiles: ~
+      fastapi.status: ~
+      fastapi.templating: ~
+      fastapi.templating.Jinja2Templates: ~
+      fastapi.testclient: ~
+      fastapi.testclient.TestClient: ~
+      fastapi.types: ~
+      fastapi.utils: ~
+      fastapi.websockets: ~
+      fastapi.websockets.WebSocket: ~
+      fastapi.websockets.WebSocketDisconnect: ~
+      fastapi.websockets.WebSocketState: ~
+  # Starlette, which FastAPI is built on and re-exports: the names FastAPI's own source imports
+  # from it, which an application imports from starlette directly too. A class that descends from
+  # BaseHTTPMiddleware is a middleware class.
+  starlette:
+    type: py.external
+    ancestry: [py_inherits]
+    names:
+      starlette: ~
+      starlette.applications: ~
+      starlette.applications.Starlette: ~
+      starlette.background: ~
+      starlette.background.BackgroundTasks: ~
+      starlette.concurrency: ~
+      starlette.concurrency.iterate_in_threadpool: ~
+      starlette.concurrency.run_in_threadpool: ~
+      starlette.datastructures: ~
+      starlette.datastructures.Address: ~
+      starlette.datastructures.FormData: ~
+      starlette.datastructures.Headers: ~
+      starlette.datastructures.ImmutableMultiDict: ~
+      starlette.datastructures.QueryParams: ~
+      starlette.datastructures.State: ~
+      starlette.datastructures.URL: ~
+      starlette.datastructures.URLPath: ~
+      starlette.datastructures.UploadFile: ~
+      starlette.exceptions: ~
+      starlette.exceptions.HTTPException: ~
+      starlette.exceptions.WebSocketException: ~
+      starlette.middleware: ~
+      starlette.middleware.Middleware: ~
+      starlette.middleware.base: ~
+      starlette.middleware.base.BaseHTTPMiddleware: fastapi.middleware_class
+      starlette.middleware.cors: ~
+      starlette.middleware.cors.CORSMiddleware: ~
+      starlette.middleware.errors: ~
+      starlette.middleware.errors.ServerErrorMiddleware: ~
+      starlette.middleware.exceptions: ~
+      starlette.middleware.exceptions.ExceptionMiddleware: ~
+      starlette.middleware.gzip: ~
+      starlette.middleware.gzip.GZipMiddleware: ~
+      starlette.middleware.httpsredirect: ~
+      starlette.middleware.httpsredirect.HTTPSRedirectMiddleware: ~
+      starlette.middleware.trustedhost: ~
+      starlette.middleware.trustedhost.TrustedHostMiddleware: ~
+      starlette.middleware.wsgi: ~
+      starlette.middleware.wsgi.WSGIMiddleware: ~
+      starlette.requests: ~
+      starlette.requests.HTTPConnection: ~
+      starlette.requests.Request: ~
+      starlette.responses: ~
+      starlette.responses.FileResponse: ~
+      starlette.responses.HTMLResponse: ~
+      starlette.responses.JSONResponse: ~
+      starlette.responses.PlainTextResponse: ~
+      starlette.responses.RedirectResponse: ~
+      starlette.responses.Response: ~
+      starlette.responses.StreamingResponse: ~
+      starlette.routing: ~
+      starlette.routing.BaseRoute: ~
+      starlette.routing.Mount: ~
+      starlette.staticfiles: ~
+      starlette.staticfiles.StaticFiles: ~
+      starlette.status: ~
+      starlette.templating: ~
+      starlette.templating.Jinja2Templates: ~
+      starlette.testclient: ~
+      starlette.testclient.TestClient: ~
+      starlette.types: ~
+      starlette.websockets: ~
+      starlette.websockets.WebSocket: ~
+      starlette.websockets.WebSocketDisconnect: ~
+      starlette.websockets.WebSocketState: ~
+  # The model bases FastAPI reads request bodies and responses with: Pydantic's BaseModel and
+  # RootModel, SQLModel's SQLModel, and pydantic-settings' BaseSettings, the settings class FastAPI's
+  # documentation configures an application with. A class that descends from one is a model, or
+  # a settings class.
+  fastapi_models:
+    type: py.external
+    ancestry: [py_inherits]
+    names:
+      pydantic.BaseModel: fastapi.model
+      pydantic.RootModel: fastapi.model
+      pydantic.main.BaseModel: fastapi.model
+      sqlmodel.SQLModel: fastapi.model
+      pydantic_settings.BaseSettings: fastapi.settings

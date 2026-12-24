@@ -1,0 +1,537 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Request hooks, error handlers, context processors and template helpers, from the decorators a
+# Scaffold, an application or a blueprint exposes, bare as @bp.before_app_request or called as
+# @app.errorhandler(404). The decorated function takes a type, and its flask_hook attribute names
+# the decorator. The object the decorator is written on joins by flask_hooks to the application
+# or blueprint it holds, as a route's does. The call forms, app.before_request(f),
+# app.register_error_handler(404, f), app.teardown_appcontext(f) or app.add_template_filter(f),
+# give flask_registers_handler from the code that calls them to the function they name, the
+# module's own, one nested in the calling function, or one an import binds; the function then takes
+# the type the decorator form gives, and register_error_handler()'s code becomes its flask_handles.
+node_types:
+
+- name: flask.request_hook
+  description: "a function a request or app-context hook runs, as before_request, teardown_appcontext or url_defaults, their app_ forms, or the removed before_first_request"
+  parent: py.function
+
+- name: flask.error_handler
+  description: "a function an errorhandler() or app_errorhandler() decorator registers for an HTTP code or an exception class"
+  parent: py.function
+
+- name: flask.context_processor
+  description: "a function whose return values reach every template, context_processor or app_context_processor, or the flask shell, shell_context_processor"
+  parent: py.function
+
+- name: flask.template_helper
+  description: "a Jinja filter, test or global: template_filter, template_test, template_global or their app_ forms"
+  parent: py.function
+
+- name: flask.setup_function
+  description: "a function a blueprint runs when it is registered, record or record_once"
+  parent: py.function
+
+- name: flask.hook_ref
+  description: "internal: a hook decorator as written, <object>|<decorator>"
+  id_namespace: flask.hook_ref
+  internal: true
+
+- name: flask.handler_ref
+  description: "internal: a hook registered by a call, <method>|<function as written>"
+  id_namespace: flask.handler_ref
+  internal: true
+
+edge_kinds:
+
+- kind: flask_hooks
+  cause: to
+  description: "the application or blueprint runs the function as the hook its decorator names; hook is the decorator"
+  from: py.name
+  to: flask.scaffold
+
+- kind: flask_registers_handler
+  cause: from
+  description: "the code registers that function as a hook, error handler or template helper by a call, as app.before_request(f); hook is the method called"
+  from: py.name
+  to: py.name
+
+- kind: flask_names_hook
+  cause: from
+  description: "internal step: the function's hook decorator is written on that object"
+  from: py.name
+  to: flask.hook_ref
+
+- kind: flask_names_handler
+  cause: from
+  description: "internal step: the code registers the function written so"
+  from: py.name
+  to: flask.handler_ref
+
+edge_attributes:
+- {name: flask_hook, on: [flask_hooks, flask_registers_handler], description: "the decorator or method that registers the function, as before_request or errorhandler"}
+- {name: flask_handles, on: [flask_names_handler], description: "the HTTP code or exception class register_error_handler() is given, as written"}
+
+attributes:
+- {name: flask_hook, on: [py.function], description: "the Flask decorator that registers the function, as before_app_request"}
+- {name: flask_handles, on: [flask.error_handler], description: "the HTTP code or exception class the error handler is for, as written"}
+- {name: flask_template_name, on: [flask.template_helper], description: "the name a template uses for the helper, when its decorator gives one"}
+- {name: flask_endpoint, on: [flask.view], description: "the endpoint @x.endpoint('name') registers the function for"}
+
+rules:
+
+- rule: request_hook
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: &top [{has_child: function_definition}, {not_within: [class_definition, function_definition]}]
+    each: {child: [decorator], of: [decorator], pattern: &request_hook '(?s)@(?:[A-Za-z_]\w*\.)+(?<hook>before_request|after_request|teardown_request|before_app_request|after_app_request|teardown_app_request|teardown_appcontext|before_first_request|url_value_preprocessor|app_url_value_preprocessor|url_defaults|app_url_defaults)(?:[ \t]*#[^\n]*)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.request_hook}}, {attribute: {name: flask_hook, template: '{hook}'}}]
+  confidence: declared
+
+- rule: request_hook_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: &nested [{has_child: function_definition}, {within: [function_definition]}, {not_within: [class_definition]}]
+    each: {child: [decorator], of: [decorator], pattern: *request_hook}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: flask.request_hook}}, {attribute: {name: flask_hook, template: '{hook}'}}]
+  confidence: declared
+
+- rule: context_processor
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: &context_processor '(?s)@(?:[A-Za-z_]\w*\.)+(?<hook>context_processor|app_context_processor|shell_context_processor)(?:\(\s*\))?(?:[ \t]*#[^\n]*)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.context_processor}}, {attribute: {name: flask_hook, template: '{hook}'}}]
+  confidence: declared
+
+- rule: context_processor_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *context_processor}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: flask.context_processor}}, {attribute: {name: flask_hook, template: '{hook}'}}]
+  confidence: declared
+
+- rule: error_handler
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: &error_handler '(?s)@(?:[A-Za-z_]\w*\.)+(?<hook>errorhandler|app_errorhandler)\(.*'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.error_handler}}, {attribute: {name: flask_hook, template: '{hook}'}}]
+  confidence: declared
+
+- rule: error_handler_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *error_handler}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: flask.error_handler}}, {attribute: {name: flask_hook, template: '{hook}'}}]
+  confidence: declared
+
+- rule: error_handler_handles
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: &handles '(?s)@(?:[A-Za-z_]\w*\.)+(?:errorhandler|app_errorhandler)\(\s*(?<code>[A-Za-z_0-9][\w.]*)\s*\)(?:[ \t]*#[^\n]*)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.error_handler}}, {attribute: {name: flask_handles, template: '{code}'}}]
+  confidence: declared
+
+- rule: error_handler_handles_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *handles}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: flask.error_handler}}, {attribute: {name: flask_handles, template: '{code}'}}]
+  confidence: declared
+
+- rule: template_helper
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: &template_helper '(?s)@(?:[A-Za-z_]\w*\.)+(?<hook>(?:app_)?template_(?:filter|test|global))(?:\(.*)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.template_helper}}, {attribute: {name: flask_hook, template: '{hook}'}}]
+  confidence: declared
+
+- rule: template_helper_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *template_helper}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: flask.template_helper}}, {attribute: {name: flask_hook, template: '{hook}'}}]
+  confidence: declared
+
+- rule: template_helper_name
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: &helper_name '(?s)@(?:[A-Za-z_]\w*\.)+(?:app_)?template_(?:filter|test|global)\(\s*(?:name\s*=\s*)?[rR]?["''](?<helper>[^"''\\\n]+)["''].*'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.template_helper}}, {attribute: {name: flask_template_name, template: '{helper}'}}]
+  confidence: declared
+
+- rule: template_helper_name_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *helper_name}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: flask.template_helper}}, {attribute: {name: flask_template_name, template: '{helper}'}}]
+  confidence: declared
+
+- rule: setup_function
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: '(?s)@(?:[A-Za-z_]\w*\.)+(?<hook>record|record_once)(?:[ \t]*#[^\n]*)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.setup_function}}, {attribute: {name: flask_hook, template: '{hook}'}}]
+  confidence: declared
+
+# @x.endpoint('name'): the function is the view of that endpoint.
+- rule: endpoint_view
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: &endpoint_view '(?s)@(?:[A-Za-z_]\w*\.)+endpoint\(\s*[rR]?["''](?<ep>[A-Za-z_][\w.]*)["'']\s*\)(?:[ \t]*#[^\n]*)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.view}}, {attribute: {name: flask_endpoint, template: '{ep}'}}]
+  confidence: declared
+
+- rule: endpoint_view_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *endpoint_view}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: flask.view}}, {attribute: {name: flask_endpoint, template: '{ep}'}}]
+  confidence: declared
+
+# The object a hook decorator is written on, bare or called.
+- rule: hook_ref
+  reads: file
+  in: [python_source]
+  match:
+    reference: decorator
+    name_child: attribute
+    filetype: python
+    where: [{name_matches: {child: attribute, pattern: &hook_owner '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(?<hook>before_request|after_request|teardown_request|before_app_request|after_app_request|teardown_app_request|teardown_appcontext|before_first_request|url_value_preprocessor|app_url_value_preprocessor|url_defaults|app_url_defaults|context_processor|app_context_processor|shell_context_processor|(?:app_)?template_(?:filter|test|global)|record|record_once)'}}]
+  emits: [{edge: {kind: flask_names_hook, from: enclosing_declaration, to: {template: '{owner}|{hook}', types: [flask.hook_ref]}}}]
+  confidence: declared
+
+- rule: hook_ref_called
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(?<hook>context_processor|app_context_processor|shell_context_processor|(?:app_)?template_(?:filter|test|global)|errorhandler|app_errorhandler|endpoint)'}}
+  emits: [{edge: {kind: flask_names_hook, from: enclosing_declaration, to: {template: '{owner}|{hook}', types: [flask.hook_ref]}}}]
+  confidence: declared
+
+- rule: hooks_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &fn {id_matches: '^py::(?<fn>(?<outer>.+)\.[A-Za-z_]\w*)$'}
+    - &defined_in {edge: py_defined_in}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: 'py::{fn}'}
+    - {edge: flask_names_hook}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_ref::(?<head>[A-Za-z_]\w*)\|(?<hook>\w+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+    - {edge: flask_holds}
+    unless_matched:
+    - [{node: 'flask.app::{outer}.{head}'}]
+  emits: [{edge: {kind: flask_hooks, from: this_node, to: matched_node, attributes: {flask_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: hooks_imported_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *fn
+    - *defined_in
+    - *module
+    - *back
+    - {edge: flask_names_hook}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)+)\|(?<hook>\w+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {node: 'py.variable::{target}{rest}'}
+    - {edge: flask_holds}
+  emits: [{edge: {kind: flask_hooks, from: this_node, to: matched_node, attributes: {flask_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: hooks_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *fn
+    - *defined_in
+    - *module
+    - *back
+    - {edge: flask_names_hook}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_ref::(?<head>[A-Za-z_]\w*)\|(?<hook>\w+)$'}
+    - {node: 'py.variable::{mod}.{head}'}
+    - {edge: flask_holds}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'flask.app::{outer}.{head}'}]
+  emits: [{edge: {kind: flask_hooks, from: this_node, to: matched_node, attributes: {flask_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: hooks_function_app
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *fn
+    - {edge: flask_names_hook}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_ref::(?<head>[A-Za-z_]\w*)\|(?<hook>\w+)$'}
+    - {node: 'flask.app::{outer}.{head}'}
+  emits: [{edge: {kind: flask_hooks, from: this_node, to: matched_node, attributes: {flask_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+# The call forms. One function argument: app.before_request(f) and the other hooks, and
+# add_template_filter(f, 'name') and its kin, whose function comes first.
+- rule: handler_call
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {not_within: [decorator]}
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?<hook>before_request|after_request|teardown_request|before_app_request|after_app_request|teardown_app_request|teardown_appcontext|before_first_request|url_value_preprocessor|app_url_value_preprocessor|url_defaults|app_url_defaults|context_processor|app_context_processor|shell_context_processor|add_(?:app_)?template_(?:filter|test|global)|record|record_once)'}}
+    - {name_matches: {child: arguments, pattern: '\(\s*(?<handler>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:,[^()]*)?\)'}}
+  emits: [{edge: {kind: flask_names_handler, from: enclosing_declaration, to: {template: '{hook}|{handler}', types: [flask.handler_ref]}}}]
+  confidence: declared
+
+# register_error_handler(code_or_exception, f): the function comes second.
+- rule: handler_call_error
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?<hook>register_error_handler)'}}
+    - {name_matches: {child: arguments, pattern: '\(\s*(?<code>[\w.]+)\s*,\s*(?<handler>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\)'}}
+  emits: [{edge: {kind: flask_names_handler, from: enclosing_declaration, to: {template: '{hook}|{handler}', types: [flask.handler_ref]}, attributes: {flask_handles: {template: '{code}'}}}}]
+  confidence: declared
+
+# The function: one nested in the calling function, else one an import binds, else the module's
+# own, unresolved under the module when it has none. user is the calling code, mod its module.
+- rule: registers_handler_nested
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &user {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_names_handler}
+    - {place: edge}
+    - &handler_ref {id_matches: '^flask\.handler_ref::(?<hook>\w+)\|(?<head>[A-Za-z_]\w*)$'}
+    - {node: 'py::{user}.{head}'}
+  emits: [{edge: {kind: flask_registers_handler, from: this_node, to: matched_node, attributes: {flask_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: registers_handler_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - &user_module {try: [{edge: py_defined_in}]}
+    - *module
+    - &user_back {node: 'py::{user}'}
+    - {edge: flask_names_handler}
+    - {place: edge}
+    - &handler_dotted {id_matches: '^flask\.handler_ref::(?<hook>\w+)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: flask_registers_handler, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function, py.method, py.variable], on_miss: unresolved}, attributes: {flask_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: registers_handler_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *user_back
+    - {edge: flask_names_handler}
+    - {place: edge}
+    - *handler_dotted
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py::{user}.{head}'}]
+  emits: [{edge: {kind: flask_registers_handler, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.method, py.variable], on_miss: unresolved}, attributes: {flask_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+# The function a call registers takes the type its decorator form gives, as the hook the call
+# names. name is the function's own name, as the call writes it last.
+- rule: registered_request_hook
+  reads: map
+  match:
+    node_type: py.function
+    where: [&registered {id_matches: '^py::(?<fq>.*\.(?<name>[A-Za-z_]\w*))$'}]
+    follow:
+    - &registered_by {incoming_edge: flask_registers_handler}
+    - &names {edge: flask_names_handler}
+    - {id_matches: '^flask\.handler_ref::(?:before_request|after_request|teardown_request|before_app_request|after_app_request|teardown_app_request|teardown_appcontext|before_first_request|url_value_preprocessor|app_url_value_preprocessor|url_defaults|app_url_defaults)\|(?:[\w.]*\.)?{name}$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: flask.request_hook}}]
+  confidence: inferred
+
+- rule: registered_context_processor
+  reads: map
+  match:
+    node_type: py.function
+    where: [*registered]
+    follow:
+    - *registered_by
+    - *names
+    - {id_matches: '^flask\.handler_ref::(?:context_processor|app_context_processor|shell_context_processor)\|(?:[\w.]*\.)?{name}$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: flask.context_processor}}]
+  confidence: inferred
+
+- rule: registered_template_helper
+  reads: map
+  match:
+    node_type: py.function
+    where: [*registered]
+    follow:
+    - *registered_by
+    - *names
+    - {id_matches: '^flask\.handler_ref::add_(?:app_)?template_(?:filter|test|global)\|(?:[\w.]*\.)?{name}$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: flask.template_helper}}]
+  confidence: inferred
+
+- rule: registered_setup_function
+  reads: map
+  match:
+    node_type: py.function
+    where: [*registered]
+    follow:
+    - *registered_by
+    - *names
+    - {id_matches: '^flask\.handler_ref::(?:record|record_once)\|(?:[\w.]*\.)?{name}$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: flask.setup_function}}]
+  confidence: inferred
+
+- rule: registered_error_handler
+  reads: map
+  match:
+    node_type: py.function
+    where: [*registered]
+    follow:
+    - *registered_by
+    - *names
+    - {id_matches: '^flask\.handler_ref::register_error_handler\|(?:[\w.]*\.)?{name}$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: flask.error_handler}}]
+  confidence: inferred
+
+- rule: registered_error_handler_handles
+  reads: map
+  match:
+    node_type: flask.error_handler
+    where: [*registered]
+    follow:
+    - *registered_by
+    - *names
+    - {edge_attribute: flask_handles}
+    - {id_matches: '^flask\.handler_ref::register_error_handler\|(?:[\w.]*\.)?{name}$'}
+  emits: [{attribute: {name: flask_handles, template: '{flask_handles}'}}]
+  confidence: inferred

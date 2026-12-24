@@ -1,0 +1,78 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Struct fields. Each named field of a struct type is <struct>.<field>, one per name, so
+# Name, Title string gives two, with a go_has_field edge from its struct. A field of a struct
+# written inside another field's type, or of a struct type no type declaration names, as
+# var v = struct{ X int }{}, makes nothing.
+#
+# A field's type gives a go_field_type edge when it is written as a name, *T, []T, [N]T or pkg.T,
+# resolved through the file's imports, mapped or unresolved. A predeclared type, such as string or
+# error, a type parameter of the struct, and any other composite type, such as a map, a func or a
+# chan, give none. The pair is an internal go.field_type, <field>|<type>, that field_type joins.
+rules:
+- rule: field
+  reads: file
+  in: [go_source]
+  match: &field {declaration: field_declaration, name_child: name, filetype: go, where: &in_struct [{within: [{type: type_spec, field: type}]}, {not_within: [field_declaration]}], each: {child: name, of: [field_identifier], pattern: '(?<field>\w+)'}}
+  id: &field_id {from: enclosing_type, template: '{enclosing_type}.{field}'}
+  emits: [{node: {type: go.field}}]
+  confidence: declared
+- rule: field_in
+  reads: file
+  in: [go_source]
+  match: *field
+  id: *field_id
+  emits: [{edge: {kind: go_has_field, from: enclosing_class, to: this_node}}]
+  confidence: declared
+- rule: field_type_of
+  reads: file
+  in: [go_source]
+  match:
+    declaration: field_declaration
+    name_child: name
+    filetype: go
+    where:
+    - {within: [{type: type_spec, field: type}]}
+    - {not_within: [field_declaration]}
+    - name_matches: {child: type, pattern: '(?:\*|\[[\w.]*\])*(?!(?:bool|byte|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|any|comparable)(?:\[|$))(?<tname>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)?(?:\[[^\]]*\])?'}
+    - not_within: [{type: type_spec, field: type, with: {field: type_parameters, text: '(?s).*(?<!\w){tname}(?!\w).*'}}]
+    each: {child: name, of: [field_identifier], pattern: '(?<field>\w+)'}
+  id: {from: [enclosing_type, {qualified: type}], template: '{enclosing_type}.{field}|{type}'}
+  emits: [{node: {type: go.field_type}}]
+  confidence: declared
+- rule: field_type
+  reads: map
+  match:
+    node_type: go.field_type
+    where: [{id_matches: '^go\.field_type::(?<field>[^|]+)\|(?<type>.+)$'}]
+    follow: [{node: 'go.field::{field}'}]
+  emits: [{edge: {kind: go_field_type, from: matched_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared
+
+# Embedded fields. A field declaration with no name, Base, *Base or *pkg.Other, embeds its type: a
+# go_embeds edge from the struct, mapped or unresolved. No rule condition tells a declaration with
+# no name from one with names, so field_line keeps every declaration's type under its line,
+# named_field_line marks the lines whose declaration names a field, and embeds joins the rest.
+- rule: field_line
+  reads: file
+  in: [go_source]
+  match: {declaration: field_declaration, name_child: type, filetype: go, where: *in_struct}
+  id: {from: [enclosing_type, go_file, {qualified: type}], template: '{enclosing_type}|{go_file}:{line}|{type}'}
+  emits: [{node: {type: go.field_line}}]
+  confidence: declared
+- rule: named_field_line
+  reads: file
+  in: [go_source]
+  match: {declaration: field_declaration, name_child: name, filetype: go, where: *in_struct}
+  id: {from: [enclosing_type, go_file], template: '{enclosing_type}|{go_file}:{line}'}
+  emits: [{node: {type: go.named_field_line}}]
+  confidence: declared
+- rule: embeds
+  reads: map
+  match:
+    node_type: go.field_line
+    where: [{id_matches: '^go\.field_line::(?<holder>[^|]+)\|(?<place>[^|]+)\|(?<type>.+)$'}]
+    unless: [[{node: 'go.named_field_line::{holder}|{place}'}]]
+    follow: [{node: 'go.struct::{holder}'}]
+  emits: [{edge: {kind: go_embeds, from: matched_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared

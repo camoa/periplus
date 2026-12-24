@@ -1,0 +1,58 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Plugins and themes, from their header comments. A plugin is a PHP file directly in the plugins
+# folder, or one folder down, whose text holds a Plugin Name: line, named by that file's path
+# below the folder, as hello.php or akismet/akismet.php. A theme is a folder of the themes folder
+# whose style.css holds a Theme Name: line, named by the folder. A Template: line in style.css
+# names the parent theme of a child theme. The name each header gives is the attribute wp_name,
+# its Version: line wp_version.
+
+node_types:
+- name: wp.plugin
+  description: "a WordPress plugin, named by its main file's path below the plugins folder, the file whose header holds Plugin Name:"
+  id_namespace: wp.plugin
+- name: wp.theme
+  description: "a WordPress theme, named by its folder below the themes folder, whose style.css header holds Theme Name:"
+  id_namespace: wp.theme
+
+attributes:
+- name: wp_name
+  on: [wp.plugin, wp.theme]
+  description: "the name the plugin's Plugin Name: or the theme's Theme Name: header line gives"
+- name: wp_version
+  on: [wp.plugin, wp.theme]
+  description: "the version the Version: header line gives"
+
+edge_kinds:
+- kind: wp_child_theme_of
+  cause: from
+  description: "the child theme builds on that parent theme, as the Template: line of its style.css names it"
+  from: wp.theme
+  to: wp.theme
+
+rules:
+# The header is read from the start of the file, since the comment that holds it hides a match
+# that starts inside it.
+- rule: plugin_header
+  reads: file
+  in: [wp_plugins]
+  match: {file: '*', filetype: php_text, text: '(?ms)\A.{0,8192}?^[ \t/*#@]*Plugin Name:[ \t]*(?<name>[^\r\n]*?)[ \t]*(?:\*/)?[ \t]*\r?$(?:.{0,8192}?^[ \t/*#@]*Version:[ \t]*(?<version>[^\s*]+))?'}
+  id: {template: '{wp_plugin}'}
+  emits: [{node: {type: wp.plugin}}, {attribute: {name: wp_name, template: '{name}'}}, {attribute: {name: wp_version, template: '{version}'}}]
+  confidence: declared
+
+- rule: theme_header
+  reads: file
+  in: [wp_themes]
+  match: {file: style, filetype: css_text, text: '(?ms)\A.{0,8192}?^[ \t*]*Theme Name:[ \t]*(?<name>[^\r\n]*?)[ \t]*(?:\*/)?[ \t]*\r?$(?:.{0,8192}?^[ \t*]*Version:[ \t]*(?<version>[^\s*]+))?'}
+  id: {template: '{wp_style_theme}'}
+  emits: [{node: {type: wp.theme}}, {attribute: {name: wp_name, template: '{name}'}}, {attribute: {name: wp_version, template: '{version}'}}]
+  confidence: declared
+
+- rule: child_theme_of
+  reads: file
+  in: [wp_themes]
+  match: {file: style, filetype: css_text, text: '(?ms)\A.{0,8192}?^[ \t*]*Template:[ \t]*(?<parent>[^\s*]+)'}
+  id: {template: '{wp_style_theme}'}
+  emits: [{edge: {kind: wp_child_theme_of, from: this_node, to: {template: '{parent}', types: [wp.theme], on_miss: unresolved}}}]
+  confidence: declared

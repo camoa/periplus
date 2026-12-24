@@ -1,0 +1,39 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The roles a class takes from the framework class it descends from, through py_inherits edges and
+# mapped classes in between: the boundary block of pack.yaml names each Django class and the role
+# it gives. A class of the project whose base is a class of a library outside the map, which in
+# turn descends from Django's, gets no role: the walk stops at the first class it cannot read.
+node_types:
+
+- name: django.view
+  description: "a class-based view: a class that descends from django.views.View or a generic view"
+  parent: py.class
+
+- name: django.model
+  description: "a model: a class that descends from django.db.models.Model, or from a model of contrib such as AbstractUser"
+  parent: py.class
+
+- name: django.form
+  description: "a form: a class that descends from django.forms.Form or BaseForm"
+  parent: py.class
+
+- name: django.model_form
+  description: "a model form: a class that descends from django.forms.ModelForm; its Meta.model names its model"
+  parent: django.form
+
+- name: django.model_admin
+  description: "an admin class: a class that descends from admin.ModelAdmin, an inline or another BaseModelAdmin"
+  parent: py.class
+
+- name: django.app_config
+  description: "an application configuration: a class that descends from django.apps.AppConfig"
+  parent: py.class
+
+- name: django.command_class
+  description: "a management command class: a class that descends from BaseCommand, AppCommand or LabelCommand"
+  parent: py.class
+
+- name: django.middleware_class
+  description: "a middleware class that descends from django.utils.deprecation.MiddlewareMixin, as Django's own middleware does"
+  parent: py.class

@@ -1,0 +1,136 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# ACF Local JSON: each acf-json/*.json file of an own plugin or theme holds one field group. The
+# group is a wp.acf_field_group node named by its key, with its title, and each field it holds, its
+# sub fields too, a wp.acf_field node named by the field's name, the name code reads it by, with
+# its key and type, and a wp_acf_field_of edge to the group. Each location rule param == value
+# gives the group a wp_acf_shown_on edge to that post type, taxonomy, options page or block type.
+# The fields are read as ACF writes them, key, label, name, aria-label, then type. get_field,
+# the_field, get_sub_field, the_sub_field, have_rows, get_field_object and update_field with the
+# name as a text literal give a wp_reads_acf_field edge from the function or method around the
+# call, and a wp_file_reads_acf_field edge from a theme file, read as text, to the field,
+# unresolved when no acf-json file declares it, as for a field kept only in the database.
+
+node_types:
+- name: wp.acf_field_group
+  description: "an ACF field group, named by its key, as group_6512a0b1c2d3e, from its acf-json file"
+  id_namespace: wp.acf_field_group
+- name: wp.acf_field
+  description: "an ACF field, named by the name code reads it by, as acme_price, from the acf-json file of its group"
+  id_namespace: wp.acf_field
+
+attributes:
+- name: wp_acf_title
+  on: [wp.acf_field_group]
+  description: "the title of the field group"
+- name: wp_acf_key
+  on: [wp.acf_field]
+  description: "the key ACF gives the field, as field_6512a0b1c2d40"
+- name: wp_acf_type
+  on: [wp.acf_field]
+  description: "the field's type, as text, number or repeater"
+
+edge_kinds:
+- kind: wp_acf_field_of
+  description: "the field belongs to that field group"
+  groups: true
+  from: wp.acf_field
+  to: wp.acf_field_group
+- kind: wp_acf_shown_on
+  cause: from
+  description: "the field group shows on the edit screen of that post type, taxonomy, options page or block, as a location rule of the group names it"
+  from: wp.acf_field_group
+  to: [wp.post_type, wp.taxonomy, wp.admin_page, wp.block_type]
+- kind: wp_reads_acf_field
+  cause: from
+  description: "the function or method reads or updates that ACF field by its name"
+  from: [php.function, php.method]
+  to: wp.acf_field
+- kind: wp_file_reads_acf_field
+  cause: from
+  description: "the theme file reads or updates that ACF field by its name"
+  from: wp.theme_file
+  to: wp.acf_field
+
+rules:
+- rule: field_group
+  reads: file
+  in: [wp_plugin_tree, wp_theme_tree]
+  match: {file: '*', filetype: typescript_asset, text: '\A\s*\{\s*"key"[ \t]*:[ \t]*"(?<key>group_[^"\\]+)"\s*,\s*"title"[ \t]*:[ \t]*"(?<title>[^"\\]*)"'}
+  id: {template: '{key}'}
+  emits: [{node: {type: wp.acf_field_group}}, {attribute: {name: wp_acf_title, template: '{title}'}}]
+  confidence: declared
+
+- rule: field
+  reads: file
+  in: [wp_plugin_tree, wp_theme_tree]
+  match: &field {file: '*', filetype: typescript_asset, text: '"key"[ \t]*:[ \t]*"(?<key>field_[^"\\]+)"\s*,\s*"label"[ \t]*:[ \t]*"(?:[^"\\]|\\.)*"\s*,\s*"name"[ \t]*:[ \t]*"(?<name>[^"\\]+)"\s*,(?:\s*"aria-label"[ \t]*:[ \t]*"(?:[^"\\]|\\.)*"\s*,)?\s*"type"[ \t]*:[ \t]*"(?<type>[^"\\]+)"'}
+  values: &group {group: {from: {enclosing: wp_acf_group, capture: group}}}
+  id: {template: '{name}'}
+  emits: [{node: {type: wp.acf_field}}, {attribute: {name: wp_acf_key, template: '{key}'}}, {attribute: {name: wp_acf_type, template: '{type}'}}]
+  confidence: declared
+
+- rule: field_of
+  reads: file
+  in: [wp_plugin_tree, wp_theme_tree]
+  match: *field
+  values: *group
+  id: {template: '{name}'}
+  emits: [{edge: {kind: wp_acf_field_of, from: this_node, to: {template: '{group}', types: [wp.acf_field_group]}}}]
+  confidence: declared
+
+- rule: shown_on_post_type
+  reads: file
+  in: [wp_plugin_tree, wp_theme_tree]
+  match: {file: '*', filetype: typescript_asset, text: '"param"[ \t]*:[ \t]*"post_type"\s*,\s*"operator"[ \t]*:[ \t]*"=="\s*,\s*"value"[ \t]*:[ \t]*"(?<value>[^"\\]+)"'}
+  values: *group
+  id: {template: '{group}'}
+  emits: [{edge: {kind: wp_acf_shown_on, from: this_node, to: {template: '{value}', types: [wp.post_type], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: shown_on_taxonomy
+  reads: file
+  in: [wp_plugin_tree, wp_theme_tree]
+  match: {file: '*', filetype: typescript_asset, text: '"param"[ \t]*:[ \t]*"taxonomy"\s*,\s*"operator"[ \t]*:[ \t]*"=="\s*,\s*"value"[ \t]*:[ \t]*"(?<value>[^"\\]+)"'}
+  values: *group
+  id: {template: '{group}'}
+  emits: [{edge: {kind: wp_acf_shown_on, from: this_node, to: {template: '{value}', types: [wp.taxonomy], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: shown_on_options_page
+  reads: file
+  in: [wp_plugin_tree, wp_theme_tree]
+  match: {file: '*', filetype: typescript_asset, text: '"param"[ \t]*:[ \t]*"options_page"\s*,\s*"operator"[ \t]*:[ \t]*"=="\s*,\s*"value"[ \t]*:[ \t]*"(?<value>[^"\\]+)"'}
+  values: *group
+  id: {template: '{group}'}
+  emits: [{edge: {kind: wp_acf_shown_on, from: this_node, to: {template: '{value}', types: [wp.admin_page], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: shown_on_block
+  reads: file
+  in: [wp_plugin_tree, wp_theme_tree]
+  match: {file: '*', filetype: typescript_asset, text: '"param"[ \t]*:[ \t]*"block"\s*,\s*"operator"[ \t]*:[ \t]*"=="\s*,\s*"value"[ \t]*:[ \t]*"(?<value>[^"\\]+)"'}
+  values: *group
+  id: {template: '{group}'}
+  emits: [{edge: {kind: wp_acf_shown_on, from: this_node, to: {template: '{value}', types: [wp.block_type], on_miss: unresolved}}}]
+  confidence: declared
+
+# The code that reads a field by name.
+- rule: reads_field
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?(?:get_field|the_field|get_sub_field|the_sub_field|have_rows|get_field_object|update_field)'}]
+  emits: [{edge: {kind: wp_reads_acf_field, from: enclosing_declaration, to: {from: {argument: 0}, types: [wp.acf_field], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: theme_file_reads_field
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\b(?:get_field|the_field|get_sub_field|the_sub_field|have_rows|get_field_object|update_field)\s*\(\s*[''"](?<name>[^''"\\$]+)[''"]'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_file_reads_acf_field, from: this_node, to: {template: '{name}', types: [wp.acf_field], on_miss: unresolved}}}]
+  confidence: declared

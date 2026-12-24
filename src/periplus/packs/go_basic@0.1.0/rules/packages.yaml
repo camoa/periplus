@@ -1,0 +1,12 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A package: one node per import path, made on the root of each of its files, so it holds each
+# file's package clause as a location. The other rules reach it as enclosing_file.
+rules:
+- rule: package
+  reads: file
+  in: [go_source]
+  match: {declaration: source_file, filetype: go}
+  id: {from: pkg}
+  emits: [{node: {type: go.package}}]
+  confidence: declared

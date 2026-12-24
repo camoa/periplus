@@ -1,0 +1,142 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The edge kinds this pack declares; the rules that find each are named in its file's header.
+edge_kinds:
+
+- kind: py_contains
+  cause: none
+  description: "the class or function holds that class, function, method or variable directly in its body"
+  from: [py.class, py.function, py.method]
+  to: [py.class, py.function, py.method, py.variable]
+
+- kind: py_defined_in
+  groups: true
+  description: "the class, function, method or variable is defined in that module's file, at any depth"
+  from: [py.class, py.function, py.method, py.variable]
+  to: py.module
+
+- kind: py_imports
+  cause: from
+  description: "the module imports that module, by an import or a from-import statement, relative ones resolved from its package"
+  from: py.module
+  to: [py.module, py.external]
+
+- kind: py_calls
+  cause: from
+  description: "the module, class, function or method calls that function, method or callable variable; self.m(), cls.m() and super().m() are inferred"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.name
+
+- kind: py_instantiates
+  cause: from
+  description: "the module, class, function or method calls that class, ClassName() or cls()"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.name
+
+- kind: py_inherits
+  cause: none
+  description: "the class names that class or name as a base in its class statement"
+  from: py.class
+  to: py.name
+
+- kind: py_metaclass
+  cause: none
+  description: "the class names that class as its metaclass=, in its class statement"
+  from: py.class
+  to: py.name
+
+- kind: py_decorated_by
+  cause: from
+  description: "the class, function or method is decorated by that function or class, @name or @name(...)"
+  from: [py.class, py.function, py.method]
+  to: py.name
+
+- kind: py_raises
+  cause: from
+  description: "the module, function or method raises that exception class, raise X or raise X(...)"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.name
+
+- kind: py_catches
+  cause: from
+  description: "the module, function or method catches that exception class in an except clause"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.name
+
+- kind: py_parameter_type
+  cause: touch
+  description: "the function or method annotates a parameter with that class or name, a: Foo; the parameter attribute names the parameter"
+  from: [py.function, py.method]
+  to: py.name
+
+- kind: py_returns
+  cause: touch
+  description: "the function or method annotates its return with that class or name, -> Foo"
+  from: [py.function, py.method]
+  to: py.name
+
+- kind: py_makes_call
+  cause: from
+  description: "the module, class, function or method holds that call site; map rules join the call to what it calls"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.call_site
+
+# Internal steps: the use as written, which a map rule joins to the name it means.
+- kind: py_names_base
+  cause: from
+  description: "internal step: the class names that base as written"
+  from: py.class
+  to: py.ref
+
+- kind: py_names_metaclass
+  cause: from
+  description: "internal step: the class names that metaclass as written"
+  from: py.class
+  to: py.ref
+
+- kind: py_names_decorator
+  cause: from
+  description: "internal step: the definition names that decorator as written"
+  from: [py.class, py.function, py.method]
+  to: py.ref
+
+- kind: py_names_raised
+  cause: from
+  description: "internal step: the code raises the exception written so"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.ref
+
+- kind: py_names_caught
+  cause: from
+  description: "internal step: the code catches the exception written so"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.ref
+
+- kind: py_names_parameter_type
+  cause: touch
+  description: "internal step: the function annotates a parameter with the name written so"
+  from: [py.function, py.method]
+  to: py.ref
+
+- kind: py_names_return_type
+  cause: touch
+  description: "internal step: the function annotates its return with the name written so"
+  from: [py.function, py.method]
+  to: py.ref
+
+- kind: py_binds
+  cause: none
+  description: "internal step: the import binds the name to that module, class, function or variable"
+  from: py.binding
+  to: [py.external, py.module, py.class, py.function, py.method, py.variable]
+
+- kind: py_in_class_scope
+  cause: none
+  description: "internal step: the method's class; a map rule makes it, so the joins that read it run once every base is joined"
+  from: py.method
+  to: py.class_scope
+
+edge_attributes:
+- name: parameter
+  on: [py_parameter_type, py_names_parameter_type]
+  description: the parameter the annotation types, as written

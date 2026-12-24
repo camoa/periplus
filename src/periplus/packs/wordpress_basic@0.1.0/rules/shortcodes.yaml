@@ -1,0 +1,34 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Shortcodes: each add_shortcode('tag', ...) with the tag as a text literal is a wp.shortcode node
+# at that call, and the function or method around the call registers it. Its callback is joined in
+# rules/hook_callbacks.yaml. A tag built at run time goes under skipped.
+
+node_types:
+- name: wp.shortcode
+  description: "a shortcode, named by the tag add_shortcode registers, as [gallery] is gallery"
+  id_namespace: wp.shortcode
+
+rules:
+- rule: shortcode
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?add_shortcode'}]
+  id: {from: {argument: 0}}
+  emits: [{node: {type: wp.shortcode}}]
+  confidence: declared
+
+- rule: shortcode_registered
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?add_shortcode'}]
+  emits: [{edge: {kind: wp_registers, from: enclosing_declaration, to: {from: {argument: 0}, types: [wp.shortcode]}}}]
+  confidence: declared

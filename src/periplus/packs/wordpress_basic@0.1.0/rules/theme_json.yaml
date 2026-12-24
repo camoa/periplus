@@ -1,0 +1,96 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A theme's theme.json, read as text. Each preset under settings, a color of palette, a gradient,
+# a duotone filter, a font size, a font family, a spacing size or a shadow preset, is a
+# wp.theme_preset node named by the theme, the list it sits in and its slug, as
+# acme-theme/palette/accent, the slug the CSS custom property --wp--preset--color--accent carries.
+# Each block key under settings.blocks or styles.blocks, as "core/button", gives the theme a
+# wp_theme_json_block edge to that block type, with settings or styles as wp_theme_json_part. Each
+# entry of customTemplates gives a wp_theme_json_template edge to the template
+# templates/<name>.html, and the template a wp_template_for edge to each post type its postTypes
+# list names; each entry of templateParts gives one to the part parts/<name>.html.
+
+node_types:
+- name: wp.theme_preset
+  description: "a preset a theme's theme.json declares under settings, named by the theme, the list that holds it and its slug, as acme-theme/palette/accent"
+  id_namespace: wp.theme_preset
+
+edge_kinds:
+- kind: wp_theme_preset_of
+  description: "the preset is declared in that theme's theme.json"
+  groups: true
+  from: wp.theme_preset
+  to: wp.theme
+- kind: wp_theme_json_block
+  cause: from
+  description: "the theme's theme.json gives that block type settings or styles of its own"
+  from: wp.theme
+  to: wp.block_type
+- kind: wp_theme_json_template
+  cause: from
+  description: "the theme's theme.json lists that custom template or template part"
+  from: wp.theme
+  to: [wp.template, wp.block_template_part]
+
+edge_attributes:
+- name: wp_theme_json_part
+  on: [wp_theme_json_block]
+  description: "settings or styles, the part of theme.json that names the block"
+
+rules:
+- rule: preset
+  reads: file
+  in: [wp_themes]
+  match: &preset {file: theme, filetype: typescript_asset, text: '"slug"[ \t]*:[ \t]*"(?<slug>[^"\\]+)"'}
+  values: &preset_values
+    group: {from: {enclosing: wp_json_presets, capture: group}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{wp_theme}/{group}/{slug}'}
+  emits: [{node: {type: wp.theme_preset}}]
+  confidence: declared
+
+- rule: preset_of
+  reads: file
+  in: [wp_themes]
+  match: *preset
+  values: *preset_values
+  id: {template: '{wp_theme}/{group}/{slug}'}
+  emits: [{edge: {kind: wp_theme_preset_of, from: this_node, to: {template: '{wp_theme}', types: [wp.theme]}}}]
+  confidence: declared
+
+- rule: theme_json_block
+  reads: file
+  in: [wp_themes]
+  match: {file: theme, filetype: typescript_asset, text: '"(?<block>[a-z0-9-]+/[a-z0-9-]+)"[ \t]*:[ \t]*\{'}
+  values:
+    # Empty, so the edge makes nothing, for a key outside a blocks object.
+    blocks: {from: {enclosing: wp_json_blocks, capture: blocks}}
+    named: {template: '{blocks}|{block}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^blocks\|', with: ''}]}
+    part: {from: {enclosing: wp_json_part, capture: part}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{wp_theme}'}
+  emits: [{edge: {kind: wp_theme_json_block, from: this_node, to: {template: '{named}', types: [wp.block_type], on_miss: unresolved}, attributes: {wp_theme_json_part: {template: '{part}'}}}}]
+  confidence: declared
+
+- rule: custom_template
+  reads: file
+  in: [wp_themes]
+  match: {file: theme, filetype: typescript_asset, text: '"name"[ \t]*:[ \t]*"(?<name>[^"\\]+)"'}
+  values:
+    dir: {from: {enclosing: wp_json_templates, capture: list}, normalize: [{replace: '^customTemplates$', with: 'templates'}, {replace: '^templateParts$', with: 'parts'}]}
+  # The id names dir, so a name outside the two lists makes nothing.
+  id: {template: '{dir}|{wp_theme}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{edge: {kind: wp_theme_json_template, from: this_node, to: {template: '{wp_theme}/{dir}/{name}', types: [wp.template, wp.block_template_part], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: custom_template_post_types
+  reads: file
+  in: [wp_themes]
+  match:
+    file: theme
+    filetype: typescript_asset
+    text: '"name"[ \t]*:[ \t]*"(?<name>[^"\\]+)"[^{}]*?"postTypes"[ \t]*:[ \t]*\[\s*(?<types>"[^"\\]+"(?:\s*,\s*"[^"\\]+")*)'
+    split: {group: types, on: '\s*,\s*', item: '"(?<post_type>[^"\\]+)"'}
+  values:
+    dir: {from: {enclosing: wp_json_templates, capture: list}, normalize: [{replace: '^customTemplates$', with: 'templates'}, {replace: '^templateParts$', with: ''}]}
+  id: {template: '{wp_theme}/{dir}/{name}'}
+  emits: [{edge: {kind: wp_template_for, from: this_node, to: {template: '{post_type}', types: [wp.post_type], on_miss: unresolved}}}]
+  confidence: declared

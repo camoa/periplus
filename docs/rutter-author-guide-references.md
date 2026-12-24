@@ -6,7 +6,7 @@ A tree rutter states one with a reference rule. `php_basic` has several for PHP 
 with [php.function, php.method] at each end; each block below is from the file its fence names, in
 src/periplus/packs.
 
-```yaml php_basic@0.4.0/edges/find_structure.yaml
+```yaml php_basic@0.5.0/edges/find_structure.yaml
 - rule: calls_function
   reads: file
   in: [source]
@@ -780,7 +780,7 @@ rutter writes. The type resolves through the file's imports and namespace, as a 
 A `property_typed_as` edge runs from each property to its type node. The map rule
 `calls_through_typed_property` reads each call site:
 
-```yaml php_basic@0.4.0/edges/find_structure.yaml
+```yaml php_basic@0.5.0/edges/find_structure.yaml
 - rule: calls_through_typed_property
   reads: map
   match:
@@ -833,7 +833,7 @@ site `$this-><member>-><method>()`, with an edge to and from its enclosing metho
 node, not its twin. A function's parameter has no enclosing method;
 `variable_calls_in_function.yaml` gives it the id `<function>::$<name>`. The map rule reads each call site:
 
-```yaml php_basic@0.4.0/edges/find_structure.yaml
+```yaml php_basic@0.5.0/edges/find_structure.yaml
 - rule: calls_through_assigned_property
   reads: map
   match:

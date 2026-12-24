@@ -1,0 +1,74 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Cron events. A cron event runs a hook: wp_schedule_event($time, 'daily', 'my_hook') and
+# wp_schedule_single_event($time, 'my_hook') with the hook as a text literal give that hook node a
+# location at the call, and the function or method around it a wp_schedules_hook edge, with the
+# recurrence of wp_schedule_event as the edge attribute wp_recurrence when it is a text literal.
+# The callbacks the hook runs are its add_action callbacks. A hook built at run time goes under
+# skipped.
+
+edge_kinds:
+- kind: wp_schedules_hook
+  cause: from
+  description: "the function or method schedules a cron event that fires that hook, once or on a recurrence"
+  from: [php.function, php.method]
+  to: wp.hook
+
+edge_attributes:
+- name: wp_recurrence
+  on: [wp_schedules_hook]
+  description: "how often the event repeats, as hourly, twicedaily or daily, the second argument of wp_schedule_event"
+
+rules:
+- rule: cron_event_hook
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?wp_schedule_event'}]
+  id: {from: {argument: 2}}
+  emits: [{node: {type: wp.hook}}]
+  confidence: declared
+
+- rule: cron_single_event_hook
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?wp_schedule_single_event'}]
+  id: {from: {argument: 1}}
+  emits: [{node: {type: wp.hook}}]
+  confidence: declared
+
+- rule: cron_event_scheduled
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where:
+    - name_matches: '\\?wp_schedule_event'
+    - name_matches: {child: arguments, pattern: '(?s)\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*(?:''(?<recurrence>[^''\\]+)''\s*,.*|.*)'}
+  emits:
+  - edge:
+      kind: wp_schedules_hook
+      from: enclosing_declaration
+      to: {from: {argument: 2}, types: [wp.hook]}
+      attributes: {wp_recurrence: {template: '{recurrence}'}}
+  confidence: declared
+
+- rule: cron_single_event_scheduled
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?wp_schedule_single_event'}]
+  emits: [{edge: {kind: wp_schedules_hook, from: enclosing_declaration, to: {from: {argument: 1}, types: [wp.hook]}}}]
+  confidence: declared

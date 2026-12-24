@@ -1,0 +1,200 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A Twig template, one per file below templates_root, named by its path there: blog/index.html.twig.
+# A template another template names by a literal is the end of an edge from the naming template, at
+# the line of the tag; unresolved when no such file exists. A name that starts with @, as
+# @Twig/Exception/error.html.twig, names a bundle's template outside the application: an unknown
+# boundary. A name written in a variable, or built by ~, gives nothing. Text inside {# #} is not
+# read.
+
+node_types:
+- name: symfony.template
+  description: "A Twig template file, named by its path below the templates folder, such as blog/index.html.twig"
+  id_namespace: symfony.template
+
+edge_kinds:
+- kind: symfony_extends
+  cause: from
+  description: "the template extends that layout template, with {% extends %}"
+  from: symfony.template
+  to: symfony.template
+- kind: symfony_includes
+  cause: from
+  description: "the template pulls in that template by name: {% include %}, include(), {% embed %}, {% use %}, {% import %}, {% from %}, source() or {% form_theme %}"
+  from: symfony.template
+  to: symfony.template
+
+- kind: symfony_embeds_controller
+  cause: from
+  description: "the template renders that controller method inside itself, through render(controller('Class::method'))"
+  from: symfony.template
+  to: php.method
+
+- kind: symfony_template_links_route
+  cause: touch
+  description: "the template links to that route by its name, with path() or url()"
+  from: symfony.template
+  to: symfony.route
+- kind: symfony_template_requires_permission
+  cause: from
+  description: "the template checks that permission, with is_granted()"
+  from: symfony.template
+  to: symfony.permission
+
+rules:
+
+- rule: template_file
+  reads: file
+  in: [templates]
+  match: {file: '**', filetype: drupal_template_text}
+  id: {template: '{symfony_template}'}
+  emits: [{node: {type: symfony.template}}]
+  confidence: declared
+
+- rule: template_extends
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '\{%-?\s*extends\s+[''"](?<name>[^''"@][^''"]*)[''"]'
+  id: {template: '{symfony_template}'}
+  emits:
+  - edge:
+      kind: symfony_extends
+      from: this_node
+      to: {from: {capture: name}, types: [symfony.template], on_miss: unresolved}
+  confidence: declared
+
+- rule: template_extends_bundle
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '\{%-?\s*extends\s+[''"](?<name>@[^''"]+)[''"]'
+  id: {template: '{symfony_template}'}
+  emits:
+  - edge:
+      kind: symfony_extends
+      from: this_node
+      to: {from: {capture: name}, types: [symfony.template], on_miss: unknown_boundary}
+  confidence: declared
+
+# The tags and functions that name a template: {% include 'x' %}, {% embed 'x' %}, {% use 'x' %},
+# {% import 'x' as m %}, {% from 'x' import m %}, include('x') and source('x'). In an array of
+# names, {% include ['a', 'b'] %}, only the first is read.
+- rule: template_includes
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '(?:\{%-?\s*(?:include|embed|use|import|from)\s+\[?|\b(?:include|source)\(\s*\[?)\s*[''"](?<name>[^''"@][^''"]*)[''"]'
+  id: {template: '{symfony_template}'}
+  emits:
+  - edge:
+      kind: symfony_includes
+      from: this_node
+      to: {from: {capture: name}, types: [symfony.template], on_miss: unresolved}
+  confidence: declared
+
+- rule: template_includes_bundle
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '(?:\{%-?\s*(?:include|embed|use|import|from)\s+\[?|\b(?:include|source)\(\s*\[?)\s*[''"](?<name>@[^''"]+)[''"]'
+  id: {template: '{symfony_template}'}
+  emits:
+  - edge:
+      kind: symfony_includes
+      from: this_node
+      to: {from: {capture: name}, types: [symfony.template], on_miss: unknown_boundary}
+  confidence: declared
+
+# {% form_theme form 'x' %} and {% form_theme form with ['x', ...] %}: the first theme named.
+- rule: template_form_theme
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '\{%-?\s*form_theme\s+[\w.]+\s+(?:with\s+)?\[?\s*[''"](?<name>[^''"@][^''"]*)[''"]'
+  id: {template: '{symfony_template}'}
+  emits:
+  - edge:
+      kind: symfony_includes
+      from: this_node
+      to: {from: {capture: name}, types: [symfony.template], on_miss: unresolved}
+  confidence: declared
+
+# path('route') and url('route') name a route; render(controller('App\\Controller\\X::m')) and
+# render_esi or render_hinclude of the same embed a controller method, its doubled backslashes read
+# as one, and a controller('App\\Controller\\X') with no method its __invoke; is_granted('X')
+# checks a permission. Each is read wherever it is written in the template, and a name that is not
+# one text literal gives nothing. A route or controller no mapped file declares ends unresolved.
+- rule: template_links_route
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '\b(?:path|url)\(\s*[''"](?<route>[^''"]+)[''"]'
+  id: {template: '{symfony_template}'}
+  emits:
+  - edge:
+      kind: symfony_template_links_route
+      from: this_node
+      to: {from: {capture: route}, types: [symfony.route], on_miss: unresolved}
+  confidence: declared
+
+- rule: template_embeds_controller
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '\bcontroller\(\s*[''"](?<ctrl>[^''":]+::\w+)[''"]'
+  values:
+    method: {from: {capture: ctrl}, normalize: [{replace: '\\\\', with: '\'}, {replace: '^\\', with: ''}]}
+  id: {template: '{symfony_template}'}
+  emits:
+  - edge:
+      kind: symfony_embeds_controller
+      from: this_node
+      to: {template: '{method}', types: [php.method], on_miss: unresolved}
+  confidence: declared
+
+- rule: template_embeds_invokable
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '\bcontroller\(\s*[''"](?<ctrl>[^''":]+)[''"]'
+  values:
+    method: {from: {capture: ctrl}, normalize: [{replace: '\\\\', with: '\'}, {replace: '^\\', with: ''}, {replace: '$', with: '::__invoke'}]}
+  id: {template: '{symfony_template}'}
+  emits:
+  - edge:
+      kind: symfony_embeds_controller
+      from: this_node
+      to: {template: '{method}', types: [php.method], on_miss: unresolved}
+  confidence: declared
+
+- rule: template_is_granted
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '\bis_granted(?:_for_user)?\(\s*(?:\w+\s*,\s*)?[''"](?<perm>[^''"]+)[''"]'
+  id: {template: '{symfony_template}'}
+  emits:
+  - edge:
+      kind: symfony_template_requires_permission
+      from: this_node
+      to: {from: {capture: perm}, types: [symfony.permission]}
+  confidence: declared

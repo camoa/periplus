@@ -1,0 +1,59 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An Eloquent relationship, $this->belongsTo(Artist::class) and the other relation methods with a
+# related class first, read from the parse tree: an edge from the method that declares it to that
+# class, with the relation's name. The class is read as Name::class, self::class, static::class or
+# __CLASS__; a text name or a variable gives no edge and goes under skipped. morphTo names no class and is not
+# read.
+
+edge_kinds:
+- kind: laravel_relates_to
+  cause: from
+  description: "the model's relation method relates the model to that class, as $this->hasMany(X::class) or another Eloquent relation names it"
+  from: [php.function, php.method]
+  to: php.class_like
+
+edge_attributes:
+- name: relation
+  on: [laravel_relates_to]
+  description: "the Eloquent relation method called, such as belongsTo or hasMany"
+
+rules:
+
+- rule: eloquent_relation
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<relation>hasOne|hasMany|belongsTo|belongsToMany|morphOne|morphMany|morphToMany|morphedByMany|hasOneThrough|hasManyThrough)'
+    - name_matches: {child: object, pattern: '\$this'}
+  emits:
+  - edge:
+      kind: laravel_relates_to
+      from: enclosing_declaration
+      to: {from: {argument: 0, qualified: true}, types: [php.class_like], on_miss: unresolved}
+      attributes: {relation: {template: '{relation}'}}
+  confidence: declared
+
+# The same relation with __CLASS__ first, $this->belongsTo(__CLASS__): the class it is written in.
+- rule: eloquent_relation_self
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<relation>hasOne|hasMany|belongsTo|belongsToMany|morphOne|morphMany|morphToMany|morphedByMany|hasOneThrough|hasManyThrough)'
+    - name_matches: {child: object, pattern: '\$this'}
+    - name_matches: {child: arguments, pattern: '\(\s*__CLASS__\s*[,)][\s\S]*'}
+  emits:
+  - edge:
+      kind: laravel_relates_to
+      from: enclosing_declaration
+      to: {template: '{enclosing_type}', types: [php.class_like], on_miss: unresolved}
+      attributes: {relation: {template: '{relation}'}}
+  confidence: declared

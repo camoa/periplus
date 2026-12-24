@@ -1,0 +1,154 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Block markup in a theme's files: a block theme's templates/*.html and parts/*.html, and its
+# patterns/*.php, or any other PHP file of the theme. Each block comment <!-- wp:name --> gives the
+# file a wp_uses_block edge to that block type, core/name when the name has no namespace, as
+# <!-- wp:paragraph --> is core/paragraph. <!-- wp:template-part {"slug":"header"} --> gives a
+# wp_uses_template_part edge to the theme's parts/header.html, and <!-- wp:pattern
+# {"slug":"acme-theme/hero"} --> a wp_uses_pattern edge to that pattern. A pattern is a
+# wp.pattern node named by its slug: the Slug: header line of a file in the theme's patterns
+# folder, or register_block_pattern('acme/hero', ...) with the name as a text literal.
+
+node_types:
+- name: wp.pattern
+  description: "a block pattern, named by the slug its patterns/*.php header or register_block_pattern gives, as acme-theme/hero"
+  id_namespace: wp.pattern
+
+edge_kinds:
+- kind: wp_uses_block
+  cause: from
+  description: "the theme file's block markup holds a block of that type"
+  from: wp.theme_file
+  to: wp.block_type
+- kind: wp_uses_template_part
+  cause: from
+  description: "the theme file's block markup holds a template-part block that names that template part by its slug"
+  from: wp.theme_file
+  to: wp.block_template_part
+- kind: wp_uses_pattern
+  cause: from
+  description: "the theme file's block markup holds a pattern block that names that pattern by its slug"
+  from: wp.theme_file
+  to: wp.pattern
+- kind: wp_pattern_file
+  cause: none
+  description: "the pattern is the block markup of that theme file, as its Slug: header line names it"
+  from: wp.pattern
+  to: wp.theme_file
+
+rules:
+- rule: pattern_file
+  reads: file
+  in: [wp_theme_patterns]
+  match: &pattern_header {file: '*', filetype: php_text, text: '(?m)\A(?s:.{0,4096}?)^[ \t/*#@]*Slug:[ \t]*(?<slug>[a-z0-9_\-]+(?:/[a-z0-9_\-]+)?)[ \t]*$'}
+  id: {template: '{slug}'}
+  emits: [{node: {type: wp.pattern}}]
+  confidence: declared
+
+- rule: pattern_file_of
+  reads: file
+  in: [wp_theme_patterns]
+  match: *pattern_header
+  id: {template: '{slug}'}
+  emits: [{edge: {kind: wp_pattern_file, from: this_node, to: {template: '{wp_theme_file}', types: [wp.theme_file]}}}]
+  confidence: declared
+
+- rule: pattern_registered
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?register_block_pattern'}]
+  id: {from: {argument: 0}}
+  emits: [{node: {type: wp.pattern}}]
+  confidence: declared
+
+# The block comments, in .html and in PHP.
+- rule: html_uses_namespaced_block
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: wp_html, text: &namespaced '<!--\s*wp:(?<block>[a-z][a-z0-9_-]*/[a-z][a-z0-9_-]*)(?=\s)'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_uses_block, from: this_node, to: {template: '{block}', types: [wp.block_type], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: html_uses_core_block
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: wp_html, text: &core '<!--\s*wp:(?<block>[a-z][a-z0-9_-]*)(?=\s)'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_uses_block, from: this_node, to: {template: 'core/{block}', types: [wp.block_type], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: html_uses_template_part
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: wp_html, text: &part '<!--\s*wp:template-part\s+\{[^}]*?"slug"\s*:\s*"(?<slug>[^"\\]+)"'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_uses_template_part, from: this_node, to: {template: '{wp_theme}/parts/{slug}', types: [wp.block_template_part], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: html_uses_pattern
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: wp_html, text: &pattern '<!--\s*wp:pattern\s+\{[^}]*?"slug"\s*:\s*"(?<slug>[^"\\]+)"'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_uses_pattern, from: this_node, to: {template: '{slug}', types: [wp.pattern], on_miss: unresolved}}}]
+  confidence: declared
+
+# In PHP the markup is inline HTML, which php_text reads as a section, so the match starts at the
+# top of the file and takes all from the first block comment to the end, cut at each block
+# comment, one fire per block, at the line of its block comment.
+- rule: php_uses_namespaced_block
+  reads: file
+  in: [wp_theme_tree]
+  match:
+    file: '*'
+    filetype: php_text
+    text: &inline_markup '(?s)\A(?:(?!<!--\s*wp:).)*<!--\s*wp:(?<html>.+)'
+    split: {group: html, on: '<!--\s*wp:', item: '(?s)(?:(?<block>[a-z][a-z0-9_-]*/[a-z][a-z0-9_-]*)(?=\s)|[a-z][a-z0-9_/-]*)(?:(?!<!--\s*wp:).)*'}
+  id: {template: '{wp_theme_file}'}
+  line: {capture: block}
+  emits: [{edge: {kind: wp_uses_block, from: this_node, to: {template: '{block}', types: [wp.block_type], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: php_uses_core_block
+  reads: file
+  in: [wp_theme_tree]
+  match:
+    file: '*'
+    filetype: php_text
+    text: *inline_markup
+    split: {group: html, on: '<!--\s*wp:', item: '(?s)(?:(?<block>[a-z][a-z0-9_-]*)(?=\s)|[a-z][a-z0-9_/-]*)(?:(?!<!--\s*wp:).)*'}
+  id: {template: '{wp_theme_file}'}
+  line: {capture: block}
+  emits: [{edge: {kind: wp_uses_block, from: this_node, to: {template: 'core/{block}', types: [wp.block_type], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: php_uses_template_part
+  reads: file
+  in: [wp_theme_tree]
+  match:
+    file: '*'
+    filetype: php_text
+    text: *inline_markup
+    split: {group: html, on: '<!--\s*wp:', item: '(?s)(?:template-part\s+\{[^}]*?"slug"\s*:\s*"(?<slug>[^"\\]+)"|[a-z][a-z0-9_/-]*)(?:(?!<!--\s*wp:).)*'}
+  id: {template: '{wp_theme_file}'}
+  line: {capture: slug}
+  emits: [{edge: {kind: wp_uses_template_part, from: this_node, to: {template: '{wp_theme}/parts/{slug}', types: [wp.block_template_part], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: php_uses_pattern
+  reads: file
+  in: [wp_theme_tree]
+  match:
+    file: '*'
+    filetype: php_text
+    text: *inline_markup
+    split: {group: html, on: '<!--\s*wp:', item: '(?s)(?:pattern\s+\{[^}]*?"slug"\s*:\s*"(?<slug>[^"\\]+)"|[a-z][a-z0-9_/-]*)(?:(?!<!--\s*wp:).)*'}
+  id: {template: '{wp_theme_file}'}
+  line: {capture: slug}
+  emits: [{edge: {kind: wp_uses_pattern, from: this_node, to: {template: '{slug}', types: [wp.pattern], on_miss: unresolved}}}]
+  confidence: declared

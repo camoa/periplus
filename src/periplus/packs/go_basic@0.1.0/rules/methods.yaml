@@ -1,0 +1,83 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+rules:
+# The receiver type has each method declared on it, through a pointer or a value receiver: a
+# go_has_method edge from the struct or named type <package>.<T> to <package>.<T>.<method>, and an
+# internal go_receiver_type edge from the method to the type's go.receiver_scope, which
+# receiver_calls walks.
+- rule: receiver_scope
+  reads: file
+  in: [go_source]
+  match: {declaration: type_spec, name_child: name, filetype: go}
+  id: {from: qualified_name}
+  emits: [{node: {type: go.receiver_scope}}]
+  confidence: declared
+- rule: struct_has_method
+  reads: map
+  match:
+    node_type: go.method
+    where: [{id_matches: '^go\.method::(?<owner>.+)\.(?<method>[^.]+)$'}]
+    follow: [{node: 'go.struct::{owner}'}]
+  emits:
+  - {edge: {kind: go_has_method, from: matched_node, to: {template: '{owner}.{method}', types: [go.method]}}}
+  - {edge: {kind: go_receiver_type, from: this_node, to: {template: '{owner}', type: go.receiver_scope}}}
+  confidence: declared
+- rule: named_type_has_method
+  reads: map
+  match:
+    node_type: go.method
+    where: [{id_matches: '^go\.method::(?<owner>.+)\.(?<method>[^.]+)$'}]
+    follow: [{node: 'go.type::{owner}'}]
+  emits:
+  - {edge: {kind: go_has_method, from: matched_node, to: {template: '{owner}.{method}', types: [go.method]}}}
+  - {edge: {kind: go_receiver_type, from: this_node, to: {template: '{owner}', type: go.receiver_scope}}}
+  confidence: declared
+
+# A call on the method's own receiver variable, c.Next() in func (c *Context) Abort(), anywhere in
+# the method's body, a function literal's too. receiver_call keeps it as an internal go.call_site,
+# <file>:<line>|c.Next, joined to its method; receiver_calls gives the method a go_calls edge,
+# inferred, to Next on the receiver type, else on the nearest struct it embeds, at any depth, that
+# declares Next, else to an unresolved <type>.Next, as for a method promoted from a type outside
+# the map. A call of a field of the struct that holds a function, c.handler(), gives none.
+# A function literal whose parameter takes the receiver's name, func(c X), hides the receiver, so a
+# call on c inside it gives none.
+- rule: receiver_call
+  reads: file
+  in: [go_source]
+  match: &receiver_call
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?<receiver>[A-Za-z_]\w*)\.(?<method>[A-Za-z_]\w*)'
+    - within: [{type: method_declaration, field: body, with: {field: receiver, text: '(?s)\(\s*{receiver}\s.*'}}]
+    - not_within: [{type: func_literal, field: body, with: {field: parameters, text: '(?s)\((?:.*,)?\s*{receiver}[\s,].*'}}]
+  id: &site_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: go.call_site}}]
+  confidence: declared
+- rule: receiver_call_in
+  reads: file
+  in: [go_source]
+  match: *receiver_call
+  id: *site_id
+  emits: [{edge: {kind: go_call_site_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: receiver_calls
+  reads: map
+  match:
+    node_type: go.call_site
+    where: [{id_matches: '^go\.call_site::(?<site>[^|]+\|\w+\.(?<method>\w+))$'}]
+    follow:
+    - edge: go_call_site_in
+    - edge: go_receiver_type
+    - id_matches: '^go\.receiver_scope::(?<declarer>(?<owner>.+))$'
+    - try:
+      - node: 'go.struct::{owner}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<declarer>.+)$'
+      - node: 'go.method::{declarer}.{method}'
+    - node: 'go.call_site::{site}'
+    - edge: go_call_site_in
+    unless_matched: [[{node: 'go.field::{owner}.{method}'}]]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{declarer}.{method}', types: [go.method], on_miss: unresolved}}}]
+  confidence: inferred

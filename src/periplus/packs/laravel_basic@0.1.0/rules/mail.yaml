@@ -1,0 +1,43 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A mailable sent through the Mail facade, Mail::to($x)->send(new X) and queue, later and sendNow,
+# read from the parse tree: an edge from the function or method to the class X. A mailable held in
+# a variable, ->queue($mail), gives no edge.
+
+edge_kinds:
+- kind: laravel_sends_mail
+  cause: from
+  description: "the function or method sends that mailable class, written Mail::to(...)->send(new X) or queue, later or sendNow"
+  from: [php.function, php.method]
+  to: php.class_like
+
+rules:
+
+- rule: sends_mail
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [name]
+    filetype: php
+    where:
+    - name_matches: {child: name, pattern: '\w+'}
+    - &mail_call {within: [{type: member_call_expression, field: arguments, with: {field: name, text: 'send|queue|later|sendNow'}}]}
+    - &mail_facade {within: [{type: member_call_expression, field: arguments, with: {field: object, text: '(?s)\\?(?:Illuminate\\Support\\Facades\\)?Mail::.*'}}]}
+    skip_names: [self, static, parent]
+  emits: [{edge: {kind: laravel_sends_mail, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: sends_mail_qualified
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    where:
+    - name_matches: {child: qualified_name, pattern: '.+'}
+    - *mail_call
+    - *mail_facade
+  emits: [{edge: {kind: laravel_sends_mail, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared

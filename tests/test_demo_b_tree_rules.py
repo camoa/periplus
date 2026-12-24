@@ -765,7 +765,7 @@ def test_a_call_argument_reads_on_a_grammar_with_two_literal_types_and_no_wrappe
         tmp_path,
         {
             **settings(
-                "go_basic@0.0.4", "shop@0.0.1", values="values:\n  go_module: example.com/app\n"
+                "go_basic@0.1.0", "shop@0.0.1", values="values:\n  go_module: example.com/app\n"
             ),
             ".periplus/packs/shop@0.0.1/pack.yaml": SHOP_PACK,
             ".periplus/packs/shop@0.0.1/rules/shop.yaml": SHOP_RULES,

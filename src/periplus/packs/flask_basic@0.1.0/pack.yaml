@@ -1,0 +1,338 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# What it maps, and what it does not map yet.
+# The basic Flask pack maps, beside python_basic's modules, classes, functions and calls:
+# - each application, app = Flask(__name__) in a module or in a function, and the factory
+#   create_app() or make_app() that flask run looks for (rules/app.yaml);
+# - each blueprint, Blueprint('name', ...), named by its name, with its url_prefix, subdomain,
+#   template_folder, static_folder, static_url_path and cli_group, and each register_blueprint()
+#   with the url_prefix the call gives (rules/blueprints.yaml);
+# - each route, @x.route(), @x.get(), .post(), .put(), .delete(), .patch() or .query() on a
+#   function, at module level or nested in a factory, and each add_url_rule() call, with its rule,
+#   its methods, the view function or View class it names, and the application or blueprint the
+#   object before the dot holds (rules/routes.yaml, rules/url_rules.yaml);
+# - each endpoint url_for() names, in code or in a template, as 'bp.view', 'view' or '.view',
+#   joined to the route it names: a blueprint's view, an endpoint= keyword, an as_view() name or
+#   @x.endpoint('name'); a '.view' in code is also joined to 'bp.view' for each blueprint its
+#   module's routes are on, when the map holds that endpoint (rules/endpoints.yaml);
+# - templates below every templates folder, with their {% extends %}, {% include %},
+#   {% import %} and {% from %}, and the templates render_template(), stream_template(),
+#   get_template_attribute() and jinja_env.get_template() name (rules/templates.yaml);
+# - request hooks, error handlers with the code or exception they handle, context processors,
+#   template filters, tests and globals, record() functions, by decorator and by call, as
+#   app.before_request(f) and register_error_handler(404, f), the function a call registers
+#   typed as its decorator form types it (rules/handlers.yaml);
+# - command-line commands and groups, @app.cli.command(), @bp.cli.command(), @click.command(),
+#   @group.command(), with their names, groups and add_command(); a group built by
+#   AppGroup('name') or click.Group('name'); a command whose decorator names none named after
+#   its function, _ as -, as click names it (rules/commands.yaml);
+# - ext.init_app(app), to the extension object or module (rules/extensions.yaml);
+# - configuration: from_object(), also given a parameter, through the parameter's default,
+#   from_pyfile(), from_file(), from_json() and from_envvar(), and each key written in capitals
+#   that code or a template reads or sets, or that a class from_object() loads defines, Flask's
+#   own keys marked (rules/config.yaml);
+# - signals: Flask's, and those a module declares, with the functions connect(),
+#   @signal.connect and @signal.connect_via() join to them (rules/signals.yaml).
+# A name of Flask itself ends at a boundary node; a library's name, as flask_sqlalchemy, ends
+# unresolved.
+#
+# Not mapped yet:
+# - A route, an endpoint, a template or a blueprint name that is not a string literal, as
+#   render_template(f"{name}.html"), gives no node. A route on a method of a class, an
+#   application held in an attribute or returned from another helper, and a decorator written on
+#   an object neither the module nor its imports hold give no route_on, hooks or command_on edge.
+# - Only the first decorator of a function is read for hooks, error handlers, template helpers,
+#   commands and endpoints; routes read every decorator of a module-level function, and the
+#   first only of a function nested in a factory.
+# - A route's id does not carry the url_prefix of the blueprint or the registration: the prefix
+#   is on the blueprint node and on the flask_registers edge.
+# - An add_url_rule() call with no methods= gives no methods value, and one inside a function
+#   other than the module's own is named by the module.
+# - An extension built with the application, Mail(app), is python_basic's call only.
+# - A config key set as an attribute, app.secret_key, or read by name through app.config.get
+#   with a variable, and keys from from_prefixed_env() or an environment file. A key that only a
+#   class from_object() loads defines is not marked as Flask's own, as a map rule makes its
+#   node and no map rule reads a node a map rule made.
+# - url_for('static') and url_for('bp.static'), the endpoints Flask itself adds, give no endpoint.
+# - A command name click would strip a suffix from, as seed_command, or one with capitals, when
+#   the decorator names none.
+# - Flask-RESTful, Flask-Admin, Flask-SQLAlchemy models and other extensions' own registrations.
+#
+# Settings to know:
+# - The pack reads every folder python_basic reads; templates are found below any folder named
+#   templates. To read templates elsewhere, set flask_templates in .periplus/settings.yml.
+
+# A Flask application: its apps, blueprints, routes, endpoints, templates, hooks, commands,
+# extensions, configuration and signals, on top of python_basic's modules, classes and calls.
+pack: flask_basic
+version: 0.1.0
+depends: [python_basic]
+
+# Detected by a requirements file or a pyproject that names Flask, or by a module at the project
+# folder or one package folder down that imports flask.
+detect:
+  any_of:
+    - path: requirements.txt
+      contains: Flask
+    - path: requirements.txt
+      contains: flask
+    - path: pyproject.toml
+      contains: '"flask'
+    - path: pyproject.toml
+      contains: '"Flask'
+    - path: "*.py"
+      contains: "from flask import"
+    - path: "*.py"
+      contains: "import flask"
+    - path: "*/__init__.py"
+      contains: "from flask import"
+    - path: "src/*/__init__.py"
+      contains: "from flask import"
+
+folders:
+  # Every templates folder at any depth, the application's and each blueprint's, read with all
+  # below it.
+  flask_templates: ./**/templates/**
+
+# python_basic's grammar, pinned again so that this pack may add the keys that read a call's
+# arguments, as django_basic adds them.
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: python
+  grammar_version: "0.25.0"
+
+identity:
+  call_arguments: arguments
+  call_literals: [string]
+  call_literal_content: [string_content]
+  call_literal_delimiters: [string_start, string_end]
+
+files:
+  extends: python_basic
+  types:
+    python: {endings: [py], reader: tree}
+    python_text:
+      endings: [py]
+      reader: text
+      spans:
+      # One Blueprint(...) call, to its closing parenthesis; name is its first argument.
+      - name: flask_blueprint_call
+        open: '(?<![\w.])(?:flask\.)?(?:blueprints\.)?Blueprint(?=\(\s*[rR]?["''](?<name>[A-Za-z_][\w-]*)["''])'
+        balance: ['(', ')']
+      # One add_url_rule(...) call, to its closing parenthesis; rule is its first argument.
+      - name: flask_url_rule_call
+        open: '(?<![\w.])(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_url_rule(?=\(\s*[rR]?["''](?<rule>[^"''\\\n]*)["''])'
+        balance: ['(', ')']
+      # One config.from_mapping(...) or config.update(...) call, to its closing parenthesis.
+      - name: flask_config_call
+        open: '(?<![\w.])(?:[A-Za-z_]\w*\.)*config\.(?<method>from_mapping|update)(?=\()'
+        balance: ['(', ')']
+    # A template below any templates folder, named as Jinja's loader finds it: its path below the
+    # first templates folder of its path, ending included. {# #} hides a tag, and so does the text
+    # between {% raw %} and {% endraw %}. Named wp_html, the name wordpress_basic and django_basic
+    # give .html read as text, since two types of different names may not claim one ending.
+    wp_html:
+      endings: [html]
+      reader: text
+      path_values: &template_path
+        flask_template:
+          pattern: '^(?:.*?/)?templates/(?<name>.+)$'
+          template: '{name}'
+      sections: &template_sections
+      - name: jinja_comment
+        open: '\{#'
+        close: '#\}'
+      - name: jinja_raw
+        open: '\{%-?\s*raw\s*-?%\}'
+        close: '\{%-?\s*endraw\s*-?%\}'
+    # Text templates, as an e-mail's .txt. Named django_template, with django_basic's endings, the
+    # name django_basic gives these endings, for the same reason as wp_html.
+    django_template:
+      endings: [htm, txt, xml, md, rst, csv, ics]
+      reader: text
+      path_values: *template_path
+      sections: *template_sections
+    flask_template:
+      endings: [jinja, jinja2, j2]
+      reader: text
+      path_values: *template_path
+      sections: *template_sections
+
+tables:
+  # The HTTP method each route shortcut of Flask's Scaffold answers, @app.get to @app.query.
+  flask_verb_methods: {get: GET, post: POST, put: PUT, delete: DELETE, patch: PATCH, query: QUERY}
+  # The configuration keys Flask itself reads: the default_config of Flask 3.2.0.dev, and ENV,
+  # JSON_AS_ASCII, JSON_SORT_KEYS, JSONIFY_MIMETYPE and JSONIFY_PRETTYPRINT_REGULAR, which 2.3
+  # removed.
+  flask_config_keys: {
+    DEBUG: DEBUG, TESTING: TESTING, PROPAGATE_EXCEPTIONS: PROPAGATE_EXCEPTIONS,
+    SECRET_KEY: SECRET_KEY, SECRET_KEY_FALLBACKS: SECRET_KEY_FALLBACKS,
+    PERMANENT_SESSION_LIFETIME: PERMANENT_SESSION_LIFETIME, USE_X_SENDFILE: USE_X_SENDFILE,
+    TRUSTED_HOSTS: TRUSTED_HOSTS, SERVER_NAME: SERVER_NAME, APPLICATION_ROOT: APPLICATION_ROOT,
+    SESSION_COOKIE_NAME: SESSION_COOKIE_NAME, SESSION_COOKIE_DOMAIN: SESSION_COOKIE_DOMAIN,
+    SESSION_COOKIE_PATH: SESSION_COOKIE_PATH, SESSION_COOKIE_HTTPONLY: SESSION_COOKIE_HTTPONLY,
+    SESSION_COOKIE_SECURE: SESSION_COOKIE_SECURE,
+    SESSION_COOKIE_PARTITIONED: SESSION_COOKIE_PARTITIONED,
+    SESSION_COOKIE_SAMESITE: SESSION_COOKIE_SAMESITE,
+    SESSION_REFRESH_EACH_REQUEST: SESSION_REFRESH_EACH_REQUEST,
+    MAX_CONTENT_LENGTH: MAX_CONTENT_LENGTH, MAX_FORM_MEMORY_SIZE: MAX_FORM_MEMORY_SIZE,
+    MAX_FORM_PARTS: MAX_FORM_PARTS, SEND_FILE_MAX_AGE_DEFAULT: SEND_FILE_MAX_AGE_DEFAULT,
+    TRAP_BAD_REQUEST_ERRORS: TRAP_BAD_REQUEST_ERRORS, TRAP_HTTP_EXCEPTIONS: TRAP_HTTP_EXCEPTIONS,
+    EXPLAIN_TEMPLATE_LOADING: EXPLAIN_TEMPLATE_LOADING,
+    PREFERRED_URL_SCHEME: PREFERRED_URL_SCHEME, TEMPLATES_AUTO_RELOAD: TEMPLATES_AUTO_RELOAD,
+    MAX_COOKIE_SIZE: MAX_COOKIE_SIZE, PROVIDE_AUTOMATIC_OPTIONS: PROVIDE_AUTOMATIC_OPTIONS,
+    ENV: ENV, JSON_AS_ASCII: JSON_AS_ASCII, JSON_SORT_KEYS: JSON_SORT_KEYS,
+    JSONIFY_MIMETYPE: JSONIFY_MIMETYPE, JSONIFY_PRETTYPRINT_REGULAR: JSONIFY_PRETTYPRINT_REGULAR}
+
+# Flask's own modules, classes, functions, proxies and signals that an application builds on and
+# the map never reads, at the package that re-exports each and at the module that defines it, as
+# flask.render_template and flask.templating.render_template. Read from the source of Flask
+# 3.2.0.dev: the names flask/__init__.py exports, and the public names of flask.app, flask.blueprints,
+# flask.cli, flask.config, flask.ctx, flask.globals, flask.helpers, flask.json, flask.logging,
+# flask.sessions, flask.signals, flask.templating, flask.testing, flask.views and
+# flask.wrappers; and names earlier releases removed: flask.Markup, flask.escape,
+# flask._app_ctx_stack, flask._request_ctx_stack, flask.json.JSONEncoder and JSONDecoder,
+# flask.helpers.safe_join and flask.ext. An edge that ends on one, as an import, a base or a call,
+# ends at a boundary node of that name. A class of the application that descends from View or
+# MethodView takes that type (rules/views.yaml).
+boundary:
+  flask:
+    type: py.external
+    ancestry: [py_inherits]
+    names:
+      flask: ~
+      flask.Blueprint: ~
+      flask.Config: ~
+      flask.Flask: ~
+      flask.Markup: ~
+      flask.Request: ~
+      flask.Response: ~
+      flask._app_ctx_stack: ~
+      flask._request_ctx_stack: ~
+      flask.abort: ~
+      flask.after_this_request: ~
+      flask.app: ~
+      flask.app.Flask: ~
+      flask.appcontext_popped: ~
+      flask.appcontext_pushed: ~
+      flask.appcontext_tearing_down: ~
+      flask.before_render_template: ~
+      flask.blueprints: ~
+      flask.blueprints.Blueprint: ~
+      flask.cli: ~
+      flask.cli.AppGroup: ~
+      flask.cli.FlaskGroup: ~
+      flask.cli.NoAppException: ~
+      flask.cli.ScriptInfo: ~
+      flask.cli.cli: ~
+      flask.cli.load_dotenv: ~
+      flask.cli.pass_script_info: ~
+      flask.cli.routes_command: ~
+      flask.cli.run_command: ~
+      flask.cli.shell_command: ~
+      flask.cli.with_appcontext: ~
+      flask.config: ~
+      flask.config.Config: ~
+      flask.config.ConfigAttribute: ~
+      flask.copy_current_request_context: ~
+      flask.ctx: ~
+      flask.ctx.AppContext: ~
+      flask.ctx.after_this_request: ~
+      flask.ctx.copy_current_request_context: ~
+      flask.ctx.has_app_context: ~
+      flask.ctx.has_request_context: ~
+      flask.current_app: ~
+      flask.escape: ~
+      flask.ext: ~
+      flask.flash: ~
+      flask.g: ~
+      flask.get_flashed_messages: ~
+      flask.get_template_attribute: ~
+      flask.globals: ~
+      flask.globals.app_ctx: ~
+      flask.globals.current_app: ~
+      flask.globals.g: ~
+      flask.globals.request: ~
+      flask.globals.session: ~
+      flask.got_request_exception: ~
+      flask.has_app_context: ~
+      flask.has_request_context: ~
+      flask.helpers: ~
+      flask.helpers.abort: ~
+      flask.helpers.flash: ~
+      flask.helpers.get_flashed_messages: ~
+      flask.helpers.get_root_path: ~
+      flask.helpers.get_template_attribute: ~
+      flask.helpers.make_response: ~
+      flask.helpers.redirect: ~
+      flask.helpers.safe_join: ~
+      flask.helpers.send_file: ~
+      flask.helpers.send_from_directory: ~
+      flask.helpers.stream_with_context: ~
+      flask.helpers.url_for: ~
+      flask.json: ~
+      flask.json.JSONDecoder: ~
+      flask.json.JSONEncoder: ~
+      flask.json.dump: ~
+      flask.json.dumps: ~
+      flask.json.jsonify: ~
+      flask.json.load: ~
+      flask.json.loads: ~
+      flask.json.provider: ~
+      flask.json.provider.DefaultJSONProvider: ~
+      flask.json.provider.JSONProvider: ~
+      flask.jsonify: ~
+      flask.logging: ~
+      flask.logging.create_logger: ~
+      flask.logging.default_handler: ~
+      flask.make_response: ~
+      flask.message_flashed: ~
+      flask.redirect: ~
+      flask.render_template: ~
+      flask.render_template_string: ~
+      flask.request: ~
+      flask.request_finished: ~
+      flask.request_started: ~
+      flask.request_tearing_down: ~
+      flask.send_file: ~
+      flask.send_from_directory: ~
+      flask.session: ~
+      flask.sessions: ~
+      flask.sessions.NullSession: ~
+      flask.sessions.SecureCookieSession: ~
+      flask.sessions.SecureCookieSessionInterface: ~
+      flask.sessions.SessionInterface: ~
+      flask.sessions.SessionMixin: ~
+      flask.signals: ~
+      flask.signals.appcontext_popped: ~
+      flask.signals.appcontext_pushed: ~
+      flask.signals.appcontext_tearing_down: ~
+      flask.signals.before_render_template: ~
+      flask.signals.got_request_exception: ~
+      flask.signals.message_flashed: ~
+      flask.signals.request_finished: ~
+      flask.signals.request_started: ~
+      flask.signals.request_tearing_down: ~
+      flask.signals.template_rendered: ~
+      flask.stream_template: ~
+      flask.stream_template_string: ~
+      flask.stream_with_context: ~
+      flask.template_rendered: ~
+      flask.templating: ~
+      flask.templating.Environment: ~
+      flask.templating.render_template: ~
+      flask.templating.render_template_string: ~
+      flask.templating.stream_template: ~
+      flask.templating.stream_template_string: ~
+      flask.testing: ~
+      flask.testing.EnvironBuilder: ~
+      flask.testing.FlaskClient: ~
+      flask.testing.FlaskCliRunner: ~
+      flask.url_for: ~
+      flask.views: ~
+      flask.views.MethodView: flask.method_view
+      flask.views.View: flask.view_class
+      flask.wrappers: ~
+      flask.wrappers.Request: ~
+      flask.wrappers.Response: ~

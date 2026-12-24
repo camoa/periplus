@@ -1,0 +1,293 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Blueprints. Each Blueprint('name', ...) call whose first argument is a string is a
+# flask.blueprint named by that name, as url_for('name.view') names it, with its url_prefix,
+# subdomain, template_folder and static_folder when given as strings. A module-level name assigned
+# the call at the start of a line holds it. register_blueprint(bp, ...) gives flask_registers from
+# the function or module that calls it to the blueprint the name holds, through the module's
+# imports, as bp, auth_bp after from app.auth import bp as auth_bp, or auth.bp after from . import
+# auth, with its url_prefix= when given as a string; on_miss unresolved where no file defines the
+# name.
+node_types:
+
+- name: flask.blueprint
+  description: "a blueprint, Blueprint('name', __name__), named by its name, the prefix of its endpoints"
+  parent: flask.scaffold
+  id_namespace: flask.blueprint
+
+- name: flask.registration_ref
+  description: "internal: a register_blueprint(bp, ...) call as written, <name>|<url_prefix>, joined by the map rules below"
+  id_namespace: flask.registration_ref
+  internal: true
+
+edge_kinds:
+
+- kind: flask_blueprint_in
+  groups: true
+  description: "the blueprint is declared in that module"
+  from: flask.blueprint
+  to: py.module
+
+- kind: flask_registers
+  cause: from
+  description: "the function or module registers that blueprint on an application or blueprint, register_blueprint(bp); url_prefix is the prefix given there"
+  from: [py.module, py.function, py.method]
+  to: flask.blueprint
+
+- kind: flask_names_registration
+  cause: from
+  description: "internal step: the code registers the blueprint written so"
+  from: [py.module, py.function, py.method]
+  to: flask.registration_ref
+
+edge_attributes:
+- {name: flask_url_prefix, on: [flask_registers], description: "the url_prefix= register_blueprint() gives; the edge has none when the call gives none"}
+
+attributes:
+- {name: flask_url_prefix, on: [flask.blueprint], description: "the url_prefix= the Blueprint() call gives"}
+- {name: flask_subdomain, on: [flask.blueprint], description: "the subdomain= the Blueprint() call gives"}
+- {name: flask_template_folder, on: [flask.blueprint], description: "the template_folder= the Blueprint() call gives"}
+- {name: flask_static_folder, on: [flask.blueprint], description: "the static_folder= the Blueprint() call gives"}
+- {name: flask_static_url_path, on: [flask.blueprint], description: "the static_url_path= the Blueprint() call gives"}
+- {name: flask_cli_group, on: [flask.blueprint], description: "the cli_group= the Blueprint() call gives, the group its commands sit under; None puts them on the top level"}
+
+rules:
+
+- rule: blueprint
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &blueprint '(?<![\w.])(?:flask\.)?(?:blueprints\.)?Blueprint\(\s*[rR]?["''](?<name>[A-Za-z_][\w-]*)["'']'}
+  id: {template: '{name}'}
+  emits: [{node: {type: flask.blueprint}}]
+  confidence: declared
+
+- rule: blueprint_module
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *blueprint}
+  id: {template: '{name}'}
+  emits: [{edge: {kind: flask_blueprint_in, from: this_node, to: {template: '{module}', types: [py.module]}}}]
+  confidence: declared
+
+- rule: blueprint_held
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^(?<var>[A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=[ \t]*(?:flask\.)?(?:blueprints\.)?Blueprint\(\s*[rR]?["''](?<name>[A-Za-z_][\w-]*)["'']'}
+  id: {template: '{module}.{var}'}
+  emits: [{edge: {kind: flask_holds, from: this_node, to: {template: '{name}', types: [flask.blueprint]}}}]
+  confidence: declared
+
+# A keyword of the Blueprint(...) call around it, one rule per keyword; outside such a call the id
+# is empty and makes nothing.
+- rule: blueprint_url_prefix
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])url_prefix\s*=\s*[rR]?["''](?<value>[^"''\\\n]*)["'']'}
+  values: &in_blueprint
+    bp: {from: {enclosing: flask_blueprint_call, capture: name}}
+  id: {template: '{bp}'}
+  emits: [{node: {type: flask.blueprint}}, {attribute: {name: flask_url_prefix, template: '{value}'}}]
+  confidence: declared
+
+- rule: blueprint_subdomain
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])subdomain\s*=\s*[rR]?["''](?<value>[^"''\\\n]*)["'']'}
+  values: *in_blueprint
+  id: {template: '{bp}'}
+  emits: [{node: {type: flask.blueprint}}, {attribute: {name: flask_subdomain, template: '{value}'}}]
+  confidence: declared
+
+- rule: blueprint_template_folder
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])template_folder\s*=\s*[rR]?["''](?<value>[^"''\\\n]*)["'']'}
+  values: *in_blueprint
+  id: {template: '{bp}'}
+  emits: [{node: {type: flask.blueprint}}, {attribute: {name: flask_template_folder, template: '{value}'}}]
+  confidence: declared
+
+- rule: blueprint_static_folder
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])static_folder\s*=\s*[rR]?["''](?<value>[^"''\\\n]*)["'']'}
+  values: *in_blueprint
+  id: {template: '{bp}'}
+  emits: [{node: {type: flask.blueprint}}, {attribute: {name: flask_static_folder, template: '{value}'}}]
+  confidence: declared
+
+- rule: blueprint_static_url_path
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])static_url_path\s*=\s*[rR]?["''](?<value>[^"''\\\n]*)["'']'}
+  values: *in_blueprint
+  id: {template: '{bp}'}
+  emits: [{node: {type: flask.blueprint}}, {attribute: {name: flask_static_url_path, template: '{value}'}}]
+  confidence: declared
+
+- rule: blueprint_cli_group
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])cli_group\s*=\s*[rR]?["''](?<value>[^"''\\\n]*)["'']'}
+  values: *in_blueprint
+  id: {template: '{bp}'}
+  emits: [{node: {type: flask.blueprint}}, {attribute: {name: flask_cli_group, template: '{value}'}}]
+  confidence: declared
+
+- rule: blueprint_cli_group_none
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])cli_group\s*=\s*(?<value>None)\b'}
+  values: *in_blueprint
+  id: {template: '{bp}'}
+  emits: [{node: {type: flask.blueprint}}, {attribute: {name: flask_cli_group, template: '{value}'}}]
+  confidence: declared
+
+- rule: registration
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)*register_blueprint'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<bp>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:,(?:(?!url_prefix).)*)?\)'}}
+  emits: [{edge: {kind: flask_names_registration, from: enclosing_declaration, to: {template: '{bp}|', types: [flask.registration_ref]}}}]
+  confidence: declared
+
+- rule: registration_prefix
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)*register_blueprint'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<bp>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,.*\burl_prefix\s*=\s*[rR]?["''](?<prefix>[^"''\\\n]*)["''].*'}}
+  emits: [{edge: {kind: flask_names_registration, from: enclosing_declaration, to: {template: '{bp}|{prefix}', types: [flask.registration_ref]}}}]
+  confidence: declared
+
+# The joins. The registering code's module is the one its py_defined_in edge reaches, or itself.
+- rule: registers_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_names_registration}
+    - {place: edge}
+    - {id_matches: '^flask\.registration_ref::(?<head>[A-Za-z_]\w*)\|(?<prefix>.+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+    - {edge: flask_holds}
+    - {id_matches: '^flask\.blueprint::'}
+  emits: [{edge: {kind: flask_registers, from: this_node, to: matched_node, attributes: {flask_url_prefix: {template: '{prefix}'}}}}]
+  confidence: inferred
+
+- rule: registers_imported_bare
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_names_registration}
+    - {place: edge}
+    - {id_matches: '^flask\.registration_ref::(?<head>[A-Za-z_]\w*)\|$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+    - {edge: flask_holds}
+    - {id_matches: '^flask\.blueprint::'}
+  emits: [{edge: {kind: flask_registers, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: registers_imported_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_names_registration}
+    - {place: edge}
+    - {id_matches: '^flask\.registration_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)+)\|(?<prefix>.+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {node: 'py.variable::{target}{rest}'}
+    - {edge: flask_holds}
+    - {id_matches: '^flask\.blueprint::'}
+  emits: [{edge: {kind: flask_registers, from: this_node, to: matched_node, attributes: {flask_url_prefix: {template: '{prefix}'}}}}]
+  confidence: inferred
+
+- rule: registers_imported_module_bare
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_names_registration}
+    - {place: edge}
+    - {id_matches: '^flask\.registration_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)+)\|$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {node: 'py.variable::{target}{rest}'}
+    - {edge: flask_holds}
+    - {id_matches: '^flask\.blueprint::'}
+  emits: [{edge: {kind: flask_registers, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: registers_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_names_registration}
+    - {place: edge}
+    - {id_matches: '^flask\.registration_ref::(?<head>[A-Za-z_]\w*)\|(?<prefix>.+)$'}
+    - {node: 'py.variable::{mod}.{head}'}
+    - {edge: flask_holds}
+    - {id_matches: '^flask\.blueprint::'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_registers, from: this_node, to: matched_node, attributes: {flask_url_prefix: {template: '{prefix}'}}}}]
+  confidence: inferred
+
+- rule: registers_local_bare
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_names_registration}
+    - {place: edge}
+    - {id_matches: '^flask\.registration_ref::(?<head>[A-Za-z_]\w*)\|$'}
+    - {node: 'py.variable::{mod}.{head}'}
+    - {edge: flask_holds}
+    - {id_matches: '^flask\.blueprint::'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_registers, from: this_node, to: matched_node}}]
+  confidence: inferred

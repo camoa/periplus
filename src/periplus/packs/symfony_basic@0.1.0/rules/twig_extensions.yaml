@@ -1,0 +1,114 @@
+
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Twig functions, filters and tests a Twig extension of the code provides, read as text: new
+# TwigFunction('name', ...), TwigFilter and TwigTest, with or without the Twig\ prefix, the older
+# Twig_SimpleFunction, Twig_SimpleFilter and Twig_SimpleTest, and the AsTwigFunction, AsTwigFilter
+# and AsTwigTest attributes on a method. Each is a symfony.twig_callable node, function|name,
+# filter|name or test|name. The callables [$this, 'method'], [self::class, 'method'] and
+# $this->method(...), and an attribute's method, are an edge to that method of the class.
+# [Runtime::class, 'method'] is an edge to the runtime class's method, the class read through the
+# file's use statements, else taken as written. A closure, a string callable such as 'strtoupper',
+# or a name built at run time gives no edge. Calls of these names from templates are not mapped.
+
+node_types:
+- name: symfony.twig_callable
+  description: "A Twig function, filter or test the code provides, named function|name, filter|name or test|name"
+  id_namespace: symfony.twig_callable
+
+edge_kinds:
+- kind: symfony_twig_callable_method
+  cause: to
+  description: "the Twig function, filter or test runs that method when a template calls it"
+  from: symfony.twig_callable
+  to: php.method
+
+rules:
+- rule: twig_callable
+  reads: file
+  in: [source]
+  line: {capture: name}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '\bnew\s+(?:\\?Twig\\)?(?:Twig(?<what>Function|Filter|Test)|Twig_Simple(?<what2>Function|Filter|Test))\s*\(\s*[''"](?<name>[^''"]+)[''"]'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    kindname: {template: '{what}{what2}', normalize: [{replace: '^Function$', with: 'function'}, {replace: '^Filter$', with: 'filter'}, {replace: '^Test$', with: 'test'}]}
+  id: {template: '{kindname}|{name}'}
+  emits:
+  - node: {type: symfony.twig_callable}
+  confidence: declared
+
+- rule: twig_callable_this_method
+  reads: file
+  in: [source]
+  line: {capture: name}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '\bnew\s+(?:\\?Twig\\)?(?:Twig(?<what>Function|Filter|Test)|Twig_Simple(?<what2>Function|Filter|Test))\s*\(\s*[''"](?<name>[^''"]+)[''"]\s*,\s*(?:\[\s*(?:\$this|self::class|static::class)\s*,\s*[''"](?<m>\w+)[''"]\s*\]|\$this\s*->\s*(?<m2>\w+)\s*\(\s*\.\.\.\s*\))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    kindname: {template: '{what}{what2}', normalize: [{replace: '^Function$', with: 'function'}, {replace: '^Filter$', with: 'filter'}, {replace: '^Test$', with: 'test'}]}
+    meth: {template: '{ns}\{cls}::{m}{m2}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{kindname}|{name}'}
+  emits:
+  - edge: {kind: symfony_twig_callable_method, from: this_node, to: {template: '{meth}', types: [php.method], on_miss: unresolved}}
+  confidence: declared
+
+- rule: twig_callable_runtime_method
+  reads: file
+  in: [source]
+  line: {capture: name}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '\bnew\s+(?:\\?Twig\\)?(?:Twig(?<what>Function|Filter|Test)|Twig_Simple(?<what2>Function|Filter|Test))\s*\(\s*[''"](?<name>[^''"]+)[''"]\s*,\s*\[\s*(?<rc>\\?[A-Za-z_][\w\\]*)::class\s*,\s*[''"](?<m>\w+)[''"]\s*\]'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    kindname: {template: '{what}{what2}', normalize: [{replace: '^Function$', with: 'function'}, {replace: '^Filter$', with: 'filter'}, {replace: '^Test$', with: 'test'}]}
+  id: {template: '{kindname}|{name}'}
+  emits:
+  - edge: {kind: symfony_twig_callable_method, from: this_node, to: {template: '{rc}::{m}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', types: [php.method], on_miss: unresolved}}
+  confidence: declared
+
+- rule: twig_callable_attribute
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Twig\\Attribute\\)?AsTwig(?<what>Function|Filter|Test)\s*\((?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+)\s*\((?<params>[^)]*)\))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    kindname: {template: '{what}', normalize: [{replace: '^Function$', with: 'function'}, {replace: '^Filter$', with: 'filter'}, {replace: '^Test$', with: 'test'}]}
+    name: {from: {capture: args}, normalize: [{replace: '^(?![\s\S]*?\bname\s*:)\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^(?=\s*\w+\s*:(?!:))(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    meth: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{kindname}|{name}'}
+  emits:
+  - node: {type: symfony.twig_callable}
+  confidence: declared
+
+- rule: twig_callable_attribute_method
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Twig\\Attribute\\)?AsTwig(?<what>Function|Filter|Test)\s*\((?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+)\s*\((?<params>[^)]*)\))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    kindname: {template: '{what}', normalize: [{replace: '^Function$', with: 'function'}, {replace: '^Filter$', with: 'filter'}, {replace: '^Test$', with: 'test'}]}
+    name: {from: {capture: args}, normalize: [{replace: '^(?![\s\S]*?\bname\s*:)\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^(?=\s*\w+\s*:(?!:))(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    meth: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{kindname}|{name}'}
+  emits:
+  - edge: {kind: symfony_twig_callable_method, from: this_node, to: {template: '{meth}', types: [php.method], on_miss: unresolved}}
+  confidence: declared
+

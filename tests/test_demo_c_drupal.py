@@ -4457,7 +4457,13 @@ def test_a_role_named_in_code_is_checked_or_changed_and_a_variable_role_is_a_run
         ("changes_role", presave, role + "editor", 4, "declared"),
     }
     marks = sorted((n["id"], n["type"]) for n in document["nodes"] if n["state"] == "unresolved")
-    assert marks == [(role + "ghost", "drupal.role")]
+    # php_basic marks RoleInterface::AUTHENTICATED_ID, read in Gate.php, and its interface: core is
+    # outside the map.
+    assert marks == [
+        (role + "ghost", "drupal.role"),
+        ("php.class_constant::Drupal\\user\\RoleInterface::AUTHENTICATED_ID", "php.member_constant"),
+        ("php.type::Drupal\\user\\RoleInterface", "php.class_like"),
+    ]
     # php_basic's variable_calls rules give each $account call its own site besides. In
     # Gate::check, $account is a parameter nothing types, so untyped_parameter_call_runtime marks
     # those sites too; the edge's first place is the first call of that name.
@@ -6262,8 +6268,12 @@ def test_a_contrib_constant_on_disk_names_the_event_of_its_text_and_nothing_else
         ("subscribed_by", "contrib_mod.shipped", "ShippedListener::onContribModShipped", "0"),
         ("subscribed_by", "sub_mod.done", "ContribSubscriber::onDone", "0"),
     }
+    # php_basic's own marks of the constants and classes the subscriber reads are left out.
     contrib = {
-        n["id"] for n in document["nodes"] if "contrib_mod\\" in n["id"] or "sub_mod\\" in n["id"]
+        n["id"]
+        for n in document["nodes"]
+        if ("contrib_mod\\" in n["id"] or "sub_mod\\" in n["id"])
+        and not n["id"].startswith(("php.type::", "php.class_constant::"))
     }
     assert contrib == {
         "drupal.event::Drupal\\contrib_mod\\Event\\ContribEvents::MISSING",
@@ -8007,7 +8017,12 @@ function my_module_listen() {}
 }
 
 # php_basic's rows for an anonymous class that extends a class, and for one outside any function.
-_PHP_ANONYMOUS_CLASS_ROWS = {"inherits_from_base_clause", "php_literal"}
+_PHP_ANONYMOUS_CLASS_ROWS = {
+    "inherits_from_base_clause",
+    "php_literal",
+    "reads_constant_of_class",
+    "reads_constant_of_qualified_class",
+}
 
 
 def test_a_dispatch_in_an_anonymous_class_starts_at_the_method_or_function_that_creates_it(

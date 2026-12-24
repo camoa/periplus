@@ -1,0 +1,236 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Echo instances and the local names the joins read. Each call of echo.New(), echo.NewWithConfig()
+# or echo.NewVirtualHostHandler() is an echo.instance named <file>:<line>, with the constructor as
+# echo_constructor. In a function or method:
+# - a local variable assigned one, e := echo.New() or var e = echo.New(), is an internal
+#   echo.instance_var, <file>:<line>|<variable>, joined to the instance of its line;
+# - a local variable assigned any other call, x := F(...) or x := pkg.F(...), is an internal
+#   echo.call_var, <package>|<file>:<line>|<variable>|<called name>; the joins follow it to what
+#   F returns: an instance F returns, the type F is declared to return, or F itself;
+# - a local variable assigned a function literal, f := func(...) {...}, is an internal
+#   echo.func_var, <file>:<line>|<variable>.
+# A function declared to return *echo.Echo or *echo.Group that returns a local variable, return e,
+# has an internal echo.ret, <file>:<line>|<variable>. A function declared to return T or *T, T of
+# its own package, has an internal echo.result, <function>|<T>. A method's receiver name is an
+# internal echo.self, <method>|<receiver name>.
+node_types:
+- name: echo.instance
+  description: "an Echo instance, made by echo.New(), echo.NewWithConfig() or echo.NewVirtualHostHandler(), named <file>:<line> in the id namespace echo.router it shares with groups"
+  id_namespace: echo.router
+- name: echo.instance_var
+  description: "internal: a local variable assigned echo.New(), echo.NewWithConfig() or echo.NewVirtualHostHandler(), <file>:<line>|<variable>"
+  id_namespace: echo.instance_var
+  internal: true
+- name: echo.call_var
+  description: "internal: a local variable assigned a call of F or pkg.F, <package>|<file>:<line>|<variable>|<called name>"
+  id_namespace: echo.call_var
+  internal: true
+- name: echo.func_var
+  description: "internal: a local variable assigned a function literal, <file>:<line>|<variable>"
+  id_namespace: echo.func_var
+  internal: true
+- name: echo.ret
+  description: "internal: a return of a local variable in a function declared to return *echo.Echo or *echo.Group, <file>:<line>|<variable>"
+  id_namespace: echo.ret
+  internal: true
+- name: echo.result
+  description: "internal: the type a function is declared to return, T or *T of its own package, <function>|<T>"
+  id_namespace: echo.result
+  internal: true
+- name: echo.self
+  description: "internal: the receiver name of a method, <method>|<receiver name>"
+  id_namespace: echo.self
+  internal: true
+
+edge_kinds:
+- kind: echo_var_in
+  cause: none
+  description: "internal step: the local variable is declared in that function or method"
+  from: [echo.instance_var, echo.group_var, echo.call_var, echo.func_var]
+  to: [go.function, go.method]
+- kind: echo_ret_in
+  cause: none
+  description: "internal step: the return is written in that function"
+  from: echo.ret
+  to: go.function
+- kind: echo_result_of
+  cause: none
+  description: "internal step: the function is declared to return that type"
+  from: echo.result
+  to: go.function
+- kind: echo_self_of
+  cause: none
+  description: "internal step: the receiver name belongs to that method"
+  from: echo.self
+  to: go.method
+
+attributes:
+- {name: echo_constructor, on: [echo.instance], description: "the function that made the instance: New, NewWithConfig or NewVirtualHostHandler, which routes each request to the instance of its host"}
+
+rules:
+- rule: instance_new
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: 'echo\.New'}]}
+  id: &instance_id {from: go_file, template: '{go_file}:{line}'}
+  emits: [{node: {type: echo.instance}}, {attribute: {name: echo_constructor, template: New}}]
+  confidence: declared
+- rule: instance_with_config
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: 'echo\.NewWithConfig'}]}
+  id: *instance_id
+  emits: [{node: {type: echo.instance}}, {attribute: {name: echo_constructor, template: NewWithConfig}}]
+  confidence: declared
+- rule: instance_virtual_host
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: 'echo\.NewVirtualHostHandler'}]}
+  id: *instance_id
+  emits: [{node: {type: echo.instance}}, {attribute: {name: echo_constructor, template: NewVirtualHostHandler}}]
+  confidence: declared
+
+- rule: instance_var
+  reads: file
+  in: [go_source]
+  match: &instance_var
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*'}, {name_matches: {child: right, pattern: '(?s)\s*echo\.(?:New|NewWithConfig|NewVirtualHostHandler)\(.*'}}, {within: [function_declaration, method_declaration]}]
+  id: &var_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: echo.instance_var}}]
+  confidence: declared
+- rule: instance_var_in
+  reads: file
+  in: [go_source]
+  match: *instance_var
+  id: *var_id
+  emits: [{edge: {kind: echo_var_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: instance_var_spec
+  reads: file
+  in: [go_source]
+  match: &instance_var_spec
+    declaration: var_spec
+    name_child: name
+    filetype: go
+    where: [{name_matches: {child: value, pattern: '(?s)\s*echo\.(?:New|NewWithConfig|NewVirtualHostHandler)\(.*'}}, {within: [function_declaration, method_declaration]}]
+  id: *var_id
+  emits: [{node: {type: echo.instance_var}}]
+  confidence: declared
+- rule: instance_var_spec_in
+  reads: file
+  in: [go_source]
+  match: *instance_var_spec
+  id: *var_id
+  emits: [{edge: {kind: echo_var_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# x := F(...) or x := pkg.F(...).
+- rule: call_var
+  reads: file
+  in: [go_source]
+  match: &call_var
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*'}, {within: [function_declaration, method_declaration]}]
+    each: {child: right, of: [call_expression], pattern: '(?s)(?<callee>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(.*'}
+  id: &call_var_id {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}|{callee}'}
+  emits: [{node: {type: echo.call_var}}]
+  confidence: declared
+- rule: call_var_in
+  reads: file
+  in: [go_source]
+  match: *call_var
+  id: *call_var_id
+  emits: [{edge: {kind: echo_var_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# f := func(...) {...}, named by its line, the line of the literal.
+- rule: func_var
+  reads: file
+  in: [go_source]
+  match: &func_var
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*'}, {name_matches: {child: right, pattern: '(?s)\s*func\s*\(.*'}}, {within: [function_declaration, method_declaration]}]
+  id: *var_id
+  emits: [{node: {type: echo.func_var}}]
+  confidence: declared
+- rule: func_var_in
+  reads: file
+  in: [go_source]
+  match: *func_var
+  id: *var_id
+  emits: [{edge: {kind: echo_var_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# return e, in a function declared to return *echo.Echo or *echo.Group.
+- rule: ret
+  reads: file
+  in: [go_source]
+  match: &ret
+    declaration: return_statement
+    name_child: [expression_list]
+    filetype: go
+    where:
+    - within: [{type: function_declaration, field: body, with: {field: result, text: '\*\s*echo\.(?:Echo|Group)'}}]
+  id: &ret_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: echo.ret}}]
+  confidence: declared
+- rule: ret_in
+  reads: file
+  in: [go_source]
+  match: *ret
+  id: *ret_id
+  emits: [{edge: {kind: echo_ret_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# The declared result of a function, T or *T.
+- rule: result
+  reads: file
+  in: [go_source]
+  match: &result
+    declaration: function_declaration
+    name_child: name
+    filetype: go
+    each: {child: result, of: [pointer_type, type_identifier], pattern: '\*?\s*(?<t>[A-Za-z_]\w*)'}
+  id: &result_id {from: [pkg, declared_name], template: '{pkg}.{declared_name}|{t}'}
+  emits: [{node: {type: echo.result}}]
+  confidence: declared
+- rule: result_of
+  reads: file
+  in: [go_source]
+  match: *result
+  id: *result_id
+  emits: [{edge: {kind: echo_result_of, from: this_node, to: {declared: go.function}}}]
+  confidence: declared
+
+# The receiver name of a method, (h *Handler) as h.
+- rule: self
+  reads: file
+  in: [go_source]
+  match: &self
+    declaration: method_declaration
+    name_child: name
+    filetype: go
+    each: {child: receiver, of: [parameter_declaration], pattern: '(?s)(?<var>[A-Za-z_]\w*)\s+\*?\s*[A-Za-z_]\w*(?:\[[^\]]*\])?'}
+  id: &self_id
+    from: [pkg, receiver, declared_name]
+    template: '{pkg}.{receiver}.{declared_name}|{var}'
+    normalize:
+    - {replace: '\(\s*(?:\w+\s+)?\*?\s*', with: ''}
+    - {replace: '(?:\[[^\]]*\])?\s*\)', with: ''}
+  emits: [{node: {type: echo.self}}]
+  confidence: declared
+- rule: self_of
+  reads: file
+  in: [go_source]
+  match: *self
+  id: *self_id
+  emits: [{edge: {kind: echo_self_of, from: this_node, to: {declared: go.method}}}]
+  confidence: declared

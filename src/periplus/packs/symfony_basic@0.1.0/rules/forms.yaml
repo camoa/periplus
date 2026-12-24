@@ -1,0 +1,33 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A form type's data_class, read as text: 'data_class' => X::class, or a quoted class name, in
+# the class's body, as configureOptions() writes it in setDefaults(). The class name resolves
+# through the file's use statements, else the file's namespace. A data_class given by a variable or
+# a constant gives nothing.
+
+edge_kinds:
+- kind: symfony_form_data_class
+  cause: none
+  description: "the form type binds its data to that class, named by its data_class option"
+  from: php.class_like
+  to: php.class_like
+
+rules:
+- rule: form_data_class
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '[\[,(]\s*(?<key>[''"]data_class[''"])\s*=>\s*(?:(?<dc>\\?[A-Za-z_][\w\\]*)::class|[''"](?<dq>\\?[A-Za-z_][\w\\]*)[''"])'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    dcls: {template: '{dc}{dq}', normalize: [{replace: '\\\\', with: '\'}]}
+    full: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{full}'}
+  line: {capture: key}
+  emits:
+  - edge: {kind: symfony_form_data_class, from: this_node, to: {template: '{dcls}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}], separator: '\', types: [php.class], on_miss: unresolved}}
+  confidence: declared
+

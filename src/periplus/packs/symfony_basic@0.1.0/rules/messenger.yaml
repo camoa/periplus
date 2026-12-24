@@ -1,0 +1,109 @@
+
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A message handler, read as text from the AsMessageHandler attribute: an edge from the method that
+# handles a message to the message's class. On a method, the method; on a class, its method:
+# argument, else __invoke. The message is the handles: argument, X::class or a quoted name, declared;
+# with none, the class of the handling method's first parameter, as Symfony takes it, inferred. A
+# class name resolves through the file's use statements, else the file's namespace. A class-level
+# attribute whose method is not __invoke and gives no handles: argument gives nothing, nor does a
+# handler that implements the older MessageHandlerInterface with no attribute, nor a handler
+# registered in a services file's messenger.message_handler tag. The bus and fromTransport
+# arguments, written as text, are the edge attributes bus and from_transport.
+
+edge_kinds:
+- kind: symfony_handles_message
+  cause: to
+  description: "the method handles messages of that class when one is dispatched on a message bus"
+  from: php.method
+  to: php.class_like
+
+edge_attributes:
+- {name: bus, on: [symfony_handles_message], description: "the bus the handler listens on, as the AsMessageHandler attribute writes it"}
+- {name: from_transport, on: [symfony_handles_message], description: "the transport the handler receives from, as fromTransport writes it"}
+
+rules:
+- rule: message_handler_method
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Messenger\\Attribute\\)?AsMessageHandler\b\s*(?<args>\((?=(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bhandles\s*:)(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+)\s*\((?<params>[^)]*)\))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    written: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bhandles\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bhandles\s*:\s*', with: ''}, {replace: '^[''"]', with: ''}, {replace: '(?:::class|[''"])?\s*(?:,[\s\S]*)?$', with: ''}, {replace: '\\\\', with: '\'}, {replace: '^(?![\\\w]+$)[\s\S]*$', with: ''}]}
+    bus: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bbus\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bbus\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    transport: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bfromTransport\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bfromTransport\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    meth: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+    ptype: {from: {capture: params}, normalize: [{replace: '^\s*(?:#\[[^\]]*\]\s*)*\??', with: ''}, {replace: '\s*[&.]*\$[\s\S]*$', with: ''}, {replace: '^(?![\w\\]+$)[\s\S]*$', with: ''}]}
+  id: {template: '{meth}'}
+  emits:
+  - edge: {kind: symfony_handles_message, from: this_node, to: {template: '{written}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}], separator: '\', types: [php.class], on_miss: unresolved}, attributes: {bus: {template: '{bus}'}, from_transport: {template: '{transport}'}}}
+  confidence: declared
+
+- rule: message_handler_method_by_type
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Messenger\\Attribute\\)?AsMessageHandler\b\s*(?<args>(?:\((?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bhandles\s*:)(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?!\s*\()(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+)\s*\((?<params>[^)]*)\))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    written: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bhandles\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bhandles\s*:\s*', with: ''}, {replace: '^[''"]', with: ''}, {replace: '(?:::class|[''"])?\s*(?:,[\s\S]*)?$', with: ''}, {replace: '\\\\', with: '\'}, {replace: '^(?![\\\w]+$)[\s\S]*$', with: ''}]}
+    bus: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bbus\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bbus\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    transport: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bfromTransport\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bfromTransport\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    meth: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+    ptype: {from: {capture: params}, normalize: [{replace: '^\s*(?:#\[[^\]]*\]\s*)*\??', with: ''}, {replace: '\s*[&.]*\$[\s\S]*$', with: ''}, {replace: '^(?![\w\\]+$)[\s\S]*$', with: ''}]}
+    by_type: {template: '{written}§{ptype}', normalize: [{replace: '^[^§]+§[\s\S]*$', with: ''}, {replace: '^§', with: ''}]}
+  id: {template: '{meth}'}
+  emits:
+  - edge: {kind: symfony_handles_message, from: this_node, to: {template: '{by_type}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}], separator: '\', types: [php.class], on_miss: unresolved}, attributes: {bus: {template: '{bus}'}, from_transport: {template: '{transport}'}}}
+  confidence: inferred
+
+- rule: message_handler_class
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Messenger\\Attribute\\)?AsMessageHandler\b\s*(?<args>\((?=(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bhandles\s*:)(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+)[^{;]*\{(?:(?=(?:(?!\bclass\s)[\s\S])*?\bfunction\s+__invoke\s*\((?<params>[^)]*)\)))?)'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    written: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bhandles\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bhandles\s*:\s*', with: ''}, {replace: '^[''"]', with: ''}, {replace: '(?:::class|[''"])?\s*(?:,[\s\S]*)?$', with: ''}, {replace: '\\\\', with: '\'}, {replace: '^(?![\\\w]+$)[\s\S]*$', with: ''}]}
+    bus: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bbus\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bbus\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    transport: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bfromTransport\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bfromTransport\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    meth_arg: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethod\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethod\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    meth: {template: '{ns}\{cls}::§{meth_arg}', normalize: [{replace: '§$', with: '__invoke'}, {replace: '§', with: ''}, {replace: '^\\', with: ''}]}
+  id: {template: '{meth}'}
+  emits:
+  - edge: {kind: symfony_handles_message, from: this_node, to: {template: '{written}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}], separator: '\', types: [php.class], on_miss: unresolved}, attributes: {bus: {template: '{bus}'}, from_transport: {template: '{transport}'}}}
+  confidence: declared
+
+- rule: message_handler_class_by_type
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Messenger\\Attribute\\)?AsMessageHandler\b\s*(?<args>(?:\((?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\b(?:handles|method)\s*:)(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?!\s*\()(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+)[^{;]*\{(?:(?=(?:(?!\bclass\s)[\s\S])*?\bfunction\s+__invoke\s*\((?<params>[^)]*)\)))?)'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    written: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bhandles\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bhandles\s*:\s*', with: ''}, {replace: '^[''"]', with: ''}, {replace: '(?:::class|[''"])?\s*(?:,[\s\S]*)?$', with: ''}, {replace: '\\\\', with: '\'}, {replace: '^(?![\\\w]+$)[\s\S]*$', with: ''}]}
+    bus: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bbus\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bbus\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    transport: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bfromTransport\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bfromTransport\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    ptype: {from: {capture: params}, normalize: [{replace: '^\s*(?:#\[[^\]]*\]\s*)*\??', with: ''}, {replace: '\s*[&.]*\$[\s\S]*$', with: ''}, {replace: '^(?![\w\\]+$)[\s\S]*$', with: ''}]}
+    by_type: {template: '{written}§{ptype}', normalize: [{replace: '^[^§]+§[\s\S]*$', with: ''}, {replace: '^§', with: ''}]}
+    meth: {template: '{ns}\{cls}::__invoke', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{meth}'}
+  emits:
+  - edge: {kind: symfony_handles_message, from: this_node, to: {template: '{by_type}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}], separator: '\', types: [php.class], on_miss: unresolved}, attributes: {bus: {template: '{bus}'}, from_transport: {template: '{transport}'}}}
+  confidence: inferred
+

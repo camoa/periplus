@@ -1,0 +1,156 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A theme's files. Each PHP file of an own theme is a wp.theme_file named by its theme and its path
+# in the theme without .php, as acme-theme/template-parts/content/content-single, with an edge to
+# its theme. A file at the top of the theme whose name the template hierarchy picks from, index,
+# single, single-{post_type}, page, page-{slug}, archive, archive-{post_type}, taxonomy-{taxonomy},
+# category, tag, author, date, search, 404, front-page, home and the rest, is a wp.template: the
+# name is the hierarchy's convention, so that rule is inferred. A file whose header holds a
+# Template Name: line is a wp.page_template, a custom page template, declared, with the post types
+# its Template Post Type: line names. A block theme's templates/*.html is a wp.template and its
+# parts/*.html a wp.block_template_part. single-{post_type} and archive-{post_type} templates name
+# their post type, and taxonomy-{taxonomy} their taxonomy, by the hierarchy's convention.
+
+node_types:
+- name: wp.theme_file
+  description: "a PHP file or block template file of a theme, named by its theme and its path in the theme without the ending, as acme-theme/inc/template-tags"
+  id_namespace: wp.theme_file
+- name: wp.template
+  description: "a theme file the template hierarchy picks a page's template from, as single, single-book or 404, or a block theme's templates/*.html"
+  parent: wp.theme_file
+- name: wp.page_template
+  description: "a custom page template, a theme file whose header holds a Template Name: line"
+  parent: wp.template
+- name: wp.block_template_part
+  description: "a block theme's template part, parts/*.html, that a wp:template-part block names by its slug"
+  parent: wp.theme_file
+
+attributes:
+- name: wp_template_name
+  on: [wp.page_template]
+  description: "the name a custom page template's Template Name: header line gives"
+
+edge_kinds:
+- kind: wp_template_of
+  description: "the theme file belongs to that theme"
+  groups: true
+  from: wp.theme_file
+  to: wp.theme
+- kind: wp_template_for
+  cause: from
+  description: "the template renders that post type or taxonomy, as its file name in the template hierarchy or its Template Post Type: header line names it"
+  from: wp.template
+  to: [wp.post_type, wp.taxonomy]
+
+rules:
+- rule: theme_file
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text}
+  id: {template: '{wp_theme_file}'}
+  emits: [{node: {type: wp.theme_file}}]
+  confidence: declared
+
+- rule: theme_file_of
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\A'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_template_of, from: this_node, to: {template: '{wp_theme}', types: [wp.theme], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: hierarchy_template
+  reads: file
+  in: [wp_themes]
+  match: {file: '*', filetype: php_text}
+  id: {template: '{wp_template}'}
+  emits: [{node: {type: wp.template}}]
+  confidence: inferred
+
+- rule: page_template
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '(?m)\A(?s:.{0,8192}?)^[ \t/*#@]*Template Name:[ \t]*(?<name>[^\r\n*]*?)[ \t]*(?:\*/)?[ \t]*$'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{node: {type: wp.page_template}}, {attribute: {name: wp_template_name, template: '{name}'}}]
+  confidence: declared
+
+- rule: page_template_post_types
+  reads: file
+  in: [wp_theme_tree]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?m)\A(?s:.{0,8192}?)^[ \t/*#@]*Template Post Type:[ \t]*(?<types>[a-z0-9_\-]+(?:[ \t]*,[ \t]*[a-z0-9_\-]+)*)'
+    split: {group: types, on: '[ \t]*,[ \t]*'}
+  values:
+    post_type: {template: '{types}'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_template_for, from: this_node, to: {template: '{post_type}', types: [wp.post_type], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: block_template
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: wp_html}
+  id: {template: '{wp_block_template}'}
+  emits: [{node: {type: wp.template}}]
+  confidence: declared
+
+- rule: block_template_part
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: wp_html}
+  id: {template: '{wp_block_part}'}
+  emits: [{node: {type: wp.block_template_part}}]
+  confidence: declared
+
+- rule: block_template_of
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: wp_html, text: '\A'}
+  id: {template: '{wp_block_template}'}
+  emits: [{edge: {kind: wp_template_of, from: this_node, to: {template: '{wp_theme}', types: [wp.theme], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: block_part_of
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: wp_html, text: '\A'}
+  id: {template: '{wp_block_part}'}
+  emits: [{edge: {kind: wp_template_of, from: this_node, to: {template: '{wp_theme}', types: [wp.theme], on_miss: unresolved}}}]
+  confidence: declared
+
+# single-book.php and archive-book.php render the post type book, taxonomy-genre.php the taxonomy
+# genre, by the hierarchy's naming convention.
+- rule: template_post_type
+  reads: file
+  in: [wp_themes]
+  match: {file: '*', filetype: php_text, text: '\A'}
+  id: {template: '{wp_template}'}
+  emits: [{edge: {kind: wp_template_for, from: this_node, to: {template: '{wp_template_post_type}', types: [wp.post_type], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: template_taxonomy
+  reads: file
+  in: [wp_themes]
+  match: {file: '*', filetype: php_text, text: '\A'}
+  id: {template: '{wp_template}'}
+  emits: [{edge: {kind: wp_template_for, from: this_node, to: {template: '{wp_template_taxonomy}', types: [wp.taxonomy], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: block_template_post_type
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: wp_html, text: '\A'}
+  id: {template: '{wp_block_template}'}
+  emits: [{edge: {kind: wp_template_for, from: this_node, to: {template: '{wp_template_post_type}', types: [wp.post_type], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: block_template_taxonomy
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: wp_html, text: '\A'}
+  id: {template: '{wp_block_template}'}
+  emits: [{edge: {kind: wp_template_for, from: this_node, to: {template: '{wp_template_taxonomy}', types: [wp.taxonomy], on_miss: unresolved}}}]
+  confidence: inferred

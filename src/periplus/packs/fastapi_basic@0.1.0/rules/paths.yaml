@@ -1,0 +1,87 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The full path of a path operation, as a client calls it: the prefix= of each include_router()
+# from the application down, each router's own prefix=, then the path. Built for a path operation
+# on an application, on a router an application includes, and on a router a router includes that
+# an application includes. Each prefix on the way must be a string or absent: a prefix written as
+# a name, as settings.API_V1_STR, gives no full path. A router included twice gives one value per
+# inclusion, and the attribute lists both.
+attributes:
+- {name: fastapi_full_path, on: [fastapi.route], description: "the path a client calls: the include_router() prefixes from the application down, each router's own prefix, then the path; absent where a prefix is a name or no application includes the router"}
+
+rules:
+
+- rule: full_path_on_app
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [&route {id_matches: '^fastapi\.route::[\w.]+[|:](?<path>.*)$'}]
+    follow:
+    - {edge: fastapi_route_on}
+    - &app {id_matches: '^fastapi\.scaffold::(?<ascope>.+)\.(?<aname>[A-Za-z_]\w*)$'}
+    - &app_scope {node: 'py::{ascope}'}
+    - &assigns_app {edge: fastapi_assigns_app}
+    - &app_mark {id_matches: '^fastapi\.app_mark::{aname}$'}
+  emits: [{attribute: {name: fastapi_full_path, template: '{path}'}}]
+  confidence: inferred
+
+- rule: full_path_one_include
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [*route]
+    follow:
+    - {edge: fastapi_route_on}
+    - &router {id_matches: '^fastapi\.scaffold::(?<rid>.+)$(?<rp>)'}
+    - &router_prefix {try: [{edge: fastapi_has_prefix}, {id_matches: '^fastapi\.prefix_ref::(?<rp>.*)$'}]}
+    - &router_back {node: 'fastapi.scaffold::{rid}'}
+    - {incoming_edge: fastapi_include_resolves}
+    - &literal_ref {id_matches: '^fastapi\.include_ref::(?<owner>[A-Za-z_]\w*)\|[^|]*\|(?<ip>(?:/[^|]*)?)$'}
+    - {incoming_edge: fastapi_names_include}
+    - &scope {id_matches: '^py::(?<scope>.+)$'}
+    - &owner {node: 'fastapi.scaffold::{scope}.{owner}'}
+    - {edge: fastapi_includes}
+    - &included {id_matches: '^fastapi\.scaffold::{rid}$'}
+    - *owner
+    - *app
+    - *app_scope
+    - *assigns_app
+    - *app_mark
+  emits: [{attribute: {name: fastapi_full_path, template: '{ip}{rp}{path}'}}]
+  confidence: inferred
+
+- rule: full_path_two_includes
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [*route]
+    follow:
+    - {edge: fastapi_route_on}
+    - *router
+    - *router_prefix
+    - *router_back
+    - {incoming_edge: fastapi_include_resolves}
+    - *literal_ref
+    - {incoming_edge: fastapi_names_include}
+    - *scope
+    - *owner
+    - {edge: fastapi_includes}
+    - *included
+    - *owner
+    - {id_matches: '^fastapi\.scaffold::(?<sid>.+)$(?<sp>)'}
+    - {try: [{edge: fastapi_has_prefix}, {id_matches: '^fastapi\.prefix_ref::(?<sp>.*)$'}]}
+    - &outer_back {node: 'fastapi.scaffold::{sid}'}
+    - {incoming_edge: fastapi_include_resolves}
+    - {id_matches: '^fastapi\.include_ref::(?<owner2>[A-Za-z_]\w*)\|[^|]*\|(?<ip2>(?:/[^|]*)?)$'}
+    - {incoming_edge: fastapi_names_include}
+    - {id_matches: '^py::(?<scope2>.+)$'}
+    - &owner2 {node: 'fastapi.scaffold::{scope2}.{owner2}'}
+    - {edge: fastapi_includes}
+    - {id_matches: '^fastapi\.scaffold::{sid}$'}
+    - *owner2
+    - *app
+    - *app_scope
+    - *assigns_app
+    - *app_mark
+  emits: [{attribute: {name: fastapi_full_path, template: '{ip2}{sp}{ip}{rp}{path}'}}]
+  confidence: inferred

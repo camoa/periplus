@@ -14,7 +14,7 @@ on `laravel_basic` and tests both:
 ```yaml
 periplus_version: 0
 packs:
-  - laravel_basic@0.0.6
+  - laravel_basic@0.1.0
   - facades@0.0.1
 ```
 
@@ -145,7 +145,7 @@ settings value, and the id pattern names it in braces:
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.4.0
+  - php_basic@0.5.0
   - wp_prefix@0.0.1
 values:
   plugin: acme
@@ -404,7 +404,7 @@ read. This rutter extends `go_basic` and links each function to the fields of `c
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.0.4
+  - go_basic@0.1.0
   - kit@0.0.1
 values:
   go_module: example.com/app
@@ -659,7 +659,7 @@ for the list example:
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.4.0
+  - php_basic@0.5.0
   - acme@0.0.1
 ```
 
@@ -1455,7 +1455,7 @@ This rutter extends `go_basic` and adds the three keys to the same grammar
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.0.4
+  - go_basic@0.1.0
   - routes@0.0.1
 values:
   go_module: example.com/app
@@ -1597,7 +1597,7 @@ This rutter declares the grammar keys for PHP itself, beside `php_basic`, and re
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.4.0
+  - php_basic@0.5.0
   - acme@0.0.1
 ```
 

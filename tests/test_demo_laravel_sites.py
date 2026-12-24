@@ -15,7 +15,7 @@ from test_demo_a_support import map_project, mapped, nodes, pin, plant, rutter
 from periplus.errors import ExitCode
 from periplus.map import MapReport
 
-LARAVEL = ("php_basic@0.4.0", "laravel_basic@0.0.6")
+LARAVEL = ("php_basic@0.5.0", "laravel_basic@0.1.0")
 BOOKS = "app/Http/Controllers/BookController.php"
 INDEX = "App\\Http\\Controllers\\BookController::index"
 

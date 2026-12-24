@@ -1,0 +1,126 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Templates. Each .html, .jinja, .jinja2 or .j2 file below a templates folder is a
+# fastapi.template, named as Jinja's loader finds it: its path below the first templates folder of
+# its path, as orders/list.html. {% extends %} and {% include %} that name a template in quotes give
+# fastapi_extends and fastapi_includes_template, unresolved when no templates folder holds it. The
+# Python that renders a template, templates.TemplateResponse(request, 'x.html'), its older form
+# TemplateResponse('x.html', {'request': request}), name='x.html', and templates.get_template('x'),
+# gives fastapi_renders from the function, method or module around the call. A name that is not a
+# string literal gives nothing.
+node_types:
+
+- name: fastapi.template
+  description: "a Jinja template file below a templates folder, named by its path below it, as TemplateResponse() names it"
+  id_namespace: fastapi.template
+
+edge_kinds:
+
+- kind: fastapi_extends
+  cause: from
+  description: "the template extends that template, {% extends 'base.html' %}"
+  from: fastapi.template
+  to: fastapi.template
+
+- kind: fastapi_includes_template
+  cause: from
+  description: "the template includes that template, {% include 'nav.html' %}"
+  from: fastapi.template
+  to: fastapi.template
+
+- kind: fastapi_renders
+  cause: from
+  description: "the code renders that template: TemplateResponse() or get_template() on a Jinja2Templates object"
+  from: [py.module, py.class, py.function, py.method]
+  to: fastapi.template
+
+rules:
+
+- rule: template
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{fastapi_template}'}
+  emits: [{node: {type: fastapi.template}}]
+  confidence: declared
+
+- rule: template_jinja
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: flask_template}
+  id: {template: '{fastapi_template}'}
+  emits: [{node: {type: fastapi.template}}]
+  confidence: declared
+
+- rule: template_extends
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: wp_html, text: &extends '\{%-?\s*extends\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{fastapi_template}'}
+  emits: [{edge: {kind: fastapi_extends, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_extends_jinja
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: flask_template, text: *extends}
+  id: {template: '{fastapi_template}'}
+  emits: [{edge: {kind: fastapi_extends, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_include
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: wp_html, text: &include '\{%-?\s*include\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{fastapi_template}'}
+  emits: [{edge: {kind: fastapi_includes_template, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_include_jinja
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: flask_template, text: *include}
+  id: {template: '{fastapi_template}'}
+  emits: [{edge: {kind: fastapi_includes_template, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: declared
+
+# TemplateResponse(request, 'x.html', ...): the name second, after the request.
+- rule: renders
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - &template_response {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+TemplateResponse'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:request\s*=\s*)?[A-Za-z_]\w*\s*,\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
+  emits: [{edge: {kind: fastapi_renders, from: enclosing_declaration, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: declared
+
+# The older form, TemplateResponse('x.html', {'request': request}), and get_template('x').
+- rule: renders_name_first
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?:TemplateResponse|get_template)'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
+  emits: [{edge: {kind: fastapi_renders, from: enclosing_declaration, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: renders_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - *template_response
+    - {name_matches: {child: arguments, pattern: '(?s)\(.*\bname\s*=\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
+  emits: [{edge: {kind: fastapi_renders, from: enclosing_declaration, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: declared

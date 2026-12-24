@@ -1,0 +1,91 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Route groups. Each x.Group("prefix", handlers...) call whose first argument is one text literal
+# is a gin.group named <file>:<line>|<prefix>, the prefix as written, "" included; the handlers it
+# is given are its middleware (handlers.yaml). A local variable assigned such a call,
+# v1 := r.Group("/api") or var v1 = r.Group("/api"), is an internal gin.group_var,
+# <file>:<line>|<variable>|<prefix>, joined to the group of its line.
+node_types:
+- name: gin.chain
+  description: "a Gin call that takes a chain of handlers: a route or a group; no node has this type itself"
+  id_namespace: gin.chain
+- name: gin.group
+  description: "a route group, x.Group(\"prefix\"), named <file>:<line>|<prefix>; its prefix is gin_prefix and the whole prefix from the engine down is gin_full_prefix"
+  id_namespace: gin.router
+  parent: gin.chain
+- name: gin.group_var
+  description: "internal: a local variable assigned x.Group(\"prefix\"), <file>:<line>|<variable>|<prefix>"
+  id_namespace: gin.group_var
+  internal: true
+
+attributes:
+- {name: gin_prefix, on: [gin.group], description: "the prefix the Group call writes, joined to the prefix of the engine or group it is called on"}
+
+rules:
+- rule: group
+  reads: file
+  in: [go_source]
+  match: &group
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where:
+    - name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Group'}
+    - name_matches: '(?s)\(\s*"[^"\\]*".*'
+  id: &group_id
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|{declared_name}'
+    normalize: [{replace: '\|\(\s*"', with: '|'}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.group}}]
+  confidence: declared
+
+- rule: group_var
+  reads: file
+  in: [go_source]
+  match: &group_var
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*'}, {within: [function_declaration, method_declaration]}]
+    each: &group_call {child: right, of: [call_expression], pattern: '(?s)(?:[A-Za-z_]\w*\.)+Group\(\s*(?<prefix>"[^"\\]*").*'}
+  id: &group_var_id
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|{declared_name}|{prefix}'
+    normalize: [{replace: '"', with: ''}]
+  emits: [{node: {type: gin.group_var}}]
+  confidence: declared
+- rule: group_var_in
+  reads: file
+  in: [go_source]
+  match: *group_var
+  id: *group_var_id
+  emits: [{edge: {kind: gin_var_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: group_var_spec
+  reads: file
+  in: [go_source]
+  match: &group_var_spec
+    declaration: var_spec
+    name_child: name
+    filetype: go
+    where: [{within: [function_declaration, method_declaration]}]
+    each: {child: value, of: [call_expression], pattern: '(?s)(?:[A-Za-z_]\w*\.)+Group\(\s*(?<prefix>"[^"\\]*").*'}
+  id: *group_var_id
+  emits: [{node: {type: gin.group_var}}]
+  confidence: declared
+- rule: group_var_spec_in
+  reads: file
+  in: [go_source]
+  match: *group_var_spec
+  id: *group_var_id
+  emits: [{edge: {kind: gin_var_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# The prefix, read from the group's id.
+- rule: group_prefix
+  reads: map
+  match:
+    node_type: gin.group
+    where: [{id_matches: '^gin\.router::[^|]+\|(?<prefix>.+)$'}]
+  emits: [{attribute: {name: gin_prefix, template: '{prefix}'}}]
+  confidence: declared

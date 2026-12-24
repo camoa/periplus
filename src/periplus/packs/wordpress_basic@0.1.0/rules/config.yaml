@@ -1,0 +1,39 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Configuration kept in wp-config.php. Each define('NAME', ...) there with the name as a text
+# literal is a php.constant, the type php_basic gives a define in the own plugins and themes. Code
+# in a function or method that names a constant reads it: defined('NAME') and constant('NAME')
+# give a wp_reads_constant edge, unresolved when no define in the map gives the name and core does
+# not define it. A bare NAME gives no edge yet: a rule cannot match a tree name node by its text.
+
+edge_kinds:
+- kind: wp_reads_constant
+  cause: from
+  description: "the function or method reads that constant by name, with defined('NAME') or constant('NAME')"
+  from: [php.function, php.method]
+  to: php.constant
+
+rules:
+- rule: config_constant
+  reads: file
+  in: [wp_root]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where:
+    - {name_matches: {child: function, pattern: '\\?(?i:define)'}}
+  id: {from: {argument: 0}}
+  emits: [{node: {type: php.constant}}]
+  confidence: declared
+
+- rule: constant_named
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: {child: function, pattern: '\\?(?i:defined|constant)'}}]
+  emits: [{edge: {kind: wp_reads_constant, from: enclosing_declaration, to: {from: {argument: 0}, types: [php.constant], on_miss: unresolved}}}]
+  confidence: declared

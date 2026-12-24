@@ -1,0 +1,193 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What a controller's code names by a text literal, read from the parse tree: the template it
+# renders, the route it links or redirects to, the controller it forwards to and the form type it
+# builds. Each edge starts at the method or function around the call. A name that is not one text
+# literal, as render($name) or 'blog/index.'.$format.'.twig', gives nothing and goes under skipped.
+# A template name that starts with @ names a bundle's template: an unknown boundary.
+#
+# The AbstractController helpers are read on $this, and declared: $this->render(), renderView(),
+# renderBlock(), renderBlockView() and stream(); $this->redirectToRoute() and generateUrl();
+# $this->forward(); $this->createForm(). The same calls on another object are inferred, since only
+# the method's name says what they do: render() or renderView() on any object, as a Twig
+# environment, when its first argument names a .twig file; generate() on an object named like a
+# URL generator or a router, $urlGenerator, $this->router; create() or createBuilder() on an object
+# named like a form factory, $formFactory, $this->formFactory.
+
+edge_kinds:
+- kind: symfony_renders
+  cause: from
+  description: "the method or function renders that template, named in render(), renderView(), renderBlock(), stream() or a Template attribute"
+  from: [php.method, php.function]
+  to: symfony.template
+- kind: symfony_links_route
+  cause: touch
+  description: "the method or function links or redirects to that route by its name: redirectToRoute(), generateUrl() or a URL generator's generate()"
+  from: [php.method, php.function]
+  to: symfony.route
+- kind: symfony_forwards_to
+  cause: from
+  description: "the method or function forwards the request to that controller method, named Class::method in forward()"
+  from: [php.method, php.function]
+  to: php.method
+- kind: symfony_creates_form
+  cause: from
+  description: "the method or function builds a form of that form type class, named X::class in createForm() or a form factory's create()"
+  from: [php.method, php.function]
+  to: php.class_like
+
+rules:
+
+- rule: render_on_this
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - &this_object {name_matches: {child: object, pattern: '\$this'}}
+    - {name_matches: {child: name, pattern: 'render|renderView|renderBlock|renderBlockView|stream'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?![''"]@).*'}}
+  emits:
+  - edge:
+      kind: symfony_renders
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [symfony.template], on_miss: unresolved}
+  confidence: declared
+
+- rule: render_bundle_template_on_this
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - *this_object
+    - {name_matches: {child: name, pattern: 'render|renderView|renderBlock|renderBlockView|stream'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[''"]@.*'}}
+  emits:
+  - edge:
+      kind: symfony_renders
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [symfony.template], on_miss: unknown_boundary}
+  confidence: declared
+
+- rule: render_on_object
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?!\$this$).+'}}
+    - {name_matches: {child: name, pattern: 'render|renderView'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[''"][^''"@]+\.twig[''"].*'}}
+  emits:
+  - edge:
+      kind: symfony_renders
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [symfony.template], on_miss: unresolved}
+  confidence: inferred
+
+- rule: route_link_on_this
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - *this_object
+    - {name_matches: {child: name, pattern: 'redirectToRoute|generateUrl'}}
+  emits:
+  - edge:
+      kind: symfony_links_route
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [symfony.route], on_miss: unresolved}
+  confidence: declared
+
+- rule: route_link_on_generator
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?i)(?:\$this->)?\$?\w*(?:url_?generator|router)'}}
+    - {name_matches: {child: name, pattern: 'generate'}}
+  emits:
+  - edge:
+      kind: symfony_links_route
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [symfony.route], on_miss: unresolved}
+  confidence: inferred
+
+- rule: forward_on_this
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - *this_object
+    - {name_matches: {child: name, pattern: 'forward'}}
+  emits:
+  - edge:
+      kind: symfony_forwards_to
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [php.method], on_miss: unresolved}
+  confidence: declared
+
+- rule: create_form_on_this
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - *this_object
+    - {name_matches: {child: name, pattern: 'createForm'}}
+  emits:
+  - edge:
+      kind: symfony_creates_form
+      from: enclosing_declaration
+      to: {from: {argument: 0, qualified: true}, types: [php.class_like], on_miss: unresolved}
+  confidence: declared
+
+- rule: create_form_on_factory
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?i)(?:\$this->)?\$?\w*form_?factory'}}
+    - {name_matches: {child: name, pattern: 'create|createBuilder|createNamed|createNamedBuilder'}}
+  emits:
+  - edge:
+      kind: symfony_creates_form
+      from: enclosing_declaration
+      to: {from: {argument: 0, qualified: true}, types: [php.class_like], on_miss: unresolved}
+  confidence: inferred
+
+# #[Template('x.html.twig')] on a controller method: the method renders the template its return
+# value fills, by the argument's place or the name template. An attribute rule's end takes no
+# on_miss, so a template no file holds is a referenced node, not an unresolved one.
+- rule: template_attribute
+  reads: file
+  in: [source]
+  match:
+    attribute: Symfony\Bridge\Twig\Attribute\Template
+    filetype: php
+    where: [{applies_to: method_declaration}]
+  emits:
+  - edge: {kind: symfony_renders, from: enclosing_method, to: {from: {attribute_argument: '0'}}}
+  - edge: {kind: symfony_renders, from: enclosing_method, to: {from: {attribute_argument: template}}}
+  confidence: declared

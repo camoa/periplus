@@ -1,0 +1,33 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The roles a class takes from the framework class it descends from (the boundary block of
+# pack.yaml). Each is the class php_basic maps, typed more narrowly.
+node_types:
+- name: symfony.controller_class
+  description: "a project class that descends from the framework's AbstractController"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.form_type_class
+  description: "a project class that descends from the form component's AbstractType or FormTypeInterface"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.voter_class
+  description: "a project class that descends from the security component's Voter or VoterInterface"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.command_class
+  description: "a project class that descends from the console component's Command"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.subscriber_class
+  description: "a project class that implements the event dispatcher's EventSubscriberInterface"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.repository_class
+  description: "a project class that descends from Doctrine's ServiceEntityRepository or EntityRepository"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.twig_extension_class
+  description: "a project class that descends from Twig's AbstractExtension or ExtensionInterface"
+  parent: php.class
+  id_namespace: php.type

@@ -1,0 +1,190 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Applications and routers. A module-level name assigned FastAPI(...) at the start of a line is a
+# fastapi.app, and one assigned APIRouter(...) a fastapi.router, each named by its module and the
+# name, <module>.<name>; the module's variable holds it. A name a function assigns either call is
+# named by the function and the name, <function>.<name>. Applications and routers share one id
+# namespace, fastapi.scaffold. A router's prefix= and tags=, when the
+# call gives them as written text, are its attributes.
+node_types:
+
+- name: fastapi.scaffold
+  description: "a FastAPI application or router: what path operations, routers, dependencies and handlers are registered on"
+  abstract: true
+  id_namespace: fastapi.scaffold
+
+- name: fastapi.app
+  description: "a FastAPI application object, name = FastAPI(...), named by the module or function that assigns it and the name"
+  parent: fastapi.scaffold
+
+- name: fastapi.router
+  description: "an APIRouter object, name = APIRouter(...), named by the module or function that assigns it and the name"
+  parent: fastapi.scaffold
+
+- name: fastapi.app_mark
+  description: "internal: the name a module or function assigns FastAPI(...) to, so a map rule can tell an application from a router"
+  id_namespace: fastapi.app_mark
+  internal: true
+
+- name: fastapi.prefix_ref
+  description: "internal: the prefix= of an APIRouter() call, as written, so a map rule can read it"
+  id_namespace: fastapi.prefix_ref
+  internal: true
+
+edge_kinds:
+
+- kind: fastapi_assigns_app
+  cause: none
+  description: "internal step: the module or function assigns an application to that name"
+  from: py.name
+  to: fastapi.app_mark
+
+- kind: fastapi_has_prefix
+  cause: none
+  description: "internal step: the router's APIRouter() call gives that prefix"
+  from: fastapi.scaffold
+  to: fastapi.prefix_ref
+
+- kind: fastapi_created_in
+  groups: true
+  description: "the application or router is created in that module or function"
+  from: fastapi.scaffold
+  to: [py.module, py.function]
+
+- kind: fastapi_holds
+  cause: none
+  description: "the module variable holds that application or router object"
+  from: py.variable
+  to: fastapi.scaffold
+
+attributes:
+- {name: fastapi_prefix, on: [fastapi.router], description: "the prefix= the APIRouter() call gives, the path every path operation of the router starts with"}
+- {name: fastapi_tags, on: [fastapi.router], description: "the tags= list the APIRouter() call gives, as written inside the brackets with the quotes removed"}
+
+rules:
+
+- rule: app_module
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &module_app '(?m)^(?<var>[A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=[ \t]*(?:fastapi\.)?(?:applications\.)?FastAPI\('}
+  id: {template: '{module}.{var}'}
+  emits: [{node: {type: fastapi.app}}]
+  confidence: declared
+
+- rule: app_module_created
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *module_app}
+  id: {template: '{module}.{var}'}
+  emits: [{edge: {kind: fastapi_created_in, from: this_node, to: {template: '{module}', types: [py.module]}}}]
+  confidence: declared
+
+- rule: app_module_held
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *module_app}
+  id: {template: '{module}.{var}'}
+  emits: [{edge: {kind: fastapi_holds, from: {template: '{module}.{var}', types: [py.variable]}, to: this_node}}]
+  confidence: declared
+
+- rule: router_module
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &module_router '(?m)^(?<var>[A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=[ \t]*(?:fastapi\.)?(?:routing\.)?APIRouter\('}
+  id: {template: '{module}.{var}'}
+  emits: [{node: {type: fastapi.router}}]
+  confidence: declared
+
+- rule: router_module_created
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *module_router}
+  id: {template: '{module}.{var}'}
+  emits: [{edge: {kind: fastapi_created_in, from: this_node, to: {template: '{module}', types: [py.module]}}}]
+  confidence: declared
+
+- rule: router_module_held
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *module_router}
+  id: {template: '{module}.{var}'}
+  emits: [{edge: {kind: fastapi_holds, from: {template: '{module}.{var}', types: [py.variable]}, to: this_node}}]
+  confidence: declared
+
+# A keyword of the module-level APIRouter(...) call around it; outside such a call the id is
+# empty and makes nothing.
+- rule: router_prefix
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])prefix\s*=\s*[rR]?["''](?<value>[^"''\\\n]*)["'']'}
+  values: &in_router
+    router: {from: {enclosing: fastapi_router_call, capture: var}}
+  id: {template: '{module}.{router}'}
+  emits: [{node: {type: fastapi.router}}, {attribute: {name: fastapi_prefix, template: '{value}'}}]
+  confidence: declared
+
+- rule: router_prefix_ref
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])prefix\s*=\s*[rR]?["''](?<value>/[^"''\\\n]*)["'']'}
+  values: *in_router
+  id: {template: '{module}.{router}'}
+  emits: [{edge: {kind: fastapi_has_prefix, from: this_node, to: {template: '{value}', types: [fastapi.prefix_ref]}}}]
+  confidence: declared
+
+- rule: router_tags
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])tags\s*=\s*\[(?<value>[^\]\n]*)\]'}
+  values:
+    router: {from: {enclosing: fastapi_router_call, capture: var}}
+    tags: {template: '{value}', normalize: [{replace: '["'']', with: ''}]}
+  id: {template: '{module}.{router}'}
+  emits: [{node: {type: fastapi.router}}, {attribute: {name: fastapi_tags, template: '{tags}'}}]
+  confidence: declared
+
+- rule: app_in_function
+  reads: file
+  in: [python_source]
+  match: &function_app {declaration: assignment, name_child: left, filetype: python, where: [{within: [function_definition]}, {not_within: [class_definition]}, {name_matches: {child: left, pattern: '[A-Za-z_]\w*'}}, {name_matches: {child: right, pattern: '(?s)(?:fastapi\.)?(?:applications\.)?FastAPI\(.*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: fastapi.app}}]
+  confidence: declared
+
+- rule: app_in_function_created
+  reads: file
+  in: [python_source]
+  match: *function_app
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: fastapi_created_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: app_assigned
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {not_within: [class_definition]}
+    - {name_matches: {child: left, pattern: '(?<var>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: right, pattern: '(?s)(?:fastapi\.)?(?:applications\.)?FastAPI\(.*'}}
+  emits: [{edge: {kind: fastapi_assigns_app, from: enclosing_declaration, to: {template: '{var}', types: [fastapi.app_mark]}}}]
+  confidence: declared
+
+- rule: router_in_function
+  reads: file
+  in: [python_source]
+  match: &function_router {declaration: assignment, name_child: left, filetype: python, where: [{within: [function_definition]}, {not_within: [class_definition]}, {name_matches: {child: left, pattern: '[A-Za-z_]\w*'}}, {name_matches: {child: right, pattern: '(?s)(?:fastapi\.)?(?:routing\.)?APIRouter\(.*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: fastapi.router}}]
+  confidence: declared
+
+- rule: router_in_function_created
+  reads: file
+  in: [python_source]
+  match: *function_router
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: fastapi_created_in, from: this_node, to: enclosing_class}}]
+  confidence: declared

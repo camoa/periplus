@@ -1,0 +1,192 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The calls between a theme's files, read as text in the theme's own PHP files, each from the file
+# that holds the call. get_template_part('slug') loads slug.php of the theme, and
+# get_template_part('slug', 'name') slug-name.php, else slug.php when the theme has no
+# slug-name.php. get_header(), get_footer() and get_sidebar() load header.php, footer.php and
+# sidebar.php, and with a name, as get_header('shop'), header-shop.php, else header.php.
+# get_search_form() loads searchform.php when the theme has one. locate_template() with one file or
+# a list of them loads the first the theme has, of the first two. A require or include of
+# get_template_directory() . '/x.php', get_stylesheet_directory() . '/x.php', __DIR__ . '/x.php'
+# or dirname(__FILE__) . '/x.php', of get_theme_file_path('/x.php') or
+# get_parent_theme_file_path('/x.php'), and load_template() of the same, loads that file. The file
+# WordPress looks for first is declared; the one it falls back to is inferred. A name built at run
+# time, as get_template_part('content', get_post_format()), ends at a wp.runtime_template node
+# named by the theme, the slug and the name as written, marked resolution runtime, and with a
+# literal slug at the fallback, content.php, inferred.
+
+node_types:
+- name: wp.template_ref
+  description: "a call that loads a theme file, kept for the map rules that join it to the file it loads first or to the one it falls back to"
+  internal: true
+  id_namespace: wp.template_ref
+- name: wp.runtime_template
+  description: "a theme file a call loads by a name built at run time, named by the theme, the slug and the name as written"
+  id_namespace: wp.runtime_template
+
+edge_kinds:
+- kind: wp_loads_template
+  cause: from
+  description: "the theme file loads that theme file, with get_template_part, get_header, get_footer, get_sidebar, get_search_form, locate_template, load_template, require or include"
+  from: wp.theme_file
+  to: [wp.theme_file, wp.runtime_template]
+
+rules:
+# The ids read caller|first|fallback; a fallback of ? means none.
+- rule: template_part
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\bget_template_part\s*\(\s*[''"](?<slug>[^''"\\$]+)[''"]\s*(?:\)|,\s*(?:null|NULL|''''|"")\s*[,)])'}
+  id: {template: '{wp_theme_file}|{wp_theme}/{slug}|{wp_theme}/{slug}'}
+  emits: [{node: {type: wp.template_ref}}]
+  confidence: declared
+
+- rule: template_part_named
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\bget_template_part\s*\(\s*[''"](?<slug>[^''"\\$]+)[''"]\s*,\s*[''"](?<name>[^''"\\$]+)[''"]\s*[,)]'}
+  id: {template: '{wp_theme_file}|{wp_theme}/{slug}-{name}|{wp_theme}/{slug}'}
+  emits: [{node: {type: wp.template_ref}}]
+  confidence: declared
+
+- rule: header_footer_sidebar
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\bget_(?<part>header|footer|sidebar)\s*\(\s*(?:\)|(?:null|NULL|''''|"")\s*[,)])'}
+  id: {template: '{wp_theme_file}|{wp_theme}/{part}|{wp_theme}/{part}'}
+  emits: [{node: {type: wp.template_ref}}]
+  confidence: declared
+
+- rule: header_footer_sidebar_named
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\bget_(?<part>header|footer|sidebar)\s*\(\s*[''"](?<name>[^''"\\$]+)[''"]\s*[,)]'}
+  id: {template: '{wp_theme_file}|{wp_theme}/{part}-{name}|{wp_theme}/{part}'}
+  emits: [{node: {type: wp.template_ref}}]
+  confidence: declared
+
+- rule: search_form
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\bget_search_form\s*\('}
+  id: {template: '{wp_theme_file}|{wp_theme}/searchform|?'}
+  emits: [{node: {type: wp.template_ref}}]
+  confidence: declared
+
+- rule: locate_one_template
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\blocate_template\s*\(\s*(?:(?:array\s*\(|\[)\s*)?[''"]/?(?<a>[^''"\\$]+)\.php[''"](?!\s*,\s*[''"][^''"\\$]+\.php[''"])'}
+  id: {template: '{wp_theme_file}|{wp_theme}/{a}|{wp_theme}/{a}'}
+  emits: [{node: {type: wp.template_ref}}]
+  confidence: declared
+
+- rule: locate_two_templates
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\blocate_template\s*\(\s*(?:array\s*\(|\[)\s*[''"]/?(?<a>[^''"\\$]+)\.php[''"]\s*,\s*[''"]/?(?<b>[^''"\\$]+)\.php[''"]'}
+  id: {template: '{wp_theme_file}|{wp_theme}/{a}|{wp_theme}/{b}'}
+  emits: [{node: {type: wp.template_ref}}]
+  confidence: declared
+
+# A file loaded by its path from the theme's folder, or from the calling file's folder.
+- rule: theme_path_include
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\b(?:(?:require|include)(?:_once)?\b\s*\(?|load_template\s*\()\s*(?:get_template_directory|get_stylesheet_directory)\s*\(\s*\)\s*\.\s*[''"]/(?<rel>[^''"\\$]+)\.php[''"]'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_loads_template, from: this_node, to: {template: '{wp_theme}/{rel}', types: [wp.theme_file], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: theme_file_path_include
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\b(?:(?:require|include)(?:_once)?\b\s*\(?|load_template\s*\()\s*get_(?:parent_)?theme_file_path\s*\(\s*[''"]/?(?<rel>[^''"\\$]+)\.php[''"]\s*\)'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_loads_template, from: this_node, to: {template: '{wp_theme}/{rel}', types: [wp.theme_file], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: dir_include
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\b(?:(?:require|include)(?:_once)?\b\s*\(?|load_template\s*\()\s*(?:__DIR__|dirname\s*\(\s*__FILE__\s*\))\s*\.\s*[''"]/(?<rel>[^''"\\$]+)\.php[''"]'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_loads_template, from: this_node, to: {template: '{wp_theme_dir}/{rel}', types: [wp.theme_file], on_miss: unresolved}}}]
+  confidence: declared
+
+# A slug or a name that is not a text literal.
+- rule: runtime_template_part
+  reads: file
+  in: [wp_theme_tree]
+  match: &runtime_part {file: '*', filetype: php_text, text: '\bget_template_part\s*\(\s*+(?:[''"](?<slug>[^''"\\$]+)[''"]\s*,\s*+)?(?![''"]|null\b|NULL\b|\))(?<name>(?:[^,()''"]|\((?:[^()''"]|''[^'']*''|"[^"]*"|\([^()]*\))*\)|''[^'']*''|"[^"]*")+?)\s*[,)]'}
+  values: &runtime_part_values
+    written: {template: '{slug}-{name}', normalize: [{replace: '\s+', with: ' '}, {replace: '^-', with: ''}]}
+  id: {template: '{wp_theme}/{written}'}
+  emits: [{node: {type: wp.runtime_template}}, {attribute: {name: resolution, template: runtime}}]
+  confidence: declared
+
+- rule: runtime_template_part_loaded
+  reads: file
+  in: [wp_theme_tree]
+  match: *runtime_part
+  values: *runtime_part_values
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_loads_template, from: this_node, to: {template: '{wp_theme}/{written}', types: [wp.runtime_template]}}}]
+  confidence: declared
+
+- rule: runtime_header_footer_sidebar
+  reads: file
+  in: [wp_theme_tree]
+  match: &runtime_named {file: '*', filetype: php_text, text: '\bget_(?<part>header|footer|sidebar)\s*\(\s*+(?![''"]|null\b|NULL\b|\))(?<name>(?:[^,()''"]|\((?:[^()''"]|''[^'']*''|"[^"]*"|\([^()]*\))*\)|''[^'']*''|"[^"]*")+?)\s*[,)]'}
+  values: &runtime_named_values
+    written: {template: '{part}-{name}', normalize: [{replace: '\s+', with: ' '}]}
+  id: {template: '{wp_theme}/{written}'}
+  emits: [{node: {type: wp.runtime_template}}, {attribute: {name: resolution, template: runtime}}]
+  confidence: declared
+
+- rule: runtime_header_footer_sidebar_loaded
+  reads: file
+  in: [wp_theme_tree]
+  match: *runtime_named
+  values: *runtime_named_values
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_loads_template, from: this_node, to: {template: '{wp_theme}/{written}', types: [wp.runtime_template]}}}]
+  confidence: declared
+
+# The fallback of a name built at run time: the literal slug, or header.php, footer.php and
+# sidebar.php.
+- rule: runtime_template_part_fallback
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\bget_template_part\s*\(\s*[''"](?<slug>[^''"\\$]+)[''"]\s*,\s*+(?![''"]|null\b|NULL\b|\))'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_loads_template, from: this_node, to: {template: '{wp_theme}/{slug}', types: [wp.theme_file], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: runtime_header_footer_sidebar_fallback
+  reads: file
+  in: [wp_theme_tree]
+  match: {file: '*', filetype: php_text, text: '\bget_(?<part>header|footer|sidebar)\s*\(\s*+(?![''"]|null\b|NULL\b|\))'}
+  id: {template: '{wp_theme_file}'}
+  emits: [{edge: {kind: wp_loads_template, from: this_node, to: {template: '{wp_theme}/{part}', types: [wp.theme_file], on_miss: unresolved}}}]
+  confidence: inferred
+
+# The joins: the file WordPress looks for first, when the theme has it, else the fallback.
+- rule: loads_first
+  reads: map
+  match:
+    node_type: wp.template_ref
+    where: [{id_matches: '^wp\.template_ref::(?<caller>[^|]+)\|(?<first>[^|]+)\|[^|]+$'}]
+    follow: [{node: 'wp.theme_file::{first}'}]
+  emits: [{edge: {kind: wp_loads_template, from: {template: '{caller}', types: [wp.theme_file]}, to: matched_node}}]
+  confidence: declared
+
+- rule: loads_fallback
+  reads: map
+  match:
+    node_type: wp.template_ref
+    where: [{id_matches: '^wp\.template_ref::(?<caller>[^|]+)\|(?<first>[^|]+)\|(?<fallback>[^|?][^|]*)$'}]
+    unless: [[{node: 'wp.theme_file::{first}'}]]
+    follow: [{node: 'wp.theme_file::{caller}'}]
+  emits: [{edge: {kind: wp_loads_template, from: matched_node, to: {template: '{fallback}', types: [wp.theme_file], on_miss: unresolved}}}]
+  confidence: inferred

@@ -1,0 +1,27 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A function literal, func() {...}, is <file>:<line>, with a go_literal_in edge to the function or
+# method it is written in, a literal inside a literal too, and a go_in_package edge. The calls it
+# holds stay the calls of that function or method, as go_calls starts only there.
+rules:
+- rule: func_literal
+  reads: file
+  in: [go_source]
+  match: &literal {declaration: func_literal, filetype: go}
+  id: &literal_id {from: go_file, template: '{go_file}:{line}'}
+  emits: [{node: {type: go.func_literal}}]
+  confidence: declared
+- rule: func_literal_in
+  reads: file
+  in: [go_source]
+  match: *literal
+  id: *literal_id
+  emits: [{edge: {kind: go_literal_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: func_literal_package
+  reads: file
+  in: [go_source]
+  match: *literal
+  id: *literal_id
+  emits: [{edge: {kind: go_in_package, from: this_node, to: enclosing_file}}]
+  confidence: declared

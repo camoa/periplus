@@ -1,0 +1,14 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The one edge kind every registration call gives the function or method around it. The calls
+# that register each thing are in that thing's rule file. A registration outside every function
+# and method, at the top of a file, gives the thing's node and no wp_registers edge. A block a
+# register_block_type call names by its folder starts at the plugin or theme that holds the call
+# (rules/blocks.yaml).
+
+edge_kinds:
+- kind: wp_registers
+  cause: from
+  description: "the function or method, or the plugin or theme, registers that post type, taxonomy, shortcode, admin page, block type, script, style or option"
+  from: [php.function, php.method, wp.plugin, wp.theme]
+  to: [wp.post_type, wp.taxonomy, wp.shortcode, wp.admin_page, wp.block_type, wp.script, wp.style, wp.option]

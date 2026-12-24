@@ -1,0 +1,77 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Background tasks. x.add_task(f, ...) inside a function gives fastapi_runs_in_background from the
+# function to what f names, through the module's imports or the module's own functions,
+# unresolved where no file defines it. The call is read by its method name, BackgroundTasks'
+# add_task, not by the type of x, so inferred.
+node_types:
+
+- name: fastapi.task_ref
+  description: "internal: the function an add_task() call names, as written"
+  id_namespace: fastapi.task_ref
+  internal: true
+
+edge_kinds:
+
+- kind: fastapi_runs_in_background
+  cause: from
+  description: "the function queues that function as a background task, run after the response is sent: background_tasks.add_task(f)"
+  from: py.name
+  to: py.name
+
+- kind: fastapi_names_task
+  cause: from
+  description: "internal step: the function queues the task written so"
+  from: py.name
+  to: fastapi.task_ref
+
+rules:
+
+- rule: add_task
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [function_definition]}
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+add_task'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:func\s*=\s*)?(?<task>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:,.*)?\)'}}
+  emits: [{edge: {kind: fastapi_names_task, from: enclosing_declaration, to: {template: '{task}', types: [fastapi.task_ref]}}}]
+  confidence: inferred
+
+- rule: runs_in_background_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &user {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: '{user}'}
+    - {edge: fastapi_names_task}
+    - {place: edge}
+    - &task {id_matches: '^fastapi\.task_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+  emits: [{edge: {kind: fastapi_runs_in_background, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: runs_in_background_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *back
+    - {edge: fastapi_names_task}
+    - {place: edge}
+    - *task
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_runs_in_background, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function], on_miss: unresolved}}}]
+  confidence: inferred

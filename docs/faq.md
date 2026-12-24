@@ -35,9 +35,10 @@ Nothing runs in the background. See [principles](principles.md).
 ### Which languages and frameworks does it read today?
 
 The rutters that ship with the package read PHP, JavaScript, TypeScript, React, Next.js, Go,
-Drupal with several contributed modules, and Laravel. Python is not one of them:
-`examples/second-stack/packs` holds example rutters for Python, Typer and spec-kitty, which you
-copy into a project. Any other stack needs a rutter you write. See [Bundled rutters](rutters.md).
+Python, Drupal with several contributed modules, Laravel, Symfony, WordPress, Django, Flask,
+FastAPI, Go's net/http, Gin and Echo. `examples/second-stack/packs` holds example rutters for
+Typer and spec-kitty, and a smaller text-only Python rutter, which you copy into a project. Any
+other stack needs a rutter you write. See [Bundled rutters](rutters.md).
 
 ### How do I set it up with an AI agent?
 

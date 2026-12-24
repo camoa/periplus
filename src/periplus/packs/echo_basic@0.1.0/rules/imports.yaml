@@ -1,0 +1,135 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The import a written pkg. names. go_basic keeps each import of a package as an internal
+# go.import, <package>|<path>, and each import under an alias as a go.import_alias,
+# <package>|<path>|<alias>. An import binds its alias, else the last segment of its path less a
+# trailing .vN or /vN, N 2 or more, as go_basic reads it. Each argument (args.yaml), local
+# (instances.yaml, binding.yaml) or Renderer assignment (templates.yaml) of a function or method
+# of that package whose written name starts with that binding gets an echo_bound edge to the
+# go.import, so a rule reads the import path off it, for a package the map holds or not. An import
+# under an alias in one file of a package binds no plain name in the package's other files.
+node_types:
+- name: echo.import_aliased
+  description: "internal: a path a package imports under an alias, <package>|<path>"
+  id_namespace: echo.import_aliased
+  internal: true
+
+edge_kinds:
+- kind: echo_bound
+  cause: none
+  description: "internal step: the written pkg. of the argument, local or assignment names that import"
+  from: [echo.arg, echo.call_var, echo.local_type, echo.renderer_set]
+  to: go.import
+
+rules:
+- rule: import_aliased
+  reads: file
+  in: [go_source]
+  match: {declaration: import_spec, name_child: [path, interpreted_string_literal_content], filetype: go, where: [{name_matches: {child: name, pattern: '.+'}}]}
+  id: {from: [pkg, declared_name], template: '{pkg}|{declared_name}'}
+  emits: [{node: {type: echo.import_aliased}}]
+  confidence: declared
+
+# The plain binding: the path's last segment.
+- rule: bound_arg
+  reads: map
+  match:
+    node_type: go.import
+    where: [&plain {id_matches: '^go\.import::(?<owner>[^|]+)\|(?<path>(?:[^|]*?/)?(?<x>[A-Za-z_]\w*)(?:\.v\d+)?(?:/v(?:[2-9]|[1-9]\d+))?)$'}]
+    unless: &not_aliased [[{node: 'echo.import_aliased::{owner}|{path}'}]]
+    follow:
+    - node: 'go.package::{owner}'
+    - incoming_edge: go_in_package
+    - incoming_edge: echo_arg_in
+    - id_matches: '^echo\.arg::{owner}\|[^|]+\|[^|]+\|{x}\.[A-Za-z_]\w*$'
+  emits: [{edge: {kind: echo_bound, from: matched_node, to: this_node}}]
+  confidence: inferred
+- rule: bound_call_var
+  reads: map
+  match:
+    node_type: go.import
+    where: [*plain]
+    unless: *not_aliased
+    follow:
+    - node: 'go.package::{owner}'
+    - incoming_edge: go_in_package
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::{owner}\|[^|]+\|[^|]+\|{x}\.[A-Za-z_]\w*$'
+  emits: [{edge: {kind: echo_bound, from: matched_node, to: this_node}}]
+  confidence: inferred
+- rule: bound_local_type
+  reads: map
+  match:
+    node_type: go.import
+    where: [*plain]
+    unless: *not_aliased
+    follow:
+    - node: 'go.package::{owner}'
+    - incoming_edge: go_in_package
+    - incoming_edge: echo_local_in
+    - id_matches: '^echo\.local_type::[^|]+\|[^|]+\|{x}\.[A-Za-z_]\w*$'
+  emits: [{edge: {kind: echo_bound, from: matched_node, to: this_node}}]
+  confidence: inferred
+- rule: bound_renderer
+  reads: map
+  match:
+    node_type: go.import
+    where: [*plain]
+    unless: *not_aliased
+    follow:
+    - node: 'go.package::{owner}'
+    - incoming_edge: go_in_package
+    - incoming_edge: echo_call_in
+    - id_matches: '^echo\.renderer_set::{owner}\|[^|]+\|[^|]+\|{x}\.[A-Za-z_]\w*$'
+  emits: [{edge: {kind: echo_bound, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+# The alias binding.
+- rule: bound_arg_aliased
+  reads: map
+  match:
+    node_type: go.import_alias
+    where: [&aliased {id_matches: '^go\.import_alias::(?<owner>[^|]+)\|(?<path>[^|]+)\|(?<x>[A-Za-z_]\w*)$'}]
+    follow:
+    - node: 'go.package::{owner}'
+    - incoming_edge: go_in_package
+    - incoming_edge: echo_arg_in
+    - id_matches: '^echo\.arg::{owner}\|[^|]+\|[^|]+\|{x}\.[A-Za-z_]\w*$'
+  emits: [{edge: {kind: echo_bound, from: matched_node, to: {template: '{owner}|{path}', type: go.import}}}]
+  confidence: inferred
+- rule: bound_call_var_aliased
+  reads: map
+  match:
+    node_type: go.import_alias
+    where: [*aliased]
+    follow:
+    - node: 'go.package::{owner}'
+    - incoming_edge: go_in_package
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::{owner}\|[^|]+\|[^|]+\|{x}\.[A-Za-z_]\w*$'
+  emits: [{edge: {kind: echo_bound, from: matched_node, to: {template: '{owner}|{path}', type: go.import}}}]
+  confidence: inferred
+- rule: bound_local_type_aliased
+  reads: map
+  match:
+    node_type: go.import_alias
+    where: [*aliased]
+    follow:
+    - node: 'go.package::{owner}'
+    - incoming_edge: go_in_package
+    - incoming_edge: echo_local_in
+    - id_matches: '^echo\.local_type::[^|]+\|[^|]+\|{x}\.[A-Za-z_]\w*$'
+  emits: [{edge: {kind: echo_bound, from: matched_node, to: {template: '{owner}|{path}', type: go.import}}}]
+  confidence: inferred
+- rule: bound_renderer_aliased
+  reads: map
+  match:
+    node_type: go.import_alias
+    where: [*aliased]
+    follow:
+    - node: 'go.package::{owner}'
+    - incoming_edge: go_in_package
+    - incoming_edge: echo_call_in
+    - id_matches: '^echo\.renderer_set::{owner}\|[^|]+\|[^|]+\|{x}\.[A-Za-z_]\w*$'
+  emits: [{edge: {kind: echo_bound, from: matched_node, to: {template: '{owner}|{path}', type: go.import}}}]
+  confidence: inferred

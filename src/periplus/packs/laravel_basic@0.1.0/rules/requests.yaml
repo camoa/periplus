@@ -1,0 +1,26 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method that takes a form request as a parameter, as a controller action does: Laravel
+# validates the request before the method runs. Joined in the map from php_basic's parameter type
+# to a class the requests folder holds.
+
+edge_kinds:
+- kind: laravel_validates_with
+  cause: from
+  description: "the method takes that form request as a parameter, so Laravel validates the request with it first"
+  from: php.method
+  to: laravel.form_request
+
+rules:
+
+- rule: method_takes_form_request
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - edge: has_parameter
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::.*::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - node: 'laravel.form_request::{type}'
+  emits: [{edge: {kind: laravel_validates_with, from: this_node, to: matched_node}}]
+  confidence: inferred

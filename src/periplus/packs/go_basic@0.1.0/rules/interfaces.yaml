@@ -1,0 +1,54 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An interface's method set: each method it lists is <interface>.<method>, a go.interface_method,
+# with a go_has_method edge from the interface.
+rules:
+- rule: interface_method
+  reads: file
+  in: [go_source]
+  match: &method_elem {declaration: method_elem, name_child: name, filetype: go}
+  id: &method_elem_id {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: go.interface_method}}]
+  confidence: declared
+- rule: interface_method_in
+  reads: file
+  in: [go_source]
+  match: *method_elem
+  id: *method_elem_id
+  emits: [{edge: {kind: go_has_method, from: enclosing_class, to: this_node}}]
+  confidence: declared
+
+# An interface embeds each type written alone in its body. pkg.Reader is resolved through the
+# file's imports; a name of the interface's own package, Base, is kept as an internal
+# go.interface_embed, <interface>|<name>, that interface_embeds joins in that package. A
+# predeclared name, such as error or comparable, and a union of types, ~int | float64, give none.
+- rule: interface_embed_qualified
+  reads: file
+  in: [go_source]
+  match:
+    reference: type_elem
+    name_child: qualified_type
+    filetype: go
+    where: [{name_matches: {child: qualified_type, pattern: '.+'}}, {within: [interface_type]}, {not_within: [type_arguments]}]
+  emits: [{edge: {kind: go_embeds, from: enclosing_declaration, to: {types: [go.interface, go.struct, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared
+- rule: interface_embed_name
+  reads: file
+  in: [go_source]
+  match:
+    declaration: type_spec
+    name_child: name
+    filetype: go
+    where: [{has_child: interface_type}]
+    each: {child: [type], of: [type_elem], pattern: '(?!(?:bool|byte|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|any|comparable)$)(?<embedded>[A-Za-z_]\w*)'}
+  id: {from: qualified_name, template: '{qualified_name}|{embedded}'}
+  emits: [{node: {type: go.interface_embed}}]
+  confidence: declared
+- rule: interface_embeds
+  reads: map
+  match:
+    node_type: go.interface_embed
+    where: [{id_matches: '^go\.interface_embed::(?<holder>(?<pkg>[^|]+)\.[^.|]+)\|(?<name>.+)$'}]
+    follow: [{node: 'go.interface::{holder}'}]
+  emits: [{edge: {kind: go_embeds, from: matched_node, to: {template: '{pkg}.{name}', types: [go.interface, go.struct, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared

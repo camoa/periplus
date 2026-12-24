@@ -1,0 +1,168 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Entry points. Each call of http.ListenAndServe, http.ListenAndServeTLS, http.Serve or
+# http.ServeTLS, and each http.Server{...} literal, is a nethttp.server named <file>:<line>, with
+# the address it listens on when written as one text literal, an argument with a colon or the
+# Addr field. Its handler is read as a registration's is (handlers.yaml). A nil handler, and an
+# http.Server literal with no Handler field, serve http.DefaultServeMux.
+node_types:
+- name: nethttp.server
+  description: "an HTTP server started by ListenAndServe, ListenAndServeTLS, Serve or ServeTLS, or built as an http.Server literal, named <file>:<line>"
+  id_namespace: nethttp.server
+  parent: nethttp.handler_site
+- name: nethttp.default_mux_use
+  description: "internal: a server whose handler is nil or not given, so it serves http.DefaultServeMux, <file>:<line>"
+  id_namespace: nethttp.default_mux_use
+  internal: true
+
+- name: nethttp.addr
+  description: "internal: the address a server call or literal writes, <file>:<line>|<address>"
+  id_namespace: nethttp.addr
+  internal: true
+
+edge_kinds:
+- kind: nethttp_addr_of
+  cause: none
+  description: "internal step: the address is written in that server call or literal"
+  from: nethttp.addr
+  to: nethttp.server
+- kind: nethttp_serves_default_mux
+  cause: from
+  description: "the server's handler is nil or not given, so it serves http.DefaultServeMux"
+  from: nethttp.server
+  to: nethttp.mux
+
+attributes:
+- {name: nethttp_addr, on: [nethttp.server], description: "the address the server listens on, as written"}
+
+rules:
+- rule: server_call
+  reads: file
+  in: [go_source]
+  match: &serve_call
+    declaration: call_expression
+    name_child: function
+    body_child: arguments
+    filetype: go
+    where: [{name_matches: 'http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS)'}]
+  id: &server_id {from: go_file, template: '{go_file}:{line}'}
+  emits: [{node: {type: nethttp.server}}]
+  confidence: declared
+
+- rule: server_call_site_in
+  reads: file
+  in: [go_source]
+  match: *serve_call
+  id: *server_id
+  emits: [{edge: {kind: nethttp_site_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# The address, an argument with a colon written as one text literal, is an internal nethttp.addr
+# at its own line, joined to the server by a map rule, so a call written over several lines keeps
+# one server.
+- rule: server_call_addr
+  reads: file
+  in: [go_source]
+  match: &call_addr
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: 'http\.(?:ListenAndServe|ListenAndServeTLS)'}]
+    each: {child: arguments, of: [interpreted_string_literal], pattern: '"(?<addr>[^"]*:[^"]*)"'}
+  id: &addr_id {from: go_file, template: '{go_file}:{line}|{addr}'}
+  emits: [{node: {type: nethttp.addr}}]
+  confidence: declared
+- rule: server_call_addr_of
+  reads: file
+  in: [go_source]
+  match: *call_addr
+  id: *addr_id
+  emits: [{edge: {kind: nethttp_addr_of, from: this_node, to: {declared: nethttp.server}}}]
+  confidence: declared
+- rule: server_addr
+  reads: map
+  match:
+    node_type: nethttp.addr
+    where: [{id_matches: '^nethttp\.addr::[^|]+\|(?<addr>.*)$'}]
+    follow: [{edge: nethttp_addr_of}]
+  emits: [{attribute: {name: nethttp_addr, template: '{addr}', target: matched_node}}]
+  confidence: declared
+
+- rule: server_call_nil
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: 'http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS)'
+    - name_matches: {child: arguments, pattern: '(?s)\((?:.*,)?\s*nil\s*(?:,[^,]*,[^,]*)?\)'}
+  id: *server_id
+  emits: [{node: {type: nethttp.default_mux_use}}]
+  confidence: declared
+
+# &http.Server{Addr: ":8080", Handler: mux} and http.Server{...}.
+- rule: server_literal
+  reads: file
+  in: [go_source]
+  match: &server_literal
+    declaration: composite_literal
+    name_child: type
+    body_child: body
+    filetype: go
+    where: [{name_matches: 'http\.Server'}]
+  id: *server_id
+  emits: [{node: {type: nethttp.server}}]
+  confidence: declared
+
+- rule: server_literal_site_in
+  reads: file
+  in: [go_source]
+  match: *server_literal
+  id: *server_id
+  emits: [{edge: {kind: nethttp_site_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: server_literal_addr
+  reads: file
+  in: [go_source]
+  match: &literal_addr
+    declaration: composite_literal
+    name_child: type
+    filetype: go
+    where: [{name_matches: 'http\.Server'}]
+    each: {child: body, of: [keyed_element], pattern: '(?s)Addr\s*:\s*"(?<addr>[^"]*)"'}
+  id: *addr_id
+  emits: [{node: {type: nethttp.addr}}]
+  confidence: declared
+- rule: server_literal_addr_of
+  reads: file
+  in: [go_source]
+  match: *literal_addr
+  id: *addr_id
+  emits: [{edge: {kind: nethttp_addr_of, from: this_node, to: {declared: nethttp.server}}}]
+  confidence: declared
+
+- rule: server_literal_no_handler
+  reads: file
+  in: [go_source]
+  match:
+    declaration: composite_literal
+    name_child: type
+    filetype: go
+    where:
+    - name_matches: 'http\.Server'
+    - name_matches: {child: body, pattern: '(?s)(?!.*\bHandler\s*:).*'}
+  id: *server_id
+  emits: [{node: {type: nethttp.default_mux_use}}]
+  confidence: declared
+
+- rule: server_default_mux
+  reads: map
+  match:
+    node_type: nethttp.default_mux_use
+    where: [{id_matches: '^nethttp\.default_mux_use::(?<place>.+)$'}]
+    follow: [{node: 'nethttp.server::{place}'}]
+  emits: [{edge: {kind: nethttp_serves_default_mux, from: matched_node, to: {template: 'net/http.DefaultServeMux', type: nethttp.mux}}}]
+  confidence: declared

@@ -1,0 +1,362 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The engine or group a call is made on. Each route, Group or Use call x.M(...) is an internal
+# gin.receiver, <file>:<line>|<x>, joined to the route, group or Use call of its line and to the
+# function or method it is written in. x is joined, in the same function, to:
+# - the local variable of that name a gin.New(), gin.Default() or x.Group(...) is assigned to
+#   (engines.yaml, groups.yaml);
+# - a parameter of that name typed *gin.RouterGroup, *gin.Engine, gin.IRouter or gin.IRoutes,
+#   gin.param, and then to each engine or group handed to that function: written inline,
+#   F(v1.Group("/users")), or as a local variable or such a parameter, F(r), where F is a function
+#   of the same package or pkg.F of a mapped package, by the import path's last segment.
+# A route is on that engine or group, gin_route_on; a group is made on it, gin_group_on; each is
+# registered in the function around the call, gin_registered_in.
+node_types:
+- name: gin.receiver
+  description: "internal: the variable a route, Group or Use call is written on, <file>:<line>|<variable>"
+  id_namespace: gin.receiver
+  internal: true
+- name: gin.param
+  description: "internal: a parameter typed *gin.RouterGroup, *gin.Engine, gin.IRouter or gin.IRoutes, <function>|<parameter>"
+  id_namespace: gin.param
+  internal: true
+- name: gin.pass
+  description: "internal: a Group call written as an argument of a call, <package>|<file>:<line>|<called name>|<prefix>"
+  id_namespace: gin.pass
+  internal: true
+- name: gin.pass_var
+  description: "internal: a name passed to a call in a function that makes an engine or a group, <package>|<file>:<line>|<called name>|<name>"
+  id_namespace: gin.pass_var
+  internal: true
+
+edge_kinds:
+- kind: gin_receiver_of
+  cause: none
+  description: "internal step: the call on the variable is that route, group or Use call"
+  from: gin.receiver
+  to: [gin.route, gin.group, gin.use]
+- kind: gin_receiver_in
+  cause: none
+  description: "internal step: the call on the variable, or the call a name is passed to, is written in that function or method"
+  from: [gin.receiver, gin.pass_var]
+  to: [go.function, go.method]
+- kind: gin_receiver_holder
+  cause: none
+  description: "internal step: the variable holds that engine or group"
+  from: gin.receiver
+  to: [gin.engine, gin.group]
+- kind: gin_route_on
+  cause: to
+  description: "the route is registered on that engine or group, which dispatches requests to it"
+  from: gin.route
+  to: [gin.engine, gin.group]
+- kind: gin_group_on
+  cause: to
+  description: "the group is made on that engine or group, and its prefix is joined to that one's"
+  from: gin.group
+  to: [gin.engine, gin.group]
+- kind: gin_registered_in
+  cause: to
+  description: "the route or group is registered by a call written in that function or method"
+  from: gin.chain
+  to: [go.function, go.method]
+- kind: gin_passed_to
+  cause: to
+  description: "the engine or group is handed to that function, which registers routes, groups or middleware on its parameter"
+  from: [gin.engine, gin.group]
+  to: go.function
+
+rules:
+- rule: receiver
+  reads: file
+  in: [go_source]
+  match: &receiver
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|Static|StaticFS|StaticFile|StaticFileFS|NoRoute|NoMethod|Group|Use)'}]
+  id: &receiver_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}', normalize: [{replace: '\.[A-Za-z]+$', with: ''}]}
+  emits: [{node: {type: gin.receiver}}]
+  confidence: declared
+- rule: receiver_in
+  reads: file
+  in: [go_source]
+  match: *receiver
+  id: *receiver_id
+  emits: [{edge: {kind: gin_receiver_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: receiver_of_route
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|Static|StaticFS|StaticFile|StaticFileFS|NoRoute|NoMethod)'
+  id: *receiver_id
+  emits: [{edge: {kind: gin_receiver_of, from: this_node, to: {declared: gin.route}}}]
+  confidence: declared
+- rule: receiver_of_group
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Group'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*".*'}}]
+  id: *receiver_id
+  emits: [{edge: {kind: gin_receiver_of, from: this_node, to: {declared: gin.group}}}]
+  confidence: declared
+- rule: receiver_of_use
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Use'}]}
+  id: *receiver_id
+  emits: [{edge: {kind: gin_receiver_of, from: this_node, to: {declared: gin.use}}}]
+  confidence: declared
+
+# A parameter that holds an engine or a group.
+- rule: param_function
+  reads: file
+  in: [go_source]
+  match:
+    declaration: function_declaration
+    name_child: name
+    filetype: go
+    each: &param {child: parameters, of: [parameter_declaration], pattern: '(?s)(?:[A-Za-z_]\w*\s*,\s*)*(?<param>[A-Za-z_]\w*)\s+\*?\s*gin\.(?:RouterGroup|Engine|IRouter|IRoutes)'}
+  id: {from: [pkg, declared_name], template: '{pkg}.{declared_name}|{param}'}
+  emits: [{node: {type: gin.param}}]
+  confidence: declared
+- rule: param_method
+  reads: file
+  in: [go_source]
+  match: {declaration: method_declaration, name_child: name, filetype: go, each: *param}
+  id:
+    from: [pkg, receiver, declared_name]
+    template: '{pkg}.{receiver}.{declared_name}|{param}'
+    normalize:
+    - {replace: '\(\s*(?:\w+\s+)?\*?\s*', with: ''}
+    - {replace: '(?:\[[^\]]*\])?\s*\)', with: ''}
+  emits: [{node: {type: gin.param}}]
+  confidence: declared
+
+# A Group call written as an argument, F(v1.Group("/users")) or pkg.F(...).
+- rule: pass
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'}]
+    each: {child: arguments, of: [call_expression], pattern: '(?s)(?:[A-Za-z_]\w*\.)+Group\(\s*(?<prefix>"[^"\\]*").*'}
+  id: {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}|{prefix}', normalize: [{replace: '"', with: ''}]}
+  emits: [{node: {type: gin.pass}}]
+  confidence: declared
+# A name passed to F or pkg.F, in a function or method that makes an engine or a group or takes
+# one as a parameter.
+- rule: pass_var
+  reads: file
+  in: [go_source]
+  match: &pass_var
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'
+    - within: &router_function
+      - {type: function_declaration, field: body, with: {field: body, text: '(?s).*(?:gin\.(?:New|Default)\(|\.Group\().*'}}
+      - {type: method_declaration, field: body, with: {field: body, text: '(?s).*(?:gin\.(?:New|Default)\(|\.Group\().*'}}
+      - {type: function_declaration, field: body, with: {field: parameters, text: '(?s).*gin\.(?:RouterGroup|Engine|IRouter|IRoutes)\b.*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: '(?s).*gin\.(?:RouterGroup|Engine|IRouter|IRoutes)\b.*'}}
+    each: {child: arguments, of: [identifier], pattern: '(?<arg>[A-Za-z_]\w*)'}
+  id: &pass_var_id {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}|{arg}'}
+  emits: [{node: {type: gin.pass_var}}]
+  confidence: declared
+- rule: pass_var_in
+  reads: file
+  in: [go_source]
+  match: *pass_var
+  id: *pass_var_id
+  emits: [{edge: {kind: gin_receiver_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# The variable a call is written on, joined in the same function.
+- rule: holder_engine_var
+  reads: map
+  match:
+    node_type: gin.receiver
+    where: [&receiver_name {id_matches: '^gin\.receiver::[^|]+\|(?<x>[A-Za-z_]\w*)$'}]
+    follow:
+    - edge: gin_receiver_in
+    - incoming_edge: gin_var_in
+    - id_matches: '^gin\.engine_var::(?<vf>[^|]+)\|{x}$'
+    - node: 'gin.router::{vf}'
+  emits: [{edge: {kind: gin_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: holder_group_var
+  reads: map
+  match:
+    node_type: gin.receiver
+    where: [*receiver_name]
+    follow:
+    - edge: gin_receiver_in
+    - incoming_edge: gin_var_in
+    - id_matches: '^gin\.group_var::(?<vf>[^|]+)\|{x}\|(?<p>[^|]*)$'
+    - node: 'gin.router::{vf}|{p}'
+  emits: [{edge: {kind: gin_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: holder_param
+  reads: map
+  match:
+    node_type: gin.receiver
+    where: [*receiver_name]
+    follow:
+    - edge: gin_receiver_in
+    - id_matches: '^(?<ft>go\.(?:function|method))::(?<fn>.+)$'
+    - node: 'gin.param::{fn}|{x}'
+    - node: '{ft}::{fn}'
+    - incoming_edge: gin_passed_to
+  emits: [{edge: {kind: gin_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: route_on
+  reads: map
+  match:
+    node_type: gin.route
+    follow: [{incoming_edge: gin_receiver_of}, {edge: gin_receiver_holder}]
+  emits: [{edge: {kind: gin_route_on, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: group_on
+  reads: map
+  match:
+    node_type: gin.group
+    follow: [{incoming_edge: gin_receiver_of}, {edge: gin_receiver_holder}]
+  emits: [{edge: {kind: gin_group_on, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: registered_in
+  reads: map
+  match:
+    node_type: gin.chain
+    follow: [{incoming_edge: gin_receiver_of}, {edge: gin_receiver_in}]
+  emits: [{edge: {kind: gin_registered_in, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# An inline group handed to F of the same package, or to pkg.F of a mapped package.
+- rule: passed_group
+  reads: map
+  match:
+    node_type: gin.pass
+    where: [{id_matches: '^gin\.pass::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<callee>[A-Za-z_]\w*)\|(?<p>[^|]*)$'}]
+    follow: [{node: 'gin.router::{place}|{p}'}, {node: 'go.function::{pkg}.{callee}'}]
+  emits: [{edge: {kind: gin_passed_to, from: {template: '{place}|{p}', types: [gin.engine, gin.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_group_imported
+  reads: map
+  match:
+    node_type: gin.pass
+    where: [{id_matches: '^gin\.pass::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<x>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)\|(?<p>[^|]*)$'}]
+    follow:
+    - node: 'gin.router::{place}|{p}'
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: '^go\.package::(?<path>(?:.+/)?{x})$'
+    - node: 'go.function::{path}.{f}'
+  emits: [{edge: {kind: gin_passed_to, from: {template: '{place}|{p}', types: [gin.engine, gin.group]}, to: matched_node}}]
+  confidence: inferred
+
+# A local variable holding an engine or a group, handed to F or pkg.F.
+- rule: passed_engine_var
+  reads: map
+  match:
+    node_type: gin.pass_var
+    where: [&bare_pass {id_matches: '^gin\.pass_var::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<callee>[A-Za-z_]\w*)\|(?<arg>[A-Za-z_]\w*)$'}]
+    follow:
+    - edge: gin_receiver_in
+    - incoming_edge: gin_var_in
+    - id_matches: '^gin\.engine_var::(?<vf>[^|]+)\|{arg}$'
+    - node: 'gin.router::{vf}'
+    - node: 'go.function::{pkg}.{callee}'
+  emits: [{edge: {kind: gin_passed_to, from: {template: '{vf}', types: [gin.engine, gin.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_group_var
+  reads: map
+  match:
+    node_type: gin.pass_var
+    where: [*bare_pass]
+    follow:
+    - edge: gin_receiver_in
+    - incoming_edge: gin_var_in
+    - id_matches: '^gin\.group_var::(?<vf>[^|]+)\|{arg}\|(?<p>[^|]*)$'
+    - node: 'gin.router::{vf}|{p}'
+    - node: 'go.function::{pkg}.{callee}'
+  emits: [{edge: {kind: gin_passed_to, from: {template: '{vf}|{p}', types: [gin.engine, gin.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_engine_var_imported
+  reads: map
+  match:
+    node_type: gin.pass_var
+    where: [&imported_pass {id_matches: '^gin\.pass_var::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<x>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)\|(?<arg>[A-Za-z_]\w*)$'}]
+    follow:
+    - edge: gin_receiver_in
+    - incoming_edge: gin_var_in
+    - id_matches: '^gin\.engine_var::(?<vf>[^|]+)\|{arg}$'
+    - node: 'gin.router::{vf}'
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: '^go\.package::(?<path>(?:.+/)?{x})$'
+    - node: 'go.function::{path}.{f}'
+  emits: [{edge: {kind: gin_passed_to, from: {template: '{vf}', types: [gin.engine, gin.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_group_var_imported
+  reads: map
+  match:
+    node_type: gin.pass_var
+    where: [*imported_pass]
+    follow:
+    - edge: gin_receiver_in
+    - incoming_edge: gin_var_in
+    - id_matches: '^gin\.group_var::(?<vf>[^|]+)\|{arg}\|(?<p>[^|]*)$'
+    - node: 'gin.router::{vf}|{p}'
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: '^go\.package::(?<path>(?:.+/)?{x})$'
+    - node: 'go.function::{path}.{f}'
+  emits: [{edge: {kind: gin_passed_to, from: {template: '{vf}|{p}', types: [gin.engine, gin.group]}, to: matched_node}}]
+  confidence: inferred
+# A parameter holding an engine or a group, handed on to F or pkg.F.
+- rule: passed_param
+  reads: map
+  match:
+    node_type: gin.pass_var
+    where: [*bare_pass]
+    follow:
+    - node: 'go.function::{pkg}.{callee}'
+    - id_matches: '^go\.function::(?<target>.+)$'
+    - node: 'gin.pass_var::{pkg}|{place}|{callee}|{arg}'
+    - edge: gin_receiver_in
+    - id_matches: '^(?<ft>go\.(?:function|method))::(?<fn>.+)$'
+    - node: 'gin.param::{fn}|{arg}'
+    - node: '{ft}::{fn}'
+    - incoming_edge: gin_passed_to
+  emits: [{edge: {kind: gin_passed_to, from: matched_node, to: {template: '{target}', type: go.function}}}]
+  confidence: inferred
+- rule: passed_param_imported
+  reads: map
+  match:
+    node_type: gin.pass_var
+    where: [*imported_pass]
+    follow:
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: '^go\.package::(?<path>(?:.+/)?{x})$'
+    - node: 'go.function::{path}.{f}'
+    - node: 'gin.pass_var::{pkg}|{place}|{x}.{f}|{arg}'
+    - edge: gin_receiver_in
+    - id_matches: '^(?<ft>go\.(?:function|method))::(?<fn>.+)$'
+    - node: 'gin.param::{fn}|{arg}'
+    - node: '{ft}::{fn}'
+    - incoming_edge: gin_passed_to
+  emits: [{edge: {kind: gin_passed_to, from: matched_node, to: {template: '{path}.{f}', type: go.function}}}]
+  confidence: inferred

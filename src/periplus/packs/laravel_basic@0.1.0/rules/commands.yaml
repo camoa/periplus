@@ -1,0 +1,74 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An artisan command, named by the first word of its $signature: protected $signature =
+# 'app:prune {--dry-run}' is the command app:prune, with a laravel_command_class edge to its class,
+# named by the file's namespace and class. And each Schedule::job(new X) in a route file, as
+# routes/console.php writes it: a schedule entry named by its file and line, with an edge to the
+# job's class.
+
+node_types:
+- name: laravel.command
+  description: "An artisan command, named by the first word of its class's $signature, such as app:prune"
+  id_namespace: laravel.command
+- name: laravel.schedule
+  description: "A Schedule:: entry in a route file, named by its file and line, such as console:6"
+  id_namespace: laravel.schedule
+
+edge_kinds:
+- kind: laravel_command_class
+  cause: none
+  description: "the artisan command is that PHP class, the class whose $signature names it"
+  from: laravel.command
+  to: php.class_like
+- kind: laravel_schedules_job
+  cause: from
+  description: "the schedule entry queues that job class on its schedule, written Schedule::job(new X)"
+  from: laravel.schedule
+  to: php.class_like
+
+rules:
+
+- rule: command_signature
+  reads: file
+  in: [laravel_commands]
+  match: {file: '*', filetype: php_text, text: '\$signature\s*=\s*[''"]\s*(?<name>[^\s''"{]+)'}
+  id: {from: {capture: name}}
+  line: {capture: name}
+  emits: [{node: {type: laravel.command}}]
+  confidence: declared
+
+- rule: command_class
+  reads: file
+  in: [laravel_commands]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?sm)\bnamespace\s+(?<ns>[\w\\]+)\s*;.*?^(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+)\b.*?\$signature\s*=\s*[''"]\s*(?<name>[^\s''"{]+)'
+  id: {from: {capture: name}}
+  line: {capture: cls}
+  emits:
+  - edge:
+      kind: laravel_command_class
+      from: this_node
+      to: {template: '{ns}\{cls}', types: [php.class], on_miss: unresolved}
+  confidence: declared
+
+- rule: schedule_entry
+  reads: file
+  in: [routes]
+  match: {file: '*', filetype: php_text, text: 'Schedule::(?<what>job|command|call|exec)\('}
+  id: {template: '{route_file}:{line}'}
+  emits: [{node: {type: laravel.schedule}}]
+  confidence: declared
+
+- rule: schedule_job
+  reads: file
+  in: [routes]
+  match: {file: '*', filetype: php_text, text: 'Schedule::job\(\s*new\s+(?<class>\\?\w+(?:\\\w+)*)'}
+  id: {template: '{route_file}:{line}'}
+  emits:
+  - edge:
+      kind: laravel_schedules_job
+      from: this_node
+      to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class], on_miss: unresolved}
+  confidence: declared

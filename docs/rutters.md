@@ -6,10 +6,11 @@ Each entry below gives the rutter, its version, what it maps and the rutters it 
 
 A rutter is one of three kinds:
 
-- **Ships with the package.** It loads by its pin alone. These are the tables down to Laravel.
+- **Ships with the package.** It loads by its pin alone. These are the tables down to Echo.
   Each language rutter's entry says whether it reads a parse tree or text.
 - **An example in the repository.** It is not in the package. You copy it into a project, as
-  [Example rutters](#example-rutters) says. Python is one of these.
+  [Example rutters](#example-rutters) says. `python_text`, a smaller Python rutter that reads
+  text, is one of these.
 - **Any other stack.** You write a rutter, as [Write a new rutter](#write-a-new-rutter) says.
 
 The bundled rutters are in `src/periplus/packs`. The manifest of each, except `yaml_basic`,
@@ -33,9 +34,9 @@ claim a file type for the rutters that depend on them, so they carry no mark.
 
 | Rutter | Depth | What it maps | Depends on |
 |---|---|---|---|
-| `php_basic@0.4.0` | deep | PHP classes, interfaces, traits, enums, functions and methods. Inheritance, interface use, trait use, containment, properties and parameters with their types, and call sites. Plain and static calls, calls on `self`, `static`, `parent` and `$this`, and method calls through a typed or assigned property. Method calls on a variable, in a method or a function, joined through a typed parameter, a local assigned `new Foo()` or `$this->m()`, or a property assigned `new Foo()`, and calls on what `$this->m()` returns. A trait's `$this->m()` joined in each class that uses it, and `overrides` from a method to the inherited one it replaces. The classes a `new` creates, as `instantiates`, and a `Foo::class` or `\A\B\Foo::class`, as `references_class`. A call on a method parameter that no code could type, in a class with no parent, interface or trait, keeps its call site marked `resolution: runtime`. A `class_alias('A', 'B')` call, as a `php.class_alias` node that inherits from `A`. A call to a PHP builtin makes nothing. Reads a parse tree. | none |
+| `php_basic@0.5.0` | deep | PHP classes, interfaces, traits, enums, functions and methods. Inheritance, interface use, trait use, containment, properties and parameters with their types, and call sites. Plain and static calls, calls on `self`, `static`, `parent` and `$this`, and method calls through a typed or assigned property. Method calls on a variable, in a method or a function, joined through a typed parameter, a local assigned `new Foo()` or `$this->m()`, or a property assigned `new Foo()`, and calls on what `$this->m()` returns. A trait's `$this->m()` joined in each class that uses it, and `overrides` from a method to the inherited one it replaces. The classes a `new` creates, as `instantiates`, and a `Foo::class` or `\A\B\Foo::class`, as `references_class`. A call on a method parameter that no code could type, in a class with no parent, interface or trait, keeps its call site marked `resolution: runtime`. A `class_alias('A', 'B')` call, as a `php.class_alias` node that inherits from `A`. Class constants, interface constants and enum cases as nodes of their type, global constants from `const X` and `define('X', ...)`, and each read of `Foo::X`, `self::X`, `static::X` or `parent::X` as `reads_constant` to the nearest declaration, and a trait's `self::X` also to the `X` of each class that uses it. Closures and arrow functions as `php.closure` nodes their method or function holds. A call to a PHP builtin makes nothing. Reads a parse tree. | none |
 | `js_basic@0.0.3` | starting point | JavaScript scripts, and the functions that have a name of their own, each under its script's path. Functions assigned to a dotted name, `A.b.c = function () {}`, under the dotted name when `A` is a global object such as `window`, else under its script's path, and functions written in an object literal assigned to one, the same way. Calls written `f(x)`, and member calls such as `A.b.c()` to a mapped member function, from the function or the script that holds them, as `js_calls`, at the call's line for a call on a shared object. A member call on a shared object that is not a browser one, which no script assigns, ends at one unresolved member function. A call to a JavaScript or browser global, such as `parseInt` or `fetch`, makes nothing. It reads `.js` files only. Reads a parse tree. | none |
-| `go_basic@0.0.4` | starting point | Go functions, methods, structs and interfaces, each under its package's import path. Calls written `f(x)` inside one package, and `pkg.F(x)` through an import, to another package of the module or to an unresolved function outside it, as `go_calls`. It skips test files and `vendor`, and needs the module path in the settings as `values.go_module`. Reads a parse tree. | none |
+| `go_basic@0.1.0` | starting point | Go packages, under their import paths, and in each its functions, methods, structs, interfaces, named types, aliases, type parameters, and package-level constants and variables. Imports, as edges from package to package, aliased, dot and blank ones too. Struct fields with their types, embedded structs and interfaces, an interface's method set, and the methods of each receiver type, marked pointer or value. Function literals, held by the function around them. Calls written `f(x)` inside one package, and `pkg.F(x)` through an import, to another package of the module or to an unresolved function outside it, and `c.M()` on a method's receiver to `M` on the receiver type or a struct it embeds, as `go_calls`. Structural interface satisfaction is not mapped. It skips test files and `vendor`, and needs the module path in the settings as `values.go_module`. Reads a parse tree. | none |
 | `yaml_basic@0.1.0` | – | Claims `.yml` and `.yaml` files for the rutters that depend on it. It has no rules of its own. | none |
 | `twig_basic@0.1.0` | – | Claims `.twig` files for the rutters that depend on it. It has no rules of its own. | none |
 | `typescript@0.3.0` | starting point | TypeScript modules, imports, packages and functions in `.ts` and `.tsx` files, and calls from one function to a function the file binds by name. It reads the files as text; the project sets the folder the `@/` alias points at as `typescript_alias_root`. | none |
@@ -48,7 +49,7 @@ because Periplus does not read `go.mod`:
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.0.4
+  - go_basic@0.1.0
 values:
   go_module: example.com/app
 ```
@@ -88,13 +89,16 @@ Pin one of these beside `drupal_basic` when the site uses the module.
 
 | Rutter | Depth | What it maps | Depends on |
 |---|---|---|---|
-| `laravel_basic@0.0.6` | starting point | Routes with the prefixes and names of `Route::prefix()->name()->group()` groups, each joined to its controller method, its resource controller or the view it renders. Controllers, models, migrations, Blade views with their includes, extends and component tags, and configuration files with the text keys of the array each returns. The views and configuration keys that PHP code names in `view()` and `config()` calls, and that views name in `config()`. It reads the standard Laravel folders. Reads text, and a parse tree for the calls. | `php_basic` |
+| `laravel_basic@0.1.0` | starting point | Routes in every route file, with the prefixes and names of `Route::prefix()->name()->group()` groups, each joined to its controller method, its invokable controller's `__invoke`, its resource controller or the view it renders. Route groups, and the middleware each group and route names, joined to the aliases, groups and global stack `bootstrap/app.php` registers and to their classes. Controllers, models, middleware, service providers, events, listeners, jobs, policies, form requests and mailables, typed by their folders. The providers `bootstrap/providers.php` lists and what a provider binds in the container. Event-listener pairs from a `$listen` array, and `event(new X)` and `dispatch(new X)` calls. Each policy's model, Eloquent relations between models, the methods that take a form request, mail sent with `Mail::to()`, artisan commands by their signature, and `Schedule::job()` entries. Migrations, Blade views outside `resources/views/vendor` with their includes, extends and component tags, and configuration files with the text keys of the array each returns. The views and configuration keys that PHP code names in `view()` and `config()` calls, and the configuration keys that views and anonymous-class migrations name in `config()`. It reads the standard Laravel folders. Reads text, and a parse tree for the calls. | `php_basic` |
 
 To map a Laravel application, run Periplus at the application's root. `periplus init` pins
-`laravel_basic@0.0.6` when `composer.json` requires `laravel/framework`, and `php_basic` loads
+`laravel_basic@0.1.0` when `composer.json` requires `laravel/framework`, and `php_basic` loads
 with it. The default Laravel folders need no settings. To move the templates,
 set `views_root` under `folders`; a template is named by its path below `views_root`. To move the
-migrations, set `migration_files` under `folders`. A route joins its controller method by the edge
+migrations, set `migration_files` under `folders`; the other folders, such as `laravel_jobs` or
+`laravel_bootstrap`, move the same way. `php_basic` skips every vendor folder, so the views in
+`resources/views/vendor` get no node; `re_include: ['**/resources/views/vendor/**']` in the
+settings maps them. A route joins its controller method by the edge
 kind `route_handled_by`. Before 0.13.0 the folder key was `migrations` and the kind was
 `handled_by`; a settings file or a rule that names the old ones needs the new names.
 
@@ -102,6 +106,275 @@ kind `route_handled_by`. Before 0.13.0 the folder key was `migrations` and the k
 only the custom modules and themes, the two values add up to every folder, Drupal core and
 contributed code included. A project that pins both sets `source` under `folders`, as
 [Settings and exit codes](settings-and-exit-codes.md#the-settings-file) shows.
+
+## WordPress
+
+| Rutter | Depth | What it maps | Depends on |
+|---|---|---|---|
+| `wordpress_basic@0.1.0` | starting point | A site's own plugins and themes, never WordPress core or a plugin or theme installed from elsewhere. The hooks the site's code fires, and the function, method, closure or run-time callback each `add_action` and `add_filter` adds to a hook. Post types, taxonomies, shortcodes, admin pages, REST routes with their methods and callbacks, AJAX actions, cron hooks, options, script and style handles with their dependencies, and `wp-config.php` constants with the code that reads them by `defined()` or `constant()`. Block types from `block.json` with their scripts, styles and render file, and `register_block_type` by name or by folder. Plugin headers and theme `style.css` headers. Each theme file by its place in the template hierarchy, custom page templates, block templates and template parts, and the templates each file loads with `get_template_part`, `get_header`, `get_footer`, `get_sidebar`, `locate_template`, `load_template` or an include. The blocks, template parts and patterns in block markup, `theme.json` presets, per-block settings and styles, custom templates and template parts, and ACF Local JSON field groups and fields with the code that reads them. A call to core, a hook core fires, and a core class, constant, post type, taxonomy, script, style, option or block type end at a boundary node named after it. Reads a parse tree, and text for the rest. | `php_basic` |
+
+To map a WordPress site, run Periplus at the folder that holds `wp-config.php` or `wp-content`.
+`periplus init` pins `wordpress_basic@0.1.0` when `wp-config.php` names `ABSPATH` or
+`wp-content/index.php` exists, and `php_basic` loads with it. Nothing is mapped until the settings
+name the site's own plugin and theme folders, below `wp-content/plugins` and `wp-content/themes`:
+
+```yaml
+periplus_version: 0
+packs:
+  - wordpress_basic@0.1.0
+folders:
+  wp_own_plugins: [acme-shop]
+  wp_own_themes: [acme-theme]
+```
+
+To map a repository that holds one plugin or one theme, run Periplus at a folder that holds the
+plugin's or theme's folder and set `wp_plugins_root` or `wp_themes_root` to that folder, as `./`.
+The rules follow the API WordPress core exposes and have not been run against a real site's own
+plugins and themes yet. `wordpress_basic` narrows `php_basic`'s `source` to the own plugins and
+themes; beside `laravel_basic`, which reads PHP in every folder, the two values add up, so set
+`source` under `folders`.
+
+## Symfony
+
+| Rutter | Depth | What it maps | Depends on |
+|---|---|---|---|
+| `symfony_basic@0.1.0` | starting point | Routes from `Route` attributes, with the class prefix joined to each method's path, their name or Symfony's default name and their methods, each joined to its controller method or an invokable controller's `__invoke`. Routes and route imports in `config/routes.yaml` and `config/routes/*.yaml`, with their `when@dev`, `when@test` and `when@prod` blocks, joined to the controller method or the template they render. Services in `services.yaml` with their class, the services their arguments name, aliases, decorated services, resource blocks and parameters. Events a subscriber's `getSubscribedEvents()` or an `AsEventListener` attribute names, by their name, with each listening method and its priority. Console commands from `AsCommand`, `$defaultName` and `setName()`. Doctrine entities from `Entity` attributes, with their repository and their `ManyToOne`, `OneToMany`, `ManyToMany` and `OneToOne` relations. A form type's `data_class`, and the templates, routes, form types and controllers a controller renders, links to, creates and forwards to. Permissions an `IsGranted` attribute or an `isGranted()` call checks, and the voter that names them. Message handlers from `AsMessageHandler` with the message each handles, and the Twig functions, filters and tests an extension provides. Templates with what they extend, include, embed and import, and the routes, controllers and permissions they name. Controllers, form types, voters, commands, subscribers, repositories and Twig extensions, typed by their parent class. Reads text, YAML, and a parse tree for the calls. | `php_basic`, `yaml_basic`, `twig_basic` |
+
+To map a Symfony application, run Periplus at the application's root. `periplus init` pins
+`symfony_basic@0.1.0` when `composer.json` requires `symfony/framework-bundle` or
+`config/bundles.php` exists, and `php_basic`, `yaml_basic` and `twig_basic` load with it:
+
+```yaml
+periplus_version: 0
+packs:
+  - php_basic@0.5.0
+  - yaml_basic@0.1.0
+  - twig_basic@0.1.0
+  - symfony_basic@0.1.0
+```
+
+The default Symfony folders need no settings. `symfony_basic` narrows `php_basic`'s `source` to
+`src`, `tests` and `migrations`, so `var` and `vendor` are not read. To move the configuration,
+set `symfony_config` under `folders`, and `symfony_routes` for the route files below it. To move
+the templates, set `templates_root`; a template is named by its path below it, as
+`blog/index.html.twig`. Beside `laravel_basic`, which reads PHP in every folder, the two `source`
+values add up, so set `source` under `folders`. The list of what it does not map yet opens its
+`pack.yaml`.
+
+## Python
+
+| Rutter | Depth | What it maps | Depends on |
+|---|---|---|---|
+| `python_basic@0.1.0` | starting point | Python modules and packages, under their dotted names, with classes, functions, methods, nested functions and module- or class-level variables, the ones in capitals as constants. Imports, relative ones made absolute, with each name they bind and each mapped module they bring in. Bases, metaclasses, decorators, the exceptions a function raises or catches, builtin ones under `builtins`, and the classes its parameter and return annotations name, in a union too. A call site for each call, joined as `py_calls` or `py_instantiates` to a name the module defines or imports, to a function through an imported module, to `self.m()` and `cls.m()` on the method or class variable of the class or its nearest base that declares `m`, to `super().m()` on a base, and to `cls()` in a class method. Async functions, static methods, class methods and properties are marked. A call to a Python builtin makes nothing, nor does a builtin decorator or annotation. Reads a parse tree, and text for the imports. | none |
+
+To map a Python project, run Periplus at the project's root. `periplus init` pins
+`python_basic@0.1.0` when a package folder sits at the root or under `src`, or a Python file sits at
+the root. A module is named by its path from the root, with a first `src` folder passed over:
+`src/shop/cart.py` is `shop.cart`. The rutter reads every folder except virtual environments and
+build output, and maps test files as supporting files. To map only the package, set `python_source`
+under `folders`:
+
+```yaml
+periplus_version: 0
+packs:
+  - python_basic@0.1.0
+folders:
+  python_source: ./src/**
+```
+
+## Django
+
+| Rutter | Depth | What it maps | Depends on |
+|---|---|---|---|
+| `django_basic@0.1.0` | starting point | URL patterns from `path()`, `re_path()` and the removed `url()`, named by module and route, with their names, joined to the view function or class (`as_view()`) they call, the URLconfs `include()` names, the template `template_name=` gives, and `handler404` and the other error handlers. Views, models, forms, model forms, admin classes, app configs, management command classes and middleware classes, typed by the Django class they descend from, through the first bare name and the first dotted name in the class statement's bases. Model fields, and the model each `ForeignKey`, `OneToOneField` and `ManyToManyField` points at, written as a class, `'self'`, `'Model'` or `'app.Model'`. A class's `Meta.model`. Admin registrations by `@admin.register` and `admin.site.register`, joined to the model and the admin class. Templates below every `templates` folder with their `extends` and `include`, and the templates `render()`, `TemplateResponse()`, `render_to_string()`, `get_template()` and `template_name` name. Signals a module declares, the receivers `@receiver` and `connect()` give them, and the sender `@receiver` names. Settings modules with their `INSTALLED_APPS`, `MIDDLEWARE` and `ROOT_URLCONF` entries, and each management command by its file name. Django's own modules, classes, functions, settings and templates are the boundary. Reads a parse tree, and text for the URL patterns, settings, templates, `site.register()` and `connect()`. | `python_basic` |
+
+To map a Django project, run Periplus at the folder that holds `manage.py`. `periplus init` pins
+`django_basic@0.1.0` when `manage.py` names `DJANGO_SETTINGS_MODULE`, or a `settings.py` or a
+module of a `settings` folder lists `INSTALLED_APPS`, and `python_basic` loads with it:
+
+```yaml
+periplus_version: 0
+packs:
+  - python_basic@0.1.0
+  - django_basic@0.1.0
+```
+
+It needs no settings. It reads every folder `python_basic` reads, finds templates below any folder
+named `templates`, named by their path below it as `blog/entry.html`, and management commands in
+any `management/commands` folder. A URL pattern is named by its module and its route, a slash
+before it, as `blog.urls:/<int:pk>/`; the prefix of the URLconf that includes it is not in the
+name. The list of what it does not map yet opens its `pack.yaml`.
+
+## Flask
+
+| Rutter | Depth | What it maps | Depends on |
+|---|---|---|---|
+| `flask_basic@0.1.0` | starting point | Applications, `Flask(__name__)` in a module or a function, and the `create_app()` or `make_app()` factory. Blueprints by name with their `url_prefix`, `subdomain`, `template_folder`, `static_folder`, `static_url_path` and `cli_group`, and each `register_blueprint()` with the prefix it gives. Routes from `route()`, `get()`, `post()`, `put()`, `delete()`, `patch()` and `query()` decorators and from `add_url_rule()`, with their rule and methods, joined to the view function or `View` class and to the application or blueprint they sit on. Endpoints `url_for()` names in code and templates, as `'bp.view'`, `'view'` or `'.view'`, joined to their route; Flask's own `static` endpoints are left out. Templates below every `templates` folder with their `extends`, `include`, `import` and `from`, and the templates `render_template()`, `stream_template()` and `get_template_attribute()` name. Request hooks, error handlers with the code they handle, context processors, template filters, tests and globals, by decorator and by call. Command-line commands and groups with their names, given or taken from the function, and groups built by `AppGroup()`. `init_app()` to the extension. `from_object()`, `from_pyfile()` and the other loaders, and each configuration key in capitals that code or a template reads or sets or a loaded class defines, Flask's own keys marked. Flask's signals and a module's own, with their receivers. Flask's own modules, classes, functions, proxies and signals are the boundary. Reads a parse tree, and text for blueprints, `add_url_rule()`, configuration keys, signals and templates. | `python_basic` |
+
+To map a Flask application, run Periplus at the folder that holds its package or its module.
+`periplus init` pins `flask_basic@0.1.0` when `requirements.txt` or `pyproject.toml` names Flask,
+or a module at the root, a package's `__init__.py` or one under `src` imports flask, and
+`python_basic` loads with it:
+
+```yaml
+periplus_version: 0
+packs:
+  - python_basic@0.1.0
+  - flask_basic@0.1.0
+```
+
+It needs no settings. It reads every folder `python_basic` reads, and finds templates below any
+folder named `templates`, named by their path below it as `auth/login.html`; to read templates
+elsewhere, set `flask_templates` under `folders`. A route is named by its view and its rule, as
+`shop.cart.show|/`, or, for an `add_url_rule()` call, by its module and its rule, as
+`shop:/ping`; the blueprint's `url_prefix` is not in the name. An endpoint is named as `url_for()`
+writes it, with the blueprint's name before the dot. A relative `url_for('.view')` is named by its
+module, as `shop.cart:.view`, and is also joined to `cart.view` when the map holds it. Text templates, as an e-mail's `.txt`, are
+read under the file type name `django_template`, and HTML ones under `wp_html`, the names
+`django_basic` and `wordpress_basic` give those endings, so the three load together. The list of
+what it does not map yet opens its `pack.yaml`.
+
+## FastAPI
+
+| Rutter | Depth | What it maps | Depends on |
+|---|---|---|---|
+| `fastapi_basic@0.1.0` | starting point | Applications, `FastAPI()`, and routers, `APIRouter()` with their `prefix` and `tags`, in a module or a function. Path operations from `get()`, `post()`, `put()`, `delete()`, `patch()`, `options()`, `head()`, `trace()`, `api_route()`, `websocket()` and `websocket_route()` decorators and from `add_api_route()` and its kin, with their path and methods, joined to the endpoint function and to the application or router they sit on. Each `include_router()` with the prefix it gives, and the full path a client calls where every prefix on the way is a string. Dependencies from `Depends()` and `Security()` in parameters, in `Annotated[]`, in `dependencies=[...]` and in module-level aliases, joined to the function, class or variable they name, through an alias too. `response_model=`, a return annotation that names a model, and request bodies. Models, settings classes, middleware classes and custom route classes, typed by the base they descend from. Exception handlers with what they handle, middleware functions, `lifespan=` and startup and shutdown handlers, by decorator, keyword and call. `add_middleware()` and `Middleware()` entries, `add_task()` background tasks, and templates below every `templates` folder with their `extends` and `include` and the templates `TemplateResponse()` names. FastAPI's and Starlette's own modules, classes and functions are the boundary. Reads a parse tree, and text for applications, routers, aliases, keywords and templates. | `python_basic` |
+
+To map a FastAPI application, run Periplus at the folder that holds its package or its module.
+`periplus init` pins `fastapi_basic@0.1.0` when `requirements.txt` or `pyproject.toml` names
+FastAPI, or a module at the root, or a `main.py` one or two folders down or under `src`, imports
+fastapi, and `python_basic` loads with it:
+
+```yaml
+periplus_version: 0
+packs:
+  - python_basic@0.1.0
+  - fastapi_basic@0.1.0
+```
+
+It needs no settings. It reads every folder `python_basic` reads, and finds templates below any
+folder named `templates`; to read templates elsewhere, set `fastapi_templates` under `folders`. A
+path operation is named by its endpoint and its path, as `shop.orders.read_order|/{order_id}`, or,
+for an `add_api_route()` call, by its module and its path, as `shop.main:/legacy`. Applications
+and routers share one name space, `fastapi.scaffold`, and are named by the module or function
+that assigns them and the name, as `fastapi.scaffold::shop.orders.router`. `fastapi_path` is the
+path as written; `fastapi_full_path` adds the prefixes, and a router included twice gets one value
+for each inclusion. A prefix written as a name, as `settings.API_V1_STR`, stays as written on the
+`fastapi_includes` edge and gives no full path. A class that descends from Pydantic's `BaseModel`,
+SQLModel's `SQLModel` or pydantic-settings' `BaseSettings` is a model; those bases are boundary
+nodes. HTML templates are read under the file type name `wp_html`, and `.jinja`, `.jinja2` and
+`.j2` ones under `flask_template`, the names `wordpress_basic`, `django_basic` and `flask_basic`
+give those endings, so they load together. Pinned beside `flask_basic` or `django_basic`, their
+template rules read the same templates, and Flask's route rules read FastAPI's `@app.get()`
+decorators too. The list of what it does not map yet opens its `pack.yaml`.
+
+## Go net/http
+
+| Rutter | Depth | What it maps | Depends on |
+|---|---|---|---|
+| `nethttp_basic@0.1.0` | starting point | Routes from `http.Handle()`, `http.HandleFunc()` and `Handle()` or `HandleFunc()` on a `ServeMux`, named by package and pattern, with the method, host and path of a Go 1.22 pattern such as `"GET /items/{id}"` as attributes. Each route joined to the handler that serves it: a function, a method value, a type from `&T{}`, `T{}` or `new(T)`, a conversion `T(f)`, a function literal, what a constructor or middleware call returns, or a mux. Each `ServeMux` a local variable gets from `http.NewServeMux()`, and `http.DefaultServeMux`, with the routes registered on them. Servers from `http.ListenAndServe()`, `ListenAndServeTLS()`, `Serve()`, `ServeTLS()` and `http.Server{}` literals, with a literal address and the handler they serve, the default mux for a nil handler. Types with a `ServeHTTP` method and structs that embed `http.Handler`, marked as handlers, and middleware written as `func(http.Handler) http.Handler`. Outgoing `http.Get()`, `Head()`, `Post()`, `PostForm()`, `NewRequest()` and `NewRequestWithContext()` calls to the URL written as a text literal. net/http's own functions and types are the boundary. Reads a parse tree. | `go_basic` |
+
+To map a Go module that serves HTTP with the standard library, run Periplus at the module's root.
+`periplus init` pins `nethttp_basic@0.1.0` when a Go file at the root, or one folder down, calls
+`http.HandleFunc()` or `http.Handle()` or makes a `ServeMux`, and `go_basic` loads with it:
+
+```yaml
+periplus_version: 0
+packs:
+  - go_basic@0.1.0
+  - nethttp_basic@0.1.0
+values:
+  go_module: example.com/shop
+```
+
+It needs no settings of its own beyond `go_basic`'s `values.go_module`, and reads every folder
+`go_basic` reads. A route is named by its package and its pattern, as
+`nethttp.route::example.com/shop/server|GET /items/{id}`, and a server and a mux by the file and
+line that make them. A route joins its handler by `nethttp_routes_to`, the mux it sits on by
+`nethttp_route_on`, and the function that registers it by `nethttp_registered_in`. A server joins
+its handler by `nethttp_handler`, or `nethttp_serves_default_mux`. A `Handle()` or `HandleFunc()`
+call on a value that is not an `http.ServeMux` is read as a route too, with the confidence
+`inferred`. The list of what it does not map yet opens its `pack.yaml`.
+
+## Gin
+
+| Rutter | Depth | What it maps | Depends on |
+|---|---|---|---|
+| `gin_basic@0.1.0` | starting point | Engines from `gin.New()` and `gin.Default()`, and groups from `Group()` with their prefix. Routes from `GET()`, `POST()`, `PUT()`, `PATCH()`, `DELETE()`, `OPTIONS()`, `HEAD()`, `QUERY()`, `Any()`, `Handle()` with a text or `http.Method` constant, `Match()`, the four `Static` forms, `NoRoute()` and `NoMethod()`, with their method and path. Each route, group and `Use()` call joined to the engine or group it is made on, through a local variable or a parameter typed `*gin.RouterGroup`, `*gin.Engine`, `gin.IRouter` or `gin.IRoutes`, and to the engines and groups handed to the function that registers it. Each route's full path and each group's full prefix, through up to three groups. Each route's handler, the last of its chain, and the middleware before it, and the middleware of each group and `Use()` call: a function of the package, `pkg.F` of a mapped package, `gin.F`, a call of one of these, or a function literal. HTML templates below every `templates` folder and their `{{define}}` names, the templates `c.HTML()` renders, and the patterns `LoadHTMLGlob()`, `LoadHTMLFiles()` and `LoadHTMLFS()` load. The `gin.Context` method each handler responds with, as `Context.JSON`, and the struct a bind call such as `c.ShouldBindJSON(&x)` binds into, a function literal that takes a `*gin.Context` counted as its own function, not as the one around it. Gin's own functions, types and `Context` methods are the boundary. Reads a parse tree. | `go_basic` |
+
+To map a Go module that serves HTTP with Gin, run Periplus at the module's root. `periplus init`
+pins `gin_basic@0.1.0` when `go.mod` requires `github.com/gin-gonic/gin`, and `go_basic` loads
+with it:
+
+```yaml
+periplus_version: 0
+packs:
+  - go_basic@0.1.0
+  - gin_basic@0.1.0
+values:
+  go_module: example.com/shop
+```
+
+It needs no settings of its own beyond `go_basic`'s `values.go_module`. It reads every folder
+`go_basic` reads, and finds templates below any folder named `templates`; to read templates
+elsewhere, set `gin_templates` under `folders`. A route is named by the file and line that
+register it, its method and its path as written, as `gin.route::api/routes.go:12|GET /items/:id`.
+Engines and groups share one name space, `gin.router`, and are named by file and line, a group
+with its prefix, as `gin.router::main.go:20|/api`. `gin_method` and `gin_path` are the route's
+method and path, the path empty for `""`, and `gin_full_path` adds the prefixes on the way to the engine; a route that is
+registered from two groups gets one value for each. A group's `gin_prefix` is the prefix as
+written, and `gin_full_prefix` adds the prefixes above it. A route joins the engine or group it sits on by
+`gin_route_on`, its handler by `gin_handled_by`, the middleware before it by `gin_middleware`, and
+the function that registers it by `gin_registered_in`. A group joins its parent by `gin_group_on`,
+an engine or group joins the middleware `Use()` adds by `gin_uses`, and the function it is handed
+to by `gin_passed_to`. The edges to a function literal are the `_literal` kinds. HTML templates are read
+under the file type name `wp_html`, the name `wordpress_basic`, `django_basic`, `flask_basic` and
+`fastapi_basic` give `.html`, so they load together; `.tmpl`, `.tpl` and `.gohtml` files are
+`gin_template`. Engines, groups, routes and templates are `declared`; the edges that join them,
+read through variables, parameters and names, are `inferred`. A handler from a package other
+than gin that the map does not hold makes no Gin edge. The list of what it does not map yet opens
+its `pack.yaml`.
+
+## Echo
+
+| Rutter | Depth | What it maps | Depends on |
+|---|---|---|---|
+| `echo_basic@0.1.0` | starting point | Instances from `echo.New()`, `echo.NewWithConfig()` and `echo.NewVirtualHostHandler()`, groups from `Group()` with their prefix, and v4 `Host()` groups with their host. Routes from `GET()`, `POST()`, `PUT()`, `PATCH()`, `DELETE()`, `OPTIONS()`, `HEAD()`, `CONNECT()`, `TRACE()`, `QUERY()`, `Any()`, `RouteNotFound()`, `Add()` with a text, `http.Method` or deprecated `echo` method constant, `Match()`, `Static()`, `StaticFS()`, `File()` and `FileFS()`, with their method and path, and the folder or file a static or file route serves. Each route, group, `Use()` and `Pre()` call joined to the instance or group it is made on, through a local variable, a function that returns `*echo.Echo` or `*echo.Group`, or a parameter of one of those types, and to the instances and groups handed to the function that registers it. Each route's full path and each group's full prefix, through up to three groups. Each route's handler, the argument after its path, and the middleware after it, the middleware of each group, and the middleware of each `Use()` and `Pre()` call: a function of the package, `pkg.F` of any import, under an alias too, a call of one of these, a local that holds one, a method value, or a function literal. HTML templates below every `templates` folder and their `{{define}}` names, `template.New()` names in a renderer, the templates `c.Render()` renders, the patterns `ParseGlob()`, `ParseFiles()` and `ParseFS()` load, and the type set as an instance's `Renderer`. The `echo.Context` method each handler responds with, as `Context.JSON`, and the struct `c.Bind(&x)` or a v5 `echo.Bind*()` function binds into, a function literal that takes a Context counted as its own function. Echo's own functions, types and `Context` methods are the boundary. Reads a parse tree. | `go_basic` |
+
+To map a Go module that serves HTTP with Echo, v4 or v5, run Periplus at the module's root.
+`periplus init` pins `echo_basic@0.1.0` when `go.mod` requires `github.com/labstack/echo`, and
+`go_basic` loads with it:
+
+```yaml
+periplus_version: 0
+packs:
+  - go_basic@0.1.0
+  - echo_basic@0.1.0
+values:
+  go_module: example.com/shop
+```
+
+It needs no settings of its own beyond `go_basic`'s `values.go_module`. It reads every folder
+`go_basic` reads, and finds templates below any folder named `templates`; to read templates
+elsewhere, set `echo_templates` under `folders`. A route is named by the file and line that
+register it, its method and its path as written, as `echo.route::api/routes.go:12|GET /items/:id`;
+`Any()` is `ANY`, `RouteNotFound()` is `NOTFOUND`, `Match()` is `MATCH`, the static forms are
+`STATIC` and the file forms `FILE`. Instances and groups share one name space, `echo.router`, and
+are named by file and line, a group with its prefix, as `echo.router::main.go:20|/api`.
+`echo_method` and `echo_path` are the route's method and path, `echo_serves` a static or file
+route's folder or file, and `echo_full_path` adds the prefixes on the way to the instance. A
+group's `echo_prefix` is the prefix as written, `echo_host` a v4 host group's host, and
+`echo_full_prefix` adds the prefixes above it. A route joins the instance or group it sits on by
+`echo_route_on`, its handler by `echo_handled_by`, the middleware after it by `echo_middleware`,
+and the function that registers it by `echo_registered_in`. A group joins its parent by
+`echo_group_on`, an instance or group joins the middleware `Use()` adds by `echo_uses`, an
+instance the middleware `Pre()` adds by `echo_pre_uses`, and the function it is handed to by
+`echo_passed_to`. The edges to a method are the `_method` kinds, and to a function literal the
+`_literal` kinds. HTML templates are read under the file type name `wp_html`, so they load with
+the other rutters that read `.html`; `.tmpl`, `.tpl` and `.gohtml` files are not read, since
+`gin_basic` gives those endings its own type. Instances, groups, routes and templates are
+`declared`; the edges that join them, read through variables, parameters, imports and names, are
+`inferred`. The list of what it does not map yet opens its `pack.yaml`.
 
 ## Exact pins and latest
 

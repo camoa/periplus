@@ -1,0 +1,175 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Use() and Pre(). Each x.Use(...) call is an internal echo.use, <file>:<line>|use, and each
+# x.Pre(...) one, <file>:<line>|pre. Their arguments are joined as a route's are (handlers.yaml),
+# and the instance or group x holds (receivers.yaml) gets an echo_uses edge to each, for Use, or an
+# echo_pre_uses edge, for Pre: Echo runs Pre middleware before it routes a request, and Use
+# middleware after.
+node_types:
+- name: echo.use
+  description: "internal: one Use or Pre call on an instance or a group, <file>:<line>|use or <file>:<line>|pre"
+  id_namespace: echo.use
+  internal: true
+
+edge_kinds:
+- kind: echo_uses
+  cause: from
+  description: "the instance or group runs that middleware, added by Use(), on each request it routes to one of its routes"
+  from: [echo.instance, echo.group]
+  to: go.function
+- kind: echo_uses_method
+  cause: from
+  description: "as echo_uses, to that method"
+  from: [echo.instance, echo.group]
+  to: go.method
+- kind: echo_uses_literal
+  cause: from
+  description: "as echo_uses, to that function literal"
+  from: [echo.instance, echo.group]
+  to: go.func_literal
+- kind: echo_pre_uses
+  cause: from
+  description: "the instance runs that middleware, added by Pre(), on each request before it routes it"
+  from: echo.instance
+  to: go.function
+- kind: echo_pre_uses_method
+  cause: from
+  description: "as echo_pre_uses, to that method"
+  from: echo.instance
+  to: go.method
+- kind: echo_pre_uses_literal
+  cause: from
+  description: "as echo_pre_uses, to that function literal"
+  from: echo.instance
+  to: go.func_literal
+
+rules:
+- rule: use
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Use'}]}
+  id: {from: go_file, template: '{go_file}:{line}|use'}
+  emits: [{node: {type: echo.use}}]
+  confidence: declared
+- rule: pre
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Pre'}]}
+  id: {from: go_file, template: '{go_file}:{line}|pre'}
+  emits: [{node: {type: echo.use}}]
+  confidence: declared
+
+- rule: uses
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<place>[^|]+)\|use$'}]
+    follow:
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    - id_matches: '^echo\.router::(?<holder>.+)$'
+    - node: 'echo.use::{place}|use'
+    - incoming_edge: echo_arg_at
+    - edge: echo_resolves
+  emits: [{edge: {kind: echo_uses, from: {template: '{holder}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: uses_method
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<place>[^|]+)\|use$'}]
+    follow:
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    - id_matches: '^echo\.router::(?<holder>.+)$'
+    - node: 'echo.use::{place}|use'
+    - incoming_edge: echo_arg_at
+    - edge: echo_resolves_method
+  emits: [{edge: {kind: echo_uses_method, from: {template: '{holder}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: uses_literal
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<place>[^|]+)\|use$'}]
+    follow:
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    - id_matches: '^echo\.router::(?<holder>.+)$'
+    - node: 'echo.use::{place}|use'
+    - incoming_edge: echo_arg_at
+    - edge: echo_resolves_literal
+  emits: [{edge: {kind: echo_uses_literal, from: {template: '{holder}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: pre_uses
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<place>[^|]+)\|pre$'}]
+    follow:
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    - id_matches: '^echo\.router::(?<holder>[^|]+)$'
+    - node: 'echo.use::{place}|pre'
+    - incoming_edge: echo_arg_at
+    - edge: echo_resolves
+  emits: [{edge: {kind: echo_pre_uses, from: {template: '{holder}', type: echo.instance}, to: matched_node}}]
+  confidence: inferred
+- rule: pre_uses_method
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<place>[^|]+)\|pre$'}]
+    follow:
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    - id_matches: '^echo\.router::(?<holder>[^|]+)$'
+    - node: 'echo.use::{place}|pre'
+    - incoming_edge: echo_arg_at
+    - edge: echo_resolves_method
+  emits: [{edge: {kind: echo_pre_uses_method, from: {template: '{holder}', type: echo.instance}, to: matched_node}}]
+  confidence: inferred
+- rule: pre_uses_literal
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<place>[^|]+)\|pre$'}]
+    follow:
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    - id_matches: '^echo\.router::(?<holder>[^|]+)$'
+    - node: 'echo.use::{place}|pre'
+    - incoming_edge: echo_arg_at
+    - edge: echo_resolves_literal
+  emits: [{edge: {kind: echo_pre_uses_literal, from: {template: '{holder}', type: echo.instance}, to: matched_node}}]
+  confidence: inferred
+- rule: uses_imported
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [{id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+\|[^|]+\|[A-Za-z_]\w*\.(?<f>[A-Za-z_]\w*))$'}]
+    follow:
+    - edge: echo_bound
+    - id_matches: '^go\.import::[^|]+\|(?<path>[^|]+)$'
+    - node: 'echo.arg::{arg}'
+    - edge: echo_arg_at
+    - id_matches: '^echo\.use::[^|]+\|use$'
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+  emits: [{edge: {kind: echo_uses, from: matched_node, to: {template: '{path}.{f}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: pre_uses_imported
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [{id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+\|[^|]+\|[A-Za-z_]\w*\.(?<f>[A-Za-z_]\w*))$'}]
+    follow:
+    - edge: echo_bound
+    - id_matches: '^go\.import::[^|]+\|(?<path>[^|]+)$'
+    - node: 'echo.arg::{arg}'
+    - edge: echo_arg_at
+    - id_matches: '^echo\.use::[^|]+\|pre$'
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+  emits: [{edge: {kind: echo_pre_uses, from: matched_node, to: {template: '{path}.{f}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred

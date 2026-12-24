@@ -69,9 +69,9 @@ packs:
   front end, pin `drupal_next`; it loads the other seven. bundled-rutters gives other pairs.
 
 - **Present, and no rutter covers it.** Say so plainly, and name the files the map will not
-  hold. A Python project is one: no bundled rutter reads Python. The
-  [example rutters](https://github.com/camoa/periplus/blob/v0.14.1/examples/second-stack/packs),
-  one of them for Python, can be copied into `.periplus/packs`. A new rutter is the periplus-rutter skill's work. Never
+  hold. A Ruby project is one: no bundled rutter reads Ruby. The
+  [example rutters](https://github.com/camoa/periplus/blob/v0.14.1/examples/second-stack/packs)
+  can be copied into `.periplus/packs`. A new rutter is the periplus-rutter skill's work. Never
   pin a rutter the project gives no evidence for.
 
 When init left nothing under `packs`, the settings file has no active `packs` key. Add one at the

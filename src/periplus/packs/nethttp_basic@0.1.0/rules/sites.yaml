@@ -1,0 +1,17 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A handler site is a place the code names a handler: a registration, a server, or a local
+# variable assigned a handler value. The handler rules (handlers.yaml) start at a site; each site
+# has an internal nethttp_site_in edge to the function or method it is written in, which the
+# joins of a name to a local variable walk.
+node_types:
+- name: nethttp.handler_site
+  description: "a place the code names a handler: a registration, a server or a local variable; no node has this type itself"
+  id_namespace: nethttp.handler_site
+
+edge_kinds:
+- kind: nethttp_site_in
+  cause: none
+  description: "the server, or a registration or local variable the map keeps internal, is written in that function or method"
+  from: nethttp.handler_site
+  to: [go.function, go.method]

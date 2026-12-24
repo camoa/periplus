@@ -1,0 +1,256 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The handlers of a route, a group and a Use call. Each argument of the chain written as a name,
+# f, as pkg.F, or as a call of either, auth() or pkg.F(...), is an internal gin.value,
+# <package>|<file>:<line>|<name>; a call stands for what it returns, so it is joined to the
+# function it calls. On a route, the last argument is the handler, gin_handled_by, and each one
+# before it a middleware, gin_middleware; on a group every argument is a middleware. A name is
+# joined to the function of that name in the route's package, mapped or unresolved; pkg.F to the
+# function F of a mapped package the file imports, by the import path's last segment; gin.F to
+# the boundary node of Gin's function F. A function literal written on the call's line is joined
+# as go.func_literal: the handler when the call's arguments end with it, else a middleware.
+node_types:
+- name: gin.value
+  description: "internal: a handler written as a name, pkg.F, or a call of one, at a route, group or Use call, <package>|<file>:<line>|<name>"
+  id_namespace: gin.value
+  internal: true
+- name: gin.last
+  description: "internal: the last handler of a route written as a name, pkg.F, or a call of one, <package>|<file>:<line>|<name>"
+  id_namespace: gin.last
+  internal: true
+- name: gin.literal_chain
+  description: "internal: a function literal written as a handler of a route, group or Use call, <file>:<line>"
+  id_namespace: gin.literal_chain
+  internal: true
+- name: gin.literal_last
+  description: "internal: a function literal written as the last argument of a route, <file>:<line>"
+  id_namespace: gin.literal_last
+  internal: true
+
+edge_kinds:
+- kind: gin_value_at
+  cause: none
+  description: "internal step: the handler is written at that route, group or Use call"
+  from: gin.value
+  to: [gin.route, gin.group, gin.use]
+- kind: gin_last_at
+  cause: none
+  description: "internal step: the last handler is written at that route"
+  from: gin.last
+  to: gin.route
+- kind: gin_resolves
+  cause: none
+  description: "internal step: the handler names that mapped function"
+  from: gin.value
+  to: go.function
+- kind: gin_handled_by
+  cause: from
+  description: "the route is served by that handler, the last of its chain; for a call, as gin.WrapF(h), the function called"
+  from: gin.route
+  to: go.function
+- kind: gin_handled_by_literal
+  cause: from
+  description: "the route is served by that function literal, the last argument of its registration"
+  from: gin.route
+  to: go.func_literal
+- kind: gin_middleware
+  cause: from
+  description: "the route or group runs that middleware before its handler: a handler of its chain before the last, or any handler of a group's"
+  from: gin.chain
+  to: go.function
+- kind: gin_middleware_literal
+  cause: from
+  description: "the route or group runs that function literal as a middleware before its handler"
+  from: gin.chain
+  to: go.func_literal
+
+rules:
+- rule: value
+  reads: file
+  in: [go_source]
+  match: &value
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod|Group|Use)'}]
+    each: {child: arguments, of: [identifier, selector_expression, call_expression], pattern: '(?s)^(?!http\.Method)(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\s*\(.*\))?$'}
+  id: &value_id {from: [pkg, go_file], template: '{pkg}|{go_file}:{line}|{value}'}
+  emits: [{node: {type: gin.value}}]
+  confidence: declared
+- rule: value_at_route
+  reads: file
+  in: [go_source]
+  match: &value_route
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod)'}]
+    each: &value_each {child: arguments, of: [identifier, selector_expression, call_expression], pattern: '(?s)^(?!http\.Method)(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\s*\(.*\))?$'}
+  id: *value_id
+  emits: [{edge: {kind: gin_value_at, from: this_node, to: {declared: gin.route}}}]
+  confidence: declared
+- rule: value_at_group
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Group'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*".*'}}], each: *value_each}
+  id: *value_id
+  emits: [{edge: {kind: gin_value_at, from: this_node, to: {declared: gin.group}}}]
+  confidence: declared
+- rule: value_at_use
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Use'}], each: *value_each}
+  id: *value_id
+  emits: [{edge: {kind: gin_value_at, from: this_node, to: {declared: gin.use}}}]
+  confidence: declared
+
+# The last argument of a route, when it is a name, pkg.F, or a call of one: the arguments are
+# the name, cut down to that argument.
+- rule: last
+  reads: file
+  in: [go_source]
+  match: &last
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where:
+    - name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod)'}
+    - name_matches: '(?s)\((?:.*,)?\s*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?\s*(?:\(.*\))?\s*,?\s*\)'
+  id: &last_id
+    from: [pkg, go_file, declared_name]
+    template: '{pkg}|{go_file}:{line}|{declared_name}'
+    normalize:
+    - {replace: '\|\((?:[\s\S]*,)?\s*(?=[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?\s*(?:\([\s\S]*\))?\s*,?\s*\)$)', with: '|'}
+    - {replace: '\s*(?:\([\s\S]*\))?\s*,?\s*\)$', with: ''}
+  emits: [{node: {type: gin.last}}]
+  confidence: declared
+- rule: last_at
+  reads: file
+  in: [go_source]
+  match: *last
+  id: *last_id
+  emits: [{edge: {kind: gin_last_at, from: this_node, to: {declared: gin.route}}}]
+  confidence: declared
+
+# Function literals in a chain, by the literal's line.
+- rule: literal_chain
+  reads: file
+  in: [go_source]
+  match:
+    declaration: func_literal
+    filetype: go
+    where:
+    - within: [{type: call_expression, field: arguments, with: {field: function, text: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod|Group|Use)'}}]
+    - not_within: [{type: call_expression, field: arguments, with: {field: function, text: '(?!(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod|Group|Use)$).*'}}]
+  id: &literal_id {from: go_file, template: '{go_file}:{line}'}
+  emits: [{node: {type: gin.literal_chain}}]
+  confidence: declared
+- rule: literal_last
+  reads: file
+  in: [go_source]
+  match:
+    declaration: func_literal
+    filetype: go
+    where:
+    - within: [{type: call_expression, field: arguments, with: {field: function, text: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod)'}}]
+    - within: [{type: call_expression, field: arguments, with: {field: arguments, text: '(?s).*\}\s*,?\s*\)'}}]
+    - not_within: [{type: call_expression, field: arguments, with: {field: function, text: '(?!(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod)$).*'}}]
+  id: *literal_id
+  emits: [{node: {type: gin.literal_last}}]
+  confidence: declared
+
+# pkg.F joined to the function F of a mapped package. A bare name needs no join: the edge's end
+# lands on the package's function of that name, mapped or unresolved.
+- rule: resolves_imported
+  reads: map
+  match:
+    node_type: gin.value
+    where: [{id_matches: '^gin\.value::(?<pkg>[^|]+)\|[^|]+\|(?<x>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)$'}]
+    follow:
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: '^go\.package::(?<path>(?:.+/)?{x})$'
+    - node: 'go.function::{path}.{f}'
+  emits: [{edge: {kind: gin_resolves, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# The handler: the last value of a route.
+- rule: handled_by
+  reads: map
+  match:
+    node_type: gin.route
+    follow:
+    - incoming_edge: gin_last_at
+    - id_matches: &last_parts '^gin\.last::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<name>[^|]+)$'
+    - node: 'gin.value::{pkg}|{place}|{name}'
+    - edge: gin_resolves
+  emits: [{edge: {kind: gin_handled_by, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: handled_by_name
+  reads: map
+  match:
+    node_type: gin.route
+    follow:
+    - incoming_edge: gin_last_at
+    - id_matches: '^gin\.last::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<name>[A-Za-z_]\w*)$'
+  emits: [{edge: {kind: gin_handled_by, from: this_node, to: {template: '{pkg}.{name}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: handled_by_gin
+  reads: map
+  match:
+    node_type: gin.route
+    follow:
+    - incoming_edge: gin_last_at
+    - id_matches: '^gin\.last::[^|]+\|[^|]+\|gin\.(?<f>[A-Za-z_]\w*)$'
+  emits: [{edge: {kind: gin_handled_by, from: this_node, to: {template: 'github.com/gin-gonic/gin.{f}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: handled_by_literal
+  reads: map
+  match:
+    node_type: gin.route
+    where: [{id_matches: '^gin\.route::(?<place>[^|]+)\|'}]
+    follow: [{node: 'gin.literal_last::{place}'}, {node: 'go.func_literal::{place}'}]
+  emits: [{edge: {kind: gin_handled_by_literal, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# Middleware: every value of a route but its last, and every value of a group.
+- rule: middleware
+  reads: map
+  match:
+    node_type: gin.chain
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<name>[^|]+)$'
+    - edge: gin_resolves
+    unless_matched: [[{node: 'gin.last::{pkg}|{place}|{name}'}]]
+  emits: [{edge: {kind: gin_middleware, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: middleware_name
+  reads: map
+  match:
+    node_type: gin.chain
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<name>[A-Za-z_]\w*)$'
+    unless_matched: [[{node: 'gin.last::{pkg}|{place}|{name}'}]]
+  emits: [{edge: {kind: gin_middleware, from: this_node, to: {template: '{pkg}.{name}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: middleware_gin
+  reads: map
+  match:
+    node_type: gin.chain
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<pkg>[^|]+)\|(?<place>[^|]+)\|gin\.(?<f>[A-Za-z_]\w*)$'
+    unless_matched: [[{node: 'gin.last::{pkg}|{place}|gin.{f}'}]]
+  emits: [{edge: {kind: gin_middleware, from: this_node, to: {template: 'github.com/gin-gonic/gin.{f}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: middleware_literal
+  reads: map
+  match:
+    node_type: gin.chain
+    where: [{id_matches: '^gin\.(?:route|router)::(?<place>[^|]+)\|'}]
+    follow: [{node: 'gin.literal_chain::{place}'}, {node: 'go.func_literal::{place}'}]
+    unless: [[{node: 'gin.literal_last::{place}'}]]
+  emits: [{edge: {kind: gin_middleware_literal, from: this_node, to: matched_node}}]
+  confidence: inferred

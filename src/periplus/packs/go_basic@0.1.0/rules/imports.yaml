@@ -1,0 +1,52 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+imports:
+# import u "example.com/app/util" binds u. import "gopkg.in/yaml.v3" binds yaml: the path less a
+# trailing /vN with N 2 or more, its last segment, less a trailing .vN. So "k8s.io/api/core/v1"
+# binds v1. The target is the whole path. A blank or a dot import binds nothing.
+- ast: import_spec
+  clause: interpreted_string_literal
+  facts: {alias: name}
+  bind:
+    name: [alias, path]
+    normalize:
+    - {replace: '/v([2-9]|[1-9][0-9]+)$', with: ''}
+    - {replace: '^.*/', with: ''}
+    - {replace: '\.v\d+$', with: ''}
+    unbound_aliases: [_, .]
+
+# Each import of a file gives its package a go_imports edge to the imported path's package: mapped
+# when a file of the project is in it, else unresolved, as for the standard library. An import
+# written under a name, an alias, . or _, gives the edge the alias attribute. The import is an
+# internal go.import, <package>|<path>, which import_edge joins to the package.
+rules:
+- rule: import
+  reads: file
+  in: [go_source]
+  match: {declaration: import_spec, name_child: [path, interpreted_string_literal_content], filetype: go}
+  id: {from: [pkg, declared_name], template: '{pkg}|{declared_name}'}
+  emits: [{node: {type: go.import}}]
+  confidence: declared
+- rule: import_alias
+  reads: file
+  in: [go_source]
+  match: {declaration: import_spec, name_child: [path, interpreted_string_literal_content], filetype: go, where: [{name_matches: {child: name, pattern: '.+'}}]}
+  id: {from: [pkg, declared_name, name], template: '{pkg}|{declared_name}|{name}'}
+  emits: [{node: {type: go.import_alias}}]
+  confidence: declared
+- rule: import_edge
+  reads: map
+  match:
+    node_type: go.import
+    where: [{id_matches: '^go\.import::(?<owner>[^|]+)\|(?<path>.+)$'}]
+    follow: [{node: 'go.package::{owner}'}]
+  emits: [{edge: {kind: go_imports, from: matched_node, to: {template: '{path}', types: [go.package], on_miss: unresolved}}}]
+  confidence: declared
+- rule: import_alias_edge
+  reads: map
+  match:
+    node_type: go.import_alias
+    where: [{id_matches: '^go\.import_alias::(?<owner>[^|]+)\|(?<path>[^|]+)\|(?<alias>.+)$'}]
+    follow: [{node: 'go.package::{owner}'}]
+  emits: [{edge: {kind: go_imports, from: matched_node, to: {template: '{path}', types: [go.package], on_miss: unresolved}, attributes: {alias: {template: '{alias}'}}}}]
+  confidence: declared

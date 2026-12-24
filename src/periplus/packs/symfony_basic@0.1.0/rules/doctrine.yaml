@@ -1,0 +1,137 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Doctrine entities and their relations, read as text from the mapping attributes, written
+# Entity, ORM\Entity or Doctrine\ORM\Mapping\Entity: the Doctrine attribute is known by its
+# name, not through the file's use statements, so another attribute named Entity counts too. An
+# attribute rule cannot read a Name::class argument, so these rules read the text.
+#
+# An Entity attribute makes its class an entity, a symfony.entity node of the class's full name with
+# an edge to the class, and its repositoryClass, X::class or a quoted name, an edge from the entity to
+# the repository class. A relation attribute on a property, ManyToOne, OneToMany, ManyToMany or
+# OneToOne, is an edge from the class to the class its targetEntity names, with the relation and the
+# property as the edge attributes doctrine_relation and field. A ManyToOne or OneToOne with no targetEntity takes the class of the
+# property's type, as Doctrine does; that rule is inferred. A class name resolves through the file's
+# use statements, else the file's namespace. Mapping written in XML or YAML files, and the older
+# @ORM\Entity annotation, are not read.
+
+node_types:
+- name: symfony.entity
+  description: "A Doctrine entity, a class an Entity attribute marks, named by the class's full name"
+  id_namespace: symfony.entity
+
+edge_kinds:
+- kind: symfony_entity_class
+  cause: none
+  description: "the entity is that PHP class"
+  from: symfony.entity
+  to: php.class_like
+- kind: symfony_entity_repository
+  cause: none
+  description: "the entity's repository is that class, named by repositoryClass in its Entity attribute"
+  from: symfony.entity
+  to: php.class_like
+- kind: symfony_entity_relation
+  cause: none
+  description: "the entity class maps a relation to that entity class: ManyToOne, OneToMany, ManyToMany or OneToOne, with the relation and the property as edge attributes"
+  from: php.class_like
+  to: php.class_like
+
+edge_attributes:
+- {name: doctrine_relation, on: [symfony_entity_relation], description: "the Doctrine relation attribute: ManyToOne, OneToMany, ManyToMany or OneToOne"}
+- {name: field, on: [symfony_entity_relation], description: "the property the relation attribute sits on"}
+
+rules:
+- rule: entity
+  reads: file
+  in: [source]
+  line: {capture: cls}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Doctrine\\ORM\\Mapping\\|ORM\\|Mapping\\)?Entity\b\s*(?<args>(?:\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    repo: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\brepositoryClass\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\brepositoryClass\s*:\s*', with: ''}, {replace: '^[''"]', with: ''}, {replace: '(?:::class|[''"])?\s*(?:,[\s\S]*)?$', with: ''}, {replace: '\\\\', with: '\'}, {replace: '^(?![\\\w]+$)[\s\S]*$', with: ''}]}
+    full: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{full}'}
+  emits:
+  - node: {type: symfony.entity}
+  confidence: declared
+
+- rule: entity_class
+  reads: file
+  in: [source]
+  line: {capture: cls}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Doctrine\\ORM\\Mapping\\|ORM\\|Mapping\\)?Entity\b\s*(?<args>(?:\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    repo: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\brepositoryClass\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\brepositoryClass\s*:\s*', with: ''}, {replace: '^[''"]', with: ''}, {replace: '(?:::class|[''"])?\s*(?:,[\s\S]*)?$', with: ''}, {replace: '\\\\', with: '\'}, {replace: '^(?![\\\w]+$)[\s\S]*$', with: ''}]}
+    full: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{full}'}
+  emits:
+  - edge: {kind: symfony_entity_class, from: this_node, to: {template: '{full}', types: [php.class], on_miss: unresolved}}
+  confidence: declared
+
+- rule: entity_repository
+  reads: file
+  in: [source]
+  line: {capture: cls}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Doctrine\\ORM\\Mapping\\|ORM\\|Mapping\\)?Entity\b\s*(?<args>\((?=(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\brepositoryClass\s*:)(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    repo: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\brepositoryClass\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\brepositoryClass\s*:\s*', with: ''}, {replace: '^[''"]', with: ''}, {replace: '(?:::class|[''"])?\s*(?:,[\s\S]*)?$', with: ''}, {replace: '\\\\', with: '\'}, {replace: '^(?![\\\w]+$)[\s\S]*$', with: ''}]}
+    full: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{full}'}
+  emits:
+  - edge: {kind: symfony_entity_repository, from: this_node, to: {template: '{repo}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}], separator: '\', types: [php.class], on_miss: unresolved}}
+  confidence: declared
+
+- rule: entity_relation
+  reads: file
+  in: [source]
+  line: {capture: rel}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Doctrine\\ORM\\Mapping\\|ORM\\|Mapping\\)?(?<rel>ManyToOne|OneToMany|ManyToMany|OneToOne)\b\s*(?<args>\((?=(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\btargetEntity\s*:)(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|readonly|static|var)\s+)*(?:\?(?<ptype>\\?[A-Za-z_][\w\\]*)\s+|(?<ptype2>\\?[A-Za-z_][\w\\]*)\s+|[^$;{]*?)?\$(?<prop>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    target: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\btargetEntity\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\btargetEntity\s*:\s*', with: ''}, {replace: '^[''"]', with: ''}, {replace: '(?:::class|[''"])?\s*(?:,[\s\S]*)?$', with: ''}, {replace: '\\\\', with: '\'}, {replace: '^(?![\\\w]+$)[\s\S]*$', with: ''}]}
+    full: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{full}'}
+  emits:
+  - edge: {kind: symfony_entity_relation, from: this_node, to: {template: '{target}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}], separator: '\', types: [php.class], on_miss: unresolved}, attributes: {doctrine_relation: {template: '{rel}'}, field: {template: '{prop}'}}}
+  confidence: declared
+
+- rule: entity_relation_by_type
+  reads: file
+  in: [source]
+  line: {capture: rel}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Doctrine\\ORM\\Mapping\\|ORM\\|Mapping\\)?(?<rel>ManyToOne|OneToOne)\b\s*(?<args>(?:\((?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\btargetEntity\s*:)(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|readonly|static|var)\s+)*(?:\?(?<ptype>\\?[A-Za-z_][\w\\]*)\s+|(?<ptype2>\\?[A-Za-z_][\w\\]*)\s+|[^$;{]*?)?\$(?<prop>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    written: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\btargetEntity\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\btargetEntity\s*:\s*', with: ''}, {replace: '^[''"]', with: ''}, {replace: '(?:::class|[''"])?\s*(?:,[\s\S]*)?$', with: ''}, {replace: '\\\\', with: '\'}, {replace: '^(?![\\\w]+$)[\s\S]*$', with: ''}]}
+    ptypes: {template: '{ptype}{ptype2}'}
+    target: {template: '{written}§{ptypes}', normalize: [{replace: '^[^§]+§[\s\S]*$', with: ''}, {replace: '^§', with: ''}]}
+    full: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{full}'}
+  emits:
+  - edge: {kind: symfony_entity_relation, from: this_node, to: {template: '{target}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}], separator: '\', types: [php.class], on_miss: unresolved}, attributes: {doctrine_relation: {template: '{rel}'}, field: {template: '{prop}'}}}
+  confidence: inferred
+

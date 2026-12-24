@@ -1,0 +1,318 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Endpoints. Each url_for('name') whose first argument is a string, in Python or in a template, is
+# a flask.endpoint named as written, 'blueprint.view' or 'view'; a relative one, url_for('.view'),
+# is named by its module, <module>:.view, and its call is also joined to 'b.view' where the map
+# holds it, for each blueprint b the module's routes are on. Python gives flask_url_for from the function, method or
+# module around the call, a template flask_template_url_for. 'static' and 'x.static', the routes Flask
+# itself adds, give nothing. flask_endpoint_of joins an endpoint to each route that answers it:
+# a route on blueprint b whose view is named v answers b.v, a route on an application answers v,
+# and endpoint= or the as_view() name replaces the view's name; a relative endpoint of a module
+# is answered by the routes of each blueprint the module's own routes are on. An endpoint no route
+# answers is marked no route.
+node_types:
+
+- name: flask.endpoint
+  description: "an endpoint url_for() names, 'blueprint.view' or 'view' as written; a relative one, '.view', named <module>:.view"
+  id_namespace: flask.endpoint
+
+- name: flask.relative_ref
+  description: "internal: a relative url_for('.view') as written"
+  id_namespace: flask.relative_ref
+  internal: true
+
+- name: flask.route_endpoint
+  description: "internal: the endpoint= of a route decorator, <rule>|<endpoint>"
+  id_namespace: flask.route_endpoint
+  internal: true
+
+edge_kinds:
+
+- kind: flask_url_for
+  cause: touch
+  description: "the code or template builds a URL for that endpoint, url_for('name')"
+  from: [py.module, py.class, py.function, py.method]
+  to: flask.endpoint
+
+- kind: flask_template_url_for
+  cause: touch
+  description: "the template builds a URL for that endpoint, {{ url_for('name') }}"
+  from: flask.template
+  to: flask.endpoint
+
+- kind: flask_endpoint_of
+  cause: none
+  description: "the endpoint is answered by that URL rule"
+  from: flask.endpoint
+  to: flask.route
+
+- kind: flask_names_relative_endpoint
+  cause: from
+  description: "internal step: the code calls url_for() with that relative endpoint"
+  from: py.name
+  to: flask.relative_ref
+
+- kind: flask_names_route_endpoint
+  cause: from
+  description: "internal step: the view's route decorator names that endpoint"
+  from: py.name
+  to: flask.route_endpoint
+
+attributes:
+- {name: flask_routed, on: [flask.endpoint], description: "no: no mapped route answers the endpoint", mark: no route}
+
+rules:
+
+- rule: endpoint
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])url_for\(\s*[rR]?["''](?!(?:[\w.]*\.)?static["''])(?<ep>[A-Za-z_][\w.]*)["'']'}
+  id: {template: '{ep}'}
+  emits: [{node: {type: flask.endpoint}}]
+  confidence: declared
+
+- rule: endpoint_relative
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])url_for\(\s*[rR]?["'']\.(?!static["''])(?<ep>[A-Za-z_]\w*)["'']'}
+  id: {template: '{module}:.{ep}'}
+  emits: [{node: {type: flask.endpoint}}]
+  confidence: declared
+
+- rule: url_for
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - &url_for {name_matches: {child: function, pattern: '(?:flask\.)?(?:helpers\.)?url_for'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?!(?:[\w.]*\.)?static["''])(?<ep>[A-Za-z_][\w.]*)["''].*'}}
+  emits: [{edge: {kind: flask_url_for, from: enclosing_declaration, to: {template: '{ep}', types: [flask.endpoint]}}}]
+  confidence: declared
+
+- rule: url_for_relative
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - *url_for
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["'']\.(?!static["''])(?<ep>[A-Za-z_]\w*)["''].*'}}
+  emits: [{edge: {kind: flask_names_relative_endpoint, from: enclosing_declaration, to: {template: '.{ep}', types: [flask.relative_ref]}}}]
+  confidence: declared
+
+# url_for('.view') joined to its module's endpoint node, the module the code's py_defined_in edge
+# reaches, or the module itself.
+- rule: url_for_relative_in_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_names_relative_endpoint}
+    - {place: edge}
+    - {id_matches: '^flask\.relative_ref::\.(?<ep>.+)$'}
+    - {node: 'flask.endpoint::{mod}:.{ep}'}
+  emits: [{edge: {kind: flask_url_for, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# url_for('.view') also joined to 'b.view', for each blueprint b a route of its module is on, when
+# the map holds that endpoint.
+- rule: url_for_relative_on_blueprint
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_names_relative_endpoint}
+    - {place: edge}
+    - {id_matches: '^flask\.relative_ref::\.(?<ep>.+)$'}
+    - {node: 'py::{mod}'}
+    - {incoming_edge: py_defined_in}
+    - {incoming_edge: flask_routes_to}
+    - {edge: flask_route_on}
+    - {id_matches: '^flask\.blueprint::(?<bp>.+)$'}
+    - {node: 'flask.endpoint::{bp}.{ep}'}
+  emits: [{edge: {kind: flask_url_for, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: route_endpoint
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+route|(?:[A-Za-z_]\w*\.)+(?:get|post|put|delete|patch|query)'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<rule>[^"''\\\n]*)["''].*\bendpoint\s*=\s*[rR]?["''](?<ep>[A-Za-z_][\w.]*)["''].*'}}
+  emits: [{edge: {kind: flask_names_route_endpoint, from: enclosing_declaration, to: {template: '{rule}|{ep}', types: [flask.route_endpoint]}}}]
+  confidence: declared
+
+# The joins, from each route. A decorator's route takes its view's name unless the decorator
+# names an endpoint.
+- rule: endpoint_of_blueprint_route
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>(?:[^|]*\.)?(?<name>[A-Za-z_]\w*))\|(?<rule>.*)$'}]
+    follow:
+    - {edge: flask_route_on}
+    - {id_matches: '^flask\.blueprint::(?<bp>.+)$'}
+    - {node: 'flask.endpoint::{bp}.{name}'}
+    unless:
+    - [{node: 'py::{fn}'}, {edge: flask_names_route_endpoint}, {id_matches: '^flask\.route_endpoint::{rule}\|'}]
+  emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+- rule: endpoint_of_app_route
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>(?:[^|]*\.)?(?<name>[A-Za-z_]\w*))\|(?<rule>.*)$'}]
+    follow:
+    - {edge: flask_route_on}
+    - {id_matches: '^flask\.app::'}
+    - {node: 'flask.endpoint::{name}'}
+    unless:
+    - [{node: 'py::{fn}'}, {edge: flask_names_route_endpoint}, {id_matches: '^flask\.route_endpoint::{rule}\|'}]
+  emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+- rule: endpoint_of_named_blueprint_route
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>[^|]+)\|(?<rule>.*)$'}]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: flask_names_route_endpoint}
+    - {id_matches: '^flask\.route_endpoint::{rule}\|(?<ep>.+)$'}
+    - {node: 'flask.route::{fn}|{rule}'}
+    - {edge: flask_route_on}
+    - {id_matches: '^flask\.blueprint::(?<bp>.+)$'}
+    - {node: 'flask.endpoint::{bp}.{ep}'}
+  emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+- rule: endpoint_of_named_app_route
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>[^|]+)\|(?<rule>.*)$'}]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: flask_names_route_endpoint}
+    - {id_matches: '^flask\.route_endpoint::{rule}\|(?<ep>.+)$'}
+    - {node: 'flask.route::{fn}|{rule}'}
+    - {edge: flask_route_on}
+    - {id_matches: '^flask\.app::'}
+    - {node: 'flask.endpoint::{ep}'}
+  emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+# An add_url_rule() route takes its endpoint=, its second argument or its as_view() name, else
+# the name of the function it routes to.
+- rule: endpoint_of_named_url_rule_blueprint
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<rid>[^|]+)$'}]
+    follow:
+    - {edge: flask_route_endpoint}
+    - {id_matches: '^flask\.endpoint_name::(?<ep>.+)$'}
+    - {node: 'flask.route::{rid}'}
+    - {edge: flask_route_on}
+    - {id_matches: '^flask\.blueprint::(?<bp>.+)$'}
+    - {node: 'flask.endpoint::{bp}.{ep}'}
+  emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+- rule: endpoint_of_named_url_rule_app
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<rid>[^|]+)$'}]
+    follow:
+    - {edge: flask_route_endpoint}
+    - {id_matches: '^flask\.endpoint_name::(?<ep>.+)$'}
+    - {node: 'flask.route::{rid}'}
+    - {edge: flask_route_on}
+    - {id_matches: '^flask\.app::'}
+    - {node: 'flask.endpoint::{ep}'}
+  emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+- rule: endpoint_of_url_rule_blueprint
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<rid>[^|]+)$'}]
+    follow:
+    - {edge: flask_routes_to}
+    - {id_matches: '^py::.*\.(?<name>[A-Za-z_]\w*)$'}
+    - {node: 'flask.route::{rid}'}
+    - {edge: flask_route_on}
+    - {id_matches: '^flask\.blueprint::(?<bp>.+)$'}
+    - {node: 'flask.endpoint::{bp}.{name}'}
+    unless:
+    - [{edge: flask_route_endpoint}]
+  emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+- rule: endpoint_of_url_rule_app
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<rid>[^|]+)$'}]
+    follow:
+    - {edge: flask_routes_to}
+    - {id_matches: '^py::.*\.(?<name>[A-Za-z_]\w*)$'}
+    - {node: 'flask.route::{rid}'}
+    - {edge: flask_route_on}
+    - {id_matches: '^flask\.app::'}
+    - {node: 'flask.endpoint::{name}'}
+    unless:
+    - [{edge: flask_route_endpoint}]
+  emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+# url_for('.view') in a module whose routes are on blueprint b: the route of b whose view is named
+# view, by its decorator's default name.
+- rule: endpoint_of_relative
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>(?:[^|]*\.)?(?<name>[A-Za-z_]\w*))\|(?<rule>.*)$'}]
+    follow:
+    - {edge: flask_route_on}
+    - {id_matches: '^flask\.blueprint::'}
+    - {incoming_edge: flask_route_on}
+    - {edge: flask_routes_to}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'flask.endpoint::{mod}:.{name}'}
+    unless:
+    - [{node: 'py::{fn}'}, {edge: flask_names_route_endpoint}, {id_matches: '^flask\.route_endpoint::{rule}\|'}]
+  emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+- rule: endpoint_without_route
+  reads: map
+  match:
+    node_type: flask.endpoint
+    unless: [[{edge: flask_endpoint_of}]]
+  emits: [{attribute: {name: flask_routed, template: 'no'}}]
+  confidence: inferred

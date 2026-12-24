@@ -1,0 +1,186 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Block types. Each block.json with a name key, namespace/name, is a wp.block_type node named by
+# it, as acme/product-card, and register_block_type('acme/card', ...) with the name as a text
+# literal gives the node a location at the call and the function or method around it a
+# wp_registers edge. register_block_type(__DIR__ . '/blocks/card') and
+# register_block_type_from_metadata() of the same shape register the block whose block.json sits in
+# that folder, with a wp_registers edge from the plugin or theme that holds the call. Each of a
+# block.json's editorScript, script, viewScript, viewScriptModule, style, editorStyle, viewStyle and
+# render, one value or a list, gives a wp_block_asset edge: a handle to that wp.script or wp.style,
+# a file: path to a wp.block_asset node named by the file's path, as
+# wp-content/plugins/acme-shop/blocks/product-card/render.php. The edge holds the key as
+# wp_block_field. block.json is read as text, and the name key must come before the asset keys.
+
+node_types:
+- name: wp.block_type
+  description: "a block type, named by the namespace/name its block.json or register_block_type gives, as acme/product-card"
+  id_namespace: wp.block_type
+- name: wp.block_asset
+  description: "a script, stylesheet or render file a block.json names with file:, named by its path from the project folder"
+  id_namespace: wp.block_asset
+- name: wp.block_folder
+  description: "the folder that holds a block.json, kept for the map rule that joins a register_block_type of that folder to its block"
+  internal: true
+  id_namespace: wp.block_folder
+- name: wp.block_folder_ref
+  description: "a register_block_type call that names a folder, kept for the map rule that joins it to the block.json in that folder"
+  internal: true
+  id_namespace: wp.block_folder_ref
+
+edge_kinds:
+- kind: wp_block_asset
+  cause: from
+  description: "the block type loads that script, stylesheet or render file, as a key of its block.json names it"
+  from: wp.block_type
+  to: [wp.script, wp.style, wp.block_asset]
+- kind: wp_block_in_folder
+  cause: none
+  description: "the block.json of that block type sits in the folder"
+  from: wp.block_folder
+  to: wp.block_type
+
+edge_attributes:
+- name: wp_block_field
+  on: [wp_block_asset]
+  description: "the key of block.json that names the asset, as editorScript or render"
+
+rules:
+- rule: block_json
+  reads: file
+  in: [source]
+  match: {file: block, filetype: typescript_asset, text: '(?m)^[ \t]*"name"[ \t]*:[ \t]*"(?<name>[a-z0-9-]+/[a-z0-9-]+)"'}
+  id: {template: '{name}'}
+  emits: [{node: {type: wp.block_type}}]
+  confidence: declared
+
+- rule: block_json_folder
+  reads: file
+  in: [source]
+  match: {file: block, filetype: typescript_asset, text: '(?m)^[ \t]*"name"[ \t]*:[ \t]*"(?<name>[a-z0-9-]+/[a-z0-9-]+)"'}
+  id: {template: '{wp_dir}'}
+  emits: [{node: {type: wp.block_folder}}]
+  confidence: declared
+
+- rule: block_json_in_folder
+  reads: file
+  in: [source]
+  match: {file: block, filetype: typescript_asset, text: '(?m)^[ \t]*"name"[ \t]*:[ \t]*"(?<name>[a-z0-9-]+/[a-z0-9-]+)"'}
+  id: {template: '{wp_dir}'}
+  emits: [{edge: {kind: wp_block_in_folder, from: this_node, to: {template: '{name}', types: [wp.block_type]}}}]
+  confidence: declared
+
+# One value or a list of them, after the name key: "editorScript": "file:./index.js",
+# "viewScript": [ "file:./view.js", "acme-cart" ].
+- rule: block_asset_file
+  reads: file
+  in: [source]
+  match:
+    file: block
+    filetype: typescript_asset
+    text: &asset_key '"(?<field>editorScript|script|viewScript|viewScriptModule|scriptModule|style|editorStyle|viewStyle|render)"\s*:\s*\[?\s*(?<vals>"[^"\\]*"(?:\s*,\s*"[^"\\]*"(?!\s*:))*)'
+    split: {group: vals, on: '\s*,\s*', item: '"(?:file:(?<file>[^"\\]+)|[^"\\]*)"'}
+  values:
+    wp_asset: {template: '{wp_dir}/{file}', normalize: [{replace: '/(?:\./)+', with: '/'}]}
+  id: {template: '{wp_asset}'}
+  emits: [{node: {type: wp.block_asset}}]
+  confidence: declared
+
+- rule: block_uses_asset_file
+  reads: file
+  in: [source]
+  match:
+    file: block
+    filetype: typescript_asset
+    text: *asset_key
+    split: {group: vals, on: '\s*,\s*', item: '"(?:file:(?<file>[^"\\]+)|[^"\\]*)"'}
+  values:
+    block: {from: {enclosing: wp_block_name, capture: block}}
+    wp_asset: {template: '{wp_dir}/{file}', normalize: [{replace: '/(?:\./)+', with: '/'}]}
+  id: {template: '{block}'}
+  emits: [{edge: {kind: wp_block_asset, from: this_node, to: {template: '{wp_asset}', types: [wp.block_asset]}, attributes: {wp_block_field: {template: '{field}'}}}}]
+  confidence: declared
+
+- rule: block_uses_script
+  reads: file
+  in: [source]
+  match:
+    file: block
+    filetype: typescript_asset
+    text: '"(?<field>editorScript|script|viewScript)"\s*:\s*\[?\s*(?<vals>"[^"\\]*"(?:\s*,\s*"[^"\\]*"(?!\s*:))*)'
+    split: &handle_items {group: vals, on: '\s*,\s*', item: '"(?:file:[^"\\]*|(?<handle>[^"\\]+))"'}
+  values:
+    block: {from: {enclosing: wp_block_name, capture: block}}
+  id: {template: '{block}'}
+  emits: [{edge: {kind: wp_block_asset, from: this_node, to: {template: '{handle}', types: [wp.script], on_miss: unresolved}, attributes: {wp_block_field: {template: '{field}'}}}}]
+  confidence: declared
+
+- rule: block_uses_style
+  reads: file
+  in: [source]
+  match:
+    file: block
+    filetype: typescript_asset
+    text: '"(?<field>style|editorStyle|viewStyle)"\s*:\s*\[?\s*(?<vals>"[^"\\]*"(?:\s*,\s*"[^"\\]*"(?!\s*:))*)'
+    split: *handle_items
+  values:
+    block: {from: {enclosing: wp_block_name, capture: block}}
+  id: {template: '{block}'}
+  emits: [{edge: {kind: wp_block_asset, from: this_node, to: {template: '{handle}', types: [wp.style], on_miss: unresolved}, attributes: {wp_block_field: {template: '{field}'}}}}]
+  confidence: declared
+
+- rule: block_registered_by_name
+  reads: file
+  in: [source]
+  match: &by_name
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where:
+    - name_matches: '\\?register_block_type'
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*''[^''\\/]+/[^''\\/]+''\s*[,)].*'}
+  id: {from: {argument: 0}}
+  emits: [{node: {type: wp.block_type}}]
+  confidence: declared
+
+- rule: block_registered
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where:
+    - name_matches: '\\?register_block_type'
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*''[^''\\/]+/[^''\\/]+''\s*[,)].*'}
+  emits: [{edge: {kind: wp_registers, from: enclosing_declaration, to: {from: {argument: 0}, types: [wp.block_type]}}}]
+  confidence: declared
+
+# register_block_type(__DIR__ . '/blocks/card'), the folder of its block.json, in a plugin or a
+# theme; the ids read owner|folder.
+- rule: block_folder_registered_in_plugin
+  reads: file
+  in: [wp_plugin_tree]
+  match: &by_folder {file: '*', filetype: php_text, text: '\bregister_block_type(?:_from_metadata)?\s*\(\s*(?:__DIR__|dirname\s*\(\s*__FILE__\s*\))\s*\.\s*[''"](?<rel>/[^''"\\$]+?)(?:/block\.json)?/?[''"]\s*[,)]'}
+  values: &folder {folder: {template: '{wp_dir}{rel}'}}
+  id: {template: 'wp.plugin::{wp_plugin}|{folder}'}
+  emits: [{node: {type: wp.block_folder_ref}}]
+  confidence: declared
+
+- rule: block_folder_registered_in_theme
+  reads: file
+  in: [wp_theme_tree]
+  match: *by_folder
+  values: *folder
+  id: {template: 'wp.theme::{wp_theme}|{folder}'}
+  emits: [{node: {type: wp.block_folder_ref}}]
+  confidence: declared
+
+- rule: registers_block_of_folder
+  reads: map
+  match:
+    node_type: wp.block_folder_ref
+    where: [{id_matches: '^wp\.block_folder_ref::wp\.(?:plugin|theme)::(?<owner>[^|]+)\|(?<folder>.+)$'}]
+    follow: [{node: 'wp.block_folder::{folder}'}, {edge: wp_block_in_folder}]
+  emits: [{edge: {kind: wp_registers, from: {template: '{owner}', types: [wp.plugin, wp.theme]}, to: matched_node}}]
+  confidence: declared

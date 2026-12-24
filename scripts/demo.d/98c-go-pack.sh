@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The bundled Go pack. The project root is a Go module's root, with three packages:
 # example.com/app at the root, example.com/app/util, and example.com/app/internal/deep two down.
-# Its settings pin go_basic@0.0.4 and give values.go_module. The map exits 0 with no problems and
-# nothing not executed, and holds exactly the function, the method on a pointer receiver under its
-# receiver type, the struct and the interface, each under its package's import path. A plain call
+# Its settings pin go_basic@0.1.0 and give values.go_module. The map exits 0 with no problems and
+# nothing not executed. Of functions, methods, structs and interfaces it holds exactly the function,
+# the method on a pointer receiver under its receiver type, the struct and the interface, each
+# under its package's import path, and of go_calls edges exactly those below. A plain call
 # f() in a function or a method is a go_calls edge to the function of that name in the same package.
 # util.Help(), through the plain import "example.com/app/util", and dg.Dig(), through the aliased
 # import dg "example.com/app/internal/deep", end on those packages' function nodes. A call into a
@@ -88,7 +89,7 @@ mkdir -p "$site/testdata" "$site/vendor/github.com/x/y"
 printf 'package main\n\nfunc TestMain() {}\n' >"$site/main_test.go"
 printf 'package fixture\n\nfunc Fixture() {}\n' >"$site/testdata/f.go"
 printf 'package y\n\nfunc Vendored() {}\n' >"$site/vendor/github.com/x/y/z.go"
-printf 'periplus_version: 0\npacks:\n  - go_basic@0.0.4\nvalues:\n  go_module: example.com/app\n' \
+printf 'periplus_version: 0\npacks:\n  - go_basic@0.1.0\nvalues:\n  go_module: example.com/app\n' \
     >"$site/.periplus/settings.yml"
 
 (cd "$site" && "$PERIPLUS" map --output "$work/one.json" --format json >"$work/one-report.json")
@@ -113,7 +114,9 @@ def line(text):
 document, report = load("one.json"), load("one-report.json")
 assert report["problems"] == [] and report["not_executed"] == [], report
 
-nodes = {n["id"]: n["state"] for n in document["nodes"]}
+# The node types and the edge kind of calls; the rutter's other types and kinds are not checked here.
+called = ("go.function::", "go.method::", "go.struct::", "go.interface::")
+nodes = {n["id"]: n["state"] for n in document["nodes"] if n["id"].startswith(called)}
 # No node for append, len or make, for the test, testdata or vendor file; Push drops [T].
 mapped = sorted(node for node, state in nodes.items() if state == "mapped")
 assert mapped == [
@@ -145,6 +148,7 @@ main_fn = "go.function::example.com/app.main"
 edges = sorted(
     (e["kind"], e["from"], e["to"], [(loc["file"], loc["line"]) for loc in e["locations"]])
     for e in document["edges"]
+    if e["kind"] == "go_calls"
 )
 assert edges == sorted([
     ("go_calls", main_fn, "go.function::example.com/app.helper", [("main.go", line("helper()"))]),

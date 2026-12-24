@@ -1,0 +1,194 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# URL patterns, read as text. Each path(), re_path() or url() call whose first argument is a
+# string is a django.url_pattern named by its module and its route, a slash before it:
+# shop.urls:/<int:pk>/. Inside include([...]) of another call in the same module, the route joins
+# the routes of every call around it, outermost first, as Django joins them. The name= keyword of
+# the call is its name attribute. The view the call names, a function, Class.as_view() or a
+# dotted name through an imported module, is an internal django.view_ref, joined in the map by
+# views.yaml. include('app.urls') ends at that module; include(name) at what the name means.
+# A module that assigns urlpatterns at the start of a line is a django.urlconf.
+node_types:
+
+- name: django.url_pattern
+  description: "a URL pattern, one path(), re_path() or url() call, named by its module and its route as Django joins it inside one module"
+  id_namespace: django.url
+
+- name: django.urlconf
+  description: "a module that assigns urlpatterns or app_name, a URLconf"
+  parent: py.module
+
+- name: django.view_ref
+  description: "internal: a view, a URLconf or an error handler as a URL module writes it, <module>:<dotted name>, joined by views.yaml"
+  id_namespace: django.view_ref
+  internal: true
+
+edge_kinds:
+
+- kind: django_routes_to
+  cause: from
+  description: "the URL pattern dispatches to that view function or class"
+  from: django.url_pattern
+  to: py.name
+
+- kind: django_error_handler
+  cause: from
+  description: "the URLconf names that view as its handler400, handler403, handler404 or handler500"
+  from: py.module
+  to: py.name
+
+- kind: django_includes
+  cause: from
+  description: "the URL pattern includes that URLconf module, or the list of patterns a variable holds"
+  from: django.url_pattern
+  to: py.name
+
+- kind: django_pattern_in
+  groups: true
+  description: "the URL pattern is written in that module"
+  from: django.url_pattern
+  to: py.module
+
+- kind: django_root_urlconf
+  cause: from
+  description: "the settings module names that module as ROOT_URLCONF"
+  from: py.module
+  to: py.name
+
+- kind: django_names_view
+  cause: from
+  description: "internal step: the URL pattern names that view as written"
+  from: django.url_pattern
+  to: django.view_ref
+
+- kind: django_names_handler
+  cause: from
+  description: "internal step: the URLconf names that error handler as written"
+  from: py.module
+  to: django.view_ref
+
+- kind: django_names_urlconf
+  cause: from
+  description: "internal step: the URL pattern includes the patterns that name holds, as written"
+  from: django.url_pattern
+  to: django.view_ref
+
+rules:
+
+- rule: url_pattern
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: &url '(?<![\w.])(?<fn>re_path|path|url)\(\s*[rR]?(?<q>["''])(?<route>(?:(?!(?P=q))[^\\\n]|\\.)*)(?P=q)'
+  values: &url_values
+    joined: {from: {enclosing: url_call, capture: route}}
+    full: {template: '/{joined}'}
+  id: {template: '{module}:{full}'}
+  emits:
+  - node: {type: django.url_pattern}
+  - attribute: {name: route, from: {capture: route}}
+  - attribute: {name: function, from: {capture: fn}}
+  confidence: declared
+
+- rule: url_pattern_module
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *url}
+  values: *url_values
+  id: {template: '{module}:{full}'}
+  emits: [{edge: {kind: django_pattern_in, from: this_node, to: {template: '{module}', types: [py.module]}}}]
+  confidence: declared
+
+# A match inside a url_call span reads the routes of the spans around it; outside every span the
+# value inner is empty, the id makes nothing, and the match is not a URL pattern's.
+- rule: url_name
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<![\w.])name\s*=\s*(?<q>["''])(?<name>[^"''\\\n]+)(?P=q)'
+  values: &inner_values
+    joined: {from: {enclosing: url_call, capture: route}}
+    fn_in: {from: {enclosing: url_call, capture: fn}, join: '|'}
+    inner: {template: '{fn_in}|/{joined}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^[\w|]*\|', with: ''}]}
+  id: {template: '{module}:{inner}'}
+  emits: [{node: {type: django.url_pattern}}, {attribute: {name: name, from: {capture: name}}}]
+  confidence: declared
+
+# The view: a dotted name, or Class.as_view(...), as the call's second argument, comments before
+# it passed over. A call there, such as include(...) or cache_page(60)(view), is no view.
+- rule: url_view
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<![\w.])(?<fn>re_path|path|url)\(\s*[rR]?(?<q>["''])(?<route>(?:(?!(?P=q))[^\\\n]|\\.)*)(?P=q)\s*,(?:\s|#[^\n]*+)*(?<view>(?!lambda\b)[A-Za-z_]\w*(?:\s*\.\s*(?!as_view\b)[A-Za-z_]\w*)*)(?:\s*\.\s*as_view\s*\(|(?![\w.]|\s*[.(]))'
+  values:
+    joined: {from: {enclosing: url_call, capture: route}}
+    full: {template: '/{joined}'}
+    written: {from: {capture: view}, normalize: [{replace: '\s+', with: ''}]}
+  id: {template: '{module}:{full}'}
+  emits: [{edge: {kind: django_names_view, from: this_node, to: {template: '{module}:{written}', types: [django.view_ref]}}}]
+  confidence: declared
+
+- rule: url_include_module
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<![\w.])include\(\s*\(?\s*(?<q>["''])(?<target>[A-Za-z_][\w.]*)(?P=q)'
+  values: *inner_values
+  id: {template: '{module}:{inner}'}
+  emits: [{edge: {kind: django_includes, from: this_node, to: {template: '{target}', types: [py.module], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: url_include_name
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<![\w.])include\(\s*\(?\s*(?<target>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*[,)]'
+  values: *inner_values
+  id: {template: '{module}:{inner}'}
+  emits: [{edge: {kind: django_names_urlconf, from: this_node, to: {template: '{module}:{target}', types: [django.view_ref]}}}]
+  confidence: declared
+
+- rule: urlconf
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^urlpatterns[ \t]*(?::[^=\n]*)?\+?='}
+  id: {template: '{module}'}
+  emits: [{node: {type: django.urlconf}}]
+  confidence: declared
+
+- rule: urlconf_app_name
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^app_name[ \t]*=[ \t]*(?<q>["''])(?<app>[^"''\n]+)(?P=q)'}
+  id: {template: '{module}'}
+  emits: [{node: {type: django.urlconf}}, {attribute: {name: app_name, from: {capture: app}}}]
+  confidence: declared
+
+# handler400, handler403, handler404 and handler500 of a root URLconf: a dotted path in a string
+# ends at that function; a name is joined as a view is.
+- rule: error_handler_path
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^handler(?:400|403|404|500)[ \t]*=[ \t]*(?<q>["''])(?<target>[A-Za-z_][\w.]*)(?P=q)'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: django_error_handler, from: this_node, to: {template: '{target}', types: [py.function, py.external], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: error_handler_name
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^handler(?:400|403|404|500)[ \t]*=[ \t]*(?<view>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)[ \t]*(?:#[^\n]*)?$'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: django_names_handler, from: this_node, to: {template: '{module}:{view}', types: [django.view_ref]}}}]
+  confidence: declared

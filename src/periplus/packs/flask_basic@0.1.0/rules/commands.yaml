@@ -1,0 +1,308 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Command-line commands. A module-level function decorated @app.cli.command(), @bp.cli.command(),
+# @click.command() or @x.command() on a group is a flask.cli_command, and .group() a
+# flask.cli_group; the command name, when the decorator gives one, is its command_name, else the
+# function's name with _ as -. A module variable assigned AppGroup('name') or click.Group('name')
+# is a flask.cli_group_object with that command_name. The
+# decorator on click or on an application's or blueprint's cli is a declaration; on any other
+# name it is read as a click group's by its method name, so inferred. The object before .cli joins
+# by flask_command_on to the application or blueprint it holds; any other object joins by
+# flask_in_group to the group function or variable it names, the module's own or one an import
+# binds, unresolved under the module when it has neither. add_command(cmd) gives
+# flask_adds_command from the code that calls it to the command it names, joined the same way.
+node_types:
+
+- name: flask.cli_command
+  description: "a command of the flask command line or a click group: a function decorated .cli.command(), click.command() or <group>.command()"
+  parent: py.function
+
+- name: flask.cli_group
+  description: "a group of commands: a function decorated .cli.group(), click.group() or <group>.group()"
+  parent: flask.cli_command
+
+- name: flask.cli_group_object
+  description: "a group of commands built by a call, user_cli = AppGroup('user') or click.Group('user'), at module level"
+  parent: py.variable
+
+- name: flask.command_ref
+  description: "internal: the object a command decorator is written on, as written"
+  id_namespace: flask.command_ref
+  internal: true
+
+- name: flask.add_command_ref
+  description: "internal: the command an add_command() call names, as written"
+  id_namespace: flask.add_command_ref
+  internal: true
+
+edge_kinds:
+
+- kind: flask_command_on
+  cause: none
+  description: "the command is on that application's or blueprint's command line, @app.cli.command()"
+  from: py.name
+  to: flask.scaffold
+
+- kind: flask_in_group
+  cause: none
+  description: "the command belongs to that click group, @group.command()"
+  from: py.name
+  to: py.name
+
+- kind: flask_adds_command
+  cause: from
+  description: "the code adds that command to a command line, cli.add_command(cmd)"
+  from: py.name
+  to: py.name
+
+- kind: flask_names_command_owner
+  cause: from
+  description: "internal step: the command's decorator is written on that object"
+  from: py.name
+  to: flask.command_ref
+
+- kind: flask_names_added_command
+  cause: from
+  description: "internal step: the code adds the command written so"
+  from: py.name
+  to: flask.add_command_ref
+
+attributes:
+- {name: flask_command_name, on: [flask.cli_command, flask.cli_group_object], description: "the command's name, as its decorator or call gives it, or, for a decorator that gives none, the function's name with _ as -"}
+
+rules:
+
+- rule: command
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: &top [{has_child: function_definition}, {not_within: [class_definition, function_definition]}]
+    each: {child: [decorator], of: [decorator], pattern: '(?s)@(?<owner>click|(?:[A-Za-z_]\w*\.)*cli)\.command(?:\(.*)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.cli_command}}]
+  confidence: declared
+
+- rule: command_group
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: '(?s)@(?<owner>click|(?:[A-Za-z_]\w*\.)*cli)\.group(?:\(.*)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.cli_group}}]
+  confidence: declared
+
+- rule: group_command
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: '(?s)@(?<owner>(?!click\.)(?![\w.]*\bcli\.)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.command(?:\(.*)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.cli_command}}]
+  confidence: inferred
+
+- rule: group_group
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: '(?s)@(?<owner>(?!click\.)(?![\w.]*\bcli\.)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.group(?:\(.*)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.cli_group}}]
+  confidence: inferred
+
+- rule: command_name
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: '(?s)@(?:[A-Za-z_]\w*\.)+(?:command|group)\(\s*(?:name\s*=\s*)?[rR]?["''](?<cmd>[^"''\\\n]+)["''].*'}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.cli_command}}, {attribute: {name: flask_command_name, template: '{cmd}'}}]
+  confidence: declared
+
+# A decorator that names no command: click names it after the function, with _ as -. A name
+# with capitals, or ending in a suffix click 8.2 strips, as _command or _grp, gives none.
+- rule: command_default_name
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^@(?:[A-Za-z_]\w*\.)+(?:command|group)(?:\((?![^)\n]*\bname\s*=)(?!\s*[rR]?["''])[^\n]*)?[ \t]*\n(?=(?:(?!^(?:async[ \t]+)?def\b|^class\b)[^\n]*\n)*?(?:async[ \t]+)?def[ \t]+(?<fn>(?![a-z0-9_]*_(?:command|cmd|group|grp)\b)[a-z0-9_]+)[ \t]*\()'}
+  values:
+    cmd: {template: '{fn}', normalize: [{replace: '_', with: '-'}]}
+  id: {template: '{module}.{fn}'}
+  emits: [{node: {type: flask.cli_command}}, {attribute: {name: flask_command_name, template: '{cmd}'}}]
+  confidence: inferred
+
+# A group built by a call at module level, with the name it gives.
+- rule: cli_group_object
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^(?<var>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:(?:flask\.)?cli\.AppGroup|AppGroup|click\.Group)\(\s*(?:name\s*=\s*)?[rR]?["''](?<cmd>[^"''\\\n]+)["'']'}
+  id: {template: '{module}.{var}'}
+  emits: [{node: {type: flask.cli_group_object}}, {attribute: {name: flask_command_name, template: '{cmd}'}}]
+  confidence: declared
+
+- rule: command_owner
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - &owner {name_matches: {child: function, pattern: '(?!click\.)(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(?:command|group)'}}
+  emits: [{edge: {kind: flask_names_command_owner, from: enclosing_declaration, to: {template: '{owner}', types: [flask.command_ref]}}}]
+  confidence: declared
+
+- rule: command_owner_bare
+  reads: file
+  in: [python_source]
+  match:
+    reference: decorator
+    name_child: attribute
+    filetype: python
+    where: [{name_matches: {child: attribute, pattern: '(?!click\.)(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(?:command|group)'}}]
+  emits: [{edge: {kind: flask_names_command_owner, from: enclosing_declaration, to: {template: '{owner}', types: [flask.command_ref]}}}]
+  confidence: declared
+
+- rule: add_command
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+add_command'}}
+    - {name_matches: {child: arguments, pattern: '\(\s*(?<cmd>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:,[^()]*)?\)'}}
+  emits: [{edge: {kind: flask_names_added_command, from: enclosing_declaration, to: {template: '{cmd}', types: [flask.add_command_ref]}}}]
+  confidence: declared
+
+# x.cli: the application or blueprint x holds. user is the command, mod its module.
+- rule: command_on_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &user {id_matches: '^py::(?<user>.+)$'}
+    - &defined_in {edge: py_defined_in}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: 'py::{user}'}
+    - {edge: flask_names_command_owner}
+    - {place: edge}
+    - {id_matches: '^flask\.command_ref::(?<head>[A-Za-z_]\w*)\.cli$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+    - {edge: flask_holds}
+  emits: [{edge: {kind: flask_command_on, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: command_on_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *defined_in
+    - *module
+    - *back
+    - {edge: flask_names_command_owner}
+    - {place: edge}
+    - {id_matches: '^flask\.command_ref::(?<head>[A-Za-z_]\w*)\.cli$'}
+    - {node: 'py.variable::{mod}.{head}'}
+    - {edge: flask_holds}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_command_on, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# Any other object: the click group it names.
+- rule: in_group_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *defined_in
+    - *module
+    - *back
+    - {edge: flask_names_command_owner}
+    - {place: edge}
+    - &group_ref {id_matches: '^flask\.command_ref::(?![\w.]*\bcli$)(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+  emits: [{edge: {kind: flask_in_group, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: in_group_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *defined_in
+    - *module
+    - *back
+    - {edge: flask_names_command_owner}
+    - {place: edge}
+    - *group_ref
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_in_group, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+
+# add_command(cmd), from the code that calls it.
+- rule: adds_command_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *back
+    - {edge: flask_names_added_command}
+    - {place: edge}
+    - &added {id_matches: '^flask\.add_command_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+  emits: [{edge: {kind: flask_adds_command, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: adds_command_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *back
+    - {edge: flask_names_added_command}
+    - {place: edge}
+    - *added
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_adds_command, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.variable], on_miss: unresolved}}}]
+  confidence: inferred

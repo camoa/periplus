@@ -1,0 +1,87 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+rules:
+# func Name(...): <package import path>.Name. A function and a method hold their body, so a rule
+# reads them as the enclosing class of a match inside it. The body is named by its field, so an
+# if, a for or a function literal, whose block is no holder's body, ends no climb to the function.
+- rule: function
+  reads: file
+  in: [go_source]
+  match: {declaration: function_declaration, name_child: name, body_child: body, filetype: go}
+  id: {from: qualified_name}
+  emits: [{node: {type: go.function}}]
+  confidence: declared
+# func (c *Command) Name(...): <package>.Command.Name. The receiver field is the whole
+# parenthesised list; normalize drops the variable, the star and any type parameters.
+- rule: method
+  reads: file
+  in: [go_source]
+  match: {declaration: method_declaration, name_child: name, body_child: body, filetype: go}
+  id: &method_id
+    from: [pkg, receiver, declared_name]
+    template: '{pkg}.{receiver}.{declared_name}'
+    normalize:
+    - {replace: '\(\s*(?:\w+\s+)?\*?\s*', with: ''}
+    - {replace: '(?:\[[^\]]*\])?\s*\)', with: ''}
+  emits: [{node: {type: go.method}}]
+  confidence: declared
+# The receiver attribute: pointer for (c *Command), value for (c Command).
+- rule: method_pointer_receiver
+  reads: file
+  in: [go_source]
+  match: {declaration: method_declaration, name_child: name, body_child: body, filetype: go, where: [{name_matches: {child: receiver, pattern: '(?s)\([^*]*\*.*\)'}}]}
+  id: *method_id
+  emits: [{node: {type: go.method}}, {attribute: {name: receiver, template: pointer}}]
+  confidence: declared
+- rule: method_value_receiver
+  reads: file
+  in: [go_source]
+  match: {declaration: method_declaration, name_child: name, body_child: body, filetype: go, where: [{name_matches: {child: receiver, pattern: '(?s)\([^*]*\)'}}]}
+  id: *method_id
+  emits: [{node: {type: go.method}}, {attribute: {name: receiver, template: value}}]
+  confidence: declared
+# type T struct{...} and type T interface{...} are both type_spec; the child type tells them apart.
+# Each holds its body, so its fields and its method set are read as its members.
+- rule: struct
+  reads: file
+  in: [go_source]
+  match: {declaration: type_spec, name_child: name, body_child: struct_type, filetype: go, where: [{has_child: struct_type}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: go.struct}}]
+  confidence: declared
+- rule: interface
+  reads: file
+  in: [go_source]
+  match: {declaration: type_spec, name_child: name, body_child: interface_type, filetype: go, where: [{has_child: interface_type}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: go.interface}}]
+  confidence: declared
+# Each declaration belongs to its package, the node packages.yaml makes on each file's root.
+- rule: function_package
+  reads: file
+  in: [go_source]
+  match: {declaration: function_declaration, name_child: name, body_child: body, filetype: go}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: go_in_package, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: method_package
+  reads: file
+  in: [go_source]
+  match: {declaration: method_declaration, name_child: name, body_child: body, filetype: go}
+  id: *method_id
+  emits: [{edge: {kind: go_in_package, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: struct_package
+  reads: file
+  in: [go_source]
+  match: {declaration: type_spec, name_child: name, body_child: struct_type, filetype: go, where: [{has_child: struct_type}]}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: go_in_package, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: interface_package
+  reads: file
+  in: [go_source]
+  match: {declaration: type_spec, name_child: name, body_child: interface_type, filetype: go, where: [{has_child: interface_type}]}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: go_in_package, from: this_node, to: enclosing_file}}]
+  confidence: declared

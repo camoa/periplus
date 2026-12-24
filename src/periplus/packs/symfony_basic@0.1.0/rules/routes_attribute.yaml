@@ -1,0 +1,245 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A route a Route attribute declares on a controller method, Symfony\Component\Routing\Attribute\Route
+# or the older Annotation\Route, read as text. The route is named as Symfony names it: the
+# attribute's name, after the name of a Route attribute on the class, so #[Route(name: 'shop_')] on
+# the class and #[Route('/list', name: 'list')] on a method give the route shop_list. A route with no
+# name takes the name Symfony makes for it, the class's full name and the method's, with _ for each
+# backslash, in lower case: App\Controller\Shop::show gives app_controller_shop_show; that rule is
+# inferred, since the name is made, not written. The route's path attribute is the class
+# attribute's path followed by the method attribute's, as written, and methods the HTTP methods it
+# names, joined by commas. An edge joins the route to its method, named by the file's namespace and
+# class. A Route attribute on a class whose methods carry none, and that declares __invoke, is the
+# route of __invoke, as Symfony reads it; its name takes no class prefix.
+#
+# Two rules per shape, because a rule that emits an edge emits no node.
+
+node_types:
+- name: symfony.route
+  description: "A route, named by its route name, as a Route attribute, a routes file or Symfony's default naming gives it"
+  id_namespace: symfony.route
+
+edge_kinds:
+- kind: symfony_handled_by
+  description: "the route is handled by that controller method, as the Route attribute's place or the routes file's controller key names it"
+  from: symfony.route
+  to: php.method
+  realizes: to
+
+rules:
+- rule: route_attribute
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\((?=(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"](?<name>[^''"]+)[''"])(?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    rattrs: {from: {enclosing: sf_class, capture: attrs}, join: '|', normalize: [{replace: '^[\s\S]*\|', with: ''}, {replace: '^(?![\s\S]*?(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\()[\s\S]*$', with: ''}, {replace: '^[\s\S]*?(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\(', with: ''}]}
+    prefix_pos: {template: '{rattrs}', normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    prefix_named: {template: '{rattrs}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    name_prefix: {template: '{rattrs}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_pos: {from: {capture: args}, normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_named: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    route_path: {template: '{prefix_pos}{prefix_named}{path_pos}{path_named}'}
+    verbs_one: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    verbs_list: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[', with: ''}, {replace: '\][\s\S]*$', with: ''}, {replace: '[''"\s]', with: ''}]}
+    verbs: {template: '{verbs_one}{verbs_list}'}
+    handler: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+    route: {template: '{name_prefix}{name}'}
+  id: {template: '{route}'}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, template: '{route_path}'}
+  - attribute: {name: methods, template: '{verbs}'}
+  confidence: declared
+
+- rule: route_attribute_handler
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\((?=(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"](?<name>[^''"]+)[''"])(?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    rattrs: {from: {enclosing: sf_class, capture: attrs}, join: '|', normalize: [{replace: '^[\s\S]*\|', with: ''}, {replace: '^(?![\s\S]*?(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\()[\s\S]*$', with: ''}, {replace: '^[\s\S]*?(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\(', with: ''}]}
+    prefix_pos: {template: '{rattrs}', normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    prefix_named: {template: '{rattrs}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    name_prefix: {template: '{rattrs}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_pos: {from: {capture: args}, normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_named: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    route_path: {template: '{prefix_pos}{prefix_named}{path_pos}{path_named}'}
+    verbs_one: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    verbs_list: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[', with: ''}, {replace: '\][\s\S]*$', with: ''}, {replace: '[''"\s]', with: ''}]}
+    verbs: {template: '{verbs_one}{verbs_list}'}
+    handler: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+    route: {template: '{name_prefix}{name}'}
+  id: {template: '{route}'}
+  emits:
+  - edge:
+      kind: symfony_handled_by
+      from: this_node
+      to: {template: '{handler}', types: [php.method], on_miss: unresolved}
+  confidence: declared
+
+- rule: route_attribute_unnamed
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\((?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:)(?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    rattrs: {from: {enclosing: sf_class, capture: attrs}, join: '|', normalize: [{replace: '^[\s\S]*\|', with: ''}, {replace: '^(?![\s\S]*?(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\()[\s\S]*$', with: ''}, {replace: '^[\s\S]*?(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\(', with: ''}]}
+    prefix_pos: {template: '{rattrs}', normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    prefix_named: {template: '{rattrs}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    name_prefix: {template: '{rattrs}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_pos: {from: {capture: args}, normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_named: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    route_path: {template: '{prefix_pos}{prefix_named}{path_pos}{path_named}'}
+    verbs_one: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    verbs_list: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[', with: ''}, {replace: '\][\s\S]*$', with: ''}, {replace: '[''"\s]', with: ''}]}
+    verbs: {template: '{verbs_one}{verbs_list}'}
+    handler: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+    route: {template: '{name_prefix}{ns}\{cls}_{fn}', normalize: [{replace: '\\', with: '_'}, {replace: '^_', with: ''}], case: lower}
+  id: {template: '{route}'}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, template: '{route_path}'}
+  - attribute: {name: methods, template: '{verbs}'}
+  confidence: inferred
+
+- rule: route_attribute_unnamed_handler
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\((?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:)(?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    rattrs: {from: {enclosing: sf_class, capture: attrs}, join: '|', normalize: [{replace: '^[\s\S]*\|', with: ''}, {replace: '^(?![\s\S]*?(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\()[\s\S]*$', with: ''}, {replace: '^[\s\S]*?(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\(', with: ''}]}
+    prefix_pos: {template: '{rattrs}', normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    prefix_named: {template: '{rattrs}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    name_prefix: {template: '{rattrs}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_pos: {from: {capture: args}, normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_named: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    route_path: {template: '{prefix_pos}{prefix_named}{path_pos}{path_named}'}
+    verbs_one: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    verbs_list: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[', with: ''}, {replace: '\][\s\S]*$', with: ''}, {replace: '[''"\s]', with: ''}]}
+    verbs: {template: '{verbs_one}{verbs_list}'}
+    handler: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+    route: {template: '{name_prefix}{ns}\{cls}_{fn}', normalize: [{replace: '\\', with: '_'}, {replace: '^_', with: ''}], case: lower}
+  id: {template: '{route}'}
+  emits:
+  - edge:
+      kind: symfony_handled_by
+      from: this_node
+      to: {template: '{handler}', types: [php.method], on_miss: unresolved}
+  confidence: inferred
+
+- rule: route_attribute_invokable
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\((?=(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"](?<name>[^''"]+)[''"])(?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+)[^{;]*\{(?=(?:(?!#\[\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\()[\s\S])*?\bfunction\s+__invoke\b)'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    path_pos: {from: {capture: args}, normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_named: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    route_path: {template: '{path_pos}{path_named}'}
+    verbs_one: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    verbs_list: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[', with: ''}, {replace: '\][\s\S]*$', with: ''}, {replace: '[''"\s]', with: ''}]}
+    verbs: {template: '{verbs_one}{verbs_list}'}
+    handler: {template: '{ns}\{cls}::__invoke', normalize: [{replace: '^\\', with: ''}]}
+    route: {template: '{name}'}
+  id: {template: '{route}'}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, template: '{route_path}'}
+  - attribute: {name: methods, template: '{verbs}'}
+  confidence: declared
+
+- rule: route_attribute_invokable_handler
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\((?=(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*[''"](?<name>[^''"]+)[''"])(?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+)[^{;]*\{(?=(?:(?!#\[\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\()[\s\S])*?\bfunction\s+__invoke\b)'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    path_pos: {from: {capture: args}, normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_named: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    route_path: {template: '{path_pos}{path_named}'}
+    verbs_one: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    verbs_list: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[', with: ''}, {replace: '\][\s\S]*$', with: ''}, {replace: '[''"\s]', with: ''}]}
+    verbs: {template: '{verbs_one}{verbs_list}'}
+    handler: {template: '{ns}\{cls}::__invoke', normalize: [{replace: '^\\', with: ''}]}
+    route: {template: '{name}'}
+  id: {template: '{route}'}
+  emits:
+  - edge:
+      kind: symfony_handled_by
+      from: this_node
+      to: {template: '{handler}', types: [php.method], on_miss: unresolved}
+  confidence: declared
+
+- rule: route_attribute_invokable_unnamed
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\((?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:)(?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+)[^{;]*\{(?=(?:(?!#\[\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\()[\s\S])*?\bfunction\s+__invoke\b)'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    path_pos: {from: {capture: args}, normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_named: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    route_path: {template: '{path_pos}{path_named}'}
+    verbs_one: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    verbs_list: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[', with: ''}, {replace: '\][\s\S]*$', with: ''}, {replace: '[''"\s]', with: ''}]}
+    verbs: {template: '{verbs_one}{verbs_list}'}
+    handler: {template: '{ns}\{cls}::__invoke', normalize: [{replace: '^\\', with: ''}]}
+    route: {template: '{ns}\{cls}___invoke', normalize: [{replace: '\\', with: '_'}, {replace: '^_', with: ''}], case: lower}
+  id: {template: '{route}'}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, template: '{route_path}'}
+  - attribute: {name: methods, template: '{verbs}'}
+  confidence: inferred
+
+- rule: route_attribute_invokable_unnamed_handler
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\((?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:)(?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+)[^{;]*\{(?=(?:(?!#\[\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\()[\s\S])*?\bfunction\s+__invoke\b)'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    path_pos: {from: {capture: args}, normalize: [{replace: '^(?!\s*[''"])[\s\S]*$', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    path_named: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpath\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    route_path: {template: '{path_pos}{path_named}'}
+    verbs_one: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"])[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    verbs_list: {from: {capture: args}, normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethods\s*:\s*\[', with: ''}, {replace: '\][\s\S]*$', with: ''}, {replace: '[''"\s]', with: ''}]}
+    verbs: {template: '{verbs_one}{verbs_list}'}
+    handler: {template: '{ns}\{cls}::__invoke', normalize: [{replace: '^\\', with: ''}]}
+    route: {template: '{ns}\{cls}___invoke', normalize: [{replace: '\\', with: '_'}, {replace: '^_', with: ''}], case: lower}
+  id: {template: '{route}'}
+  emits:
+  - edge:
+      kind: symfony_handled_by
+      from: this_node
+      to: {template: '{handler}', types: [php.method], on_miss: unresolved}
+  confidence: inferred
+

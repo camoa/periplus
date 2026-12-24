@@ -1,0 +1,146 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A decorator, @name, @a.b or @a.b(...), as a py_names_decorator edge from the class, function or
+# method it decorates, whose decorated_definition the structure rules map. A builtin decorator,
+# staticmethod, classmethod or property, makes no edge; structure/functions.yaml's method_role
+# marks the method. A decorator written another way, @x[0] or @(lambda f: f), makes nothing.
+# The map rules join each use, through its internal py.ref node, to what the name means in the
+# module that writes it, the module found through the user's py_defined_in edge (a module is its
+# own). A name whose first segment an import binds joins the bound target with the rest of the
+# name, x.C.m for C.m after from x import C, unresolved when no file defines it; a bound variable
+# joins when the name is bare. Else the name joins the module's own class, function, method or
+# variable of that dotted name. A bare name that is neither, nor a builtin, is unresolved under the
+# module, <module>.<name>. A dotted name whose first segment is neither, such as a parameter's
+# attribute, makes nothing. Inferred: the join reads names, not run-time values.
+rules:
+- rule: decorator_name
+  reads: file
+  in: [python_source]
+  match: {reference: decorator, name_child: identifier, filetype: python, where: [{name_matches: {child: identifier, pattern: '.+'}}], skip_names: [{table: builtins}]}
+  emits: [{edge: {kind: py_names_decorator, from: enclosing_declaration, to: {types: [py.ref]}}}]
+  confidence: declared
+- rule: decorator_dotted
+  reads: file
+  in: [python_source]
+  match: {reference: decorator, name_child: attribute, filetype: python, where: [{name_matches: {child: attribute, pattern: '(?s).+'}}]}
+  emits: [{edge: {kind: py_names_decorator, from: enclosing_declaration, to: {types: [py.ref]}}}]
+  confidence: declared
+- rule: decorator_call
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    whole_written: true
+    filetype: python
+    where: [{within: [decorator]}, {not_within: [argument_list]}]
+    skip_names: [{table: builtins}]
+  emits: [{edge: {kind: py_names_decorator, from: enclosing_declaration, to: {types: [py.ref]}}}]
+  confidence: declared
+- rule: decorated_by_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_decorator}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: py_decorated_by, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: decorated_by_imported_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_decorator}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+  emits: [{edge: {kind: py_decorated_by, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: decorated_by_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_decorator}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_decorated_by, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: decorated_by_local_class
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_decorator}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_decorated_by, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: decorated_by_local_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_decorator}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.variable::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_decorated_by, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: decorated_by_unresolved
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_decorator}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    unless:
+    - [{incoming_edge: py_contains}, {id_matches: '^py::'}]
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py::{mod}.{head}'}]
+    - [{node: 'py.class::{mod}.{head}'}]
+    - [{node: 'py.variable::{mod}.{head}'}]
+    - [{in_table: {table: builtins, capture: head}}]
+  emits: [{edge: {kind: py_decorated_by, from: this_node, to: {template: '{mod}.{head}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred

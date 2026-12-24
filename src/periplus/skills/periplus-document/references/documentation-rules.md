@@ -28,7 +28,7 @@ the conventions page is not read as documentation:
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.4.0
+  - php_basic@0.5.0
   - invoicing@0.1.0
 ```
 

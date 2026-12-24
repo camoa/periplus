@@ -1,0 +1,420 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A route a routes file declares: config/routes.yaml and each YAML file below config/routes, at
+# the top level or inside a when@<env> block. An entry with a path is a route named by its key, with
+# its path and methods as attributes; its controller, or defaults._controller, names the method
+# that handles it, Class::method, or an invokable class, whose __invoke handles it; its template,
+# or defaults.template, names the template it renders. An entry with a resource is an import of
+# other routes, named by its file and key, with the resource, type and prefix as attributes; the
+# routes it imports keep their own names and paths, without that prefix. A controller named by a
+# service id, service:method or service::method with a dot in the service, ends at an unresolved
+# method of that name. A controller of the framework, Symfony\...\TemplateController, ends at an
+# unknown boundary. A resource written as a mapping, {path: ..., namespace: ...}, is held as that
+# mapping. The when@dev, when@test and when@prod blocks are read; a block for another environment
+# is not.
+
+node_types:
+- name: symfony.route_import
+  description: "An import of routes in a routes file, as resource: ../src/Controller/ type: attribute, named by its file and key"
+  id_namespace: symfony.route_import
+
+edge_kinds:
+- kind: symfony_route_renders
+  cause: from
+  description: "the route renders that template directly, through the template key of a routes file"
+  from: symfony.route
+  to: symfony.template
+
+rules:
+- rule: yaml_route
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, from: {key: path}}
+  - attribute: {name: methods, from: {key: methods}}
+  confidence: declared
+
+- rule: yaml_route_controller
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  confidence: declared
+
+- rule: yaml_route_template
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: defaults.template}, type: symfony.template, on_miss: unresolved}}
+  confidence: declared
+
+- rule: yaml_route_import
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: '*', where: [{key: {name: resource, not_equals: null}}]}
+  id: {template: '{file_stem}:{key}'}
+  emits:
+  - node: {type: symfony.route_import}
+  - attribute: {name: resource, from: {key: resource}}
+  - attribute: {name: type, from: {key: type}}
+  - attribute: {name: prefix, from: {key: prefix}}
+  confidence: declared
+
+- rule: yaml_route_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, from: {key: path}}
+  - attribute: {name: methods, from: {key: methods}}
+  confidence: declared
+
+- rule: yaml_route_controller_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  confidence: declared
+
+- rule: yaml_route_template_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: defaults.template}, type: symfony.template, on_miss: unresolved}}
+  confidence: declared
+
+- rule: yaml_route_import_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: '*', where: [{key: {name: resource, not_equals: null}}]}
+  id: {template: '{file_stem}:{key}'}
+  emits:
+  - node: {type: symfony.route_import}
+  - attribute: {name: resource, from: {key: resource}}
+  - attribute: {name: type, from: {key: type}}
+  - attribute: {name: prefix, from: {key: prefix}}
+  confidence: declared
+
+- rule: yaml_route_dev
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, from: {key: path}}
+  - attribute: {name: methods, from: {key: methods}}
+  confidence: declared
+
+- rule: yaml_route_controller_dev
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  confidence: declared
+
+- rule: yaml_route_template_dev
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: defaults.template}, type: symfony.template, on_miss: unresolved}}
+  confidence: declared
+
+- rule: yaml_route_import_dev
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@dev.*', where: [{key: {name: resource, not_equals: null}}]}
+  id: {template: '{file_stem}:{key}'}
+  emits:
+  - node: {type: symfony.route_import}
+  - attribute: {name: resource, from: {key: resource}}
+  - attribute: {name: type, from: {key: type}}
+  - attribute: {name: prefix, from: {key: prefix}}
+  confidence: declared
+
+- rule: yaml_route_dev_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, from: {key: path}}
+  - attribute: {name: methods, from: {key: methods}}
+  confidence: declared
+
+- rule: yaml_route_controller_dev_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  confidence: declared
+
+- rule: yaml_route_template_dev_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: defaults.template}, type: symfony.template, on_miss: unresolved}}
+  confidence: declared
+
+- rule: yaml_route_import_dev_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@dev.*', where: [{key: {name: resource, not_equals: null}}]}
+  id: {template: '{file_stem}:{key}'}
+  emits:
+  - node: {type: symfony.route_import}
+  - attribute: {name: resource, from: {key: resource}}
+  - attribute: {name: type, from: {key: type}}
+  - attribute: {name: prefix, from: {key: prefix}}
+  confidence: declared
+
+- rule: yaml_route_test
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, from: {key: path}}
+  - attribute: {name: methods, from: {key: methods}}
+  confidence: declared
+
+- rule: yaml_route_controller_test
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  confidence: declared
+
+- rule: yaml_route_template_test
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: defaults.template}, type: symfony.template, on_miss: unresolved}}
+  confidence: declared
+
+- rule: yaml_route_import_test
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@test.*', where: [{key: {name: resource, not_equals: null}}]}
+  id: {template: '{file_stem}:{key}'}
+  emits:
+  - node: {type: symfony.route_import}
+  - attribute: {name: resource, from: {key: resource}}
+  - attribute: {name: type, from: {key: type}}
+  - attribute: {name: prefix, from: {key: prefix}}
+  confidence: declared
+
+- rule: yaml_route_test_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, from: {key: path}}
+  - attribute: {name: methods, from: {key: methods}}
+  confidence: declared
+
+- rule: yaml_route_controller_test_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  confidence: declared
+
+- rule: yaml_route_template_test_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: defaults.template}, type: symfony.template, on_miss: unresolved}}
+  confidence: declared
+
+- rule: yaml_route_import_test_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@test.*', where: [{key: {name: resource, not_equals: null}}]}
+  id: {template: '{file_stem}:{key}'}
+  emits:
+  - node: {type: symfony.route_import}
+  - attribute: {name: resource, from: {key: resource}}
+  - attribute: {name: type, from: {key: type}}
+  - attribute: {name: prefix, from: {key: prefix}}
+  confidence: declared
+
+- rule: yaml_route_prod
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, from: {key: path}}
+  - attribute: {name: methods, from: {key: methods}}
+  confidence: declared
+
+- rule: yaml_route_controller_prod
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  confidence: declared
+
+- rule: yaml_route_template_prod
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: defaults.template}, type: symfony.template, on_miss: unresolved}}
+  confidence: declared
+
+- rule: yaml_route_import_prod
+  reads: file
+  in: [symfony_config]
+  match: {file: routes, filetype: yaml, each: 'when@prod.*', where: [{key: {name: resource, not_equals: null}}]}
+  id: {template: '{file_stem}:{key}'}
+  emits:
+  - node: {type: symfony.route_import}
+  - attribute: {name: resource, from: {key: resource}}
+  - attribute: {name: type, from: {key: type}}
+  - attribute: {name: prefix, from: {key: prefix}}
+  confidence: declared
+
+- rule: yaml_route_prod_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - node: {type: symfony.route}
+  - attribute: {name: path, from: {key: path}}
+  - attribute: {name: methods, from: {key: methods}}
+  confidence: declared
+
+- rule: yaml_route_controller_prod_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?!Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unresolved}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unknown_boundary}}
+  - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: defaults._controller}, pattern: '^\\?(?=Symfony\\)(?<c>(?:(?!::)[^:])+)$', template: '{c}::__invoke', type: php.method, on_miss: unknown_boundary}}
+  confidence: declared
+
+- rule: yaml_route_template_prod_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
+  - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: defaults.template}, type: symfony.template, on_miss: unresolved}}
+  confidence: declared
+
+- rule: yaml_route_import_prod_dir
+  reads: file
+  in: [symfony_routes]
+  match: {file: '*', filetype: yaml, each: 'when@prod.*', where: [{key: {name: resource, not_equals: null}}]}
+  id: {template: '{file_stem}:{key}'}
+  emits:
+  - node: {type: symfony.route_import}
+  - attribute: {name: resource, from: {key: resource}}
+  - attribute: {name: type, from: {key: type}}
+  - attribute: {name: prefix, from: {key: prefix}}
+  confidence: declared
+

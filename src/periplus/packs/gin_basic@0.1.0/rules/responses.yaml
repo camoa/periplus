@@ -1,0 +1,62 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Responses. A call of one of the *gin.Context methods that writes a response, as c.JSON,
+# c.HTML, c.String, c.Redirect or c.AbortWithStatusJSON, in a function or method whose parameter
+# c is a *gin.Context, or in a function literal that takes one, gives that function, method or
+# literal a gin_responds edge to the boundary node of that method, as
+# github.com/gin-gonic/gin.Context.JSON. A call on a Context held any other way, as a struct
+# field, is not read.
+node_types:
+- name: gin.response
+  description: "internal: a call of a response method on a *gin.Context parameter, <file>:<line>|<method>"
+  id_namespace: gin.response
+  internal: true
+
+edge_kinds:
+- kind: gin_responds
+  cause: from
+  description: "the function, method or function literal writes the response with that gin.Context method, as Context.JSON"
+  from: [go.function, go.method, go.func_literal]
+  to: go.method
+
+rules:
+# A function literal that takes a *gin.Context is the function its responses, renders and binds
+# are written in, not the function around it.
+- rule: context_literal
+  reads: file
+  in: [go_source]
+  match: {declaration: func_literal, name_child: parameters, body_child: body, filetype: go, where: [{name_matches: '(?s)\(.*\*\s*gin\.Context\b.*\)'}]}
+  id: {from: go_file, template: '{go_file}:{line}'}
+  emits: [{node: {type: go.func_literal}}]
+  confidence: declared
+- rule: response
+  reads: file
+  in: [go_source]
+  match: &response
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?<recv>[A-Za-z_]\w*)\.(?:HTML|IndentedJSON|SecureJSON|JSONP|JSON|AsciiJSON|PureJSON|XML|PDF|YAML|TOML|ProtoBuf|BSON|String|Redirect|Data|DataFromReader|File|FileFromFS|FileAttachment|SSEvent|Stream|Negotiate|Render|Status|AbortWithStatus|AbortWithStatusJSON|AbortWithStatusPureJSON|AbortWithError)'
+    - within: &context_param
+      - {type: function_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*\s*gin\.Context\b.*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*\s*gin\.Context\b.*'}}
+      - {type: func_literal, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*\s*gin\.Context\b.*'}}
+  id: &response_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}', normalize: [{replace: '\|[A-Za-z_]\w*\.', with: '|'}]}
+  emits: [{node: {type: gin.response}}]
+  confidence: declared
+- rule: response_in
+  reads: file
+  in: [go_source]
+  match: *response
+  id: *response_id
+  emits: [{edge: {kind: gin_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: responds
+  reads: map
+  match:
+    node_type: gin.response
+    where: [{id_matches: '^gin\.response::[^|]+\|(?<method>[A-Za-z]+)$'}]
+    follow: [{edge: gin_call_in}]
+  emits: [{edge: {kind: gin_responds, from: matched_node, to: {template: 'github.com/gin-gonic/gin.Context.{method}', type: go.method, on_miss: unresolved}}}]
+  confidence: inferred

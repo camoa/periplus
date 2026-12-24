@@ -1,0 +1,139 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# HTML templates. Each .html, .tmpl, .tpl or .gohtml file below a templates folder at any depth
+# is a gin.template named by its file name, as html/template's ParseGlob and ParseFiles name it,
+# and each {{define "name"}} in one is a gin.template of that name. c.HTML(code, "name", obj)
+# in a function, method or function literal whose parameter c is a *gin.Context gives it a gin_renders
+# edge to the template of that name, unresolved when no template file holds it. Each
+# LoadHTMLGlob, LoadHTMLFiles and LoadHTMLFS call gives the function around it a
+# gin_loads_templates edge to the pattern or file its first text literal names.
+node_types:
+- name: gin.template
+  description: "an HTML template, named by its file name or by a {{define}} in it, as c.HTML names it"
+  id_namespace: gin.template
+- name: gin.template_pattern
+  description: "a glob or a file a LoadHTMLGlob, LoadHTMLFiles or LoadHTMLFS call names, as written"
+  id_namespace: gin.template_pattern
+- name: gin.load
+  description: "internal: a LoadHTMLGlob, LoadHTMLFiles or LoadHTMLFS call and the pattern it writes, <file>:<line>|<pattern>"
+  id_namespace: gin.load
+  internal: true
+- name: gin.render
+  description: "internal: a c.HTML call and the template name it writes, <file>:<line>|<name>"
+  id_namespace: gin.render
+  internal: true
+
+edge_kinds:
+- kind: gin_renders
+  cause: from
+  description: "the function, method or function literal renders that template with c.HTML"
+  from: [go.function, go.method, go.func_literal]
+  to: gin.template
+- kind: gin_loads_templates
+  cause: from
+  description: "the function, method or function literal loads the templates that glob or file names"
+  from: [go.function, go.method, go.func_literal]
+  to: gin.template_pattern
+- kind: gin_call_in
+  cause: none
+  description: "internal step: the call is written in that function, method or function literal"
+  from: [gin.render, gin.load, gin.response, gin.bind]
+  to: [go.function, go.method, go.func_literal]
+
+rules:
+- rule: template_html
+  reads: file
+  in: [gin_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{gin_template_file}'}
+  emits: [{node: {type: gin.template}}]
+  confidence: declared
+- rule: template_file
+  reads: file
+  in: [gin_templates]
+  match: {file: '**', filetype: gin_template}
+  id: {template: '{gin_template_file}'}
+  emits: [{node: {type: gin.template}}]
+  confidence: declared
+- rule: template_define_html
+  reads: file
+  in: [gin_templates]
+  match: {file: '**', filetype: wp_html, text: '\{\{-?\s*define\s+"(?<name>[^"]+)"'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: gin.template}}]
+  confidence: declared
+- rule: template_define
+  reads: file
+  in: [gin_templates]
+  match: {file: '**', filetype: gin_template, text: '\{\{-?\s*define\s+"(?<name>[^"]+)"'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: gin.template}}]
+  confidence: declared
+
+- rule: render
+  reads: file
+  in: [go_source]
+  match: &render
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?<recv>[A-Za-z_]\w*)\.HTML'
+    - within: &context_param
+      - {type: function_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*\s*gin\.Context\b.*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*\s*gin\.Context\b.*'}}
+      - {type: func_literal, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*\s*gin\.Context\b.*'}}
+    each: {child: arguments, of: [interpreted_string_literal], pattern: '"(?<template>[^"\\]+)"'}
+  id: &render_id {from: go_file, template: '{go_file}:{line}|{template}'}
+  emits: [{node: {type: gin.render}}]
+  confidence: declared
+- rule: render_in
+  reads: file
+  in: [go_source]
+  match: *render
+  id: *render_id
+  emits: [{edge: {kind: gin_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: renders
+  reads: map
+  match:
+    node_type: gin.render
+    where: [{id_matches: '^gin\.render::[^|]+\|(?<template>.+)$'}]
+    follow: [{edge: gin_call_in}]
+  emits: [{edge: {kind: gin_renders, from: matched_node, to: {template: '{template}', type: gin.template, on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: load
+  reads: file
+  in: [go_source]
+  match: &load
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:LoadHTMLGlob|LoadHTMLFiles|LoadHTMLFS)'}]
+    each: {child: arguments, of: [interpreted_string_literal, raw_string_literal], pattern: '["`](?<pattern>[^"`\\]+)["`]'}
+  id: &load_id {from: go_file, template: '{go_file}|{pattern}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: gin.template_pattern}}]
+  confidence: declared
+- rule: load_site
+  reads: file
+  in: [go_source]
+  match: *load
+  id: &load_site_id {from: go_file, template: '{go_file}:{line}|{pattern}'}
+  emits: [{node: {type: gin.load}}]
+  confidence: declared
+- rule: load_in
+  reads: file
+  in: [go_source]
+  match: *load
+  id: *load_site_id
+  emits: [{edge: {kind: gin_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: loads
+  reads: map
+  match:
+    node_type: gin.load
+    where: [{id_matches: '^gin\.load::[^|]+\|(?<pattern>.+)$'}]
+    follow: [{edge: gin_call_in}]
+  emits: [{edge: {kind: gin_loads_templates, from: matched_node, to: {template: '{pattern}', type: gin.template_pattern}}}]
+  confidence: declared

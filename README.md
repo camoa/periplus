@@ -415,14 +415,16 @@ What the map holds depends on the rutters loaded. A rutter is one of three kinds
 [Bundled rutters](docs/rutters.md) says what each maps, what job it does and what it depends on.
 
 - **Ships with the package**, and loads by its pin alone:
-  - Languages and file types: `php_basic`, `js_basic`, `go_basic`, `typescript`, `react`,
-    `nextjs`, `yaml_basic` and `twig_basic`.
+  - Languages and file types: `php_basic`, `js_basic`, `go_basic`, `python_basic`, `typescript`,
+    `react`, `nextjs`, `yaml_basic` and `twig_basic`.
   - Drupal: `drupal_basic`, `drupal_js_basic` and `drupal_more`, plus 16 rutters for contributed
     modules, each pinned beside `drupal_basic` when the site uses that module.
-  - Laravel: `laravel_basic`.
+  - Other PHP frameworks: `laravel_basic`, `symfony_basic` and `wordpress_basic`.
+  - Python frameworks: `django_basic`, `flask_basic` and `fastapi_basic`.
+  - Go frameworks: `nethttp_basic`, `gin_basic` and `echo_basic`.
 - **An example in the repository:** `python_text`, `typer_text` and `speckitty`, in
   `examples/second-stack/packs`. Copy one into `.periplus/packs`, or name its folder under
-  `pack_paths`, then pin it. Python is not read out of the box.
+  `pack_paths`, then pin it.
 - **Any other stack:** write a rutter, as [Write a rutter](#write-a-rutter) shows.
 
 What each release added is in the [changelog](CHANGELOG.md). `periplus upgrade` refreshes the

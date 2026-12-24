@@ -1,0 +1,180 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Templates. Each file below a templates folder is a django.template, an .html file through the
+# _html twin of each rule, named as a loader finds it:
+# its path below the first templates folder of its path, as shop/product_list.html. The
+# {% extends %} and {% include %} tags that name a template in quotes give django_extends and
+# django_includes_template, unresolved when no templates folder holds it; a tag that names a
+# variable gives nothing. A tag inside {# #} or {% comment %} gives nothing.
+# The Python that renders a template: render(request, 'x'), render_to_response('x'),
+# TemplateResponse(request, 'x'), SimpleTemplateResponse('x'), render_to_string('x'),
+# get_template('x') and loader.* of these, each with the template as a string literal, from the
+# function or method around the call; template_name='x' given to any call, such as
+# TemplateView.as_view(template_name='x'), from the URL pattern around it, or from the module
+# outside one. A template named by a variable, a list as select_template(['a', 'b']) takes, or a
+# keyword argument outside a URL pattern gives nothing; a template_name class attribute is read
+# by class_templates below.
+node_types:
+
+- name: django.template
+  description: "a template file below a templates folder, named by its path below it, as render() and {% extends %} name it"
+  id_namespace: django.template
+
+- name: django.template_attr
+  description: "internal: a class's template_name attribute, <class>|<value as written>, joined by template_name_joins"
+  id_namespace: django.template_attr
+  internal: true
+
+edge_kinds:
+
+- kind: django_extends
+  cause: from
+  description: "the template extends that template, {% extends 'base.html' %}"
+  from: django.template
+  to: django.template
+
+- kind: django_includes_template
+  cause: from
+  description: "the template includes that template, {% include 'nav.html' %}"
+  from: django.template
+  to: django.template
+
+- kind: django_renders
+  cause: from
+  description: "the function, method or class renders that template: render(), TemplateResponse(), render_to_string(), get_template() or a template_name attribute"
+  from: [py.module, py.class, py.function, py.method]
+  to: django.template
+
+- kind: django_url_renders
+  cause: from
+  description: "the URL pattern renders that template, as template_name= given to its view"
+  from: django.url_pattern
+  to: django.template
+
+rules:
+
+- rule: template
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: django_template}
+  id: {template: '{template}'}
+  emits: [{node: {type: django.template}}]
+  confidence: declared
+
+- rule: template_html
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{template}'}
+  emits: [{node: {type: django.template}}]
+  confidence: declared
+
+- rule: template_extends
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: django_template, text: '\{%-?\s*extends\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{template}'}
+  emits: [{edge: {kind: django_extends, from: this_node, to: {template: '{name}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_extends_html
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: wp_html, text: '\{%-?\s*extends\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{template}'}
+  emits: [{edge: {kind: django_extends, from: this_node, to: {template: '{name}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_include
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: django_template, text: '\{%-?\s*include\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{template}'}
+  emits: [{edge: {kind: django_includes_template, from: this_node, to: {template: '{name}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+# render(request, 'x') and TemplateResponse(request, 'x'): the template is the second argument.
+- rule: template_include_html
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: wp_html, text: '\{%-?\s*include\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{template}'}
+  emits: [{edge: {kind: django_includes_template, from: this_node, to: {template: '{name}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+# render(request, 'x') and TemplateResponse(request, 'x'): the template is the second argument.
+- rule: render_call
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: {child: function, pattern: '(?:(?:django\.)?shortcuts\.)?render|(?:(?:django\.)?template\.)?(?:response\.)?TemplateResponse'}}]
+  emits: [{edge: {kind: django_renders, from: enclosing_declaration, to: {from: {argument: 1}, types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+# render_to_string('x'), get_template('x'), the removed render_to_response('x') and
+# SimpleTemplateResponse('x'): the template is the first argument.
+- rule: render_first_argument
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: {child: function, pattern: '(?:(?:django\.)?template\.)?(?:loader\.)?(?:render_to_string|get_template)|(?:(?:django\.)?shortcuts\.)?render_to_response|(?:(?:django\.)?template\.)?(?:response\.)?SimpleTemplateResponse'}}]
+  emits: [{edge: {kind: django_renders, from: enclosing_declaration, to: {from: {argument: 0}, types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+# The template given by keyword to any of the calls above: render(request, template_name='x'),
+# TemplateResponse(request, template='x'), render_to_string(template_name='x').
+- rule: render_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: keyword_argument
+    name_child: name
+    filetype: python
+    where:
+    - {name_matches: {child: name, pattern: 'template_name|template'}}
+    - {within: [{type: call, field: arguments, with: {field: function, text: '(?:(?:django\.)?shortcuts\.)?render(?:_to_response)?|(?:(?:django\.)?template\.)?(?:response\.)?(?:Simple)?TemplateResponse|(?:(?:django\.)?template\.)?(?:loader\.)?(?:render_to_string|get_template)'}}]}
+    each: {child: value, of: [string], pattern: '[rR]?["''](?<tpl>[^"''\\]+)["'']'}
+  emits: [{edge: {kind: django_renders, from: enclosing_declaration, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+# template_name='x' inside a URL pattern's call, as TemplateView.as_view(template_name='x').
+- rule: url_template_name
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<![\w.])template_name\s*=\s*(?<q>["''])(?<tpl>[^"''\\\n]+)(?P=q)'
+  values:
+    joined: {from: {enclosing: url_call, capture: route}}
+    fn_in: {from: {enclosing: url_call, capture: fn}, join: '|'}
+    inner: {template: '{fn_in}|/{joined}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^[\w|]*\|', with: ''}]}
+  id: {template: '{module}:{inner}'}
+  emits: [{edge: {kind: django_url_renders, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+# template_name = 'x' in a class body, as a generic view sets it: an internal node under the
+# class, <class>|'x', joined to the template by the map rule after it.
+- rule: class_template_name
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{within: [class_definition]}, {not_within: [function_definition]}, {name_matches: {child: left, pattern: 'template_name'}}]}
+  id: {from: [enclosing_type, right], template: '{enclosing_type}|{right}'}
+  emits: [{node: {type: django.template_attr}}]
+  confidence: declared
+
+- rule: class_renders_template
+  reads: map
+  match:
+    node_type: django.template_attr
+    where: [{id_matches: '^django\.template_attr::(?<cls>[^|]+)\|[rR]?(?<q>["''])(?<tpl>[^"''\\]+)(?P=q)$'}]
+    follow:
+    - {node: 'py.class::{cls}'}
+  emits: [{edge: {kind: django_renders, from: matched_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared

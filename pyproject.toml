@@ -68,11 +68,12 @@ dev = [
   # jsonschema ships no py.typed, so mypy strict reports import-untyped without these stubs.
   "types-jsonschema==4.26.0.20260518",
   "pytest-cov==7.1.0",
-  # The grammars the bundled rutters php_basic, go_basic and js_basic pin, so the suite maps
-  # with them and never downloads one.
+  # The grammars the bundled rutters php_basic, go_basic, js_basic and python_basic pin, so the
+  # suite maps with them and never downloads one.
   "tree-sitter-php==0.24.1",
   "tree-sitter-go==0.25.0",
   "tree-sitter-javascript==0.25.0",
+  "tree-sitter-python==0.25.0",
 ]
 
 [project.scripts]

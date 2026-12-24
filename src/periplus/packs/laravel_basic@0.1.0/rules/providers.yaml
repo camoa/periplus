@@ -1,0 +1,64 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A service provider bootstrap/providers.php lists, X::class, resolved through the file's use
+# statements; a provider in the providers folder also gets an implemented_by edge to its class
+# (roles.yaml), one from a package gets none. And what a provider binds in the service container: $this->app->bind(A::class, B::class)
+# and singleton, scoped, instance and their If forms, on $this->app or app(). The bound name and
+# the class given for it are read from the parse tree; a text name, bind('x', ...), a closure or a
+# variable gives no edge and goes under skipped.
+
+edge_kinds:
+- kind: laravel_binds
+  cause: from
+  description: "the function or method binds that class or interface in the service container, the first argument of bind, singleton, scoped or instance"
+  from: [php.function, php.method]
+  to: php.class_like
+- kind: laravel_binds_concrete
+  cause: from
+  description: "the function or method gives that class for a binding, the second argument of bind, singleton or scoped, written Name::class"
+  from: [php.function, php.method]
+  to: php.class_like
+
+rules:
+
+- rule: provider_listed
+  reads: file
+  in: [laravel_bootstrap]
+  match: {file: providers, filetype: php_text, text: '(?<class>\\?\w+(?:\\\w+)*)::class'}
+  id: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\'}
+  emits: [{node: {type: laravel.provider}}]
+  confidence: declared
+
+- rule: container_binds
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?:bind|singleton|scoped|instance)(?:If)?'
+    - name_matches: {child: object, pattern: '\$this->app|app\(\)'}
+  emits:
+  - edge:
+      kind: laravel_binds
+      from: enclosing_declaration
+      to: {from: {argument: 0, qualified: true}, types: [php.class_like], on_miss: unresolved}
+  confidence: declared
+
+- rule: container_binds_concrete
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?:bind|singleton|scoped)(?:If)?'
+    - name_matches: {child: object, pattern: '\$this->app|app\(\)'}
+  emits:
+  - edge:
+      kind: laravel_binds_concrete
+      from: enclosing_declaration
+      to: {from: {argument: 1, qualified: true}, types: [php.class_like], on_miss: unresolved}
+  confidence: declared

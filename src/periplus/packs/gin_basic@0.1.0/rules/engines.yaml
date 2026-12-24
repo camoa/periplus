@@ -1,0 +1,78 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Engines and the variables that hold them. Each call of gin.New() or gin.Default() is a
+# gin.engine named <file>:<line>, with the constructor as gin_constructor. A local variable that
+# one is assigned to, r := gin.Default() or var r = gin.New() in a function or method, is an
+# internal gin.engine_var, <file>:<line>|<variable>, joined to the engine of its line. The
+# receiver joins (receivers.yaml) find an engine by that variable's name in the same function.
+node_types:
+- name: gin.engine
+  description: "a Gin engine, made by gin.New() or gin.Default(), named <file>:<line> in the id namespace gin.router it shares with groups"
+  id_namespace: gin.router
+- name: gin.engine_var
+  description: "internal: a local variable assigned gin.New() or gin.Default(), <file>:<line>|<variable>"
+  id_namespace: gin.engine_var
+  internal: true
+
+edge_kinds:
+- kind: gin_var_in
+  cause: none
+  description: "internal step: the variable is declared in that function or method"
+  from: [gin.engine_var, gin.group_var]
+  to: [go.function, go.method]
+
+attributes:
+- {name: gin_constructor, on: [gin.engine], description: "the function that made the engine, New or Default; Default also installs the Logger and Recovery middleware"}
+
+rules:
+- rule: engine_new
+  reads: file
+  in: [go_source]
+  match: &engine_new {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: 'gin\.New'}]}
+  id: &engine_id {from: go_file, template: '{go_file}:{line}'}
+  emits: [{node: {type: gin.engine}}, {attribute: {name: gin_constructor, template: New}}]
+  confidence: declared
+- rule: engine_default
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: 'gin\.Default'}]}
+  id: *engine_id
+  emits: [{node: {type: gin.engine}}, {attribute: {name: gin_constructor, template: Default}}]
+  confidence: declared
+
+- rule: engine_var
+  reads: file
+  in: [go_source]
+  match: &engine_var
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*'}, {name_matches: {child: right, pattern: '(?s)\s*gin\.(?:New|Default)\(.*'}}, {within: [function_declaration, method_declaration]}]
+  id: &var_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: gin.engine_var}}]
+  confidence: declared
+- rule: engine_var_in
+  reads: file
+  in: [go_source]
+  match: *engine_var
+  id: *var_id
+  emits: [{edge: {kind: gin_var_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: engine_var_spec
+  reads: file
+  in: [go_source]
+  match: &engine_var_spec
+    declaration: var_spec
+    name_child: name
+    filetype: go
+    where: [{name_matches: {child: value, pattern: '(?s)\s*gin\.(?:New|Default)\(.*'}}, {within: [function_declaration, method_declaration]}]
+  id: *var_id
+  emits: [{node: {type: gin.engine_var}}]
+  confidence: declared
+- rule: engine_var_spec_in
+  reads: file
+  in: [go_source]
+  match: *engine_var_spec
+  id: *var_id
+  emits: [{edge: {kind: gin_var_in, from: this_node, to: enclosing_class}}]
+  confidence: declared

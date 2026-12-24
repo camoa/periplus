@@ -1,0 +1,137 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Middleware classes. x.add_middleware(C, ...) gives fastapi_adds_middleware from the application
+# or router x, one the calling module or function assigns, to the class C names, through the
+# module's imports or its own classes, unresolved where no file defines it; Starlette's and
+# FastAPI's middleware end at their boundary nodes. Middleware(C, ...) inside the middleware= list
+# of a module-level FastAPI(...) call gives the edge from that application.
+node_types:
+
+- name: fastapi.middleware_ref
+  description: "internal: an add_middleware() call as written, <object>|<class>"
+  id_namespace: fastapi.middleware_ref
+  internal: true
+
+- name: fastapi.middleware_class_ref
+  description: "internal: the class a Middleware() entry of FastAPI(middleware=[...]) names, as written"
+  id_namespace: fastapi.middleware_class_ref
+  internal: true
+
+edge_kinds:
+
+- kind: fastapi_adds_middleware
+  cause: from
+  description: "the application or router runs that middleware class around each request: add_middleware(C) or middleware=[Middleware(C)]"
+  from: fastapi.scaffold
+  to: py.name
+
+- kind: fastapi_names_middleware
+  cause: from
+  description: "internal step: the code adds the middleware written so"
+  from: py.name
+  to: fastapi.middleware_ref
+
+- kind: fastapi_scaffold_names_middleware
+  cause: from
+  description: "internal step: the application lists the middleware written so"
+  from: fastapi.scaffold
+  to: fastapi.middleware_class_ref
+
+rules:
+
+- rule: add_middleware
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*)\.add_middleware'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:middleware_class\s*=\s*)?(?<cls>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:,.*)?\)'}}
+  emits: [{edge: {kind: fastapi_names_middleware, from: enclosing_declaration, to: {template: '{owner}|{cls}', types: [fastapi.middleware_ref]}}}]
+  confidence: declared
+
+- rule: app_middleware_entry
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])(?:[A-Za-z_]\w*\.)*Middleware\(\s*(?<cls>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'}
+  values:
+    scaffold: {from: {enclosing: fastapi_app_call, capture: var}}
+  id: {template: '{module}.{scaffold}'}
+  emits: [{edge: {kind: fastapi_scaffold_names_middleware, from: this_node, to: {template: '{cls}', types: [fastapi.middleware_class_ref]}}}]
+  confidence: declared
+
+# The joins, from the application or router <scope>.<object>: scope is the module or function
+# that assigns it, mod the module; the call is one scope makes on object.
+- rule: adds_middleware_imported
+  reads: map
+  match:
+    node_type: fastapi.scaffold
+    where: [&scaffold {id_matches: '^fastapi\.scaffold::(?<scope>.+)\.(?<owner>[A-Za-z_]\w*)$'}]
+    follow:
+    - &scope {node: 'py::{scope}'}
+    - {try: [{edge: py_defined_in}]}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - *scope
+    - {edge: fastapi_names_middleware}
+    - {place: edge}
+    - &middleware {id_matches: '^fastapi\.middleware_ref::{owner}\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - &target {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: fastapi_adds_middleware, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: adds_middleware_local
+  reads: map
+  match:
+    node_type: fastapi.scaffold
+    where: [*scaffold]
+    follow:
+    - *scope
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *scope
+    - {edge: fastapi_names_middleware}
+    - {place: edge}
+    - *middleware
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_adds_middleware, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: listed_middleware_imported
+  reads: map
+  match:
+    node_type: fastapi.scaffold
+    where: [*scaffold]
+    follow:
+    - {edge: fastapi_created_in}
+    - *module
+    - &self {node: 'fastapi.scaffold::{scope}.{owner}'}
+    - {edge: fastapi_scaffold_names_middleware}
+    - {place: edge}
+    - &listed {id_matches: '^fastapi\.middleware_class_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *target
+  emits: [{edge: {kind: fastapi_adds_middleware, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: listed_middleware_local
+  reads: map
+  match:
+    node_type: fastapi.scaffold
+    where: [*scaffold]
+    follow:
+    - {edge: fastapi_created_in}
+    - *module
+    - *self
+    - {edge: fastapi_scaffold_names_middleware}
+    - {place: edge}
+    - *listed
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_adds_middleware, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.class], on_miss: unresolved}}}]
+  confidence: inferred

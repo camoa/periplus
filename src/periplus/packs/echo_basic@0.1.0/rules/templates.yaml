@@ -1,0 +1,202 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Templates and the renderer. Each .html file below a templates folder at any depth is an
+# echo.template named by its file name, as html/template's ParseGlob and ParseFiles name it, and
+# each {{define "name"}} in one is an echo.template of that name. In a function or method that sets
+# x.Renderer, or inside an echo.TemplateRenderer{...} literal, template.New("name") makes an
+# echo.template of that name, and each ParseGlob, ParseFiles or ParseFS call gives the function an
+# echo_loads_templates edge to each pattern or file its text literals name. c.Render(code, "name",
+# data), c an echo.Context parameter, gives the function, method or function literal around it an
+# echo_renders edge to the template of that name, unresolved when no template holds it.
+# x.Renderer = &T{...} or T{...}, x a local that holds an instance, gives the instance an
+# echo_renderer edge to T, of the same package, or pkg.T under the import path pkg binds, as
+# echo.TemplateRenderer.
+node_types:
+- name: echo.template
+  description: "an HTML template, named by its file name, by a {{define}} in it, or by template.New(\"name\") where a renderer is set, as c.Render names it"
+  id_namespace: echo.template
+- name: echo.template_pattern
+  description: "a glob or a file a ParseGlob, ParseFiles or ParseFS call names where a renderer is set, as written"
+  id_namespace: echo.template_pattern
+- name: echo.load
+  description: "internal: a ParseGlob, ParseFiles or ParseFS call and a pattern it writes, <file>:<line>|<pattern>"
+  id_namespace: echo.load
+  internal: true
+- name: echo.render
+  description: "internal: a c.Render call and the template name it writes, <file>:<line>|<name>"
+  id_namespace: echo.render
+  internal: true
+- name: echo.renderer_set
+  description: "internal: an x.Renderer = T{...} assignment, <package>|<file>:<line>|<variable>|<type>"
+  id_namespace: echo.renderer_set
+  internal: true
+
+edge_kinds:
+- kind: echo_renders
+  cause: from
+  description: "the function, method or function literal renders that template with c.Render"
+  from: [go.function, go.method, go.func_literal]
+  to: echo.template
+- kind: echo_loads_templates
+  cause: from
+  description: "the function, method or function literal loads the templates that glob or file names"
+  from: [go.function, go.method, go.func_literal]
+  to: echo.template_pattern
+- kind: echo_renderer
+  cause: from
+  description: "the instance renders c.Render calls with a value of that type, set as its Renderer"
+  from: echo.instance
+  to: go.struct
+- kind: echo_call_in
+  cause: none
+  description: "internal step: the call or assignment is written in that function, method or function literal"
+  from: [echo.render, echo.load, echo.response, echo.bind, echo.renderer_set]
+  to: [go.function, go.method, go.func_literal]
+
+rules:
+- rule: template_html
+  reads: file
+  in: [echo_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{echo_template_file}'}
+  emits: [{node: {type: echo.template}}]
+  confidence: declared
+- rule: template_define
+  reads: file
+  in: [echo_templates]
+  match: {file: '**', filetype: wp_html, text: '\{\{-?\s*define\s+"(?<name>[^"]+)"'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: echo.template}}]
+  confidence: declared
+
+# Where a renderer is set: a function or method whose body sets x.Renderer, or a
+# TemplateRenderer literal.
+- rule: template_new
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: 'template\.New'
+    - within: &renderer_place
+      - {type: function_declaration, field: body, with: {field: body, text: '(?s).*\.Renderer\s*=[^=].*'}}
+      - {type: method_declaration, field: body, with: {field: body, text: '(?s).*\.Renderer\s*=[^=].*'}}
+      - {type: composite_literal, field: body, with: {field: type, text: '(?:echo\.)?TemplateRenderer'}}
+    each: {child: arguments, of: [interpreted_string_literal], pattern: '"(?<template>[^"\\]+)"'}
+  id: {from: go_file, template: '{go_file}|{template}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: echo.template}}]
+  confidence: declared
+
+- rule: load
+  reads: file
+  in: [go_source]
+  match: &load
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)*(?:ParseGlob|ParseFiles|ParseFS)'}, {within: *renderer_place}]
+    each: {child: arguments, of: [interpreted_string_literal, raw_string_literal], pattern: '["`](?<pattern>[^"`\\]+)["`]'}
+  id: {from: go_file, template: '{go_file}|{pattern}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: echo.template_pattern}}]
+  confidence: declared
+- rule: load_site
+  reads: file
+  in: [go_source]
+  match: *load
+  id: &load_site_id {from: go_file, template: '{go_file}:{line}|{pattern}'}
+  emits: [{node: {type: echo.load}}]
+  confidence: declared
+- rule: load_in
+  reads: file
+  in: [go_source]
+  match: *load
+  id: *load_site_id
+  emits: [{edge: {kind: echo_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: loads
+  reads: map
+  match:
+    node_type: echo.load
+    where: [{id_matches: '^echo\.load::[^|]+\|(?<pattern>.+)$'}]
+    follow: [{edge: echo_call_in}]
+  emits: [{edge: {kind: echo_loads_templates, from: matched_node, to: {template: '{pattern}', type: echo.template_pattern}}}]
+  confidence: declared
+
+- rule: render
+  reads: file
+  in: [go_source]
+  match: &render
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?<recv>[A-Za-z_]\w*)\.Render'
+    - within: &context_param
+      - {type: function_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+      - {type: func_literal, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+    each: {child: arguments, of: [interpreted_string_literal], pattern: '"(?<template>[^"\\]+)"'}
+  id: &render_id {from: go_file, template: '{go_file}:{line}|{template}'}
+  emits: [{node: {type: echo.render}}]
+  confidence: declared
+- rule: render_in
+  reads: file
+  in: [go_source]
+  match: *render
+  id: *render_id
+  emits: [{edge: {kind: echo_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: renders
+  reads: map
+  match:
+    node_type: echo.render
+    where: [{id_matches: '^echo\.render::[^|]+\|(?<template>.+)$'}]
+    follow: [{edge: echo_call_in}]
+  emits: [{edge: {kind: echo_renders, from: matched_node, to: {template: '{template}', type: echo.template, on_miss: unresolved}}}]
+  confidence: inferred
+
+# x.Renderer = &T{...}.
+- rule: renderer_set
+  reads: file
+  in: [go_source]
+  match: &renderer_set
+    declaration: assignment_statement
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*\.Renderer'}, {within: [function_declaration, method_declaration]}]
+    each: {child: right, of: [unary_expression, composite_literal], pattern: '(?s)&?\s*(?<type>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\{.*'}
+  id: &renderer_set_id {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}|{type}', normalize: [{replace: '\.Renderer\|', with: '|'}]}
+  emits: [{node: {type: echo.renderer_set}}]
+  confidence: declared
+- rule: renderer_set_in
+  reads: file
+  in: [go_source]
+  match: *renderer_set
+  id: *renderer_set_id
+  emits: [{edge: {kind: echo_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: renderer
+  reads: map
+  match:
+    node_type: echo.renderer_set
+    where: [{id_matches: '^echo\.renderer_set::(?<pkg>[^|]+)\|[^|]+\|(?<x>[A-Za-z_]\w*)\|(?<t>[A-Za-z_]\w*)$'}]
+    follow: [{edge: echo_call_in}, {incoming_edge: echo_var_in}, {id_matches: '^echo\.instance_var::(?<vf>[^|]+)\|{x}$'}, {node: 'echo.router::{vf}'}]
+  emits: [{edge: {kind: echo_renderer, from: matched_node, to: {template: '{pkg}.{t}', type: go.struct, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: renderer_imported
+  reads: map
+  match:
+    node_type: echo.renderer_set
+    where: [{id_matches: '^echo\.renderer_set::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<x>[A-Za-z_]\w*)\|(?<y>[A-Za-z_]\w*)\.(?<t>[A-Za-z_]\w*)$'}]
+    follow:
+    - edge: echo_bound
+    - id_matches: '^go\.import::[^|]+\|(?<path>[^|]+)$'
+    - node: 'echo.renderer_set::{pkg}|{place}|{x}|{y}.{t}'
+    - edge: echo_call_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.instance_var::(?<vf>[^|]+)\|{x}$'
+    - node: 'echo.router::{vf}'
+  emits: [{edge: {kind: echo_renderer, from: matched_node, to: {template: '{path}.{t}', type: go.struct, on_miss: unresolved}}}]
+  confidence: inferred

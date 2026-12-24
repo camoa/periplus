@@ -149,7 +149,7 @@ Packs:
   drupal_js_basic 0.3.0
   js_basic 0.0.3
   myproject 0.0.1
-  php_basic 0.4.0
+  php_basic 0.5.0
   twig_basic 0.1.0
   yaml_basic 0.1.0
 
@@ -665,7 +665,7 @@ Packs:
   drupal_basic 0.6.0
   drupal_js_basic 0.3.0
   js_basic 0.0.3
-  php_basic 0.4.0
+  php_basic 0.5.0
   twig_basic 0.1.0
   yaml_basic 0.1.0
 
@@ -764,7 +764,7 @@ Packs:
   drupal_js_basic 0.3.0
   js_basic 0.0.3
   myproject 0.0.1
-  php_basic 0.4.0
+  php_basic 0.5.0
   twig_basic 0.1.0
   yaml_basic 0.1.0
 

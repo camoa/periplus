@@ -1,0 +1,75 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Extensions. ext.init_app(app) gives flask_inits_extension from the code that calls it to the
+# object ext names: a module variable, as db = SQLAlchemy(), one an import binds, or a module
+# such as a project's own db module with an init_app function; a name of a library ends at its
+# py.external node. An extension built with the application, Mail(app), is not read: that call
+# is python_basic's.
+node_types:
+
+- name: flask.extension_ref
+  description: "internal: the object an init_app() call is written on, as written"
+  id_namespace: flask.extension_ref
+  internal: true
+
+edge_kinds:
+
+- kind: flask_inits_extension
+  cause: from
+  description: "the code initialises that extension object or module on an application, ext.init_app(app)"
+  from: py.name
+  to: py.name
+
+- kind: flask_names_extension
+  cause: from
+  description: "internal step: the code calls init_app() on the object written so"
+  from: py.name
+  to: flask.extension_ref
+
+rules:
+
+- rule: init_app
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: {child: function, pattern: '(?<ext>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.init_app'}}]
+  emits: [{edge: {kind: flask_names_extension, from: enclosing_declaration, to: {template: '{ext}', types: [flask.extension_ref]}}}]
+  confidence: declared
+
+- rule: inits_extension_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &user {id_matches: '^py::(?<user>.+)$'}
+    - &user_module {try: [{edge: py_defined_in}]}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: 'py::{user}'}
+    - {edge: flask_names_extension}
+    - {place: edge}
+    - &ext {id_matches: '^flask\.extension_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+  emits: [{edge: {kind: flask_inits_extension, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.module, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: inits_extension_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *back
+    - {edge: flask_names_extension}
+    - {place: edge}
+    - *ext
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_inits_extension, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.variable], on_miss: unresolved}}}]
+  confidence: inferred

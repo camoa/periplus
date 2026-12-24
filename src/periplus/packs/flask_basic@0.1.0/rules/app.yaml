@@ -1,0 +1,85 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Application objects. A module-level name assigned Flask(...) or flask.Flask(...) at the start of
+# a line is a flask.app named by its module and the name, <module>.<name>, and the module's
+# variable holds it. A name a function assigns Flask(...) is a flask.app named by the function and
+# the name, <function>.<name>, and the function creates it. A module-level function named
+# create_app or make_app is an application factory, the names flask's command line looks for.
+node_types:
+
+- name: flask.scaffold
+  description: "a Flask application or blueprint: what routes, request hooks, error handlers and commands are registered on"
+  abstract: true
+
+- name: flask.app
+  description: "a Flask application object, name = Flask(...), named by the module or function that assigns it and the name"
+  parent: flask.scaffold
+  id_namespace: flask.app
+
+- name: flask.app_factory
+  description: "an application factory: a module-level function named create_app or make_app, the names flask's command line calls"
+  parent: py.function
+
+edge_kinds:
+
+- kind: flask_creates_app
+  cause: from
+  description: "the module or function creates that application object, app = Flask(__name__)"
+  from: [py.module, py.function]
+  to: flask.app
+
+- kind: flask_holds
+  cause: none
+  description: "the module variable holds that application or blueprint object"
+  from: py.variable
+  to: flask.scaffold
+
+rules:
+
+- rule: app_module
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &module_app '(?m)^(?<var>[A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=[ \t]*(?:flask\.)?(?:app\.)?Flask\('}
+  id: {template: '{module}.{var}'}
+  emits: [{node: {type: flask.app}}]
+  confidence: declared
+
+- rule: app_module_created
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *module_app}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: flask_creates_app, from: this_node, to: {template: '{module}.{var}', types: [flask.app]}}}]
+  confidence: declared
+
+- rule: app_module_held
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *module_app}
+  id: {template: '{module}.{var}'}
+  emits: [{edge: {kind: flask_holds, from: {template: '{module}.{var}', types: [py.variable]}, to: this_node}}]
+  confidence: declared
+
+- rule: app_in_function
+  reads: file
+  in: [python_source]
+  match: &function_app {declaration: assignment, name_child: left, filetype: python, where: [{within: [function_definition]}, {not_within: [class_definition]}, {name_matches: {child: left, pattern: '[A-Za-z_]\w*'}}, {name_matches: {child: right, pattern: '(?s)(?:flask\.)?(?:app\.)?Flask\(.*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: flask.app}}]
+  confidence: declared
+
+- rule: app_in_function_created
+  reads: file
+  in: [python_source]
+  match: *function_app
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: flask_creates_app, from: enclosing_class, to: this_node}}]
+  confidence: declared
+
+- rule: app_factory
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{not_within: [class_definition, function_definition]}, {name_matches: '(?:create|make)_app'}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.app_factory}}]
+  confidence: inferred

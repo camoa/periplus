@@ -1,0 +1,164 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Signals. signal.connect(handler) at the start of a statement, and @signal.connect or
+# @signal.connect_via(sender) on a function, give flask_receives from the handler to the signal:
+# one of Flask's own, as template_rendered, through the module's imports, at its boundary node,
+# or a signal the project declares, name = <namespace>.signal('name'), which is a flask.signal.
+# The handler of connect() is the module's own function; a handler an import binds, a method,
+# and a signal held in an attribute give no edge.
+node_types:
+
+- name: flask.signal
+  description: "a signal the project declares, name = Namespace().signal('name') or name = signal('name')"
+  parent: py.variable
+
+- name: flask.signal_decl
+  description: "internal: a signal the project declares, under the variable's name"
+  id_namespace: flask.signal_decl
+  internal: true
+
+- name: flask.connect_ref
+  description: "internal: a signal.connect(handler) call, <module>|<signal>|<handler>, as written"
+  id_namespace: flask.connect_ref
+  internal: true
+
+- name: flask.signal_ref
+  description: "internal: the signal a @signal.connect decorator names, as written"
+  id_namespace: flask.signal_ref
+  internal: true
+
+edge_kinds:
+
+- kind: flask_receives
+  cause: to
+  description: "the function receives that signal: signal.connect(f), @signal.connect or @signal.connect_via(sender)"
+  from: [py.function, py.method]
+  to: py.name
+
+- kind: flask_names_signal
+  cause: from
+  description: "internal step: the function's decorator connects it to the signal written so"
+  from: [py.function, py.method]
+  to: flask.signal_ref
+
+rules:
+
+- rule: signal
+  reads: file
+  in: [python_source]
+  match: &signal
+    declaration: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {not_within: [class_definition, function_definition]}
+    - {name_matches: {child: left, pattern: '[A-Za-z_]\w*'}}
+    - {name_matches: {child: right, pattern: '(?s)(?:[A-Za-z_]\w*(?:\(\))?\.)*signal\(\s*[rR]?["''].*'}}
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.signal}}]
+  confidence: declared
+
+- rule: signal_decl
+  reads: file
+  in: [python_source]
+  match: *signal
+  id: {from: qualified_name}
+  emits: [{node: {type: flask.signal_decl}}]
+  confidence: declared
+
+- rule: connect_call
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*(?<signal>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.connect\(\s*(?<handler>[A-Za-z_]\w*)\s*[,)]'}
+  id: {template: '{module}|{signal}|{handler}'}
+  emits: [{node: {type: flask.connect_ref}}]
+  confidence: declared
+
+- rule: connect_decorator
+  reads: file
+  in: [python_source]
+  match:
+    reference: decorator
+    name_child: attribute
+    filetype: python
+    where: [{name_matches: {child: attribute, pattern: '(?<signal>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.connect'}}]
+  emits: [{edge: {kind: flask_names_signal, from: enclosing_declaration, to: {template: '{signal}', types: [flask.signal_ref]}}}]
+  confidence: declared
+
+- rule: connect_via_decorator
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<signal>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.connect(?:_via)?'}}
+  emits: [{edge: {kind: flask_names_signal, from: enclosing_declaration, to: {template: '{signal}', types: [flask.signal_ref]}}}]
+  confidence: declared
+
+# connect(): Flask's signal through an import, or the module's own declared signal.
+- rule: receives_connected_flask_signal
+  reads: map
+  match:
+    node_type: flask.connect_ref
+    where: [{id_matches: '^flask\.connect_ref::(?<mod>[^|]+)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<handler>[A-Za-z_]\w*)$'}]
+    follow:
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - &flask_signal {id_matches: '^py::(?<sig>flask(?:\.signals)?(?:\.[a-z_]+)?)$'}
+    - {node: 'py::{mod}.{handler}'}
+  emits: [{edge: {kind: flask_receives, from: matched_node, to: {template: '{sig}{rest}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: receives_connected_local_signal
+  reads: map
+  match:
+    node_type: flask.connect_ref
+    where: [{id_matches: '^flask\.connect_ref::(?<mod>[^|]+)\|(?<head>[A-Za-z_]\w*)\|(?<handler>[A-Za-z_]\w*)$'}]
+    follow:
+    - {node: 'flask.signal_decl::{mod}.{head}'}
+    - {node: 'py::{mod}.{handler}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_receives, from: matched_node, to: {template: '{mod}.{head}', types: [flask.signal]}}}]
+  confidence: inferred
+
+# The decorators, from the function they decorate; mod is its module.
+- rule: receives_decorated_flask_signal
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &user {id_matches: '^py::(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: 'py::{user}'}
+    - {edge: flask_names_signal}
+    - {place: edge}
+    - &signal_ref {id_matches: '^flask\.signal_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *flask_signal
+  emits: [{edge: {kind: flask_receives, from: this_node, to: {template: '{sig}{rest}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: receives_decorated_local_signal
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {edge: py_defined_in}
+    - *module
+    - *back
+    - {edge: flask_names_signal}
+    - {place: edge}
+    - {id_matches: '^flask\.signal_ref::(?<head>[A-Za-z_]\w*)$'}
+    - {node: 'flask.signal_decl::{mod}.{head}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_receives, from: this_node, to: {template: '{mod}.{head}', types: [flask.signal]}}}]
+  confidence: inferred

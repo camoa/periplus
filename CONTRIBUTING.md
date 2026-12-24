@@ -10,6 +10,21 @@ General rutters are welcome: one for a language, a framework, a platform or comm
 other projects use too. A rutter for one project's own conventions stays in that project's
 `.periplus/packs`.
 
+Improvements to the bundled rutters are welcome too, from people who use those stacks every day.
+Many of them are starting points, written from what each framework exposes, and they get better
+from real projects. A rutter change holds to the way every rutter maps a stack:
+
+- **It maps the project's own code.** That is its custom code, its templates and theming, and
+  its configuration, joined together, so one map can follow a route to its code, its template and
+  the configuration it reads. Drupal's custom modules and themes, and a WordPress site's own
+  plugins and themes, are such code.
+- **It never maps the framework's code.** Drupal core, WordPress core, a library under `vendor`
+  and an installed package are the boundary. A call or a name that points into them ends at a
+  boundary node.
+- **The framework's code is read, not mapped.** Read it to learn what it exposes to a project:
+  its registration calls, attributes, hooks, events, configuration keys and template functions.
+  Write rules for those shapes, as `drupal_basic` does for what Drupal core declares.
+
 A bundled rutter lives in `src/periplus/packs/<pack>@<version>/`. The folder name gives the
 rutter's name and its exact version. The `pack` and `version` keys in its `pack.yaml` give the
 same two values. The bundled rutters that make a map are named `<stack>_basic`, as `php_basic`,
@@ -22,8 +37,8 @@ that project until the map holds what the code holds.
 A pull request for a rutter contains:
 
 - The rutter folder, with `pack.yaml` and its pack files.
-- A list of known gaps at the top of `pack.yaml`, as comments. `laravel_basic@0.0.6/pack.yaml`
-  and `go_basic@0.0.4/pack.yaml` show the form.
+- A list of known gaps at the top of `pack.yaml`, as comments. `laravel_basic@0.1.0/pack.yaml`
+  and `go_basic@0.1.0/pack.yaml` show the form.
 - In-process pytest tests of the rutter's rule shapes. Each test plants a small project and maps it
   by calling the code in the test process, not by running the `periplus` program or a script.
 - When the rutter adds a stack family, one acceptance script in `scripts/demo.d` that maps a small

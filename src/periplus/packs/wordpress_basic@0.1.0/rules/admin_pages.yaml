@@ -1,0 +1,95 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Admin menu pages: add_menu_page, add_submenu_page and the add_*_page shortcuts to a core menu,
+# as add_options_page, with the menu slug as a text literal give a wp.admin_page node named by the
+# slug, and a wp_registers edge from the function or method around the call. add_submenu_page's
+# first argument, the parent's slug as text, gives a wp_admin_page_under edge to that page,
+# unresolved when no mapped call adds it, as for a core menu such as options-general.php. The
+# page's callback is joined in rules/hook_callbacks.yaml. A slug built at run time goes under
+# skipped.
+
+node_types:
+- name: wp.admin_page
+  description: "an admin menu page or submenu page, named by the menu slug add_menu_page or add_submenu_page registers"
+  id_namespace: wp.admin_page
+- name: wp.admin_parent_ref
+  description: "the parent slug an add_submenu_page call names, kept for the map rule that joins the page to its parent"
+  internal: true
+  id_namespace: wp.admin_parent_ref
+
+edge_kinds:
+- kind: wp_admin_page_under
+  cause: touch
+  description: "the submenu page sits in the menu of that parent page, as add_submenu_page's first argument names it"
+  from: wp.admin_page
+  to: wp.admin_page
+
+rules:
+- rule: menu_page
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [&menu_name {name_matches: '\\?add_(?:menu|object|utility|dashboard|posts|media|links|pages|comments|theme|plugins|users|management|options)_page'}]
+  id: {from: {argument: 3}}
+  emits: [{node: {type: wp.admin_page}}]
+  confidence: declared
+
+- rule: menu_page_registered
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [*menu_name]
+  emits: [{edge: {kind: wp_registers, from: enclosing_declaration, to: {from: {argument: 3}, types: [wp.admin_page]}}}]
+  confidence: declared
+
+- rule: submenu_page
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [&submenu_name {name_matches: '\\?add_submenu_page'}]
+  id: {from: {argument: 4}}
+  emits: [{node: {type: wp.admin_page}}]
+  confidence: declared
+
+- rule: submenu_page_registered
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [*submenu_name]
+  emits: [{edge: {kind: wp_registers, from: enclosing_declaration, to: {from: {argument: 4}, types: [wp.admin_page]}}}]
+  confidence: declared
+
+- rule: submenu_parent
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_submenu_page'}
+    - name_matches: '(?s)^\(\s*''(?<parent>[^''\\|]+)''\s*,\s*(?:(?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*){3}''(?<slug>[^''\\|]+)''\s*[,)].*$'
+  id: {from: declared_name, pattern: '(?s)^\(\s*''(?<parent>[^''\\|]+)''\s*,\s*(?:(?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*){3}''(?<slug>[^''\\|]+)''\s*[,)].*$', template: '{slug}|{parent}'}
+  emits: [{node: {type: wp.admin_parent_ref}}]
+  confidence: declared
+
+- rule: submenu_under
+  reads: map
+  match:
+    node_type: wp.admin_parent_ref
+    where: [{id_matches: '^wp\.admin_parent_ref::(?<slug>[^|]+)\|(?<parent>[^|]+)$'}]
+    follow: [{node: 'wp.admin_page::{slug}'}]
+  emits: [{edge: {kind: wp_admin_page_under, from: matched_node, to: {template: '{parent}', types: [wp.admin_page], on_miss: unresolved}}}]
+  confidence: declared

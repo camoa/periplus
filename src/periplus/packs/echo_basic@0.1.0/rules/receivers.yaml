@@ -1,0 +1,732 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The instance or group a call is made on. Each route, Group, Host, Use or Pre call x.M(...) is an
+# internal echo.receiver, <file>:<line>|<x>, joined to the route, group or Use call of its line
+# and to the function or method it is written in. x is joined, in the same function, to:
+# - the local variable of that name an echo.New() or an x.Group(...) is assigned to
+#   (instances.yaml, groups.yaml);
+# - a local assigned F() or pkg.F(), where F is declared to return *echo.Echo or *echo.Group and
+#   returns a local variable that holds an instance or a group;
+# - a parameter of that name typed *echo.Echo or *echo.Group, echo.param, and then to each
+#   instance or group handed to that function or method: written inline, F(e.Group("/users")), or
+#   as a local variable or such a parameter, F(g). F is a function of the same package, pkg.F of a
+#   mapped package, x.M where x is the receiver of the method the call is in, or x.M where x is a
+#   local assigned a call of a function declared to return T or *T, M then a method of T.
+# A route is on that instance or group, echo_route_on; a group is made on it, echo_group_on; each
+# is registered in the function around the call, echo_registered_in.
+node_types:
+- name: echo.receiver
+  description: "internal: the variable a route, Group, Host, Use or Pre call is written on, <file>:<line>|<variable>"
+  id_namespace: echo.receiver
+  internal: true
+- name: echo.param
+  description: "internal: a parameter typed *echo.Echo or *echo.Group, <function>|<parameter>"
+  id_namespace: echo.param
+  internal: true
+- name: echo.pass
+  description: "internal: a Group call written as an argument of a call, <package>|<file>:<line>|<called name>|<prefix>"
+  id_namespace: echo.pass
+  internal: true
+- name: echo.pass_var
+  description: "internal: a name passed to a call in a function that makes or takes an instance or a group, <package>|<file>:<line>|<called name>|<name>"
+  id_namespace: echo.pass_var
+  internal: true
+
+edge_kinds:
+- kind: echo_receiver_of
+  cause: none
+  description: "internal step: the call on the variable is that route, group or Use call"
+  from: echo.receiver
+  to: [echo.route, echo.group, echo.use]
+- kind: echo_receiver_in
+  cause: none
+  description: "internal step: the call on the variable, or the call a name is passed to, is written in that function or method"
+  from: [echo.receiver, echo.pass_var]
+  to: [go.function, go.method]
+- kind: echo_receiver_holder
+  cause: none
+  description: "internal step: the variable holds that instance or group"
+  from: echo.receiver
+  to: [echo.instance, echo.group]
+- kind: echo_route_on
+  cause: to
+  description: "the route is registered on that instance or group, which dispatches requests to it"
+  from: echo.route
+  to: [echo.instance, echo.group]
+- kind: echo_group_on
+  cause: to
+  description: "the group is made on that instance or group, and its prefix is joined to that one's"
+  from: echo.group
+  to: [echo.instance, echo.group]
+- kind: echo_registered_in
+  cause: to
+  description: "the route or group is registered by a call written in that function or method"
+  from: echo.chain
+  to: [go.function, go.method]
+- kind: echo_passed_to
+  cause: to
+  description: "the instance or group is handed to that function or method, which registers routes, groups or middleware on its parameter"
+  from: [echo.instance, echo.group]
+  to: [go.function, go.method]
+
+rules:
+- rule: receiver
+  reads: file
+  in: [go_source]
+  match: &receiver
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Add|Match|Static|StaticFS|File|FileFS|Group|Host|Use|Pre)'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:"|\[\]string|[A-Za-z_]\w*\.[A-Za-z]+\s*,|[A-Za-z_]).*'}}]
+  id: &receiver_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}', normalize: [{replace: '\.[A-Za-z]+$', with: ''}]}
+  emits: [{node: {type: echo.receiver}}]
+  confidence: declared
+- rule: receiver_in
+  reads: file
+  in: [go_source]
+  match: *receiver
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: receiver_of_route_get
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+GET'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_post
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+POST'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_put
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+PUT'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_patch
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+PATCH'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_delete
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+DELETE'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_options
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+OPTIONS'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_head
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+HEAD'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_connect
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+CONNECT'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_trace
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+TRACE'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_query
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+QUERY'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_any
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Any'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_not_found
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+RouteNotFound'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_add
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Add'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[A-Z]+"\s*,\s*"(?:/[^"\\]*)?"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_add_get
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Add'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:http\.MethodGet|echo\.GET)\s*,\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_add_post
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Add'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:http\.MethodPost|echo\.POST)\s*,\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_add_put
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Add'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:http\.MethodPut|echo\.PUT)\s*,\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_add_patch
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Add'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:http\.MethodPatch|echo\.PATCH)\s*,\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_add_delete
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Add'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:http\.MethodDelete|echo\.DELETE)\s*,\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_add_options
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Add'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:http\.MethodOptions|echo\.OPTIONS)\s*,\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_add_head
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Add'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:http\.MethodHead|echo\.HEAD)\s*,\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_add_connect
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Add'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:http\.MethodConnect|echo\.CONNECT)\s*,\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_add_trace
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Add'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:http\.MethodTrace|echo\.TRACE)\s*,\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_match
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Match'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*\[\]string\s*\{[^}]*\}\s*,\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_static
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:Static|StaticFS)'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_file
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+File'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_route_file_fs
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+FileFS'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,[^,]+,.*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: receiver_of_group
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:Group|Host)'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*".*'}}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.group}}}]
+  confidence: declared
+- rule: receiver_of_use
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:Use|Pre)'}]}
+  id: *receiver_id
+  emits: [{edge: {kind: echo_receiver_of, from: this_node, to: {declared: echo.use}}}]
+  confidence: declared
+
+# A parameter that holds an instance or a group.
+- rule: param_function
+  reads: file
+  in: [go_source]
+  match:
+    declaration: function_declaration
+    name_child: name
+    filetype: go
+    each: &param {child: parameters, of: [parameter_declaration], pattern: '(?s)(?:[A-Za-z_]\w*\s*,\s*)*(?<param>[A-Za-z_]\w*)\s+\*\s*echo\.(?:Echo|Group)'}
+  id: {from: [pkg, declared_name], template: '{pkg}.{declared_name}|{param}'}
+  emits: [{node: {type: echo.param}}]
+  confidence: declared
+- rule: param_method
+  reads: file
+  in: [go_source]
+  match: {declaration: method_declaration, name_child: name, filetype: go, each: *param}
+  id:
+    from: [pkg, receiver, declared_name]
+    template: '{pkg}.{receiver}.{declared_name}|{param}'
+    normalize:
+    - {replace: '\(\s*(?:\w+\s+)?\*?\s*', with: ''}
+    - {replace: '(?:\[[^\]]*\])?\s*\)', with: ''}
+  emits: [{node: {type: echo.param}}]
+  confidence: declared
+
+# A Group call written as an argument, F(e.Group("/users")) or pkg.F(...).
+- rule: pass
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'}]
+    each: {child: arguments, of: [call_expression], pattern: '(?s)(?:[A-Za-z_]\w*\.)+Group\(\s*(?<prefix>"[^"\\]*").*'}
+  id: {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}|{prefix}', normalize: [{replace: '"', with: ''}]}
+  emits: [{node: {type: echo.pass}}]
+  confidence: declared
+# A name passed to F, pkg.F or x.M, in a function or method that makes an instance or a group,
+# takes one as a parameter, or calls Group on a name.
+- rule: pass_var
+  reads: file
+  in: [go_source]
+  match: &pass_var
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'
+    - within:
+      - {type: function_declaration, field: body, with: {field: body, text: '(?s).*(?:echo\.(?:New|NewWithConfig|NewVirtualHostHandler)\(|\.(?:Group|Host)\().*'}}
+      - {type: method_declaration, field: body, with: {field: body, text: '(?s).*(?:echo\.(?:New|NewWithConfig|NewVirtualHostHandler)\(|\.(?:Group|Host)\().*'}}
+      - {type: function_declaration, field: body, with: {field: parameters, text: '(?s).*\*\s*echo\.(?:Echo|Group)\b.*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: '(?s).*\*\s*echo\.(?:Echo|Group)\b.*'}}
+    each: {child: arguments, of: [identifier], pattern: '(?<arg>[A-Za-z_]\w*)'}
+  id: &pass_var_id {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}|{arg}'}
+  emits: [{node: {type: echo.pass_var}}]
+  confidence: declared
+- rule: pass_var_in
+  reads: file
+  in: [go_source]
+  match: *pass_var
+  id: *pass_var_id
+  emits: [{edge: {kind: echo_receiver_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# The variable a call is written on, joined in the same function.
+- rule: holder_instance_var
+  reads: map
+  match:
+    node_type: echo.receiver
+    where: [&receiver_name {id_matches: '^echo\.receiver::[^|]+\|(?<x>[A-Za-z_]\w*)$'}]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.instance_var::(?<vf>[^|]+)\|{x}$'
+    - node: 'echo.router::{vf}'
+  emits: [{edge: {kind: echo_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: holder_group_var
+  reads: map
+  match:
+    node_type: echo.receiver
+    where: [*receiver_name]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.group_var::(?<vf>[^|]+)\|{x}\|(?<p>[^|]*)$'
+    - node: 'echo.router::{vf}|{p}'
+  emits: [{edge: {kind: echo_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: holder_param
+  reads: map
+  match:
+    node_type: echo.receiver
+    where: [*receiver_name]
+    follow:
+    - edge: echo_receiver_in
+    - id_matches: '^(?<ft>go\.(?:function|method))::(?<fn>.+)$'
+    - node: 'echo.param::{fn}|{x}'
+    - node: '{ft}::{fn}'
+    - incoming_edge: echo_passed_to
+  emits: [{edge: {kind: echo_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred
+# x := F() or x := pkg.F(), F returning a local that holds an instance or a group.
+- rule: holder_returned_instance
+  reads: map
+  match:
+    node_type: echo.receiver
+    where: [*receiver_name]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::(?<pkg>[^|]+)\|[^|]+\|{x}\|(?<g>[A-Za-z_]\w*)$'
+    - node: 'go.function::{pkg}.{g}'
+    - incoming_edge: echo_ret_in
+    - id_matches: '^echo\.ret::[^|]+\|(?<y>[A-Za-z_]\w*)$'
+    - edge: echo_ret_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.instance_var::(?<vf>[^|]+)\|{y}$'
+    - node: 'echo.router::{vf}'
+  emits: [{edge: {kind: echo_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: holder_returned_group
+  reads: map
+  match:
+    node_type: echo.receiver
+    where: [*receiver_name]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::(?<pkg>[^|]+)\|[^|]+\|{x}\|(?<g>[A-Za-z_]\w*)$'
+    - node: 'go.function::{pkg}.{g}'
+    - incoming_edge: echo_ret_in
+    - id_matches: '^echo\.ret::[^|]+\|(?<y>[A-Za-z_]\w*)$'
+    - edge: echo_ret_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.group_var::(?<vf>[^|]+)\|{y}\|(?<p>[^|]*)$'
+    - node: 'echo.router::{vf}|{p}'
+  emits: [{edge: {kind: echo_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: holder_returned_instance_imported
+  reads: map
+  match:
+    node_type: echo.receiver
+    where: [*receiver_name]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::(?<pkg>[^|]+)\|[^|]+\|{x}\|(?<y>[A-Za-z_]\w*)\.(?<g>[A-Za-z_]\w*)$'
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: &import_path_y '^go\.package::(?<path>(?:.+/)?{y}(?:\.v\d+)?(?:/v(?:[2-9]|[1-9]\d+))?)$'
+    - node: 'go.function::{path}.{g}'
+    - incoming_edge: echo_ret_in
+    - id_matches: '^echo\.ret::[^|]+\|(?<r>[A-Za-z_]\w*)$'
+    - edge: echo_ret_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.instance_var::(?<vf>[^|]+)\|{r}$'
+    - node: 'echo.router::{vf}'
+  emits: [{edge: {kind: echo_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: holder_returned_group_imported
+  reads: map
+  match:
+    node_type: echo.receiver
+    where: [*receiver_name]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::(?<pkg>[^|]+)\|[^|]+\|{x}\|(?<y>[A-Za-z_]\w*)\.(?<g>[A-Za-z_]\w*)$'
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: *import_path_y
+    - node: 'go.function::{path}.{g}'
+    - incoming_edge: echo_ret_in
+    - id_matches: '^echo\.ret::[^|]+\|(?<r>[A-Za-z_]\w*)$'
+    - edge: echo_ret_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.group_var::(?<vf>[^|]+)\|{r}\|(?<p>[^|]*)$'
+    - node: 'echo.router::{vf}|{p}'
+  emits: [{edge: {kind: echo_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: route_on
+  reads: map
+  match:
+    node_type: echo.route
+    follow: [{incoming_edge: echo_receiver_of}, {edge: echo_receiver_holder}]
+  emits: [{edge: {kind: echo_route_on, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: group_on
+  reads: map
+  match:
+    node_type: echo.group
+    follow: [{incoming_edge: echo_receiver_of}, {edge: echo_receiver_holder}]
+  emits: [{edge: {kind: echo_group_on, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: registered_in
+  reads: map
+  match:
+    node_type: echo.chain
+    follow: [{incoming_edge: echo_receiver_of}, {edge: echo_receiver_in}]
+  emits: [{edge: {kind: echo_registered_in, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# An inline group handed to F of the same package, or to pkg.F of a mapped package.
+- rule: passed_group
+  reads: map
+  match:
+    node_type: echo.pass
+    where: [{id_matches: '^echo\.pass::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<callee>[A-Za-z_]\w*)\|(?<p>[^|]*)$'}]
+    follow: [{node: 'echo.router::{place}|{p}'}, {node: 'go.function::{pkg}.{callee}'}]
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{place}|{p}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_group_imported
+  reads: map
+  match:
+    node_type: echo.pass
+    where: [{id_matches: '^echo\.pass::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<y>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)\|(?<p>[^|]*)$'}]
+    follow:
+    - node: 'echo.router::{place}|{p}'
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: *import_path_y
+    - node: 'go.function::{path}.{f}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{place}|{p}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+
+# A local variable holding an instance or a group, handed to F, pkg.F or x.M.
+- rule: passed_instance_var
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [&bare_pass {id_matches: '^echo\.pass_var::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<callee>[A-Za-z_]\w*)\|(?<arg>[A-Za-z_]\w*)$'}]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: &instance_of_arg '^echo\.instance_var::(?<vf>[^|]+)\|{arg}$'
+    - node: 'echo.router::{vf}'
+    - node: 'go.function::{pkg}.{callee}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{vf}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_group_var
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [*bare_pass]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: &group_of_arg '^echo\.group_var::(?<vf>[^|]+)\|{arg}\|(?<p>[^|]*)$'
+    - node: 'echo.router::{vf}|{p}'
+    - node: 'go.function::{pkg}.{callee}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{vf}|{p}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_instance_var_imported
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [&dotted_pass {id_matches: '^echo\.pass_var::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<y>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)\|(?<arg>[A-Za-z_]\w*)$'}]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: *instance_of_arg
+    - node: 'echo.router::{vf}'
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: *import_path_y
+    - node: 'go.function::{path}.{f}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{vf}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_group_var_imported
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [*dotted_pass]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: *group_of_arg
+    - node: 'echo.router::{vf}|{p}'
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: *import_path_y
+    - node: 'go.function::{path}.{f}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{vf}|{p}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+# x.M(e), x the receiver of the method the call is in.
+- rule: passed_instance_var_self
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [*dotted_pass]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: *instance_of_arg
+    - node: 'echo.router::{vf}'
+    - node: 'echo.pass_var::{pkg}|{place}|{y}.{f}|{arg}'
+    - edge: echo_receiver_in
+    - id_matches: &self_method '^go\.method::(?<m>(?<tp>.+)\.(?<t>[A-Za-z_]\w*)\.[A-Za-z_]\w*)$'
+    - node: 'echo.self::{m}|{y}'
+    - node: 'go.method::{tp}.{t}.{f}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{vf}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_group_var_self
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [*dotted_pass]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: *group_of_arg
+    - node: 'echo.router::{vf}|{p}'
+    - node: 'echo.pass_var::{pkg}|{place}|{y}.{f}|{arg}'
+    - edge: echo_receiver_in
+    - id_matches: *self_method
+    - node: 'echo.self::{m}|{y}'
+    - node: 'go.method::{tp}.{t}.{f}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{vf}|{p}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+# x.M(e), x a local assigned pkg.F(...) or F(...), F declared to return T or *T.
+- rule: passed_instance_var_typed
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [*dotted_pass]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: *instance_of_arg
+    - node: 'echo.router::{vf}'
+    - node: 'echo.pass_var::{pkg}|{place}|{y}.{f}|{arg}'
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::[^|]+\|[^|]+\|{y}\|(?<g>[A-Za-z_]\w*)$'
+    - node: 'go.function::{pkg}.{g}'
+    - incoming_edge: echo_result_of
+    - id_matches: '^echo\.result::[^|]+\|(?<t>[A-Za-z_]\w*)$'
+    - node: 'go.method::{pkg}.{t}.{f}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{vf}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_group_var_typed
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [*dotted_pass]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: *group_of_arg
+    - node: 'echo.router::{vf}|{p}'
+    - node: 'echo.pass_var::{pkg}|{place}|{y}.{f}|{arg}'
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::[^|]+\|[^|]+\|{y}\|(?<g>[A-Za-z_]\w*)$'
+    - node: 'go.function::{pkg}.{g}'
+    - incoming_edge: echo_result_of
+    - id_matches: '^echo\.result::[^|]+\|(?<t>[A-Za-z_]\w*)$'
+    - node: 'go.method::{pkg}.{t}.{f}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{vf}|{p}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_instance_var_typed_imported
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [*dotted_pass]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: *instance_of_arg
+    - node: 'echo.router::{vf}'
+    - node: 'echo.pass_var::{pkg}|{place}|{y}.{f}|{arg}'
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: &typed_call '^echo\.call_var::[^|]+\|[^|]+\|{y}\|(?<z>[A-Za-z_]\w*)\.(?<g>[A-Za-z_]\w*)$'
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: &import_path_z '^go\.package::(?<path>(?:.+/)?{z}(?:\.v\d+)?(?:/v(?:[2-9]|[1-9]\d+))?)$'
+    - node: 'go.function::{path}.{g}'
+    - incoming_edge: echo_result_of
+    - id_matches: '^echo\.result::[^|]+\|(?<t>[A-Za-z_]\w*)$'
+    - node: 'go.method::{path}.{t}.{f}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{vf}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_group_var_typed_imported
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [*dotted_pass]
+    follow:
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: *group_of_arg
+    - node: 'echo.router::{vf}|{p}'
+    - node: 'echo.pass_var::{pkg}|{place}|{y}.{f}|{arg}'
+    - edge: echo_receiver_in
+    - incoming_edge: echo_var_in
+    - id_matches: *typed_call
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: *import_path_z
+    - node: 'go.function::{path}.{g}'
+    - incoming_edge: echo_result_of
+    - id_matches: '^echo\.result::[^|]+\|(?<t>[A-Za-z_]\w*)$'
+    - node: 'go.method::{path}.{t}.{f}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{vf}|{p}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+
+# A parameter holding an instance or a group, handed on to F or pkg.F.
+- rule: passed_param
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [*bare_pass]
+    follow:
+    - edge: echo_receiver_in
+    - id_matches: &param_function '^(?<ft>go\.(?:function|method))::(?<fn>.+)$'
+    - node: 'echo.param::{fn}|{arg}'
+    - node: '{ft}::{fn}'
+    - incoming_edge: echo_passed_to
+    - id_matches: &holder '^echo\.router::(?<h>.+)$'
+    - node: 'go.function::{pkg}.{callee}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{h}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred
+- rule: passed_param_imported
+  reads: map
+  match:
+    node_type: echo.pass_var
+    where: [*dotted_pass]
+    follow:
+    - edge: echo_receiver_in
+    - id_matches: *param_function
+    - node: 'echo.param::{fn}|{arg}'
+    - node: '{ft}::{fn}'
+    - incoming_edge: echo_passed_to
+    - id_matches: *holder
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: *import_path_y
+    - node: 'go.function::{path}.{f}'
+  emits: [{edge: {kind: echo_passed_to, from: {template: '{h}', types: [echo.instance, echo.group]}, to: matched_node}}]
+  confidence: inferred

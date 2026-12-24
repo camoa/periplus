@@ -1,0 +1,253 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Dependencies. Depends(x) and Security(x, ...) in a function's parameters, as a default or inside
+# Annotated[T, Depends(x)], and in a decorator's dependencies=[...], give fastapi_depends_on from
+# the function to what x names; Depends() with no argument, in Annotated[C, Depends()] or as the
+# default of c: C = Depends(), names the class C. A module-level alias written on one line,
+# SessionDep = Annotated[Session, Depends(get_db)], gives the edge from its variable, and each
+# function with a parameter annotated by the alias gets the edge too. dependencies=[...] of a
+# module-level FastAPI(...) or APIRouter(...) call gives the edge from the application or router.
+# x joins through the module's imports to what it binds, a dotted name through an imported module
+# too, else to the module's own function, class or variable of that name; unresolved where no
+# file defines it, a FastAPI name at its boundary node.
+node_types:
+
+- name: fastapi.dependency_ref
+  description: "internal: the dependency a Depends() or Security() call names, as written"
+  id_namespace: fastapi.dependency_ref
+  internal: true
+
+edge_kinds:
+
+- kind: fastapi_depends_on
+  cause: from
+  description: "the function, alias, application or router depends on that callable or class: Depends(x) or Security(x) runs x first and passes its result"
+  from: [py.name, fastapi.scaffold]
+  to: py.name
+
+- kind: fastapi_names_dependency
+  cause: from
+  description: "internal step: the function names the dependency written so"
+  from: py.name
+  to: fastapi.dependency_ref
+
+- kind: fastapi_alias_names_dependency
+  cause: from
+  description: "internal step: the alias names the dependency written so"
+  from: py.variable
+  to: fastapi.dependency_ref
+
+- kind: fastapi_scaffold_names_dependency
+  cause: from
+  description: "internal step: the application or router names the dependency written so"
+  from: fastapi.scaffold
+  to: fastapi.dependency_ref
+
+rules:
+
+- rule: dependency
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [function_definition, decorator]}
+    - &depends {name_matches: {child: function, pattern: '(?:fastapi\.)?(?:params\.|param_functions\.)?(?:Depends|Security)'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:dependency\s*=\s*)?(?<dep>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:,.*)?\)'}}
+  emits: [{edge: {kind: fastapi_names_dependency, from: enclosing_declaration, to: {template: '{dep}', types: [fastapi.dependency_ref]}}}]
+  confidence: declared
+
+- rule: dependency_annotated_class
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_parameter
+    name_child: type
+    filetype: python
+    where:
+    - {name_matches: {child: type, pattern: &annotated_class '(?s)(?:typing\.)?Annotated\[\s*(?<dep>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,\s*(?:fastapi\.)?(?:Depends|Security)\(\s*\)\s*,?\s*\]'}}
+  emits: [{edge: {kind: fastapi_names_dependency, from: enclosing_declaration, to: {template: '{dep}', types: [fastapi.dependency_ref]}}}]
+  confidence: declared
+
+- rule: dependency_annotated_class_default
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_default_parameter
+    name_child: type
+    filetype: python
+    where:
+    - {name_matches: {child: type, pattern: *annotated_class}}
+  emits: [{edge: {kind: fastapi_names_dependency, from: enclosing_declaration, to: {template: '{dep}', types: [fastapi.dependency_ref]}}}]
+  confidence: declared
+
+- rule: dependency_default_class
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_default_parameter
+    name_child: type
+    filetype: python
+    where:
+    - {name_matches: {child: type, pattern: '(?<dep>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'}}
+    - {name_matches: {child: value, pattern: '(?s)(?:fastapi\.)?(?:Depends|Security)\(\s*\)'}}
+  emits: [{edge: {kind: fastapi_names_dependency, from: enclosing_declaration, to: {template: '{dep}', types: [fastapi.dependency_ref]}}}]
+  confidence: declared
+
+- rule: dependency_alias
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^(?<var>[A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=[ \t]*(?:typing\.)?Annotated\[[^\n]*?(?<![\w.])(?:fastapi\.)?(?:Depends|Security)\(\s*(?:dependency\s*=\s*)?(?<dep>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'}
+  id: {template: '{module}.{var}'}
+  emits: [{edge: {kind: fastapi_alias_names_dependency, from: this_node, to: {template: '{dep}', types: [fastapi.dependency_ref]}}}]
+  confidence: declared
+
+- rule: dependency_alias_class
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^(?<var>[A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=[ \t]*(?:typing\.)?Annotated\[\s*(?<dep>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,\s*(?:fastapi\.)?(?:Depends|Security)\(\s*\)'}
+  id: {template: '{module}.{var}'}
+  emits: [{edge: {kind: fastapi_alias_names_dependency, from: this_node, to: {template: '{dep}', types: [fastapi.dependency_ref]}}}]
+  confidence: declared
+
+# dependencies=[...] of the module-level FastAPI(...) or APIRouter(...) call around it; outside
+# such a call the id is empty and makes nothing.
+- rule: app_dependency
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &scaffold_depends '(?<![\w.])(?:fastapi\.)?(?:Depends|Security)\(\s*(?:dependency\s*=\s*)?(?<dep>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'}
+  values:
+    scaffold: {from: {enclosing: fastapi_app_call, capture: var}}
+  id: {template: '{module}.{scaffold}'}
+  emits: [{edge: {kind: fastapi_scaffold_names_dependency, from: this_node, to: {template: '{dep}', types: [fastapi.dependency_ref]}}}]
+  confidence: declared
+
+- rule: router_dependency
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *scaffold_depends}
+  values:
+    scaffold: {from: {enclosing: fastapi_router_call, capture: var}}
+  id: {template: '{module}.{scaffold}'}
+  emits: [{edge: {kind: fastapi_scaffold_names_dependency, from: this_node, to: {template: '{dep}', types: [fastapi.dependency_ref]}}}]
+  confidence: declared
+
+# The joins. user is the code that names the dependency, mod its module.
+- rule: depends_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &user {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: '{user}'}
+    - {edge: fastapi_names_dependency}
+    - {place: edge}
+    - &dep {id_matches: '^fastapi\.dependency_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+  emits: [{edge: {kind: fastapi_depends_on, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function, py.class, py.variable, py.method], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: depends_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *back
+    - {edge: fastapi_names_dependency}
+    - {place: edge}
+    - *dep
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_depends_on, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.class, py.variable, py.method], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: alias_depends_imported
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - *user
+    - {edge: py_defined_in}
+    - *module
+    - *back
+    - {edge: fastapi_alias_names_dependency}
+    - {place: edge}
+    - *dep
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+  emits: [{edge: {kind: fastapi_depends_on, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function, py.class, py.variable, py.method], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: alias_depends_local
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - *user
+    - {edge: py_defined_in}
+    - *module
+    - *back
+    - {edge: fastapi_alias_names_dependency}
+    - {place: edge}
+    - *dep
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_depends_on, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.class, py.variable, py.method], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: scaffold_depends_imported
+  reads: map
+  match:
+    node_type: fastapi.scaffold
+    follow:
+    - *user
+    - {edge: fastapi_created_in}
+    - *module
+    - *back
+    - {edge: fastapi_scaffold_names_dependency}
+    - {place: edge}
+    - *dep
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+  emits: [{edge: {kind: fastapi_depends_on, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function, py.class, py.variable, py.method], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: scaffold_depends_local
+  reads: map
+  match:
+    node_type: fastapi.scaffold
+    follow:
+    - *user
+    - {edge: fastapi_created_in}
+    - *module
+    - *back
+    - {edge: fastapi_scaffold_names_dependency}
+    - {place: edge}
+    - *dep
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_depends_on, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.class, py.variable, py.method], on_miss: unresolved}}}]
+  confidence: inferred
+
+# A parameter annotated by an alias: the function depends on what the alias depends on.
+- rule: depends_through_alias
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_parameter_type}
+    - {id_matches: '^py\.variable::'}
+    - {edge: fastapi_depends_on}
+  emits: [{edge: {kind: fastapi_depends_on, from: this_node, to: matched_node}}]
+  confidence: inferred

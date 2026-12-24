@@ -1,0 +1,499 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+# Routes. Each registration on an instance or a group whose path is one text literal is an
+# echo.route named <file>:<line>|<METHOD> <path>, the path as written, "" included:
+# - x.GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD, CONNECT, TRACE and QUERY, x.Any as ANY and
+#   x.RouteNotFound as NOTFOUND, each with the handler after the path;
+# - x.Add("METHOD", "/path", ...), and x.Add(http.MethodGet, "/path", ...) or the deprecated v4
+#   constant x.Add(echo.GET, "/path", ...), for each standard method;
+# - x.Match([]string{...}, "/path", ...) as MATCH, the methods not read;
+# - x.Static and x.StaticFS as STATIC, x.File and x.FileFS as FILE, which serve files and take no
+#   handler; the folder or file a text literal names is echo_serves.
+# x is any name, so a method of the same name and shape on a value of another type is read as an
+# Echo route too. The method and the path are read from the id into echo_method and echo_path. The
+# handler and middleware of a route are read in handlers.yaml, the instance or group it is
+# registered on in receivers.yaml.
+node_types:
+- name: echo.route
+  description: "a route registered on an Echo instance or group, named <file>:<line>|<METHOD> <path>; the path below the instance is echo_full_path"
+  id_namespace: echo.route
+  parent: echo.chain
+- name: echo.serve
+  description: "internal: a text literal a Static, StaticFS, File or FileFS call writes, <file>:<line>|<argument number>|<text>"
+  id_namespace: echo.serve
+  internal: true
+
+edge_kinds:
+- kind: echo_serve_at
+  cause: none
+  description: "internal step: the text literal is written at that route"
+  from: echo.serve
+  to: echo.route
+
+attributes:
+- {name: echo_method, on: [echo.route], description: "the HTTP method, as GET; ANY for Any, MATCH for Match, NOTFOUND for RouteNotFound, STATIC and FILE for routes that serve files"}
+- {name: echo_path, on: [echo.route], description: "the path as the registration writes it, relative to the group it is registered on"}
+- {name: echo_serves, on: [echo.route], description: "the folder a Static route or the file a File route serves, as written"}
+
+rules:
+- rule: route_get
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+GET'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|GET {declared_name}'
+    normalize:
+    - {replace: '\|GET \(\s*"', with: '|GET '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_post
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+POST'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|POST {declared_name}'
+    normalize:
+    - {replace: '\|POST \(\s*"', with: '|POST '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_put
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+PUT'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PUT {declared_name}'
+    normalize:
+    - {replace: '\|PUT \(\s*"', with: '|PUT '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_patch
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+PATCH'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PATCH {declared_name}'
+    normalize:
+    - {replace: '\|PATCH \(\s*"', with: '|PATCH '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_delete
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+DELETE'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|DELETE {declared_name}'
+    normalize:
+    - {replace: '\|DELETE \(\s*"', with: '|DELETE '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_options
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+OPTIONS'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|OPTIONS {declared_name}'
+    normalize:
+    - {replace: '\|OPTIONS \(\s*"', with: '|OPTIONS '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_head
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+HEAD'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|HEAD {declared_name}'
+    normalize:
+    - {replace: '\|HEAD \(\s*"', with: '|HEAD '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_connect
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+CONNECT'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|CONNECT {declared_name}'
+    normalize:
+    - {replace: '\|CONNECT \(\s*"', with: '|CONNECT '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_trace
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+TRACE'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|TRACE {declared_name}'
+    normalize:
+    - {replace: '\|TRACE \(\s*"', with: '|TRACE '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_query
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+QUERY'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|QUERY {declared_name}'
+    normalize:
+    - {replace: '\|QUERY \(\s*"', with: '|QUERY '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_any
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Any'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|ANY {declared_name}'
+    normalize:
+    - {replace: '\|ANY \(\s*"', with: '|ANY '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_not_found
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+RouteNotFound'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|NOTFOUND {declared_name}'
+    normalize:
+    - {replace: '\|NOTFOUND \(\s*"', with: '|NOTFOUND '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_add
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Add'}}, {name_matches: '(?s)\(\s*"[A-Z]+"\s*,\s*"(?:/[^"\\]*)?"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|{declared_name}'
+    normalize:
+    - {replace: '\|\(\s*"', with: '|'}
+    - {replace: '"\s*,\s*"', with: ' '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_add_get
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Add'}}, {name_matches: '(?s)\(\s*(?:http\.MethodGet|echo\.GET)\s*,\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|GET {declared_name}'
+    normalize:
+    - {replace: '\|GET \(\s*(?:http\.MethodGet|echo\.GET)\s*,\s*"', with: '|GET '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_add_post
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Add'}}, {name_matches: '(?s)\(\s*(?:http\.MethodPost|echo\.POST)\s*,\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|POST {declared_name}'
+    normalize:
+    - {replace: '\|POST \(\s*(?:http\.MethodPost|echo\.POST)\s*,\s*"', with: '|POST '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_add_put
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Add'}}, {name_matches: '(?s)\(\s*(?:http\.MethodPut|echo\.PUT)\s*,\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PUT {declared_name}'
+    normalize:
+    - {replace: '\|PUT \(\s*(?:http\.MethodPut|echo\.PUT)\s*,\s*"', with: '|PUT '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_add_patch
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Add'}}, {name_matches: '(?s)\(\s*(?:http\.MethodPatch|echo\.PATCH)\s*,\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PATCH {declared_name}'
+    normalize:
+    - {replace: '\|PATCH \(\s*(?:http\.MethodPatch|echo\.PATCH)\s*,\s*"', with: '|PATCH '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_add_delete
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Add'}}, {name_matches: '(?s)\(\s*(?:http\.MethodDelete|echo\.DELETE)\s*,\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|DELETE {declared_name}'
+    normalize:
+    - {replace: '\|DELETE \(\s*(?:http\.MethodDelete|echo\.DELETE)\s*,\s*"', with: '|DELETE '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_add_options
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Add'}}, {name_matches: '(?s)\(\s*(?:http\.MethodOptions|echo\.OPTIONS)\s*,\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|OPTIONS {declared_name}'
+    normalize:
+    - {replace: '\|OPTIONS \(\s*(?:http\.MethodOptions|echo\.OPTIONS)\s*,\s*"', with: '|OPTIONS '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_add_head
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Add'}}, {name_matches: '(?s)\(\s*(?:http\.MethodHead|echo\.HEAD)\s*,\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|HEAD {declared_name}'
+    normalize:
+    - {replace: '\|HEAD \(\s*(?:http\.MethodHead|echo\.HEAD)\s*,\s*"', with: '|HEAD '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_add_connect
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Add'}}, {name_matches: '(?s)\(\s*(?:http\.MethodConnect|echo\.CONNECT)\s*,\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|CONNECT {declared_name}'
+    normalize:
+    - {replace: '\|CONNECT \(\s*(?:http\.MethodConnect|echo\.CONNECT)\s*,\s*"', with: '|CONNECT '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_add_trace
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Add'}}, {name_matches: '(?s)\(\s*(?:http\.MethodTrace|echo\.TRACE)\s*,\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|TRACE {declared_name}'
+    normalize:
+    - {replace: '\|TRACE \(\s*(?:http\.MethodTrace|echo\.TRACE)\s*,\s*"', with: '|TRACE '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_match
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Match'}}, {name_matches: '(?s)\(\s*\[\]string\s*\{[^}]*\}\s*,\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|MATCH {declared_name}'
+    normalize:
+    - {replace: '\|MATCH \(\s*\[\]string\s*\{[^}]*\}\s*,\s*"', with: '|MATCH '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_static
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?:Static|StaticFS)'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|STATIC {declared_name}'
+    normalize:
+    - {replace: '\|STATIC \(\s*"', with: '|STATIC '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_file
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+File'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|FILE {declared_name}'
+    normalize:
+    - {replace: '\|FILE \(\s*"', with: '|FILE '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+- rule: route_file_fs
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+FileFS'}}, {name_matches: '(?s)\(\s*"[^"\\]*"\s*,[^,]+,.*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|FILE {declared_name}'
+    normalize:
+    - {replace: '\|FILE \(\s*"', with: '|FILE '}
+    - {replace: '"[\s\S]*$', with: ''}
+  emits: [{node: {type: echo.route}}]
+  confidence: declared
+
+# The folder or file a Static, StaticFS, File or FileFS call serves: its second argument, when a
+# text literal.
+- rule: serve
+  reads: file
+  in: [go_source]
+  match: &serve
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:Static|StaticFS|File|FileFS)'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*"[^"\\]*"\s*,.*'}}]
+    each: {child: arguments, of: [interpreted_string_literal], pattern: '"(?<text>[^"\\]*)"'}
+  id: &serve_id {from: go_file, template: '{go_file}:{line}|{index}|{text}'}
+  emits: [{node: {type: echo.serve}}]
+  confidence: declared
+- rule: serve_at
+  reads: file
+  in: [go_source]
+  match: *serve
+  id: *serve_id
+  emits: [{edge: {kind: echo_serve_at, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+- rule: route_serves
+  reads: map
+  match:
+    node_type: echo.route
+    follow: [{incoming_edge: echo_serve_at}, {id_matches: '^echo\.serve::[^|]+\|2\|(?<text>.*)$'}]
+  emits: [{attribute: {name: echo_serves, template: '{text}'}}]
+  confidence: declared
+
+# The method and the path, read from the route's id.
+- rule: route_method
+  reads: map
+  match:
+    node_type: echo.route
+    where: [{id_matches: '^echo\.route::[^|]+\|(?<method>[A-Z]+) .*$'}]
+  emits: [{attribute: {name: echo_method, template: '{method}'}}]
+  confidence: declared
+- rule: route_path
+  reads: map
+  match:
+    node_type: echo.route
+    where: [{id_matches: '^echo\.route::[^|]+\|[A-Z]+ (?<path>.*)$'}]
+  emits: [{attribute: {name: echo_path, template: '{path}'}}]
+  confidence: declared

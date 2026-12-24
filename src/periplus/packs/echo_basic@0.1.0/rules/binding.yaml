@@ -1,0 +1,167 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Binding. c.Bind(&x) or c.Bind(x) on an echo.Context parameter c, and the v5 functions
+# echo.BindBody, echo.BindQueryParams, echo.BindPathValues and echo.BindHeaders called as
+# echo.BindBody(c, &x), give the function, method or function literal around the call an
+# echo_binds edge to the struct the variable x is declared with in the same one: var x T,
+# x := T{} or x := &T{}, T of the same package, mapped or unresolved, or pkg.T under the import path
+# pkg binds. When x is the receiver of the method the call is in, as c.Bind(r) in
+# func (r *request) bind(c echo.Context), the edge goes to the receiver's type. A variable of
+# another form, as a parameter, a field or new(T), gives no edge.
+node_types:
+- name: echo.bind
+  description: "internal: a bind call on an echo.Context parameter and the variable it binds, <package>|<file>:<line>|<variable>"
+  id_namespace: echo.bind
+  internal: true
+- name: echo.local_type
+  description: "internal: a local variable and the type it is declared with, <file>:<line>|<variable>|<type>"
+  id_namespace: echo.local_type
+  internal: true
+
+edge_kinds:
+- kind: echo_binds
+  cause: from
+  description: "the function, method or function literal binds the request into a value of that struct, with c.Bind(&x) or a Bind function"
+  from: [go.function, go.method, go.func_literal]
+  to: go.struct
+- kind: echo_local_in
+  cause: none
+  description: "internal step: the local variable is declared in that function, method or function literal"
+  from: echo.local_type
+  to: [go.function, go.method, go.func_literal]
+
+rules:
+- rule: bind
+  reads: file
+  in: [go_source]
+  match: &bind
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where:
+    - name_matches: {child: function, pattern: '(?<recv>[A-Za-z_]\w*)\.Bind'}
+    - name_matches: '(?s)\(\s*&?\s*[A-Za-z_]\w*\s*\)'
+    - within: &context_param
+      - {type: function_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+      - {type: func_literal, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+  id: &bind_id
+    from: [pkg, go_file, declared_name]
+    template: '{pkg}|{go_file}:{line}|{declared_name}'
+    normalize: [{replace: '\|\(\s*&?\s*', with: '|'}, {replace: '\s*\)$', with: ''}]
+  emits: [{node: {type: echo.bind}}]
+  confidence: declared
+- rule: bind_in
+  reads: file
+  in: [go_source]
+  match: *bind
+  id: *bind_id
+  emits: [{edge: {kind: echo_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: bind_function
+  reads: file
+  in: [go_source]
+  match: &bind_function
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where:
+    - name_matches: {child: function, pattern: 'echo\.(?:BindBody|BindQueryParams|BindPathValues|BindHeaders)'}
+    - name_matches: '(?s)\(\s*(?<recv>[A-Za-z_]\w*)\s*,\s*&?\s*[A-Za-z_]\w*\s*\)'
+    - within: *context_param
+  id: &bind_function_id
+    from: [pkg, go_file, declared_name]
+    template: '{pkg}|{go_file}:{line}|{declared_name}'
+    normalize: [{replace: '\|\(\s*[A-Za-z_]\w*\s*,\s*&?\s*', with: '|'}, {replace: '\s*\)$', with: ''}]
+  emits: [{node: {type: echo.bind}}]
+  confidence: declared
+- rule: bind_function_in
+  reads: file
+  in: [go_source]
+  match: *bind_function
+  id: *bind_function_id
+  emits: [{edge: {kind: echo_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# The locals: var x T, var x *T, x := T{} and x := &T{}, T or pkg.T.
+- rule: local_var
+  reads: file
+  in: [go_source]
+  match: &local_var
+    declaration: var_spec
+    name_child: type
+    filetype: go
+    where: [{name_matches: '\*?\s*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'}, {within: [function_declaration, method_declaration, func_literal]}]
+    each: {child: name, of: [identifier], pattern: '(?<var>[A-Za-z_]\w*)'}
+  id: &local_var_id {from: [go_file, declared_name], template: '{go_file}:{line}|{var}|{declared_name}', normalize: [{replace: '\|\*\s*', with: '|'}]}
+  emits: [{node: {type: echo.local_type}}]
+  confidence: declared
+- rule: local_var_in
+  reads: file
+  in: [go_source]
+  match: *local_var
+  id: *local_var_id
+  emits: [{edge: {kind: echo_local_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: local_composite
+  reads: file
+  in: [go_source]
+  match: &local_composite
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*'}, {within: [function_declaration, method_declaration, func_literal]}]
+    each: {child: right, of: [composite_literal, unary_expression], pattern: '(?s)&?\s*(?<type>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\{.*'}
+  id: &local_composite_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}|{type}'}
+  emits: [{node: {type: echo.local_type}}]
+  confidence: declared
+- rule: local_composite_in
+  reads: file
+  in: [go_source]
+  match: *local_composite
+  id: *local_composite_id
+  emits: [{edge: {kind: echo_local_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# The joins: the variable's type in the same function, of the same package or an imported one, or
+# the receiver's type.
+- rule: binds
+  reads: map
+  match:
+    node_type: echo.bind
+    where: [&bind_parts {id_matches: '^echo\.bind::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<var>[A-Za-z_]\w*)$'}]
+    follow:
+    - edge: echo_call_in
+    - incoming_edge: echo_local_in
+    - id_matches: '^echo\.local_type::[^|]+\|{var}\|(?<t>[A-Za-z_]\w*)$'
+    - node: 'echo.bind::{pkg}|{place}|{var}'
+    - edge: echo_call_in
+  emits: [{edge: {kind: echo_binds, from: matched_node, to: {template: '{pkg}.{t}', type: go.struct, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: binds_imported
+  reads: map
+  match:
+    node_type: echo.bind
+    where: [*bind_parts]
+    follow:
+    - edge: echo_call_in
+    - incoming_edge: echo_local_in
+    - id_matches: '^echo\.local_type::[^|]+\|{var}\|(?<x>[A-Za-z_]\w*)\.(?<t>[A-Za-z_]\w*)$'
+    - edge: echo_bound
+    - id_matches: '^go\.import::[^|]+\|(?<path>[^|]+)$'
+    - node: 'echo.bind::{pkg}|{place}|{var}'
+    - edge: echo_call_in
+  emits: [{edge: {kind: echo_binds, from: matched_node, to: {template: '{path}.{t}', type: go.struct, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: binds_receiver
+  reads: map
+  match:
+    node_type: echo.bind
+    where: [*bind_parts]
+    follow:
+    - edge: echo_call_in
+    - id_matches: '^go\.method::(?<m>(?<tp>.+)\.(?<t>[A-Za-z_]\w*)\.[A-Za-z_]\w*)$'
+    - node: 'echo.self::{m}|{var}'
+    - node: 'go.method::{m}'
+  emits: [{edge: {kind: echo_binds, from: matched_node, to: {template: '{tp}.{t}', type: go.struct, on_miss: unresolved}}}]
+  confidence: inferred

@@ -1,0 +1,357 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A read of a class constant or an enum case, Foo::X, \A\B\Foo::X, self::X, static::X or
+# parent::X, as a reads_constant edge from the function, method or class-like around it to the
+# constant (types/constants.yaml), at the lines of that read. The constant is looked up as PHP
+# looks it up: on the class named, then up its extends line and its interfaces, and the traits of
+# each, the nearest that declares X winning; a private constant of an ancestor is passed over. A
+# class outside the map, or a constant no class in the map declares, lands unresolved under the
+# class named, <class>::X.
+#
+# A written class gives the member around the read a reads_constant_of edge to the class,
+# resolved through the imports, holding X as constant and <class as written>::X as read. In a method or in a
+# class-like's body it also gives an internal php.constant_site, <member>::<class as
+# written>::X, joined from that member; self, static and parent give one of <class>::<scope>::X.
+# The map rules look the constant up from the site, and place the edge at the lines of the site's
+# join, so two constants of one class read in one method keep their own lines. self:: and parent::
+# name one class where they are written, so their edge is declared; static:: is read as self::,
+# though PHP binds it to the class the code runs on, so its edge is inferred.
+#
+# Limits: Foo::class is references_class (edges/class_references.yaml), not a constant. In a plain
+# function, Foo::X gets its edge at every line where the function reads a constant of Foo. $x::X,
+# and self::X in a plain function, make nothing. Inside a trait, self::X and static::X keep their
+# edge under the trait, and reads_trait_constant_in_user adds one for each class that uses it; a
+# class that uses a class that uses the trait is not walked. A global constant, X or \X, makes no
+# edge.
+node_types:
+
+- name: php.constant_site
+  description: "a read of a constant in one member, <member>::<class as written>::<NAME>, or through self, static or parent, <class>::<scope>::<NAME>"
+  id_namespace: php.constant_site
+  internal: true
+
+edge_attributes:
+- name: constant
+  on: [reads_constant_of]
+  description: "the name of the constant or enum case read through the class, X in Foo::X"
+- name: read
+  on: [reads_constant_of]
+  description: "the read as written, the class and the constant, Foo::X"
+
+edge_kinds:
+
+- kind: reads_constant
+  cause: from
+  description: "the function, method or class-like reads that class constant or enum case, Foo::X, self::X or parent::X"
+  from: [php.function, php.method, php.class_like]
+  to: php.member_constant
+
+- kind: reads_constant_of
+  cause: touch
+  description: "the function, method or class-like reads a constant or enum case of that class, Foo::X, held as constant and read"
+  from: [php.function, php.method, php.class_like]
+  to: php.class_like
+
+- kind: reads_constant_site
+  cause: none
+  description: "the method or class-like reads a constant at that site"
+  from: [php.method, php.class_like]
+  to: php.constant_site
+
+rules:
+
+# Foo::X. The class is the first name child, the constant the second; ::class is left out.
+- rule: reads_constant_of_class
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    skip_names: [self, static, parent]
+    where: [&plain_scope {name_matches: {child: name, pattern: '(?<scope>\w+)'}}, &plain_constant {name_matches: {child: name, nth: 2, pattern: '(?!(?i:class)$)(?<constant>\w+)'}}]
+  emits: &reads_of [{edge: {kind: reads_constant_of, from: enclosing_declaration, to: {types: [php.class_like], on_miss: unresolved}, attributes: {constant: {template: '{constant}'}, read: {template: '{scope}::{constant}'}}}}]
+  confidence: declared
+
+# \A\B\Foo::X and A\Foo::X: after a qualified name the constant is the one name child.
+- rule: reads_constant_of_qualified_class
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [qualified_name]
+    filetype: php
+    where: [&qualified_scope {name_matches: {child: qualified_name, pattern: '(?<scope>.+)'}}, &qualified_constant {name_matches: {child: name, pattern: '(?!(?i:class)$)(?<constant>\w+)'}}]
+  emits: *reads_of
+  confidence: declared
+
+- rule: constant_site_of_class_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    skip_names: [self, static, parent]
+    where: [*plain_scope, *plain_constant, &in_method {within: [method_declaration]}, &named_type {not_within: [anonymous_class]}]
+  emits: &site_in_member [{edge: {kind: reads_constant_site, from: enclosing_declaration, to: {template: '{enclosing_type}::{enclosing_method}::{scope}::{constant}', types: [php.constant_site]}}}]
+  confidence: declared
+
+- rule: constant_site_of_qualified_class_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [qualified_name]
+    filetype: php
+    where: [*qualified_scope, *qualified_constant, *in_method, *named_type]
+  emits: *site_in_member
+  confidence: declared
+
+- rule: constant_site_of_class_in_class
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    skip_names: [self, static, parent]
+    where: [*plain_scope, *plain_constant, &outside_member {not_within: [method_declaration, function_definition, anonymous_class]}]
+  emits: &site_in_class [{edge: {kind: reads_constant_site, from: enclosing_declaration, to: {template: '{enclosing_type}::{scope}::{constant}', types: [php.constant_site]}}}]
+  confidence: declared
+
+- rule: constant_site_of_qualified_class_in_class
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [qualified_name]
+    filetype: php
+    where: [*qualified_scope, *qualified_constant, *outside_member]
+  emits: *site_in_class
+  confidence: declared
+
+# From the member, each class it reads a constant of, then each site the member joins whose
+# class as written and constant are that read's: so a site gets only its own class, and the edge
+# sits at the lines of the site's join.
+- rule: reads_constant_at_method_site
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - id_matches: '^(?<reader>.+)$'
+    - &to_class {edge: reads_constant_of}
+    - &read {edge_attribute: read}
+    - &class {id_matches: '^php\.type::(?<declarer>(?<class>.+))$'}
+    - node: '{reader}'
+    - &to_site {edge: reads_constant_site}
+    - &at_site {place: edge}
+    - id_matches: '^php\.constant_site::[^:]+::[^:]+::{read}$'
+    - &site_constant {id_matches: '^php\.constant_site::.+::(?<constant>\w+)$'}
+    - &back_to_class {node: 'php.type::{class}'}
+    - try: &lookup
+      - id_matches: '^(?<from_node>.+)$'
+      - ancestors: [inherits, implements]
+      - ancestors: [mixes_in]
+      - id_matches: '^php\.type::(?<declarer>.+)$'
+      - not: [{node: 'php.private_constant::{declarer}::{constant}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]
+      - node: 'php.class_constant::{declarer}::{constant}'
+  emits: &reads [{edge: {kind: reads_constant, from: this_node, to: {template: '{declarer}::{constant}', types: [php.member_constant], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: reads_constant_at_class_site
+  reads: map
+  match:
+    node_type: php.class_like
+    follow:
+    - id_matches: '^(?<reader>.+)$'
+    - *to_class
+    - *read
+    - *class
+    - node: '{reader}'
+    - *to_site
+    - *at_site
+    - id_matches: '^php\.constant_site::[^:]+::{read}$'
+    - *site_constant
+    - *back_to_class
+    - try: *lookup
+  emits: *reads
+  confidence: declared
+
+# A plain function keeps no site: its edge sits at the lines of every read of the class's
+# constants there.
+- rule: reads_constant_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - edge: reads_constant_of
+    - place: edge
+    - edge_attribute: constant
+    - id_matches: '^php\.type::(?<declarer>(?<class>.+))$'
+    - try: *lookup
+  emits: *reads
+  confidence: declared
+
+# self::X, static::X and parent::X: one rule per scope, since each id names its scope. With one
+# name child after the scope, that child is the constant. The site is joined from the method
+# around it, or from the class-like when it sits outside any method, as a constant's value or a
+# property's default.
+- rule: find_self_constant_site
+  reads: file
+  in: [source]
+  match: &self_site
+    declaration: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    where: [{name_matches: {child: relative_scope, pattern: self}}, &not_class {name_matches: {child: name, pattern: '(?!(?i:class)$)\w+'}}]
+  id: &self_id {from: [enclosing_type, declared_name], template: '{enclosing_type}::self::{declared_name}'}
+  emits: [{node: {type: php.constant_site}}]
+  confidence: declared
+
+- rule: find_static_constant_site
+  reads: file
+  in: [source]
+  match: &static_site
+    declaration: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    where: [{name_matches: {child: relative_scope, pattern: static}}, *not_class]
+  id: &static_id {from: [enclosing_type, declared_name], template: '{enclosing_type}::static::{declared_name}'}
+  emits: [{node: {type: php.constant_site}}]
+  confidence: declared
+
+- rule: find_parent_constant_site
+  reads: file
+  in: [source]
+  match: &parent_site
+    declaration: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    where: [{name_matches: {child: relative_scope, pattern: parent}}, *not_class]
+  id: &parent_id {from: [enclosing_type, declared_name], template: '{enclosing_type}::parent::{declared_name}'}
+  emits: [{node: {type: php.constant_site}}]
+  confidence: declared
+
+- rule: self_constant_site_in_method
+  reads: file
+  in: [source]
+  match: *self_site
+  id: *self_id
+  emits: &relative_in_method [{edge: {kind: reads_constant_site, from: enclosing_method, to: this_node}}]
+  confidence: declared
+
+- rule: static_constant_site_in_method
+  reads: file
+  in: [source]
+  match: *static_site
+  id: *static_id
+  emits: *relative_in_method
+  confidence: declared
+
+- rule: parent_constant_site_in_method
+  reads: file
+  in: [source]
+  match: *parent_site
+  id: *parent_id
+  emits: *relative_in_method
+  confidence: declared
+
+- rule: self_constant_site_in_class
+  reads: file
+  in: [source]
+  match:
+    declaration: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    where: [{name_matches: {child: relative_scope, pattern: self}}, *not_class, &outside_method {not_within: [method_declaration]}]
+  id: *self_id
+  emits: &relative_in_class [{edge: {kind: reads_constant_site, from: enclosing_class, to: this_node}}]
+  confidence: declared
+
+- rule: static_constant_site_in_class
+  reads: file
+  in: [source]
+  match:
+    declaration: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    where: [{name_matches: {child: relative_scope, pattern: static}}, *not_class, *outside_method]
+  id: *static_id
+  emits: *relative_in_class
+  confidence: declared
+
+- rule: parent_constant_site_in_class
+  reads: file
+  in: [source]
+  match:
+    declaration: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    where: [{name_matches: {child: relative_scope, pattern: parent}}, *not_class, *outside_method]
+  id: *parent_id
+  emits: *relative_in_class
+  confidence: declared
+
+- rule: reads_self_constant
+  reads: map
+  match:
+    node_type: php.constant_site
+    where: [{id_matches: '^php\.constant_site::(?<site>(?<declarer>(?<class>[^:]+))::self::(?<constant>\w+))$'}]
+    follow: &relative
+    - node: 'php.type::{class}'
+    - try: *lookup
+    - node: 'php.constant_site::{site}'
+    - incoming_edge: reads_constant_site
+    - place: edge
+  emits: &reads_matched [{edge: {kind: reads_constant, from: matched_node, to: {template: '{declarer}::{constant}', types: [php.member_constant], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: reads_static_constant
+  reads: map
+  match:
+    node_type: php.constant_site
+    where: [{id_matches: '^php\.constant_site::(?<site>(?<declarer>(?<class>[^:]+))::static::(?<constant>\w+))$'}]
+    follow: *relative
+  emits: *reads_matched
+  confidence: inferred
+
+# parent::X starts at the parent class; a class with no extends clause gives no edge.
+- rule: reads_parent_constant
+  reads: map
+  match:
+    node_type: php.constant_site
+    where: [{id_matches: '^php\.constant_site::(?<site>(?<child>[^:]+)::parent::(?<constant>\w+))$'}]
+    follow:
+    - node: 'php.type::{child}'
+    - edge: inherits
+    - id_matches: '^php\.type::(?<declarer>(?<class>.+))$'
+    - try: *lookup
+    - node: 'php.constant_site::{site}'
+    - incoming_edge: reads_constant_site
+    - place: edge
+  emits: *reads_matched
+  confidence: declared
+
+# self::X or static::X inside a trait names the class that uses the trait, so each using class is
+# looked up as self is, and its X gets a reads_constant edge, inferred, since a trait used by two
+# classes gets one for each. A using class with no X gets no edge; the mark under the trait stays.
+- rule: reads_trait_constant_in_user
+  reads: map
+  match:
+    node_type: php.constant_site
+    where: [{id_matches: '^php\.constant_site::(?<site>(?<trait>[^:]+)::(?:self|static)::(?<constant>\w+))$'}]
+    follow:
+    - node: 'php.type::{trait}'
+    - incoming_edge: mixes_in
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits, implements]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<declarer>.+)$'
+    - not: [{node: 'php.private_constant::{declarer}::{constant}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]
+    - node: 'php.class_constant::{declarer}::{constant}'
+    - node: 'php.constant_site::{site}'
+    - incoming_edge: reads_constant_site
+    - place: edge
+  emits: *reads_matched
+  confidence: inferred

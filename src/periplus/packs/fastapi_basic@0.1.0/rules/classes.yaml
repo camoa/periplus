@@ -1,0 +1,25 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The roles a class takes from the bases the boundary block of pack.yaml names, through py_inherits
+# edges and mapped classes in between: a model from Pydantic's BaseModel or SQLModel, a settings
+# class from pydantic-settings' BaseSettings, a middleware class from Starlette's
+# BaseHTTPMiddleware, and a custom route class from FastAPI's APIRoute. A class whose base is a
+# class of a library outside the map that in turn descends from one gets no role: the walk stops
+# at the first class it cannot read.
+node_types:
+
+- name: fastapi.model
+  description: "a data model: a class that descends from pydantic.BaseModel, RootModel or sqlmodel.SQLModel, what request bodies and responses are read and written with"
+  parent: py.class
+
+- name: fastapi.settings
+  description: "a settings class: a class that descends from pydantic_settings.BaseSettings, its fields read from the environment"
+  parent: fastapi.model
+
+- name: fastapi.middleware_class
+  description: "a middleware class: a class that descends from starlette.middleware.base.BaseHTTPMiddleware"
+  parent: py.class
+
+- name: fastapi.route_class
+  description: "a custom route class: a class that descends from fastapi.routing.APIRoute, given to a router as route_class="
+  parent: py.class

@@ -1,0 +1,87 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Use(). Each x.Use(...) call is an internal gin.use, <file>:<line>; its arguments are values as a
+# route's are (handlers.yaml), and the engine or group x holds (receivers.yaml) gets a gin_uses
+# edge to each: a mapped function, an unresolved function of the package for a bare name, a
+# boundary node for gin.F, or a function literal written on the call's line.
+node_types:
+- name: gin.use
+  description: "internal: one Use call on an engine or a group, <file>:<line>"
+  id_namespace: gin.use
+  internal: true
+
+edge_kinds:
+- kind: gin_uses
+  cause: from
+  description: "the engine or group runs that middleware, added by Use(), on each request it serves"
+  from: [gin.engine, gin.group]
+  to: go.function
+- kind: gin_uses_literal
+  cause: from
+  description: "the engine or group runs that function literal, added by Use(), as a middleware"
+  from: [gin.engine, gin.group]
+  to: go.func_literal
+
+rules:
+- rule: use
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Use'}]}
+  id: {from: go_file, template: '{go_file}:{line}'}
+  emits: [{node: {type: gin.use}}]
+  confidence: declared
+
+- rule: uses
+  reads: map
+  match:
+    node_type: gin.use
+    where: [&use_id {id_matches: '^gin\.use::(?<use>.+)$'}]
+    follow:
+    - incoming_edge: gin_value_at
+    - edge: gin_resolves
+    - id_matches: '^go\.function::(?<target>.+)$'
+    - node: 'gin.use::{use}'
+    - incoming_edge: gin_receiver_of
+    - edge: gin_receiver_holder
+  emits: [{edge: {kind: gin_uses, from: matched_node, to: {template: '{target}', type: go.function}}}]
+  confidence: inferred
+- rule: uses_name
+  reads: map
+  match:
+    node_type: gin.use
+    where: [*use_id]
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<name>[A-Za-z_]\w*)$'
+    - node: 'gin.use::{use}'
+    - incoming_edge: gin_receiver_of
+    - edge: gin_receiver_holder
+  emits: [{edge: {kind: gin_uses, from: matched_node, to: {template: '{pkg}.{name}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: uses_gin
+  reads: map
+  match:
+    node_type: gin.use
+    where: [*use_id]
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::[^|]+\|[^|]+\|gin\.(?<f>[A-Za-z_]\w*)$'
+    - node: 'gin.use::{use}'
+    - incoming_edge: gin_receiver_of
+    - edge: gin_receiver_holder
+  emits: [{edge: {kind: gin_uses, from: matched_node, to: {template: 'github.com/gin-gonic/gin.{f}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: uses_literal
+  reads: map
+  match:
+    node_type: gin.use
+    where: [*use_id]
+    follow:
+    - node: 'go.func_literal::{use}'
+    - id_matches: '^go\.func_literal::(?<literal>.+)$'
+    - node: 'gin.literal_chain::{use}'
+    - node: 'gin.use::{use}'
+    - incoming_edge: gin_receiver_of
+    - edge: gin_receiver_holder
+  emits: [{edge: {kind: gin_uses_literal, from: matched_node, to: {template: '{literal}', type: go.func_literal}}}]
+  confidence: inferred

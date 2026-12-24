@@ -1,0 +1,192 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# What it maps, and what it does not map yet.
+# The net/http pack maps, beside go_basic's packages, functions, methods, types and calls, the
+# HTTP servers a Go module builds with the standard library's net/http:
+# - each route, http.Handle and http.HandleFunc, declared, and x.Handle and x.HandleFunc on any
+#   other value, inferred, whose pattern is one text literal; named <package>|<pattern>, with the
+#   pattern's method, host and path as attributes, as Go 1.22 patterns read
+#   "[METHOD ][HOST]/[PATH]" (rules/routes.yaml);
+# - the handler each route is served by, nethttp_routes_to: a function named directly or through
+#   http.HandlerFunc(), a method value x.m on the method's receiver or on a local holding &T{},
+#   T{} or new(T), a function of a mapped package written pkg.F, a function literal, a type from
+#   &T{} or T{}, a conversion T(f), what a call such as a constructor or a middleware returns,
+#   and one level into a middleware call, as mux in logging(mux) (rules/handlers.yaml);
+# - each ServeMux a local variable is assigned by http.NewServeMux(), the routes registered on it
+#   by that variable in the same function, and http.DefaultServeMux, a boundary node, for
+#   http.Handle and http.HandleFunc (rules/muxes.yaml);
+# - each server, a call of http.ListenAndServe, ListenAndServeTLS, Serve or ServeTLS, or an
+#   http.Server literal, named <file>:<line>, with its address when written as a text literal and
+#   the handler it serves, http.DefaultServeMux for a nil handler or no Handler field
+#   (rules/servers.yaml);
+# - types with a ServeHTTP method, and structs that embed http.Handler, marked [http handler], and
+#   middleware, a function that takes and returns an http.Handler or http.HandlerFunc, or returns
+#   such a function (rules/handler_types.yaml);
+# - outgoing requests, http.Get, Head, Post, PostForm, NewRequest and NewRequestWithContext, to the
+#   URL written as one text literal (rules/client.yaml).
+# net/http's own functions, types and the package itself are the boundary: a call, an import, a
+# field type or an embedded type that ends on one ends at a boundary node of that name.
+# Not mapped yet:
+# - A pattern that is not one text literal, as a constant or a string built at run time, makes
+#   no route. A route is named by its package and its pattern, so one pattern registered on two
+#   muxes of one package is one route with two locations.
+# - A Handle or HandleFunc call on a value of another type, as a router of another library with
+#   these methods, is read as a ServeMux route.
+# - A mux held in a struct field, s.mux.HandleFunc(...), or in a package-level variable, gives
+#   its routes no nethttp_route_on edge; the mux is only a local variable of the registering
+#   function. A mux passed to a function as a parameter is not followed either.
+# - A handler held in a parameter, as h in func routes(mux *http.ServeMux, h http.Handler), is an
+#   unresolved function <package>.h at a registration, and gives a server no edge.
+# - x.m where x holds what a function returns, srv := NewServer(), gives no edge: the return type
+#   is not read. A local of another package's type, &other.T{}, or new(other.T), does not join
+#   its method values either.
+# - A handler written as the value pkg.F joins only by the import path's last segment: an aliased
+#   import, a path ending in /vN, or a package whose name differs from its folder gives no edge,
+#   nor does a package outside the map. A call pkg.F(...) is resolved as go_basic resolves it, so
+#   an alias joins, but a package whose name differs from its folder, imported without an alias,
+#   gives the server or route no edge.
+# - A call or literal nested two calls down, as h in logging(auth(h)), or a composite literal
+#   inside a middleware call, as &T{} in http.TimeoutHandler(&T{}, d, msg), is not read.
+# - A local variable is one name declared with := in a function; one declared with var, or two
+#   names in one declaration, holds no handler for the joins.
+# - Whether a type with ServeHTTP has the http.Handler signature is not checked.
+# - A type assertion, w.(http.CloseNotifier), is not read: a net/http type is reached only as a
+#   field type, an embedded type or a handler.
+# - A server's handler set by assignment, srv.Handler = mux, and the method calls
+#   srv.ListenAndServe() on a server literal held in a variable, are not joined to the server.
+# - A request through a Client value, c.Get(url) or c.Do(req), and a URL built at run time, give
+#   no edge; nor does the request a NewRequest builds reach the Do call that sends it.
+# - The GODEBUG setting httpmuxgo121=1, which restores the patterns of Go 1.21 without methods
+#   or wildcards, is not read: patterns are read as Go 1.22 and later read them.
+# Every node type starts with nethttp. and every edge kind with nethttp_, so the names clash with
+# no other bundled rutter's.
+pack: nethttp_basic
+version: 0.1.0
+depends: [go_basic]
+
+# Detected by a Go file at the project folder, or one folder down, that registers a route with
+# http.HandleFunc or http.Handle, or makes a ServeMux.
+detect:
+  any_of:
+    - path: "*.go"
+      contains: "http.HandleFunc("
+    - path: "*.go"
+      contains: "http.NewServeMux("
+    - path: "*.go"
+      contains: "http.Handle("
+    - path: "*/*.go"
+      contains: "http.HandleFunc("
+    - path: "*/*.go"
+      contains: "http.NewServeMux("
+    - path: "*/*.go"
+      contains: "http.Handle("
+
+# The package net/http of Go 1.27, read from its source: its exported functions, the types an
+# application calls as a conversion, as http.HandlerFunc(f) and http.Dir("static"), and its
+# exported types, as a field or an embedded type names them. go_basic types an unresolved call
+# end as go.function and an unresolved field or embedded type as go.struct, so each group lists
+# its names in that type's namespace. CloseNotifier and ProtocolError, which net/http marks
+# deprecated, take the type nethttp.deprecated_type.
+boundary:
+  default_mux:
+    type: nethttp.mux
+    ancestry: [nethttp_route_on, nethttp_serves_default_mux]
+    names:
+      net/http.DefaultServeMux: ~
+  net_http_package:
+    type: go.package
+    ancestry: [go_imports]
+    names:
+      net/http: ~
+  net_http_functions:
+    type: go.function
+    ancestry: [go_calls, nethttp_handler, nethttp_routes_to]
+    names:
+      net/http.AllowQuerySemicolons: ~
+      net/http.CanonicalHeaderKey: ~
+      net/http.ConnState: ~
+      net/http.DetectContentType: ~
+      net/http.Dir: ~
+      net/http.Error: ~
+      net/http.FS: ~
+      net/http.FileServer: ~
+      net/http.FileServerFS: ~
+      net/http.Get: ~
+      net/http.Handle: ~
+      net/http.HandleFunc: ~
+      net/http.HandlerFunc: ~
+      net/http.Head: ~
+      net/http.Header: ~
+      net/http.ListenAndServe: ~
+      net/http.ListenAndServeTLS: ~
+      net/http.MaxBytesHandler: ~
+      net/http.MaxBytesReader: ~
+      net/http.NewCrossOriginProtection: ~
+      net/http.NewFileTransport: ~
+      net/http.NewFileTransportFS: ~
+      net/http.NewRequest: ~
+      net/http.NewRequestWithContext: ~
+      net/http.NewResponseController: ~
+      net/http.NewServeMux: ~
+      net/http.NotFound: ~
+      net/http.NotFoundHandler: ~
+      net/http.ParseCookie: ~
+      net/http.ParseHTTPVersion: ~
+      net/http.ParseSetCookie: ~
+      net/http.ParseTime: ~
+      net/http.Post: ~
+      net/http.PostForm: ~
+      net/http.ProxyFromEnvironment: ~
+      net/http.ProxyURL: ~
+      net/http.ReadRequest: ~
+      net/http.ReadResponse: ~
+      net/http.Redirect: ~
+      net/http.RedirectHandler: ~
+      net/http.SameSite: ~
+      net/http.Serve: ~
+      net/http.ServeContent: ~
+      net/http.ServeFile: ~
+      net/http.ServeFileFS: ~
+      net/http.ServeTLS: ~
+      net/http.SetCookie: ~
+      net/http.StatusText: ~
+      net/http.StripPrefix: ~
+      net/http.TimeoutHandler: ~
+  net_http_types:
+    type: go.struct
+    ancestry: [go_field_type, go_embeds, go_underlying, go_aliases, nethttp_handler, nethttp_routes_to]
+    names:
+      net/http.Client: ~
+      net/http.ClientConn: ~
+      net/http.ConnState: ~
+      net/http.Cookie: ~
+      net/http.CookieJar: ~
+      net/http.CrossOriginProtection: ~
+      net/http.Dir: ~
+      net/http.File: ~
+      net/http.FileSystem: ~
+      net/http.Flusher: ~
+      net/http.HTTP2Config: ~
+      net/http.Handler: ~
+      net/http.HandlerFunc: ~
+      net/http.Header: ~
+      net/http.Hijacker: ~
+      net/http.MaxBytesError: ~
+      net/http.Protocols: ~
+      net/http.PushOptions: ~
+      net/http.Pusher: ~
+      net/http.Request: ~
+      net/http.Response: ~
+      net/http.ResponseController: ~
+      net/http.ResponseWriter: ~
+      net/http.RoundTripper: ~
+      net/http.SameSite: ~
+      net/http.ServeMux: ~
+      net/http.Server: ~
+      net/http.Transport: ~
+  net_http_deprecated_types:
+    type: nethttp.deprecated_type
+    ancestry: [go_field_type, go_embeds]
+    names:
+      net/http.CloseNotifier: ~
+      net/http.ProtocolError: ~

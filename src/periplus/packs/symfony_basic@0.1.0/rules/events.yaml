@@ -1,0 +1,271 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Events and the methods that listen to them, read as text. An event is named by its name: a text
+# key as written, 'shop.opened'; a framework constant by the text it holds, KernelEvents::REQUEST as
+# kernel.request; a framework event class the framework aliases to a name by that name,
+# RequestEvent as kernel.request; any other class, X::class or a listener's parameter type, by the
+# class's full name, read through the file's use statements; any other constant X::NAME by its
+# class's full name and the constant, App\Events::PLACED::NAME as written, since its text is not
+# read. A class with no use statement is taken as written.
+#
+# A subscriber keys its events in getSubscribedEvents(): 'event' => 'method', 'event' =>
+# ['method', 10] and 'event' => [['first', 10], ['second']], each a symfony_subscribed_by edge from
+# the event to that method of the class, with the priority written, or 0, as the edge attribute
+# listener_priority. A key in the body of getSubscribedEvents counts where an array element starts, so a key
+# built as 'a' . X::NAME, a yield or $events[...] = gives nothing.
+#
+# An AsEventListener attribute on a method listens to its event, its first argument or event:, or,
+# with none, the class of the method's first parameter, as Symfony takes it. On a class it listens
+# with its method: argument, or __invoke when the class declares one; a class attribute with neither
+# gives nothing, though Symfony then derives on<Event> from the event's name. The rules naming an
+# event from a written key are declared; the one from a parameter's type is inferred.
+
+node_types:
+- name: symfony.event
+  description: "An event a listener or subscriber names, by its name: kernel.request, a text key, or an event class's full name"
+  id_namespace: symfony.event
+
+edge_kinds:
+- kind: symfony_subscribed_by
+  cause: from
+  description: "the event, when dispatched, runs that method, which a subscriber's getSubscribedEvents or an AsEventListener attribute names"
+  from: symfony.event
+  to: php.method
+
+edge_attributes:
+- {name: listener_priority, on: [symfony_subscribed_by], description: "the listener's priority as written, 0 when none is written"}
+
+rules:
+
+# The use statements of a PHP file, bound for bound_first_segment: use A\B\C binds C to A\B\C, use
+# A\B as D binds D to A\B. A grouped use, use A\{B, C}, binds nothing.
+- rule: php_use
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?m)^use[ \t]+\\?(?<path>\w+(?:\\\w+)*)[ \t]*;'
+  values:
+    bound: {from: {capture: path}, normalize: [{replace: '^.*\\', with: ''}]}
+  emits: [{binding: {name: '{bound}', target: '{path}'}}]
+  confidence: declared
+
+- rule: php_use_alias
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?m)^use[ \t]+\\?(?<path>\w+(?:\\\w+)*)[ \t]+as[ \t]+(?<alias>\w+)[ \t]*;'
+  emits: [{binding: {name: '{alias}', target: '{path}'}}]
+  confidence: declared
+
+- rule: subscribed_event
+  reads: file
+  in: [source]
+  line: {capture: key}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '[\[,(](?:\s|//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#(?!\[)[^\n]*)*(?<key>\\?[A-Za-z_][\w\\]*::[A-Za-z_]\w*|''[^''\\]+''|"[^"\\]+")\s*=>\s*(?:\[\s*)?[''"](?<method>\w+)(?<pr>[''"](?:\s*,\s*[+-]?\d+)?)'
+  values:
+    in_sub: {from: {enclosing: sf_subscribed_events, capture: mark}, join: '|'}
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ev: {from: {capture: key}, normalize: [{replace: '^[''"]|[''"]$', with: ''}]}
+    handler: {template: '{ns}\{cls}::{method}', normalize: [{replace: '^\\', with: ''}]}
+    prio: {from: {capture: pr}, normalize: [{replace: '^[''"]\s*,?\s*', with: ''}, {replace: '^$', with: '0'}]}
+  id: &event_id {template: '{ev}§{in_sub}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', normalize: &event_names [{replace: '§[\s\S]*$', with: ''}, {replace: '::class$', with: ''}, {replace: '^Symfony\\Component\\HttpKernel\\KernelEvents::REQUEST$', with: 'kernel.request'}, {replace: '^Symfony\\Component\\HttpKernel\\KernelEvents::EXCEPTION$', with: 'kernel.exception'}, {replace: '^Symfony\\Component\\HttpKernel\\KernelEvents::CONTROLLER$', with: 'kernel.controller'}, {replace: '^Symfony\\Component\\HttpKernel\\KernelEvents::CONTROLLER_ARGUMENTS$', with: 'kernel.controller_arguments'}, {replace: '^Symfony\\Component\\HttpKernel\\KernelEvents::VIEW$', with: 'kernel.view'}, {replace: '^Symfony\\Component\\HttpKernel\\KernelEvents::RESPONSE$', with: 'kernel.response'}, {replace: '^Symfony\\Component\\HttpKernel\\KernelEvents::FINISH_REQUEST$', with: 'kernel.finish_request'}, {replace: '^Symfony\\Component\\HttpKernel\\KernelEvents::TERMINATE$', with: 'kernel.terminate'}, {replace: '^Symfony\\Component\\Console\\ConsoleEvents::COMMAND$', with: 'console.command'}, {replace: '^Symfony\\Component\\Console\\ConsoleEvents::SIGNAL$', with: 'console.signal'}, {replace: '^Symfony\\Component\\Console\\ConsoleEvents::TERMINATE$', with: 'console.terminate'}, {replace: '^Symfony\\Component\\Console\\ConsoleEvents::ERROR$', with: 'console.error'}, {replace: '^Symfony\\Component\\Console\\ConsoleEvents::QUESTION_ANSWERED$', with: 'console.question_answered'}, {replace: '^Symfony\\Component\\Security\\Http\\SecurityEvents::INTERACTIVE_LOGIN$', with: 'security.interactive_login'}, {replace: '^Symfony\\Component\\Security\\Http\\SecurityEvents::SWITCH_USER$', with: 'security.switch_user'}, {replace: '^Symfony\\Component\\Security\\Core\\AuthenticationEvents::AUTHENTICATION_SUCCESS$', with: 'security.authentication.success'}, {replace: '^Symfony\\Component\\Form\\FormEvents::PRE_SUBMIT$', with: 'form.pre_submit'}, {replace: '^Symfony\\Component\\Form\\FormEvents::SUBMIT$', with: 'form.submit'}, {replace: '^Symfony\\Component\\Form\\FormEvents::POST_SUBMIT$', with: 'form.post_submit'}, {replace: '^Symfony\\Component\\Form\\FormEvents::PRE_SET_DATA$', with: 'form.pre_set_data'}, {replace: '^Symfony\\Component\\Form\\FormEvents::POST_SET_DATA$', with: 'form.post_set_data'}, {replace: '^Symfony\\Component\\Form\\FormEvents::POST_VALIDATE$', with: 'form.post_validate'}, {replace: '^Symfony\\Component\\Workflow\\WorkflowEvents::GUARD$', with: 'workflow.guard'}, {replace: '^Symfony\\Component\\Workflow\\WorkflowEvents::LEAVE$', with: 'workflow.leave'}, {replace: '^Symfony\\Component\\Workflow\\WorkflowEvents::TRANSITION$', with: 'workflow.transition'}, {replace: '^Symfony\\Component\\Workflow\\WorkflowEvents::ENTER$', with: 'workflow.enter'}, {replace: '^Symfony\\Component\\Workflow\\WorkflowEvents::ENTERED$', with: 'workflow.entered'}, {replace: '^Symfony\\Component\\Workflow\\WorkflowEvents::COMPLETED$', with: 'workflow.completed'}, {replace: '^Symfony\\Component\\Workflow\\WorkflowEvents::ANNOUNCE$', with: 'workflow.announce'}, {replace: '^Symfony\\Component\\HttpKernel\\Event\\ControllerArgumentsEvent$', with: 'kernel.controller_arguments'}, {replace: '^Symfony\\Component\\HttpKernel\\Event\\ControllerEvent$', with: 'kernel.controller'}, {replace: '^Symfony\\Component\\HttpKernel\\Event\\ResponseEvent$', with: 'kernel.response'}, {replace: '^Symfony\\Component\\HttpKernel\\Event\\FinishRequestEvent$', with: 'kernel.finish_request'}, {replace: '^Symfony\\Component\\HttpKernel\\Event\\RequestEvent$', with: 'kernel.request'}, {replace: '^Symfony\\Component\\HttpKernel\\Event\\ViewEvent$', with: 'kernel.view'}, {replace: '^Symfony\\Component\\HttpKernel\\Event\\ExceptionEvent$', with: 'kernel.exception'}, {replace: '^Symfony\\Component\\HttpKernel\\Event\\TerminateEvent$', with: 'kernel.terminate'}, {replace: '^Symfony\\Component\\Console\\Event\\ConsoleCommandEvent$', with: 'console.command'}, {replace: '^Symfony\\Component\\Console\\Event\\ConsoleErrorEvent$', with: 'console.error'}, {replace: '^Symfony\\Component\\Console\\Event\\ConsoleSignalEvent$', with: 'console.signal'}, {replace: '^Symfony\\Component\\Console\\Event\\ConsoleTerminateEvent$', with: 'console.terminate'}, {replace: '^Symfony\\Component\\Security\\Http\\Event\\InteractiveLoginEvent$', with: 'security.interactive_login'}, {replace: '^Symfony\\Component\\Security\\Http\\Event\\SwitchUserEvent$', with: 'security.switch_user'}, {replace: '^Symfony\\Component\\Security\\Core\\Event\\AuthenticationSuccessEvent$', with: 'security.authentication.success'}]}
+  emits:
+  - node: {type: symfony.event}
+  confidence: declared
+
+- rule: subscribed_event_listener
+  reads: file
+  in: [source]
+  line: {capture: key}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '[\[,(](?:\s|//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#(?!\[)[^\n]*)*(?<key>\\?[A-Za-z_][\w\\]*::[A-Za-z_]\w*|''[^''\\]+''|"[^"\\]+")\s*=>\s*(?:\[\s*)?[''"](?<method>\w+)(?<pr>[''"](?:\s*,\s*[+-]?\d+)?)'
+  values:
+    in_sub: {from: {enclosing: sf_subscribed_events, capture: mark}, join: '|'}
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ev: {from: {capture: key}, normalize: [{replace: '^[''"]|[''"]$', with: ''}]}
+    handler: {template: '{ns}\{cls}::{method}', normalize: [{replace: '^\\', with: ''}]}
+    prio: {from: {capture: pr}, normalize: [{replace: '^[''"]\s*,?\s*', with: ''}, {replace: '^$', with: '0'}]}
+  id: {template: '{ev}§{in_sub}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', normalize: *event_names}
+  emits:
+  - edge: {kind: symfony_subscribed_by, from: this_node, to: {template: '{handler}', types: [php.method], on_miss: unresolved}, attributes: {listener_priority: {template: '{prio}'}}}
+  confidence: declared
+
+- rule: subscribed_event_list
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '\[\s*[''"](?<method>\w+)(?<pr>[''"](?:\s*,\s*[+-]?\d+)?)\s*\]'
+  values:
+    in_sub: {from: {enclosing: sf_subscribed_events, capture: mark}, join: '|'}
+    lkey: {from: {enclosing: sf_listener_list, capture: key}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ev: {template: '{lkey}', normalize: [{replace: '^[''"]|[''"]$', with: ''}]}
+    handler: {template: '{ns}\{cls}::{method}', normalize: [{replace: '^\\', with: ''}]}
+    prio: {from: {capture: pr}, normalize: [{replace: '^[''"]\s*,?\s*', with: ''}, {replace: '^$', with: '0'}]}
+  id: {template: '{ev}§{in_sub}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', normalize: *event_names}
+  emits:
+  - node: {type: symfony.event}
+  confidence: declared
+
+- rule: subscribed_event_list_listener
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '\[\s*[''"](?<method>\w+)(?<pr>[''"](?:\s*,\s*[+-]?\d+)?)\s*\]'
+  values:
+    in_sub: {from: {enclosing: sf_subscribed_events, capture: mark}, join: '|'}
+    lkey: {from: {enclosing: sf_listener_list, capture: key}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ev: {template: '{lkey}', normalize: [{replace: '^[''"]|[''"]$', with: ''}]}
+    handler: {template: '{ns}\{cls}::{method}', normalize: [{replace: '^\\', with: ''}]}
+    prio: {from: {capture: pr}, normalize: [{replace: '^[''"]\s*,?\s*', with: ''}, {replace: '^$', with: '0'}]}
+  id: {template: '{ev}§{in_sub}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', normalize: *event_names}
+  emits:
+  - edge: {kind: symfony_subscribed_by, from: this_node, to: {template: '{handler}', types: [php.method], on_miss: unresolved}, attributes: {listener_priority: {template: '{prio}'}}}
+  confidence: declared
+
+- rule: listener_attribute_event
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\EventDispatcher\\Attribute\\)?AsEventListener\b\s*(?<args>(?:\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?!\s*\()(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+)\s*\((?<params>[^)]*)\))'
+  values:
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ev_pos: {template: '{a}', normalize: [{replace: '^\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ev_named: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ev: {template: '{ev_pos}{ev_named}'}
+    handler: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+    prio: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^$', with: '0'}]}
+  id: {template: '{ev}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', normalize: *event_names}
+  emits:
+  - node: {type: symfony.event}
+  confidence: declared
+
+- rule: listener_attribute
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\EventDispatcher\\Attribute\\)?AsEventListener\b\s*(?<args>(?:\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?!\s*\()(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+)\s*\((?<params>[^)]*)\))'
+  values:
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ev_pos: {template: '{a}', normalize: [{replace: '^\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ev_named: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ev: {template: '{ev_pos}{ev_named}'}
+    handler: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+    prio: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^$', with: '0'}]}
+  id: {template: '{ev}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', normalize: *event_names}
+  emits:
+  - edge: {kind: symfony_subscribed_by, from: this_node, to: {template: '{handler}', types: [php.method], on_miss: unresolved}, attributes: {listener_priority: {template: '{prio}'}}}
+  confidence: declared
+
+- rule: listener_attribute_typed_event
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\EventDispatcher\\Attribute\\)?AsEventListener\b\s*(?<args>(?:\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?!\s*\()(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+)\s*\((?<params>[^)]*)\))'
+  values:
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ev_pos: {template: '{a}', normalize: [{replace: '^\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ev_named: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ptype: {from: {capture: params}, normalize: [{replace: '^\s*(?:#\[[^\]]*\]\s*)*\??', with: ''}, {replace: '\s*[&.]*\$[\s\S]*$', with: ''}, {replace: '^(?![\w\\]+$)[\s\S]*$', with: ''}]}
+    ev: {template: '§{ev_pos}{ev_named}§{ptype}', normalize: [{replace: '^§[^§]+§[\s\S]*$', with: ''}, {replace: '^§§', with: ''}]}
+    handler: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+    prio: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^$', with: '0'}]}
+  id: {template: '{ev}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', normalize: *event_names}
+  emits:
+  - node: {type: symfony.event}
+  confidence: inferred
+
+- rule: listener_attribute_typed
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\EventDispatcher\\Attribute\\)?AsEventListener\b\s*(?<args>(?:\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?!\s*\()(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+)\s*\((?<params>[^)]*)\))'
+  values:
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ev_pos: {template: '{a}', normalize: [{replace: '^\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ev_named: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ptype: {from: {capture: params}, normalize: [{replace: '^\s*(?:#\[[^\]]*\]\s*)*\??', with: ''}, {replace: '\s*[&.]*\$[\s\S]*$', with: ''}, {replace: '^(?![\w\\]+$)[\s\S]*$', with: ''}]}
+    ev: {template: '§{ev_pos}{ev_named}§{ptype}', normalize: [{replace: '^§[^§]+§[\s\S]*$', with: ''}, {replace: '^§§', with: ''}]}
+    handler: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+    prio: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^$', with: '0'}]}
+  id: {template: '{ev}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', normalize: *event_names}
+  emits:
+  - edge: {kind: symfony_subscribed_by, from: this_node, to: {template: '{handler}', types: [php.method], on_miss: unresolved}, attributes: {listener_priority: {template: '{prio}'}}}
+  confidence: inferred
+
+- rule: class_listener_attribute_event
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\EventDispatcher\\Attribute\\)?AsEventListener\b\s*(?<args>(?:\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?!\s*\()(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+)[^{;]*\{(?:(?=(?:(?!\bclass\s)[\s\S])*?\bfunction\s+(?<inv>__invoke)\b))?)'
+  values:
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ev_pos: {template: '{a}', normalize: [{replace: '^\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ev_named: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ev: {template: '{ev_pos}{ev_named}'}
+    meth: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethod\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethod\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    handler: {template: '{ns}\{cls}::§{meth}§{inv}', normalize: [{replace: '^[\s\S]*::§§$', with: ''}, {replace: '::§§', with: '::'}, {replace: '::§', with: '::'}, {replace: '§[\s\S]*$', with: ''}, {replace: '^\\', with: ''}]}
+    prio: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^$', with: '0'}]}
+  id: {template: '{ev}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', normalize: *event_names}
+  emits:
+  - node: {type: symfony.event}
+  confidence: declared
+
+- rule: class_listener_attribute
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\EventDispatcher\\Attribute\\)?AsEventListener\b\s*(?<args>(?:\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?!\s*\()(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+)[^{;]*\{(?:(?=(?:(?!\bclass\s)[\s\S])*?\bfunction\s+(?<inv>__invoke)\b))?)'
+  values:
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ev_pos: {template: '{a}', normalize: [{replace: '^\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ev_named: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bevent\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    ev: {template: '{ev_pos}{ev_named}'}
+    meth: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethod\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bmethod\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+    handler: {template: '{ns}\{cls}::§{meth}§{inv}', normalize: [{replace: '^[\s\S]*::§§$', with: ''}, {replace: '::§§', with: '::'}, {replace: '::§', with: '::'}, {replace: '§[\s\S]*$', with: ''}, {replace: '^\\', with: ''}]}
+    prio: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bpriority\s*:\s*', with: ''}, {replace: '\s*,[\s\S]*$', with: ''}, {replace: '^$', with: '0'}]}
+  id: {template: '{ev}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', normalize: *event_names}
+  emits:
+  - edge: {kind: symfony_subscribed_by, from: this_node, to: {template: '{handler}', types: [php.method], on_miss: unresolved}, attributes: {listener_priority: {template: '{prio}'}}}
+  confidence: declared
+

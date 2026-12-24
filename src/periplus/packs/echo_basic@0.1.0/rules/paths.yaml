@@ -1,0 +1,97 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The full path of a route as a client calls it, echo_full_path, and the full prefix of a group,
+# echo_full_prefix: each prefix from the instance down, then the path, joined as written. Built
+# through up to three groups below the instance. A route or group on an instance or group the
+# receiver joins do not reach (receivers.yaml) gets neither. A group or a register function
+# reached two ways gives one value per way, and the attribute lists each.
+attributes:
+- {name: echo_full_path, on: [echo.route], description: "the path a client calls: the prefix of each group from the instance down, then the route's path, joined as written"}
+- {name: echo_full_prefix, on: [echo.group], description: "the prefix of each group from the instance down to this one, joined as written"}
+
+rules:
+- rule: full_path_instance
+  reads: map
+  match:
+    node_type: echo.route
+    where: [&route_path {id_matches: '^echo\.route::[^|]+\|[A-Z]+ (?<path>.*)$'}]
+    follow: [{edge: echo_route_on}, &instance {id_matches: '^echo\.router::[^|]+$'}]
+  emits: [{attribute: {name: echo_full_path, template: '{path}'}}]
+  confidence: inferred
+- rule: full_path_one_group
+  reads: map
+  match:
+    node_type: echo.route
+    where: [*route_path]
+    follow:
+    - edge: echo_route_on
+    - id_matches: '^echo\.router::[^|]+\|(?<p1>.*)$'
+    - edge: echo_group_on
+    - *instance
+  emits: [{attribute: {name: echo_full_path, template: '{p1}{path}'}}]
+  confidence: inferred
+- rule: full_path_two_groups
+  reads: map
+  match:
+    node_type: echo.route
+    where: [*route_path]
+    follow:
+    - edge: echo_route_on
+    - id_matches: '^echo\.router::[^|]+\|(?<p1>.*)$'
+    - edge: echo_group_on
+    - id_matches: '^echo\.router::[^|]+\|(?<p2>.*)$'
+    - edge: echo_group_on
+    - *instance
+  emits: [{attribute: {name: echo_full_path, template: '{p2}{p1}{path}'}}]
+  confidence: inferred
+- rule: full_path_three_groups
+  reads: map
+  match:
+    node_type: echo.route
+    where: [*route_path]
+    follow:
+    - edge: echo_route_on
+    - id_matches: '^echo\.router::[^|]+\|(?<p1>.*)$'
+    - edge: echo_group_on
+    - id_matches: '^echo\.router::[^|]+\|(?<p2>.*)$'
+    - edge: echo_group_on
+    - id_matches: '^echo\.router::[^|]+\|(?<p3>.*)$'
+    - edge: echo_group_on
+    - *instance
+  emits: [{attribute: {name: echo_full_path, template: '{p3}{p2}{p1}{path}'}}]
+  confidence: inferred
+
+- rule: full_prefix_instance
+  reads: map
+  match:
+    node_type: echo.group
+    where: [&group_prefix {id_matches: '^echo\.router::[^|]+\|(?<p0>.*)$'}]
+    follow: [{edge: echo_group_on}, *instance]
+  emits: [{attribute: {name: echo_full_prefix, template: '{p0}'}}]
+  confidence: inferred
+- rule: full_prefix_one_group
+  reads: map
+  match:
+    node_type: echo.group
+    where: [*group_prefix]
+    follow:
+    - edge: echo_group_on
+    - id_matches: '^echo\.router::[^|]+\|(?<p1>.*)$'
+    - edge: echo_group_on
+    - *instance
+  emits: [{attribute: {name: echo_full_prefix, template: '{p1}{p0}'}}]
+  confidence: inferred
+- rule: full_prefix_two_groups
+  reads: map
+  match:
+    node_type: echo.group
+    where: [*group_prefix]
+    follow:
+    - edge: echo_group_on
+    - id_matches: '^echo\.router::[^|]+\|(?<p1>.*)$'
+    - edge: echo_group_on
+    - id_matches: '^echo\.router::[^|]+\|(?<p2>.*)$'
+    - edge: echo_group_on
+    - *instance
+  emits: [{attribute: {name: echo_full_prefix, template: '{p2}{p1}{p0}'}}]
+  confidence: inferred

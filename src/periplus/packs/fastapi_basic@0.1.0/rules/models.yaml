@@ -1,0 +1,129 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Models a path operation reads and writes. response_model=X on a path operation decorator, also
+# inside list[X], List[X], Sequence[X], set[X] or Optional[X], gives fastapi_response_model from
+# the path operation to the class X names, through the module's imports or its own classes,
+# unresolved where no file defines it. A path operation that gives no response_model= takes the
+# model its endpoint's return annotation names, -> X, when X is a model. A parameter of the
+# endpoint annotated by a model, item: ItemCreate, gives fastapi_request_body: FastAPI reads a
+# model parameter from the request body.
+node_types:
+
+- name: fastapi.model_ref
+  description: "internal: the response_model= of a path operation decorator as written, <path>|<model>"
+  id_namespace: fastapi.model_ref
+  internal: true
+
+edge_kinds:
+
+- kind: fastapi_response_model
+  cause: from
+  description: "the path operation returns its response as that model: response_model=X, or the endpoint's return annotation"
+  from: fastapi.route
+  to: py.name
+
+- kind: fastapi_request_body
+  cause: from
+  description: "the path operation reads its request body as that model, a parameter of the endpoint annotated by it"
+  from: fastapi.route
+  to: py.class
+
+- kind: fastapi_names_response_model
+  cause: from
+  description: "internal step: the endpoint's decorator names the response model written so"
+  from: py.name
+  to: fastapi.model_ref
+
+rules:
+
+- rule: response_model
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?:get|post|put|delete|patch|options|head|trace|api_route)'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''].*\bresponse_model\s*=\s*(?:(?:typing\.)?(?:list|List|Sequence|set|Set|Optional)\[\s*)?(?!None\b)(?<model>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*).*'}}
+  emits: [{edge: {kind: fastapi_names_response_model, from: enclosing_declaration, to: {template: '{path}|{model}', types: [fastapi.model_ref]}}}]
+  confidence: declared
+
+# The joins, from the path operation fn|path, through its endpoint fn of module mod.
+- rule: response_model_imported
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [&route {id_matches: '^fastapi\.route::(?<fn>.+)\|(?<path>.*)$'}]
+    follow:
+    - &endpoint {node: 'py::{fn}'}
+    - {edge: py_defined_in}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - *endpoint
+    - {edge: fastapi_names_response_model}
+    - {place: edge}
+    - &model {id_matches: '^fastapi\.model_ref::{path}\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: fastapi_response_model, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: response_model_local
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [*route]
+    follow:
+    - *endpoint
+    - {edge: py_defined_in}
+    - *module
+    - *endpoint
+    - {edge: fastapi_names_response_model}
+    - {place: edge}
+    - *model
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_response_model, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+# A model: a class whose py_inherits edges reach a base the fastapi_models group of the boundary
+# block names, directly or through mapped classes. The boundary's classification is not seen by
+# map rules, so the climb is written here with the same names.
+- rule: response_model_returned
+  reads: map
+  match:
+    node_type: py.class
+    where: [&class {id_matches: '^py\.class::(?<model>.+)$'}]
+    follow:
+    - &climb {ancestors: [py_inherits]}
+    - &base_edge {edge: py_inherits}
+    - &base {id_matches: '^py::(?:pydantic\.(?:main\.)?(?:BaseModel|RootModel)|sqlmodel\.SQLModel|pydantic_settings\.BaseSettings)$'}
+    - &model_class {node: 'py.class::{model}'}
+    - {incoming_edge: py_returns}
+    - {place: edge}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {incoming_edge: fastapi_operation_to}
+    - {id_matches: '^fastapi\.route::{fn}\|(?<path>.*)$'}
+    unless_matched:
+    - [{node: 'py::{fn}'}, {edge: fastapi_names_response_model}, {id_matches: '^fastapi\.model_ref::{path}\|'}]
+  emits: [{edge: {kind: fastapi_response_model, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+- rule: request_body
+  reads: map
+  match:
+    node_type: py.class
+    where: [*class]
+    follow:
+    - *climb
+    - *base_edge
+    - *base
+    - *model_class
+    - {incoming_edge: py_parameter_type}
+    - {place: edge}
+    - {incoming_edge: fastapi_operation_to}
+  emits: [{edge: {kind: fastapi_request_body, from: matched_node, to: this_node}}]
+  confidence: inferred

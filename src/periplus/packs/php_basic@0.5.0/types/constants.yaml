@@ -1,0 +1,101 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The constants PHP declares. A class constant, const X = 1 in a class, interface, trait or enum,
+# and an enum case, case Hearts, are both <type>::<NAME> in one id namespace, so a reference
+# written Foo::X lands on whichever the type declares (edges/constant_references.yaml). Each gets
+# a declares_constant edge from its type at its line. A constant written outside any class-like,
+# const X = 1 at file level, is php.constant under its namespace; define('X', ...) with a literal
+# name is php.constant under the name as written, since define ignores the namespace. A constant
+# declared in an anonymous class makes nothing.
+node_types:
+
+- name: php.member_constant
+  description: "any PHP class constant or enum case, named <type>::<NAME>; abstract, so no node has this type itself"
+  abstract: true
+  id_namespace: php.class_constant
+
+- name: php.class_constant
+  description: "a constant declared in a PHP class, interface, trait or enum, const X = 1"
+  parent: php.member_constant
+
+- name: php.enum_case
+  description: "a case of a PHP enum, case Hearts or case Hearts = 'H'"
+  parent: php.member_constant
+
+- name: php.constant
+  description: "a global PHP constant: const X = 1 outside any class-like, named under its namespace, or define('X', ...), named as written"
+  id_namespace: php.constant
+
+edge_kinds:
+
+- kind: declares_constant
+  cause: none
+  description: "the class, interface, trait or enum declares that constant or enum case in its body"
+  from: php.class_like
+  to: php.member_constant
+
+rules:
+
+- rule: find_class_constant
+  reads: file
+  in: [source]
+  match: &class_constant
+    declaration: const_element
+    name_child: [name]
+    filetype: php
+    where: [{within: [declaration_list, enum_declaration_list]}, {not_within: [anonymous_class]}]
+  id: &member_id
+    from: [enclosing_type, declared_name]
+    template: "{enclosing_type}::{declared_name}"
+  emits: [{node: {type: php.class_constant}}]
+  confidence: declared
+
+- rule: declares_class_constant
+  reads: file
+  in: [source]
+  match: *class_constant
+  id: *member_id
+  emits: [{edge: {kind: declares_constant, from: enclosing_class, to: this_node}}]
+  confidence: declared
+
+- rule: find_enum_case
+  reads: file
+  in: [source]
+  match: &enum_case {declaration: enum_case, name_child: name, filetype: php}
+  id: *member_id
+  emits: [{node: {type: php.enum_case}}]
+  confidence: declared
+
+- rule: declares_enum_case
+  reads: file
+  in: [source]
+  match: *enum_case
+  id: *member_id
+  emits: [{edge: {kind: declares_constant, from: enclosing_class, to: this_node}}]
+  confidence: declared
+
+- rule: find_global_constant
+  reads: file
+  in: [source]
+  match:
+    declaration: const_element
+    name_child: [name]
+    filetype: php
+    where: [{not_within: [declaration_list, enum_declaration_list]}]
+  id: {from: qualified_name}
+  emits: [{node: {type: php.constant}}]
+  confidence: declared
+
+# define() is a function, so its name is matched in any letter case, with or without a leading
+# backslash. A name that is not a text literal, define($name, 1), makes nothing.
+- rule: find_defined_constant
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: {child: function, pattern: '\\?(?i:define)'}}]
+  id: {from: {argument: 0}}
+  emits: [{node: {type: php.constant}}]
+  confidence: declared

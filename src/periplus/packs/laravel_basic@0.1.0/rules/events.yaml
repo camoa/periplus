@@ -1,0 +1,69 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Events. Each Event::class => [Listener::class, ...] entry of the $listen array an event service
+# provider declares, read as text: an edge from the event's class to each listener's class, both
+# resolved through the file's use statements. And event(new X), dispatch(new X) and
+# broadcast(new X) in a function or method, read from the parse tree: an edge to the class X, an
+# event or a job, unresolved when the map lacks it.
+
+edge_kinds:
+- kind: laravel_listened_by
+  cause: from
+  description: "the event class is handled by that listener class, as the $listen array of an event service provider pairs them"
+  from: php.class_like
+  to: php.class_like
+- kind: laravel_dispatches
+  cause: from
+  description: "the function or method fires that event or queues that job, written event(new X), dispatch(new X) or broadcast(new X)"
+  from: [php.function, php.method]
+  to: php.class_like
+
+rules:
+
+# A listener X::class not followed by =>, inside one Event::class => [...] entry inside $listen.
+# guard is the event when both spans hold the match, else empty, so the id makes nothing.
+- rule: listen_entry
+  reads: file
+  in: [laravel_providers]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<listener>\\?\w+(?:\\\w+)*)::class(?!\s*=>)'
+  values:
+    in_listen: {from: {enclosing: listen, capture: at}}
+    event: {from: {enclosing: listen_event, capture: event}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    guard: {template: '{in_listen}|{event}', normalize: [{replace: '^\|.*', with: ''}, {replace: '^listen\|', with: ''}, {replace: '^listen$', with: ''}]}
+  id: {template: '{guard}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\'}
+  emits:
+  - edge:
+      kind: laravel_listened_by
+      from: this_node
+      to: {from: {capture: listener}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class], on_miss: unresolved}
+  confidence: declared
+
+- rule: dispatches_class
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [name]
+    filetype: php
+    where:
+    - name_matches: {child: name, pattern: '\w+'}
+    - &dispatch_call {within: [{type: function_call_expression, field: arguments, with: {field: function, text: '(?i)\\?(?:event|dispatch|broadcast)'}}]}
+    skip_names: [self, static, parent]
+  emits: [{edge: {kind: laravel_dispatches, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: dispatches_qualified_class
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    where:
+    - name_matches: {child: qualified_name, pattern: '.+'}
+    - *dispatch_call
+  emits: [{edge: {kind: laravel_dispatches, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared

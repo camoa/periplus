@@ -1,0 +1,118 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The permissions the code checks: a role such as ROLE_ADMIN, an attribute a voter decides such as
+# edit, or IS_AUTHENTICATED, each a node named as written. An IsGranted attribute on a method or a
+# class requires its first argument; $this->isGranted() and $this->denyAccessUnlessGranted() in a
+# controller check theirs, declared; isGranted() on another object, as an authorization checker or
+# Security, is inferred from the method's name alone. A permission written as a class constant,
+# User::ROLE_ADMIN, stands for the text the constant is declared with when a mapped file declares
+# it. An expression, new Expression('...'), gives nothing.
+#
+# A voter, a class that extends Voter, decides the permissions its class constants hold as text,
+# public const EDIT = 'edit': an inferred edge from each to the voter, since a constant is the
+# usual way to write what supports() accepts, not a proof of it.
+
+node_types:
+- name: symfony.permission
+  description: "A permission the code checks by name: a role, a voter attribute or IS_AUTHENTICATED, as written"
+  id_namespace: symfony.permission
+
+edge_kinds:
+- kind: symfony_requires_permission
+  cause: from
+  description: "the method, function or class checks or requires that permission: IsGranted, isGranted() or denyAccessUnlessGranted()"
+  from: [php.method, php.function, php.class_like]
+  to: symfony.permission
+- kind: symfony_decided_by
+  cause: from
+  description: "the permission is decided by that voter class, which holds it as a class constant's text"
+  from: symfony.permission
+  to: php.class_like
+
+rules:
+
+- rule: is_granted_attribute_on_method
+  reads: file
+  in: [source]
+  match:
+    attribute: Symfony\Component\Security\Http\Attribute\IsGranted
+    filetype: php
+    where: [{applies_to: method_declaration}]
+  emits:
+  - edge: {kind: symfony_requires_permission, from: enclosing_method, to: {from: {attribute_argument: '0'}}}
+  - edge: {kind: symfony_requires_permission, from: enclosing_method, to: {from: {attribute_argument: attribute}}}
+  confidence: declared
+
+- rule: is_granted_attribute_on_class
+  reads: file
+  in: [source]
+  match:
+    attribute: Symfony\Component\Security\Http\Attribute\IsGranted
+    filetype: php
+    where: [{applies_to: class_declaration}]
+  emits:
+  - edge: {kind: symfony_requires_permission, from: enclosing_class, to: {from: {attribute_argument: '0'}}}
+  - edge: {kind: symfony_requires_permission, from: enclosing_class, to: {from: {attribute_argument: attribute}}}
+  confidence: declared
+
+- rule: is_granted_on_this
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '\$this'}}
+    - {name_matches: {child: name, pattern: 'isGranted|denyAccessUnlessGranted|getAccessDecision'}}
+  emits:
+  - edge:
+      kind: symfony_requires_permission
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [symfony.permission]}
+  confidence: declared
+
+- rule: is_granted_on_object
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?!\$this$).+'}}
+    - {name_matches: {child: name, pattern: 'isGranted|isGrantedForUser'}}
+  emits:
+  - edge:
+      kind: symfony_requires_permission
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [symfony.permission]}
+  confidence: inferred
+
+- rule: voter_permission
+  reads: file
+  in: [source]
+  match: &voter_constant
+    file: '**'
+    filetype: php_text
+    text: '\bconst\s+(?:\w+\s+)?\w+\s*=\s*[''"](?<perm>[^''"]+)[''"]'
+  values: &voter_values
+    voter: {from: {enclosing: sf_voter, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    voter_class: {template: '{ns}\{voter}', normalize: [{replace: '^\\', with: ''}]}
+  id: &voter_id {template: '{voter}§{perm}', normalize: [{replace: '^[^§]*§', with: ''}]}
+  emits: [{node: {type: symfony.permission}}]
+  confidence: inferred
+
+- rule: voter_permission_decided_by
+  reads: file
+  in: [source]
+  match: *voter_constant
+  values: *voter_values
+  id: *voter_id
+  emits:
+  - edge:
+      kind: symfony_decided_by
+      from: this_node
+      to: {template: '{voter_class}', types: [php.class], on_miss: unresolved}
+  confidence: inferred

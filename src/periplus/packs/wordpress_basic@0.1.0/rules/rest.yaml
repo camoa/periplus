@@ -1,0 +1,110 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# REST routes. register_rest_route('my-plugin/v1', '/books/(?P<id>\d+)', ...) with the namespace
+# and the route as text literals is a wp.rest_route node named by the two joined,
+# my-plugin/v1/books/(?P<id>\d+). A namespace or route built at run time, as core's
+# $this->namespace and '/' . $this->rest_base, gives a node named by the class around the call and
+# the two arguments as written, comments left out and each run of spaces made one, marked
+# resolution runtime, as
+# WP_REST_Posts_Controller|$this->namespace|'/' . $this->rest_base. Each 'callback' => 'function'
+# or 'callback' => array( $this, 'method' ) inside the call gives the route a wp_rest_callback edge
+# to that function or method, with the methods of the endpoint array it sits in as the edge
+# attribute wp_methods, as written, WP_REST_Server::READABLE or 'GET', when that array starts with
+# its methods key. All of it is read as text: a method is looked up on the class around the call,
+# under the namespace the file's namespace statement names.
+
+node_types:
+- name: wp.rest_route
+  description: "a REST API route, named by the namespace and route register_rest_route registers; one built at run time is named by its class and the arguments as written"
+  id_namespace: wp.rest_route
+
+edge_kinds:
+- kind: wp_rest_callback
+  cause: from
+  description: "the REST route answers a request with that function or method, the callback of one of its endpoints"
+  from: wp.rest_route
+  to: [php.function, php.method]
+
+edge_attributes:
+- name: wp_methods
+  on: [wp_rest_callback]
+  description: "the HTTP methods of the REST endpoint whose callback this is, as its methods key writes them"
+
+rules:
+- rule: rest_route
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bregister_rest_route\s*\(\s*''(?<ns>[^''\\]+)''\s*,\s*''(?<route>(?:[^''\\]|\\.)+)''\s*,'}
+  id: &literal_id {template: '{ns}/{route}', normalize: [{replace: '/{2,}', with: '/'}]}
+  emits: [{node: {type: wp.rest_route}}]
+  confidence: declared
+
+- rule: rest_route_runtime
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bregister_rest_route\s*\(\s*(?=\S)(?!''[^''\\]+''\s*,\s*''(?:[^''\\]|\\.)+''\s*,)(?<ns>(?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?)\s*,\s*(?<route>(?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?)\s*,'}
+  values:
+    cls: {from: {enclosing: wp_class, capture: cls}}
+    rid: {template: '{cls}|{ns}|{route}', normalize: [{replace: '//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/', with: ''}, {replace: '\s+', with: ' '}, {replace: '\| | \|', with: '|'}, {replace: '^[^|]*\|\|$', with: ''}]}
+  id: &runtime_id {template: '{rid}'}
+  emits:
+  - node: {type: wp.rest_route}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+
+- rule: rest_callback_function
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '[\s,(\[]''callback''\s*=>\s*''(?<fn>[A-Za-z_\x80-\xff][\w\x80-\xff]*)'''}
+  values:
+    ns: {from: {enclosing: wp_rest_route, capture: ns}}
+    route: {from: {enclosing: wp_rest_route, capture: route}}
+    methods: {from: {enclosing: wp_rest_endpoint, capture: methods}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '^''|''$', with: ''}]}
+  id: *literal_id
+  emits: [{edge: {kind: wp_rest_callback, from: this_node, to: {template: '{fn}', types: [php.function], on_miss: unresolved}, attributes: {wp_methods: {template: '{methods}'}}}}]
+  confidence: declared
+
+- rule: rest_callback_method
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '[\s,(\[]''callback''\s*=>\s*(?:array\s*\(|\[)\s*\$this\s*,\s*''(?<m>\w+)''\s*,?\s*[)\]]'}
+  values:
+    ns: {from: {enclosing: wp_rest_route, capture: ns}}
+    route: {from: {enclosing: wp_rest_route, capture: route}}
+    methods: {from: {enclosing: wp_rest_endpoint, capture: methods}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '^''|''$', with: ''}]}
+    cls: {from: {enclosing: wp_class, capture: cls}}
+    php_ns: {from: {enclosing: wp_namespace, capture: php_ns}}
+    full_cls: {template: '{php_ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: *literal_id
+  emits: [{edge: {kind: wp_rest_callback, from: this_node, to: {template: '{full_cls}::{m}', types: [php.method], on_miss: unresolved}, attributes: {wp_methods: {template: '{methods}'}}}}]
+  confidence: declared
+
+- rule: rest_runtime_callback_function
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '[\s,(\[]''callback''\s*=>\s*''(?<fn>[A-Za-z_\x80-\xff][\w\x80-\xff]*)'''}
+  values:
+    ns: {from: {enclosing: wp_rest_route_runtime, capture: ns}}
+    route: {from: {enclosing: wp_rest_route_runtime, capture: route}}
+    methods: {from: {enclosing: wp_rest_endpoint, capture: methods}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '^''|''$', with: ''}]}
+    cls: {from: {enclosing: wp_class, capture: cls}}
+    rid: {template: '{cls}|{ns}|{route}', normalize: [{replace: '//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/', with: ''}, {replace: '\s+', with: ' '}, {replace: '\| | \|', with: '|'}, {replace: '^[^|]*\|\|$', with: ''}]}
+  id: *runtime_id
+  emits: [{edge: {kind: wp_rest_callback, from: this_node, to: {template: '{fn}', types: [php.function], on_miss: unresolved}, attributes: {wp_methods: {template: '{methods}'}}}}]
+  confidence: declared
+
+- rule: rest_runtime_callback_method
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '[\s,(\[]''callback''\s*=>\s*(?:array\s*\(|\[)\s*\$this\s*,\s*''(?<m>\w+)''\s*,?\s*[)\]]'}
+  values:
+    ns: {from: {enclosing: wp_rest_route_runtime, capture: ns}}
+    route: {from: {enclosing: wp_rest_route_runtime, capture: route}}
+    methods: {from: {enclosing: wp_rest_endpoint, capture: methods}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '^''|''$', with: ''}]}
+    cls: {from: {enclosing: wp_class, capture: cls}}
+    php_ns: {from: {enclosing: wp_namespace, capture: php_ns}}
+    full_cls: {template: '{php_ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+    rid: {template: '{cls}|{ns}|{route}', normalize: [{replace: '//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/', with: ''}, {replace: '\s+', with: ' '}, {replace: '\| | \|', with: '|'}, {replace: '^[^|]*\|\|$', with: ''}]}
+  id: *runtime_id
+  emits: [{edge: {kind: wp_rest_callback, from: this_node, to: {template: '{full_cls}::{m}', types: [php.method], on_miss: unresolved}, attributes: {wp_methods: {template: '{methods}'}}}}]
+  confidence: declared

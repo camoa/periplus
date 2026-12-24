@@ -1,0 +1,346 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Annotations: a parameter's, a: Foo or a: Foo = 1, gives a py_names_parameter_type edge from the
+# function or method with the parameter attribute; a return's, -> Foo, a py_names_return_type
+# edge. Only a name or a dotted name counts, alone or in a union such as Foo | None: Optional[Foo],
+# list[Foo] and a string "Foo" make nothing, and nor does a typed *args or **kwargs.
+# The map rules join each use, through its internal py.ref node, to what the name means in the
+# module that writes it, the module found through the user's py_defined_in edge (a module is its
+# own). A name whose first segment an import binds joins the bound target with the rest of the
+# name, x.C.m for C.m after from x import C, unresolved when no file defines it; a bound variable
+# joins when the name is bare. Else the name joins the module's own class, function, method or
+# variable of that dotted name. A bare name that is neither, nor a builtin, is unresolved under the
+# module, <module>.<name>. A dotted name whose first segment is neither, such as a parameter's
+# attribute, makes nothing. Inferred: the join reads names, not run-time values.
+rules:
+- rule: parameter_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: identifier, pattern: '(?<parameter>[A-Za-z_]\w*)'}}]
+    each: {child: type, of: [identifier, attribute], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: default_parameter_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_default_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: name, pattern: '(?<parameter>[A-Za-z_]\w*)'}}]
+    each: {child: type, of: [identifier, attribute], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: return_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: type
+    name_child: identifier
+    filetype: python
+    where: [{within: [{type: function_definition, field: return_type, direct: true}]}, {name_matches: {child: identifier, pattern: '.+'}}]
+    skip_names: [{table: builtins}]
+  emits: [{edge: {kind: py_names_return_type, from: enclosing_declaration, to: {types: [py.ref]}}}]
+  confidence: declared
+- rule: return_dotted_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: type
+    name_child: attribute
+    filetype: python
+    where: [{within: [{type: function_definition, field: return_type, direct: true}]}, {name_matches: {child: attribute, pattern: '(?s).+'}}]
+  emits: [{edge: {kind: py_names_return_type, from: enclosing_declaration, to: {types: [py.ref]}}}]
+  confidence: declared
+# A union, Foo | None or Foo | Bar | None: one use per name or dotted name in it. A union of four
+# or more names reads only its last two.
+- rule: parameter_union_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: identifier, pattern: '(?<parameter>[A-Za-z_]\w*)'}}]
+    each: {child: [type, binary_operator], of: [identifier, attribute], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: default_parameter_union_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_default_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: name, pattern: '(?<parameter>[A-Za-z_]\w*)'}}]
+    each: {child: [type, binary_operator], of: [identifier, attribute], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: return_union_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: type
+    name_child: binary_operator
+    filetype: python
+    where: [{within: [{type: function_definition, field: return_type, direct: true}]}]
+    each: {child: [binary_operator], of: [identifier, attribute], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: py_names_return_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}}}]
+  confidence: declared
+- rule: parameter_union_type_nested
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: identifier, pattern: '(?<parameter>[A-Za-z_]\w*)'}}]
+    each: {child: [type, binary_operator, binary_operator], of: [identifier, attribute], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: default_parameter_union_type_nested
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_default_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: name, pattern: '(?<parameter>[A-Za-z_]\w*)'}}]
+    each: {child: [type, binary_operator, binary_operator], of: [identifier, attribute], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: return_union_type_nested
+  reads: file
+  in: [python_source]
+  match:
+    reference: type
+    name_child: binary_operator
+    filetype: python
+    where: [{within: [{type: function_definition, field: return_type, direct: true}]}]
+    each: {child: [binary_operator, binary_operator], of: [identifier, attribute], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: py_names_return_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}}}]
+  confidence: declared
+- rule: parameter_type_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: py_parameter_type, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: inferred
+- rule: parameter_type_imported_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+  emits: [{edge: {kind: py_parameter_type, from: this_node, to: matched_node, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: inferred
+- rule: parameter_type_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_parameter_type, from: this_node, to: matched_node, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: inferred
+- rule: parameter_type_local_class
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_parameter_type, from: this_node, to: matched_node, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: inferred
+- rule: parameter_type_local_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.variable::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_parameter_type, from: this_node, to: matched_node, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: inferred
+- rule: parameter_type_unresolved
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    unless:
+    - [{incoming_edge: py_contains}, {id_matches: '^py::'}]
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py::{mod}.{head}'}]
+    - [{node: 'py.class::{mod}.{head}'}]
+    - [{node: 'py.variable::{mod}.{head}'}]
+    - [{in_table: {table: builtins, capture: head}}]
+  emits: [{edge: {kind: py_parameter_type, from: this_node, to: {template: '{mod}.{head}', types: [py.external], on_miss: unresolved}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: inferred
+- rule: returns_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_return_type}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: py_returns, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: returns_imported_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_return_type}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+  emits: [{edge: {kind: py_returns, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: returns_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_return_type}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_returns, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: returns_local_class
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_return_type}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_returns, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: returns_local_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_return_type}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.variable::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_returns, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: returns_unresolved
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_return_type}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    unless:
+    - [{incoming_edge: py_contains}, {id_matches: '^py::'}]
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py::{mod}.{head}'}]
+    - [{node: 'py.class::{mod}.{head}'}]
+    - [{node: 'py.variable::{mod}.{head}'}]
+    - [{in_table: {table: builtins, capture: head}}]
+  emits: [{edge: {kind: py_returns, from: this_node, to: {template: '{mod}.{head}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred

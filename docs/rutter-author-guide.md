@@ -270,13 +270,13 @@ depend on each other as well.
 
 The bundled `go_basic` declares no comment type, and a rule that reads a docblock needs one. This
 rutter depends on `go_basic`, declares the file type with `files.extends`, pins the same grammar,
-and adds the comment type and the node type of a type's name to the written names:
+and adds the comment type and the node type of a parenthesised type to the written names:
 
 <!-- example extend-grammar: .periplus/settings.yml -->
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.0.4
+  - go_basic@0.1.0
   - gox@0.0.1
 values:
   go_module: example.com/app
@@ -294,7 +294,7 @@ grammar:
   grammar_version: "0.25.0"
 identity:
   comment: comment
-  written_names: [type_identifier]
+  written_names: [parenthesized_type]
 files:
   extends: go_basic
   types:

@@ -1,0 +1,399 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Configuration. app.config.from_object(X) gives flask_loads_config from the code that calls it to
+# the class or module X names, through the module's imports, or written as a dotted string,
+# 'pkg.settings.Config', or, for a parameter of the calling function, its default. from_pyfile(), from_file(), from_json() and from_envvar() with a string
+# give flask_loads_config_source to a flask.config_source named <method>:<argument>, as
+# from_pyfile:config.py; the file is not looked up. Each key written in capitals that code reads,
+# config['KEY'] or config.get('KEY'), or sets, config['KEY'] = v, from_mapping(KEY=v) or
+# update(KEY=v), is a flask.config_key, with flask_reads_config or flask_sets_config from the code
+# around it; a template's config['KEY'] or config.KEY gives flask_template_reads_config. A class
+# from_object() loads gives flask_defines_config from each of its variables named in capitals to
+# the key of that name, a flask.config_key that variable alone may make. A key Flask itself defines carries builtin: flask.
+node_types:
+
+- name: flask.config_key
+  description: "a configuration key written in capitals, as config['SECRET_KEY'] reads it"
+  id_namespace: flask.config_key
+
+- name: flask.config_source
+  description: "a file or environment variable config.from_pyfile(), from_file(), from_json() or from_envvar() loads, <method>:<argument>"
+  id_namespace: flask.config_source
+
+- name: flask.config_object_ref
+  description: "internal: the object a config.from_object() call names, as written"
+  id_namespace: flask.config_object_ref
+  internal: true
+
+- name: flask.parameter_ref
+  description: "internal: a parameter of a function, <parameter>|<default as written>, the default empty when it has none"
+  id_namespace: flask.parameter_ref
+  internal: true
+
+edge_kinds:
+
+- kind: flask_loads_config
+  cause: from
+  description: "the code loads configuration from that class or module, config.from_object(X)"
+  from: py.name
+  to: py.name
+
+- kind: flask_loads_config_source
+  cause: from
+  description: "the code loads configuration from that file or environment variable"
+  from: py.name
+  to: flask.config_source
+
+- kind: flask_reads_config
+  cause: from
+  description: "the code reads that configuration key, config['KEY'] or config.get('KEY')"
+  from: py.name
+  to: flask.config_key
+
+- kind: flask_sets_config
+  cause: from
+  description: "the code sets that configuration key, config['KEY'] = v, from_mapping(KEY=v) or update(KEY=v)"
+  from: py.name
+  to: flask.config_key
+
+- kind: flask_template_reads_config
+  cause: from
+  description: "the template reads that configuration key, config['KEY'] or config.KEY"
+  from: flask.template
+  to: flask.config_key
+
+- kind: flask_defines_config
+  cause: from
+  description: "the variable of a class from_object() loads sets the configuration key of its name"
+  from: py.variable
+  to: flask.config_key
+
+- kind: flask_names_config_object
+  cause: from
+  description: "internal step: the code loads configuration from the object written so"
+  from: py.name
+  to: flask.config_object_ref
+
+- kind: flask_names_parameter
+  cause: from
+  description: "internal step: the function takes that parameter"
+  from: py.name
+  to: flask.parameter_ref
+
+attributes:
+- {name: flask_builtin, on: [flask.config_key], description: "flask: Flask itself defines the key"}
+
+rules:
+
+# The key nodes, one at each place a key is written.
+- rule: config_key_subscript
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])(?:[A-Za-z_]\w*\.)*config\[\s*[rR]?["''](?<key>[A-Z][A-Z0-9_]*)["'']\s*\]'}
+  id: {template: '{key}'}
+  emits: [{node: {type: flask.config_key}}]
+  confidence: declared
+
+- rule: config_key_get
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])(?:[A-Za-z_]\w*\.)*config\.get\(\s*[rR]?["''](?<key>[A-Z][A-Z0-9_]*)["'']'}
+  id: {template: '{key}'}
+  emits: [{node: {type: flask.config_key}}]
+  confidence: declared
+
+- rule: config_key_keyword
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])(?<key>[A-Z][A-Z0-9_]*)\s*=(?!=)'}
+  values:
+    in_call: {from: {enclosing: flask_config_call, capture: method}}
+    inner: {template: '{in_call}|{key}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^[\w|]*\|', with: ''}]}
+  id: {template: '{inner}'}
+  emits: [{node: {type: flask.config_key}}]
+  confidence: declared
+
+- rule: config_key_template
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: &template_config '(?<![\w.])config(?:\[\s*["''](?<key>[A-Z][A-Z0-9_]*)["'']\s*\]|\.(?<attr>[A-Z][A-Z0-9_]*)\b)'}
+  values: &template_key
+    k: {template: '{key}{attr}'}
+  id: {template: '{k}'}
+  emits: [{node: {type: flask.config_key}}]
+  confidence: declared
+
+- rule: config_key_template_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: *template_config}
+  values: *template_key
+  id: {template: '{k}'}
+  emits: [{node: {type: flask.config_key}}]
+  confidence: declared
+
+- rule: template_reads_config
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: *template_config}
+  values: *template_key
+  id: {template: '{flask_template}'}
+  emits: [{edge: {kind: flask_template_reads_config, from: this_node, to: {template: '{k}', types: [flask.config_key]}}}]
+  confidence: declared
+
+- rule: template_reads_config_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: *template_config}
+  values: *template_key
+  id: {template: '{flask_template}'}
+  emits: [{edge: {kind: flask_template_reads_config, from: this_node, to: {template: '{k}', types: [flask.config_key]}}}]
+  confidence: declared
+
+# The code that reads or sets a key.
+- rule: reads_config
+  reads: file
+  in: [python_source]
+  match:
+    reference: subscript
+    name_child: value
+    filetype: python
+    where:
+    - {name_matches: {child: value, pattern: '(?:[A-Za-z_]\w*\.)*config'}}
+    - &subscript_key {name_matches: {child: subscript, pattern: '[rR]?["''](?<key>[A-Z][A-Z0-9_]*)["'']'}}
+    - {not_within: [{type: assignment, field: left, direct: true}]}
+  emits: [{edge: {kind: flask_reads_config, from: enclosing_declaration, to: {template: '{key}', types: [flask.config_key]}}}]
+  confidence: declared
+
+- rule: reads_config_get
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)*config\.get'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<key>[A-Z][A-Z0-9_]*)["''].*'}}
+  emits: [{edge: {kind: flask_reads_config, from: enclosing_declaration, to: {template: '{key}', types: [flask.config_key]}}}]
+  confidence: declared
+
+- rule: sets_config
+  reads: file
+  in: [python_source]
+  match:
+    reference: subscript
+    name_child: value
+    filetype: python
+    where:
+    - {name_matches: {child: value, pattern: '(?:[A-Za-z_]\w*\.)*config'}}
+    - *subscript_key
+    - {within: [{type: assignment, field: left, direct: true}]}
+  emits: [{edge: {kind: flask_sets_config, from: enclosing_declaration, to: {template: '{key}', types: [flask.config_key]}}}]
+  confidence: declared
+
+- rule: sets_config_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: keyword_argument
+    name_child: name
+    filetype: python
+    where:
+    - {name_matches: {child: name, pattern: '(?<key>[A-Z][A-Z0-9_]*)'}}
+    - {within: [{type: call, field: arguments, with: {field: function, text: '(?:[A-Za-z_]\w*\.)*config\.(?:from_mapping|update)'}}]}
+  emits: [{edge: {kind: flask_sets_config, from: enclosing_declaration, to: {template: '{key}', types: [flask.config_key]}}}]
+  confidence: declared
+
+# from_object(), from_pyfile() and the other loaders.
+- rule: config_source
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])(?:[A-Za-z_]\w*\.)*config\.(?<method>from_pyfile|from_file|from_json|from_envvar)\(\s*[rR]?["''](?<arg>[^"''\\\n]+)["'']'}
+  id: {template: '{method}:{arg}'}
+  emits: [{node: {type: flask.config_source}}]
+  confidence: declared
+
+- rule: loads_config_source
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)*config\.(?<method>from_pyfile|from_file|from_json|from_envvar)'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<arg>[^"''\\\n]+)["''].*'}}
+  emits: [{edge: {kind: flask_loads_config_source, from: enclosing_declaration, to: {template: '{method}:{arg}', types: [flask.config_source]}}}]
+  confidence: declared
+
+- rule: loads_config_string
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - &from_object {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)*config\.from_object'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<target>[A-Za-z_][\w.]*)["''].*'}}
+  emits: [{edge: {kind: flask_loads_config, from: enclosing_declaration, to: {template: '{target}', types: [py.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: loads_config_name
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - *from_object
+    - {name_matches: {child: arguments, pattern: '\(\s*(?<obj>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\)'}}
+  emits: [{edge: {kind: flask_names_config_object, from: enclosing_declaration, to: {template: '{obj}', types: [flask.config_object_ref]}}}]
+  confidence: declared
+
+- rule: loads_config_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &user {id_matches: '^py::(?<user>.+)$'}
+    - &user_module {try: [{edge: py_defined_in}]}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: 'py::{user}'}
+    - {edge: flask_names_config_object}
+    - {place: edge}
+    - &object {id_matches: '^flask\.config_object_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+    unless_matched:
+    - &is_parameter [{node: 'py::{user}'}, {edge: flask_names_parameter}, {id_matches: '^flask\.parameter_ref::{head}\|'}]
+  emits: [{edge: {kind: flask_loads_config, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.module, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: loads_config_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *back
+    - {edge: flask_names_config_object}
+    - {place: edge}
+    - *object
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - *is_parameter
+  emits: [{edge: {kind: flask_loads_config, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.class, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+
+# from_object(p), where p is a parameter of the calling function: the class or module p's default
+# names, through the module's imports or the module's own. A parameter with no default gives
+# nothing.
+- rule: parameter_default
+  reads: file
+  in: [python_source]
+  match:
+    reference: default_parameter
+    name_child: name
+    filetype: python
+    where:
+    - {name_matches: {child: name, pattern: '(?<parameter>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: value, pattern: '(?<default>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'}}
+  emits: [{edge: {kind: flask_names_parameter, from: enclosing_declaration, to: {template: '{parameter}|{default}', types: [flask.parameter_ref]}}}]
+  confidence: declared
+
+- rule: parameter_plain
+  reads: file
+  in: [python_source]
+  match:
+    reference: identifier
+    name_child: identifier
+    filetype: python
+    where:
+    - {within: [{type: function_definition, field: parameters, direct: true}]}
+    - {name_matches: {child: identifier, pattern: '(?<parameter>[A-Za-z_]\w*)'}}
+  emits: [{edge: {kind: flask_names_parameter, from: enclosing_declaration, to: {template: '{parameter}|', types: [flask.parameter_ref]}}}]
+  confidence: declared
+
+- rule: loads_config_default_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *back
+    - {edge: flask_names_config_object}
+    - {place: edge}
+    - &plain_object {id_matches: '^flask\.config_object_ref::(?<head>[A-Za-z_]\w*)$'}
+    - *back
+    - {edge: flask_names_parameter}
+    - &default {id_matches: '^flask\.parameter_ref::{head}\|(?<dhead>[A-Za-z_]\w*)(?<drest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{dhead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+  emits: [{edge: {kind: flask_loads_config, from: this_node, to: {template: '{target}{drest}', types: [py.external, py.class, py.module, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: loads_config_default_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *back
+    - {edge: flask_names_config_object}
+    - {place: edge}
+    - *plain_object
+    - *back
+    - {edge: flask_names_parameter}
+    - *default
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{dhead}'}]
+  emits: [{edge: {kind: flask_loads_config, from: this_node, to: {template: '{mod}.{dhead}{drest}', types: [py.class, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+
+# The variables in capitals of a class from_object() loads: each is a key, defined there.
+- rule: config_key_defined
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &loaded_class {edge: flask_loads_config}
+    - {id_matches: '^py\.class::'}
+    - {edge: py_contains}
+    - {place: edge}
+    - &capital_variable {id_matches: '^py\.variable::(?<var>.+\.(?<key>[A-Z][A-Z0-9_]*))$'}
+  id: {template: '{key}'}
+  emits: [{node: {type: flask.config_key}}]
+  confidence: inferred
+
+- rule: defines_config
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *loaded_class
+    - {id_matches: '^py\.class::'}
+    - {edge: py_contains}
+    - {place: edge}
+    - *capital_variable
+  emits: [{edge: {kind: flask_defines_config, from: matched_node, to: {template: '{key}', types: [flask.config_key]}}}]
+  confidence: inferred
+
+- rule: builtin_config_key
+  reads: map
+  match:
+    node_type: flask.config_key
+    where: [{id_matches: '^flask\.config_key::(?<key>.+)$'}]
+    follow: [{in_table: {table: flask_config_keys, capture: key}}]
+  emits: [{attribute: {name: flask_builtin, template: flask}}]
+  confidence: declared

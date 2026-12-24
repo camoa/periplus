@@ -1,0 +1,75 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Handler types and middleware.
+# - A struct or named type with a method ServeHTTP is an http.Handler: the attribute
+#   nethttp_handler, printed as [http handler]. Read from the method's name, so inferred.
+# - A struct that embeds http.Handler serves through the handler it is given: the same attribute,
+#   declared.
+# - A function that takes one http.Handler or http.HandlerFunc and returns one, as
+#   func logging(next http.Handler) http.Handler, is a nethttp.middleware; so is a function that
+#   returns such a function, as func Logger(l *log.Logger) func(http.Handler) http.Handler.
+node_types:
+- name: nethttp.deprecated_type
+  description: "a net/http type its package marks deprecated, as http.CloseNotifier; a boundary node"
+  parent: go.struct
+- name: nethttp.middleware
+  description: "a function that wraps an http.Handler: it takes one and returns one, or returns a function that does"
+  parent: go.function
+
+attributes:
+- {name: nethttp_handler, on: [go.struct, go.type], mark: http handler, description: "the type is an http.Handler: it has a ServeHTTP method, or embeds http.Handler"}
+
+rules:
+- rule: handler_struct
+  reads: map
+  match:
+    node_type: go.method
+    where: [{id_matches: '^go\.method::(?<owner>.+)\.ServeHTTP$'}]
+    follow: [{node: 'go.struct::{owner}'}]
+  emits: [{attribute: {name: nethttp_handler, template: 'yes', target: matched_node}}]
+  confidence: inferred
+- rule: handler_named_type
+  reads: map
+  match:
+    node_type: go.method
+    where: [{id_matches: '^go\.method::(?<owner>.+)\.ServeHTTP$'}]
+    follow: [{node: 'go.type::{owner}'}]
+  emits: [{attribute: {name: nethttp_handler, template: 'yes', target: matched_node}}]
+  confidence: inferred
+- rule: handler_embedded
+  reads: map
+  match:
+    node_type: go.field_line
+    where: [{id_matches: '^go\.field_line::(?<holder>[^|]+)\|(?<place>[^|]+)\|net/http\.Handler$'}]
+    unless: [[{node: 'go.named_field_line::{holder}|{place}'}]]
+    follow: [{node: 'go.struct::{holder}'}]
+  emits: [{attribute: {name: nethttp_handler, template: 'yes', target: matched_node}}]
+  confidence: declared
+
+- rule: middleware
+  reads: file
+  in: [go_source]
+  match:
+    declaration: function_declaration
+    name_child: name
+    body_child: body
+    filetype: go
+    where:
+    - name_matches: {child: parameters, pattern: '(?s)\(\s*(?:[A-Za-z_]\w*\s+)?http\.Handler(?:Func)?\s*\)'}
+    - name_matches: {child: result, pattern: 'http\.Handler(?:Func)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: nethttp.middleware}}]
+  confidence: declared
+- rule: middleware_factory
+  reads: file
+  in: [go_source]
+  match:
+    declaration: function_declaration
+    name_child: name
+    body_child: body
+    filetype: go
+    where:
+    - name_matches: {child: result, pattern: '(?s)func\s*\(\s*(?:[A-Za-z_]\w*\s+)?http\.Handler(?:Func)?\s*\)\s*http\.Handler(?:Func)?'}
+  id: {from: qualified_name}
+  emits: [{node: {type: nethttp.middleware}}]
+  confidence: declared

@@ -1,0 +1,196 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A closure, function () use ($x) { ... }, or an arrow function, fn ($x) => ..., written in a
+# method or a function, as a php.closure node at the line of its parameters, named by the member
+# around it and that line, <class>::<method>::closure@<line> or <function>::closure@<line>, with
+# a holds_closure edge from that member. A closure inside another closure is held by the same
+# member. A call inside a closure stays the call of the member around it (edges/find_structure.yaml),
+# so the closure node adds where the closure is, not what it calls.
+#
+# Limits: the id holds the line, so it changes when a line above it is added or removed. Two
+# closures whose parameters start on one line are one node when both sit inside another closure,
+# or neither does: two passed side by side, or one nested in the other inside a third closure. A closure outside any method or
+# function, as in a routes file, makes no node.
+node_types:
+
+- name: php.closure
+  description: "a PHP closure or arrow function written in a method or function, named by that member and its line"
+  id_namespace: php.closure
+
+edge_kinds:
+
+- kind: holds_closure
+  cause: none
+  description: "the method or function holds that closure or arrow function in its body"
+  from: [php.method, php.function]
+  to: php.closure
+
+rules:
+
+- rule: find_method_closure
+  reads: file
+  in: [source]
+  match: &method_closure
+    declaration: anonymous_function
+    name_child: parameters
+    filetype: php
+    where: [{within: [method_declaration]}, &outer {not_within: [anonymous_function, arrow_function]}]
+  id: &method_id {from: [enclosing_type, enclosing_method], template: '{enclosing_type}::{enclosing_method}::closure@{line}'}
+  emits: [{node: {type: php.closure}}]
+  confidence: declared
+
+- rule: method_holds_closure
+  reads: file
+  in: [source]
+  match: *method_closure
+  id: *method_id
+  emits: [{edge: {kind: holds_closure, from: enclosing_method, to: this_node}}]
+  confidence: declared
+
+- rule: find_method_arrow_function
+  reads: file
+  in: [source]
+  match: &method_arrow
+    declaration: arrow_function
+    name_child: parameters
+    filetype: php
+    where: [{within: [method_declaration]}, *outer]
+  id: *method_id
+  emits: [{node: {type: php.closure}}]
+  confidence: declared
+
+- rule: method_holds_arrow_function
+  reads: file
+  in: [source]
+  match: *method_arrow
+  id: *method_id
+  emits: [{edge: {kind: holds_closure, from: enclosing_method, to: this_node}}]
+  confidence: declared
+
+# A plain function is the holder here, as in edges/has_parameter.yaml, so enclosing_type names it
+# and its node is the enclosing class end.
+- rule: find_function_closure
+  reads: file
+  in: [source]
+  match: &function_closure
+    declaration: anonymous_function
+    name_child: parameters
+    filetype: php
+    holder: function_definition
+    where: [{within: [function_definition]}, {not_within: [method_declaration]}, *outer]
+  id: &function_id {from: enclosing_type, template: '{enclosing_type}::closure@{line}'}
+  emits: [{node: {type: php.closure}}]
+  confidence: declared
+
+- rule: function_holds_closure
+  reads: file
+  in: [source]
+  match: *function_closure
+  id: *function_id
+  emits: [{edge: {kind: holds_closure, from: enclosing_class, to: this_node}}]
+  confidence: declared
+
+- rule: find_function_arrow_function
+  reads: file
+  in: [source]
+  match: &function_arrow
+    declaration: arrow_function
+    name_child: parameters
+    filetype: php
+    holder: function_definition
+    where: [{within: [function_definition]}, {not_within: [method_declaration]}, *outer]
+  id: *function_id
+  emits: [{node: {type: php.closure}}]
+  confidence: declared
+
+- rule: function_holds_arrow_function
+  reads: file
+  in: [source]
+  match: *function_arrow
+  id: *function_id
+  emits: [{edge: {kind: holds_closure, from: enclosing_class, to: this_node}}]
+  confidence: declared
+
+# A closure or arrow function inside another one gets :inner after its line, so one nested on the
+# line of the one around it, fn ($q) => $q->a(fn ($x) => $x), keeps a node of its own.
+- rule: find_method_inner_closure
+  reads: file
+  in: [source]
+  match: &method_inner_closure
+    declaration: anonymous_function
+    name_child: parameters
+    filetype: php
+    where: [{within: [method_declaration]}, &inner {within: [anonymous_function, arrow_function]}]
+  id: &method_inner_id {from: [enclosing_type, enclosing_method], template: '{enclosing_type}::{enclosing_method}::closure@{line}:inner'}
+  emits: [{node: {type: php.closure}}]
+  confidence: declared
+
+- rule: method_holds_inner_closure
+  reads: file
+  in: [source]
+  match: *method_inner_closure
+  id: *method_inner_id
+  emits: [{edge: {kind: holds_closure, from: enclosing_method, to: this_node}}]
+  confidence: declared
+
+- rule: find_method_inner_arrow_function
+  reads: file
+  in: [source]
+  match: &method_inner_arrow
+    declaration: arrow_function
+    name_child: parameters
+    filetype: php
+    where: [{within: [method_declaration]}, *inner]
+  id: *method_inner_id
+  emits: [{node: {type: php.closure}}]
+  confidence: declared
+
+- rule: method_holds_inner_arrow_function
+  reads: file
+  in: [source]
+  match: *method_inner_arrow
+  id: *method_inner_id
+  emits: [{edge: {kind: holds_closure, from: enclosing_method, to: this_node}}]
+  confidence: declared
+
+- rule: find_function_inner_closure
+  reads: file
+  in: [source]
+  match: &function_inner_closure
+    declaration: anonymous_function
+    name_child: parameters
+    filetype: php
+    holder: function_definition
+    where: [{within: [function_definition]}, {not_within: [method_declaration]}, *inner]
+  id: &function_inner_id {from: enclosing_type, template: '{enclosing_type}::closure@{line}:inner'}
+  emits: [{node: {type: php.closure}}]
+  confidence: declared
+
+- rule: function_holds_inner_closure
+  reads: file
+  in: [source]
+  match: *function_inner_closure
+  id: *function_inner_id
+  emits: [{edge: {kind: holds_closure, from: enclosing_class, to: this_node}}]
+  confidence: declared
+
+- rule: find_function_inner_arrow_function
+  reads: file
+  in: [source]
+  match: &function_inner_arrow
+    declaration: arrow_function
+    name_child: parameters
+    filetype: php
+    holder: function_definition
+    where: [{within: [function_definition]}, {not_within: [method_declaration]}, *inner]
+  id: *function_inner_id
+  emits: [{node: {type: php.closure}}]
+  confidence: declared
+
+- rule: function_holds_inner_arrow_function
+  reads: file
+  in: [source]
+  match: *function_inner_arrow
+  id: *function_inner_id
+  emits: [{edge: {kind: holds_closure, from: enclosing_class, to: this_node}}]
+  confidence: declared

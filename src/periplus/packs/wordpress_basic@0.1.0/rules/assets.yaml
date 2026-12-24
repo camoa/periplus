@@ -1,0 +1,155 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Scripts and styles, by handle: wp_register_script and wp_register_style with the handle as a
+# text literal, and wp_enqueue_script and wp_enqueue_style that also give a source, give a
+# wp.script or wp.style node at the call. A register call gives the function or method around it
+# a wp_registers edge, an enqueue call a wp_enqueues edge. The third argument, a list of quoted
+# handles, gives each handle a wp_script_depends or wp_style_depends edge, read as text. A handle
+# the site's code does not register ends at the boundary node of a handle core registers, as
+# jquery or wp-api-fetch, else at an unresolved one. A handle built at run time goes under
+# skipped, and a list held in a variable gives no edge.
+
+node_types:
+- name: wp.script
+  description: "a script handle registered with wp_register_script, or enqueued with wp_enqueue_script and a source, as acme-cart"
+  id_namespace: wp.script
+- name: wp.style
+  description: "a stylesheet handle registered with wp_register_style, or enqueued with wp_enqueue_style and a source"
+  id_namespace: wp.style
+
+edge_kinds:
+- kind: wp_enqueues
+  cause: from
+  description: "the function or method enqueues that script or stylesheet for the page"
+  from: [php.function, php.method]
+  to: [wp.script, wp.style]
+- kind: wp_script_depends
+  cause: from
+  description: "the script needs that script loaded first, as the list of dependencies it is registered with names it"
+  from: wp.script
+  to: wp.script
+- kind: wp_style_depends
+  cause: from
+  description: "the stylesheet needs that stylesheet loaded first, as the list of dependencies it is registered with names it"
+  from: wp.style
+  to: wp.style
+
+rules:
+- rule: script
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?wp_register_script'}]
+  id: {from: {argument: 0}}
+  emits: [{node: {type: wp.script}}]
+  confidence: declared
+
+- rule: script_registered
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?wp_register_script'}]
+  emits: [{edge: {kind: wp_registers, from: enclosing_declaration, to: {from: {argument: 0}, types: [wp.script], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: script_enqueued
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?wp_enqueue_script'}]
+  emits: [{edge: {kind: wp_enqueues, from: enclosing_declaration, to: {from: {argument: 0}, types: [wp.script], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: style
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?wp_register_style'}]
+  id: {from: {argument: 0}}
+  emits: [{node: {type: wp.style}}]
+  confidence: declared
+
+- rule: style_registered
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?wp_register_style'}]
+  emits: [{edge: {kind: wp_registers, from: enclosing_declaration, to: {from: {argument: 0}, types: [wp.style], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: style_enqueued
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?wp_enqueue_style'}]
+  emits: [{edge: {kind: wp_enqueues, from: enclosing_declaration, to: {from: {argument: 0}, types: [wp.style], on_miss: unresolved}}}]
+  confidence: declared
+
+# wp_enqueue_script and wp_enqueue_style with a source, the second argument, register the handle
+# as they enqueue it. One with the handle alone enqueues a handle registered elsewhere.
+- rule: script_enqueued_with_source
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?wp_enqueue_script'}, &has_source {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:''[^''\\]+''|"[^"\\$]+")\s*,\s*\S.*'}}]
+  id: {from: {argument: 0}}
+  emits: [{node: {type: wp.script}}]
+  confidence: declared
+
+- rule: style_enqueued_with_source
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?wp_enqueue_style'}, *has_source]
+  id: {from: {argument: 0}}
+  emits: [{node: {type: wp.style}}]
+  confidence: declared
+
+- rule: script_depends
+  reads: file
+  in: [source]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '\b(?:wp_(?:register|enqueue)_script)\s*\(\s*''(?<handle>[^''\\]+)''\s*,\s*(?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*(?:array\s*\(|\[)\s*(?<deps>''[^''\\]+''(?:\s*,\s*''[^''\\]+'')*)\s*,?\s*[)\]]'
+    split: {group: deps, on: '\s*,\s*', item: '''(?<dep>[^''\\]+)'''}
+  id: {template: '{handle}'}
+  emits: [{edge: {kind: wp_script_depends, from: this_node, to: {template: '{dep}', types: [wp.script], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: style_depends
+  reads: file
+  in: [source]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '\b(?:wp_(?:register|enqueue)_style)\s*\(\s*''(?<handle>[^''\\]+)''\s*,\s*(?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*(?:array\s*\(|\[)\s*(?<deps>''[^''\\]+''(?:\s*,\s*''[^''\\]+'')*)\s*,?\s*[)\]]'
+    split: {group: deps, on: '\s*,\s*', item: '''(?<dep>[^''\\]+)'''}
+  id: {template: '{handle}'}
+  emits: [{edge: {kind: wp_style_depends, from: this_node, to: {template: '{dep}', types: [wp.style], on_miss: unresolved}}}]
+  confidence: declared
+

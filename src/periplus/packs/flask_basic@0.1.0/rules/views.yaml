@@ -1,0 +1,15 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Class-based views: the roles a class takes from flask.views.View or MethodView, through
+# py_inherits edges and mapped classes in between, as the boundary block of pack.yaml names them.
+# A class whose base is a class of a library outside the map that in turn descends from View gets
+# no role: the walk stops at the first class it cannot read.
+node_types:
+
+- name: flask.view_class
+  description: "a class-based view: a class that descends from flask.views.View; as_view() makes its view function"
+  parent: py.class
+
+- name: flask.method_view
+  description: "a method view: a class that descends from flask.views.MethodView, one method per HTTP method"
+  parent: flask.view_class

@@ -1,0 +1,150 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Admin registrations. @admin.register(Model, ...) on a class gives django_admin_for from the
+# class to each model it names, joined through the module's imports or its own classes.
+# admin.site.register(Model, AdminClass) at the start of a line, on any site object, is read as
+# text: an internal django.admin_reg, <module>:<model>|<admin class>, joined to an
+# django_admin_for edge from the admin class, when the module defines it, to the model; with no
+# admin class, or one the module imports, the edge runs from the module. A model the module
+# neither imports nor defines gives no edge, nor does a list, register([A, B]), or a model named
+# by a call.
+node_types:
+
+- name: django.admin_reg
+  description: "internal: a site.register() call, <module>:<model>|<admin class>, as written, joined by the map rules"
+  id_namespace: django.admin_reg
+  internal: true
+
+edge_kinds:
+
+- kind: django_admin_for
+  cause: from
+  description: "the admin class, or the module whose site.register() call names no admin class of its own, registers that model with the admin"
+  from: [py.class, py.module]
+  to: py.name
+
+- kind: django_names_admin_model
+  cause: from
+  description: "internal step: the class's @admin.register() names that model as written"
+  from: py.class
+  to: django.model_ref
+
+rules:
+
+- rule: register_decorator
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)*register'}}
+    each: {child: arguments, of: [identifier, attribute], pattern: '(?<model>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: django_names_admin_model, from: enclosing_declaration, to: {template: '{model}', type: django.model_ref}}}]
+  confidence: declared
+
+- rule: register_call
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?m)^[ \t]*(?:[A-Za-z_]\w*\.)*site\.register\(\s*(?<model>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:,\s*(?<admin>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*)?[,)]'
+  id: {template: '{module}:{model}|{admin}'}
+  emits: [{node: {type: django.admin_reg}}]
+  confidence: declared
+
+- rule: admin_for_imported
+  reads: map
+  match:
+    node_type: py.class
+    follow:
+    - {id_matches: '^py\.class::(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.class::{user}'}
+    - {edge: django_names_admin_model}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: django_admin_for, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: admin_for_local
+  reads: map
+  match:
+    node_type: py.class
+    follow:
+    - {id_matches: '^py\.class::(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.class::{user}'}
+    - {edge: django_names_admin_model}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_admin_for, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+# site.register(Model, AdminClass) with the admin class defined in the module.
+- rule: register_admin_imported_model
+  reads: map
+  match:
+    node_type: django.admin_reg
+    where: [{id_matches: '^django\.admin_reg::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<admin>[A-Za-z_]\w*)$'}]
+    follow:
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{mod}.{admin}'}
+  emits: [{edge: {kind: django_admin_for, from: matched_node, to: {template: '{target}{rest}', types: [py.external, py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: register_admin_local_model
+  reads: map
+  match:
+    node_type: django.admin_reg
+    where: [{id_matches: '^django\.admin_reg::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<admin>[A-Za-z_]\w*)$'}]
+    follow:
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    - {node: 'py.class::{mod}.{admin}'}
+    unless:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_admin_for, from: matched_node, to: {template: '{mod}.{head}{rest}', types: [py.class]}}}]
+  confidence: inferred
+
+# site.register(Model), or with an admin class the module does not define: from the module.
+- rule: register_module_imported_model
+  reads: map
+  match:
+    node_type: django.admin_reg
+    where: [{id_matches: '^django\.admin_reg::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<admin>[\w.]*)$'}]
+    follow:
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py::{mod}'}
+    unless_matched:
+    - [{node: 'py.class::{mod}.{admin}'}]
+  emits: [{edge: {kind: django_admin_for, from: matched_node, to: {template: '{target}{rest}', types: [py.external, py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: register_module_local_model
+  reads: map
+  match:
+    node_type: django.admin_reg
+    where: [{id_matches: '^django\.admin_reg::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<admin>[\w.]*)$'}]
+    follow:
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    - {node: 'py::{mod}'}
+    unless:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py.class::{mod}.{admin}'}]
+  emits: [{edge: {kind: django_admin_for, from: matched_node, to: {template: '{mod}.{head}{rest}', types: [py.class]}}}]
+  confidence: inferred

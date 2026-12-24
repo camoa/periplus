@@ -1,0 +1,500 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Exception handlers, middleware functions and event handlers, by decorator: @x.exception_handler(E)
+# or (404), @x.middleware('http') and the deprecated @x.on_event('startup'). The decorated function
+# takes a type, and the object the decorator is written on joins by fastapi_handler_on to the
+# application or router it holds, as a path operation's does. @x.exception_handler(E) with a class
+# gives fastapi_handles_exception to the class E names, through the module's imports.
+# By keyword, on a module-level FastAPI(...) or APIRouter(...) call: lifespan=f, on_startup=[f]
+# and on_shutdown=[f] give fastapi_runs_handler from the application or router to the function.
+# By call: x.add_exception_handler(E, f) and x.add_event_handler('startup', f) give
+# fastapi_registers_handler from the code that calls them to the function. A function a keyword or
+# a call names takes the type its decorator form gives, and lifespan=f a fastapi.lifespan.
+node_types:
+
+- name: fastapi.exception_handler
+  description: "a function an exception_handler() decorator or add_exception_handler() call registers for an HTTP status code or an exception class"
+  parent: py.function
+
+- name: fastapi.middleware_function
+  description: "a function a middleware('http') decorator registers, run around every request with call_next"
+  parent: py.function
+
+- name: fastapi.event_handler
+  description: "a function run at startup or shutdown: on_event(), add_event_handler(), on_startup= or on_shutdown=, deprecated for lifespan"
+  parent: py.function
+
+- name: fastapi.lifespan
+  description: "a lifespan function, lifespan=f on FastAPI() or APIRouter(): its code before yield runs at startup, after it at shutdown"
+  parent: py.function
+
+- name: fastapi.hook_ref
+  description: "internal: a handler decorator as written, <object>|<decorator>"
+  id_namespace: fastapi.hook_ref
+  internal: true
+
+- name: fastapi.exception_ref
+  description: "internal: the exception class an exception_handler() decorator names, as written"
+  id_namespace: fastapi.exception_ref
+  internal: true
+
+- name: fastapi.handler_ref
+  description: "internal: a function a keyword or a call registers, <hook>|<function as written>"
+  id_namespace: fastapi.handler_ref
+  internal: true
+
+edge_kinds:
+
+- kind: fastapi_handler_on
+  cause: none
+  description: "the exception handler, middleware function or event handler is registered on that application or router"
+  from: py.name
+  to: fastapi.scaffold
+
+- kind: fastapi_handles_exception
+  cause: from
+  description: "the exception handler handles that exception class"
+  from: py.name
+  to: py.name
+
+- kind: fastapi_runs_handler
+  cause: from
+  description: "the application or router runs that function: lifespan=, on_startup= or on_shutdown="
+  from: fastapi.scaffold
+  to: py.name
+
+- kind: fastapi_registers_handler
+  cause: from
+  description: "the code registers that function: add_exception_handler() or add_event_handler()"
+  from: py.name
+  to: py.name
+
+- kind: fastapi_names_hook
+  cause: from
+  description: "internal step: the function's handler decorator is written on that object"
+  from: py.name
+  to: fastapi.hook_ref
+
+- kind: fastapi_names_exception
+  cause: from
+  description: "internal step: the function's exception_handler() decorator names that exception"
+  from: py.name
+  to: fastapi.exception_ref
+
+- kind: fastapi_names_handler
+  cause: from
+  description: "internal step: the code registers the function written so"
+  from: py.name
+  to: fastapi.handler_ref
+
+- kind: fastapi_scaffold_names_handler
+  cause: from
+  description: "internal step: the application or router names the function written so"
+  from: fastapi.scaffold
+  to: fastapi.handler_ref
+
+attributes:
+- {name: fastapi_handles, on: [fastapi.exception_handler], description: "the status code or exception class the handler is registered for, as written"}
+- {name: fastapi_event, on: [fastapi.event_handler], description: "the event the handler runs at: startup or shutdown"}
+- {name: fastapi_middleware_type, on: [fastapi.middleware_function], description: "the middleware type the decorator gives, http"}
+
+edge_attributes:
+- {name: fastapi_hook, on: [fastapi_handler_on, fastapi_runs_handler, fastapi_registers_handler], description: "how the function is registered: exception_handler, middleware, on_event, lifespan, startup or shutdown"}
+
+rules:
+
+- rule: exception_handler
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: &top [{has_child: function_definition}, {not_within: [class_definition, function_definition]}]
+    each: {child: [decorator], of: [decorator], pattern: &exception '(?s)@(?:[A-Za-z_]\w*\.)+exception_handler\(\s*(?:exc_class_or_status_code\s*=\s*)?(?<handles>[A-Za-z_0-9][\w.]*)\s*\).*'}
+  id: {from: qualified_name}
+  emits: [{node: {type: fastapi.exception_handler}}, {attribute: {name: fastapi_handles, template: '{handles}'}}]
+  confidence: declared
+
+- rule: exception_handler_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: &nested [{has_child: function_definition}, {within: [function_definition]}, {not_within: [class_definition]}]
+    each: {child: [decorator], of: [decorator], pattern: *exception}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: fastapi.exception_handler}}, {attribute: {name: fastapi_handles, template: '{handles}'}}]
+  confidence: declared
+
+- rule: middleware_function
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: &middleware '(?s)@(?:[A-Za-z_]\w*\.)+middleware\(\s*(?:middleware_type\s*=\s*)?[rR]?["''](?<type>[^"''\\\n]*)["'']\s*\).*'}
+  id: {from: qualified_name}
+  emits: [{node: {type: fastapi.middleware_function}}, {attribute: {name: fastapi_middleware_type, template: '{type}'}}]
+  confidence: declared
+
+- rule: middleware_function_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *middleware}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: fastapi.middleware_function}}, {attribute: {name: fastapi_middleware_type, template: '{type}'}}]
+  confidence: declared
+
+- rule: event_handler
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: &on_event '(?s)@(?:[A-Za-z_]\w*\.)+on_event\(\s*(?:event_type\s*=\s*)?[rR]?["''](?<event>[^"''\\\n]*)["'']\s*\).*'}
+  id: {from: qualified_name}
+  emits: [{node: {type: fastapi.event_handler}}, {attribute: {name: fastapi_event, template: '{event}'}}]
+  confidence: declared
+
+- rule: event_handler_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *on_event}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: fastapi.event_handler}}, {attribute: {name: fastapi_event, template: '{event}'}}]
+  confidence: declared
+
+# The decorator as written, and the exception class it names.
+- rule: hook_ref
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(?<hook>exception_handler|middleware|on_event)'}}
+  emits: [{edge: {kind: fastapi_names_hook, from: enclosing_declaration, to: {template: '{owner}|{hook}', types: [fastapi.hook_ref]}}}]
+  confidence: declared
+
+- rule: exception_ref
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+exception_handler'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:exc_class_or_status_code\s*=\s*)?(?<exc>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\)'}}
+  emits: [{edge: {kind: fastapi_names_exception, from: enclosing_declaration, to: {template: '{exc}', types: [fastapi.exception_ref]}}}]
+  confidence: declared
+
+# The object a decorator is written on, as for a path operation: outer is the function the
+# handler is nested in, or its module.
+- rule: handler_on_own
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &fn {id_matches: '^py::(?<fn>(?<outer>.+)\.[A-Za-z_]\w*)$'}
+    - {edge: fastapi_names_hook}
+    - {place: edge}
+    - &hook {id_matches: '^fastapi\.hook_ref::(?<head>[A-Za-z_]\w*)\|(?<hook>\w+)$'}
+    - {node: 'fastapi.scaffold::{outer}.{head}'}
+  emits: [{edge: {kind: fastapi_handler_on, from: this_node, to: matched_node, attributes: {fastapi_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: handler_on_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *fn
+    - &defined_in {edge: py_defined_in}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: 'py::{fn}'}
+    - {edge: fastapi_names_hook}
+    - {place: edge}
+    - *hook
+    - {node: 'py.variable::{mod}.{head}'}
+    - {edge: fastapi_holds}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'fastapi.scaffold::{outer}.{head}'}]
+  emits: [{edge: {kind: fastapi_handler_on, from: this_node, to: matched_node, attributes: {fastapi_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: handler_on_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *fn
+    - *defined_in
+    - *module
+    - *back
+    - {edge: fastapi_names_hook}
+    - {place: edge}
+    - *hook
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+    - {edge: fastapi_holds}
+    unless_matched:
+    - [{node: 'fastapi.scaffold::{outer}.{head}'}]
+  emits: [{edge: {kind: fastapi_handler_on, from: this_node, to: matched_node, attributes: {fastapi_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: handles_exception_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &user {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - &user_back {node: '{user}'}
+    - {edge: fastapi_names_exception}
+    - {place: edge}
+    - &exc {id_matches: '^fastapi\.exception_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: fastapi_handles_exception, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: handles_exception_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *user_back
+    - {edge: fastapi_names_exception}
+    - {place: edge}
+    - *exc
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_handles_exception, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+# By keyword, inside the module-level FastAPI(...) or APIRouter(...) call around it.
+- rule: app_lifespan
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &lifespan '(?<![\w.])(?<hook>lifespan)\s*=\s*(?<fn>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'}
+  values: &in_app
+    scaffold: {from: {enclosing: fastapi_app_call, capture: var}}
+  id: {template: '{module}.{scaffold}'}
+  emits: [{edge: {kind: fastapi_scaffold_names_handler, from: this_node, to: {template: '{hook}|{fn}', types: [fastapi.handler_ref]}}}]
+  confidence: declared
+
+- rule: router_lifespan
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *lifespan}
+  values: &in_router
+    scaffold: {from: {enclosing: fastapi_router_call, capture: var}}
+  id: {template: '{module}.{scaffold}'}
+  emits: [{edge: {kind: fastapi_scaffold_names_handler, from: this_node, to: {template: '{hook}|{fn}', types: [fastapi.handler_ref]}}}]
+  confidence: declared
+
+- rule: app_event_list
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: &event_list '(?<![\w.])on_(?<hook>startup|shutdown)\s*=\s*\[(?<fns>[^\]]*)\]'
+    split: &fns {group: fns, on: '\s*,\s*', item: '(?<fn>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'}
+  values: *in_app
+  id: {template: '{module}.{scaffold}'}
+  emits: [{edge: {kind: fastapi_scaffold_names_handler, from: this_node, to: {template: '{hook}|{fn}', types: [fastapi.handler_ref]}}}]
+  confidence: declared
+
+- rule: router_event_list
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *event_list, split: *fns}
+  values: *in_router
+  id: {template: '{module}.{scaffold}'}
+  emits: [{edge: {kind: fastapi_scaffold_names_handler, from: this_node, to: {template: '{hook}|{fn}', types: [fastapi.handler_ref]}}}]
+  confidence: declared
+
+# By call: add_exception_handler(E, f) and add_event_handler('startup', f).
+- rule: exception_handler_call
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {not_within: [decorator]}
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+add_exception_handler'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[A-Za-z_0-9][\w.]*\s*,\s*(?<fn>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,?\s*\)'}}
+  emits: [{edge: {kind: fastapi_names_handler, from: enclosing_declaration, to: {template: 'exception_handler|{fn}', types: [fastapi.handler_ref]}}}]
+  confidence: declared
+
+- rule: event_handler_call
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {not_within: [decorator]}
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+add_event_handler'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<hook>startup|shutdown)["'']\s*,\s*(?<fn>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,?\s*\)'}}
+  emits: [{edge: {kind: fastapi_names_handler, from: enclosing_declaration, to: {template: '{hook}|{fn}', types: [fastapi.handler_ref]}}}]
+  confidence: declared
+
+# The joins: the function a keyword or a call names, through the module's imports or the
+# module's own functions.
+- rule: runs_handler_imported
+  reads: map
+  match:
+    node_type: fastapi.scaffold
+    follow:
+    - *user
+    - {edge: fastapi_created_in}
+    - *module
+    - *user_back
+    - {edge: fastapi_scaffold_names_handler}
+    - {place: edge}
+    - &handler {id_matches: '^fastapi\.handler_ref::(?<hook>\w+)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+  emits: [{edge: {kind: fastapi_runs_handler, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function], on_miss: unresolved}, attributes: {fastapi_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: runs_handler_local
+  reads: map
+  match:
+    node_type: fastapi.scaffold
+    follow:
+    - *user
+    - {edge: fastapi_created_in}
+    - *module
+    - *user_back
+    - {edge: fastapi_scaffold_names_handler}
+    - {place: edge}
+    - *handler
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_runs_handler, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function], on_miss: unresolved}, attributes: {fastapi_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: registers_handler_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *user_back
+    - {edge: fastapi_names_handler}
+    - {place: edge}
+    - *handler
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+  emits: [{edge: {kind: fastapi_registers_handler, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function], on_miss: unresolved}, attributes: {fastapi_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: registers_handler_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *user_back
+    - {edge: fastapi_names_handler}
+    - {place: edge}
+    - *handler
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_registers_handler, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function], on_miss: unresolved}, attributes: {fastapi_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+# A function a keyword or a call registers takes the type its decorator form gives.
+- rule: registered_exception_handler
+  reads: map
+  match:
+    node_type: py.function
+    where: [&registered {id_matches: '^py::(?<fq>.*\.(?<name>[A-Za-z_]\w*))$'}]
+    follow:
+    - {incoming_edge: fastapi_registers_handler}
+    - {edge: fastapi_names_handler}
+    - {id_matches: '^fastapi\.handler_ref::exception_handler\|(?:[\w.]*\.)?{name}$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: fastapi.exception_handler}}]
+  confidence: inferred
+
+- rule: registered_event_handler
+  reads: map
+  match:
+    node_type: py.function
+    where: [*registered]
+    follow:
+    - {incoming_edge: fastapi_registers_handler}
+    - {edge: fastapi_names_handler}
+    - {id_matches: '^fastapi\.handler_ref::(?:startup|shutdown)\|(?:[\w.]*\.)?{name}$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: fastapi.event_handler}}]
+  confidence: inferred
+
+- rule: run_event_handler
+  reads: map
+  match:
+    node_type: py.function
+    where: [*registered]
+    follow:
+    - {incoming_edge: fastapi_runs_handler}
+    - {edge: fastapi_scaffold_names_handler}
+    - {id_matches: '^fastapi\.handler_ref::(?:startup|shutdown)\|(?:[\w.]*\.)?{name}$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: fastapi.event_handler}}]
+  confidence: inferred
+
+- rule: run_lifespan
+  reads: map
+  match:
+    node_type: py.function
+    where: [*registered]
+    follow:
+    - {incoming_edge: fastapi_runs_handler}
+    - {edge: fastapi_scaffold_names_handler}
+    - {id_matches: '^fastapi\.handler_ref::lifespan\|(?:[\w.]*\.)?{name}$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: fastapi.lifespan}}]
+  confidence: inferred

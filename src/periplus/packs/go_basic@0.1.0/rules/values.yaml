@@ -1,0 +1,33 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Package-level constants and variables, <package>.<name>, one per name, so const A, B = 1, 2
+# gives two; the blank name _ gives none. Those declared inside a function make nothing.
+rules:
+- rule: const
+  reads: file
+  in: [go_source]
+  match: &const {declaration: const_spec, name_child: name, filetype: go, where: &top [{not_within: [function_declaration, method_declaration, func_literal]}], each: &names {child: name, of: [identifier], pattern: '(?!_$)(?<value>\w+)'}}
+  id: &value_id {from: pkg, template: '{pkg}.{value}'}
+  emits: [{node: {type: go.const}}]
+  confidence: declared
+- rule: const_package
+  reads: file
+  in: [go_source]
+  match: *const
+  id: *value_id
+  emits: [{edge: {kind: go_in_package, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: var
+  reads: file
+  in: [go_source]
+  match: &var {declaration: var_spec, name_child: name, filetype: go, where: *top, each: *names}
+  id: *value_id
+  emits: [{node: {type: go.var}}]
+  confidence: declared
+- rule: var_package
+  reads: file
+  in: [go_source]
+  match: *var
+  id: *value_id
+  emits: [{edge: {kind: go_in_package, from: this_node, to: enclosing_file}}]
+  confidence: declared

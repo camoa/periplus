@@ -1,0 +1,392 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Path operations from decorators. Each @x.get('path'), .post, .put, .delete, .patch, .options,
+# .head, .trace or .api_route decorator whose first argument is a string is a fastapi.route named
+# by its endpoint function and the path, <function>|<path>, joined to the function by
+# fastapi_operation_to; the function is a fastapi.endpoint. @x.websocket('path') and
+# @x.websocket_route('path') give a fastapi.websocket_route the same way. A function nested in
+# another, as a path operation in an application factory, is named under that function. The
+# object the decorator is written on joins by fastapi_route_on to the application or router it
+# holds: a module variable, one an import binds, a dotted name through an imported module, or a
+# FastAPI(...) or APIRouter(...) the enclosing function assigns. Its methods attribute is the
+# decorator's method, or the methods= list of api_route().
+node_types:
+
+- name: fastapi.route
+  description: "a path operation: a path an endpoint answers, a decorator, <function>|<path>, or an add_api_route() call, <module>:<path>"
+  id_namespace: fastapi.route
+
+- name: fastapi.websocket_route
+  description: "a WebSocket route: @x.websocket() or @x.websocket_route(), <function>|<path>, or an add_api_websocket_route() call, <module>:<path>"
+  parent: fastapi.route
+
+- name: fastapi.endpoint
+  description: "an endpoint: a function a path operation decorator registers, called for each request to the path"
+  parent: py.function
+
+- name: fastapi.route_ref
+  description: "internal: a path operation decorator as written, <object>|<path>, joined by the map rules below"
+  id_namespace: fastapi.route_ref
+  internal: true
+
+- name: fastapi.route_method
+  description: "internal: the method of a path operation decorator, <path>|<method>"
+  id_namespace: fastapi.route_method
+  internal: true
+
+- name: fastapi.route_methods
+  description: "internal: the methods= list of an api_route() decorator, <path>|<methods>"
+  id_namespace: fastapi.route_methods
+  internal: true
+
+edge_kinds:
+
+- kind: fastapi_operation_to
+  cause: from
+  description: "the path operation runs that endpoint function"
+  from: fastapi.route
+  to: py.name
+
+- kind: fastapi_route_on
+  groups: true
+  description: "the path operation is registered on that application or router"
+  from: fastapi.route
+  to: fastapi.scaffold
+
+- kind: fastapi_names_route
+  cause: from
+  description: "internal step: the endpoint's decorator is written on that object"
+  from: py.name
+  to: fastapi.route_ref
+
+- kind: fastapi_names_route_method
+  cause: from
+  description: "internal step: the endpoint's decorator is that method"
+  from: py.name
+  to: fastapi.route_method
+
+- kind: fastapi_names_route_methods
+  cause: from
+  description: "internal step: the endpoint's api_route() decorator lists those methods"
+  from: py.name
+  to: fastapi.route_methods
+
+attributes:
+- {name: fastapi_path, on: [fastapi.route], description: "the path as the decorator or call writes it, without the prefixes of its router and of include_router()"}
+- {name: fastapi_methods, on: [fastapi.route], description: "the HTTP methods the path operation answers: the decorator's, or those the methods= list of api_route() or add_api_route() names"}
+
+rules:
+
+- rule: route
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: &top [{has_child: function_definition}, {not_within: [class_definition, function_definition]}]
+    each: {child: [decorator], of: [decorator], pattern: &route '(?s)@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:get|post|put|delete|patch|options|head|trace|api_route)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''].*'}
+  id: {from: [namespace, declared_name], template: '{namespace}.{declared_name}|{path}'}
+  emits: [{node: {type: fastapi.route}}, {attribute: {name: fastapi_path, template: '{path}'}}]
+  confidence: declared
+
+- rule: route_endpoint
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: *route}
+  id: {from: [namespace, declared_name], template: '{namespace}.{declared_name}|{path}'}
+  emits: [{edge: {kind: fastapi_operation_to, from: this_node, to: {declared: py.function}}}]
+  confidence: declared
+
+- rule: endpoint
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: &any_route '(?s)@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:get|post|put|delete|patch|options|head|trace|api_route|websocket|websocket_route)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''].*'}
+  id: {from: qualified_name}
+  emits: [{node: {type: fastapi.endpoint}}]
+  confidence: declared
+
+- rule: websocket_route
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: &websocket '(?s)@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:websocket|websocket_route)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''].*'}
+  id: {from: [namespace, declared_name], template: '{namespace}.{declared_name}|{path}'}
+  emits: [{node: {type: fastapi.websocket_route}}, {attribute: {name: fastapi_path, template: '{path}'}}]
+  confidence: declared
+
+- rule: websocket_endpoint
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: *websocket}
+  id: {from: [namespace, declared_name], template: '{namespace}.{declared_name}|{path}'}
+  emits: [{edge: {kind: fastapi_operation_to, from: this_node, to: {declared: py.function}}}]
+  confidence: declared
+
+# A module-level function with several path operation decorators: the tree rules above read the
+# first decorator only. These read every one, from the text, to the def the decorators stand on.
+- rule: route_stacked
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &stacked '(?m)^@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:get|post|put|delete|patch|options|head|trace|api_route)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''](?=(?:(?!^(?:async[ \t]+)?def\b|^class\b)[^\n]*\n)*?(?:async[ \t]+)?def[ \t]+(?<fn>[A-Za-z_]\w*))'}
+  id: {template: '{module}.{fn}|{path}'}
+  emits: [{node: {type: fastapi.route}}, {attribute: {name: fastapi_path, template: '{path}'}}]
+  confidence: declared
+
+- rule: route_stacked_endpoint
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *stacked}
+  id: {template: '{module}.{fn}|{path}'}
+  emits: [{edge: {kind: fastapi_operation_to, from: this_node, to: {template: '{module}.{fn}', types: [py.function]}}}]
+  confidence: declared
+
+- rule: route_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: &nested [{has_child: function_definition}, {within: [function_definition]}, {not_within: [class_definition]}]
+    each: {child: [decorator], of: [decorator], pattern: *route}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}|{path}'}
+  emits: [{node: {type: fastapi.route}}, {attribute: {name: fastapi_path, template: '{path}'}}]
+  confidence: declared
+
+- rule: route_nested_endpoint
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *route}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}|{path}'}
+  emits: [{edge: {kind: fastapi_operation_to, from: this_node, to: {declared: py.function}}}]
+  confidence: declared
+
+- rule: endpoint_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *route}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: fastapi.endpoint}}]
+  confidence: declared
+
+# The decorator as written, from the endpoint it decorates.
+- rule: route_ref
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(?:get|post|put|delete|patch|options|head|trace|api_route|websocket|websocket_route)'}}
+    - &path_argument {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''].*'}}
+  emits: [{edge: {kind: fastapi_names_route, from: enclosing_declaration, to: {template: '{owner}|{path}', types: [fastapi.route_ref]}}}]
+  confidence: declared
+
+- rule: route_verb
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?<verb>get|post|put|delete|patch|options|head|trace)'}}
+    - *path_argument
+  emits: [{edge: {kind: fastapi_names_route_method, from: enclosing_declaration, to: {template: '{path}|{verb}', types: [fastapi.route_method]}}}]
+  confidence: declared
+
+- rule: route_methods_list
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+api_route'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''].*\bmethods\s*=\s*[\[({](?<methods>[^\])}]*)[\])}].*'}}
+  emits: [{edge: {kind: fastapi_names_route_methods, from: enclosing_declaration, to: {template: '{path}|{methods}', types: [fastapi.route_methods]}}}]
+  confidence: declared
+
+# The object a decorator is written on. The endpoint's module is the one its py_defined_in edge
+# reaches; outer is the function the endpoint is nested in, or its module. An application or
+# router outer assigns is named <outer>.<name>, so route_on_own joins it, in a module or a
+# function, and the others yield to it.
+- rule: route_on_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &endpoint {id_matches: '^py::(?<fn>(?<outer>.+)\.[A-Za-z_]\w*)$'}
+    - &defined_in {edge: py_defined_in}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: 'py::{fn}'}
+    - {edge: fastapi_names_route}
+    - {place: edge}
+    - {id_matches: '^fastapi\.route_ref::(?<head>[A-Za-z_]\w*)\|(?<path>.*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+    - {edge: fastapi_holds}
+    unless_matched:
+    - [{node: 'fastapi.scaffold::{outer}.{head}'}]
+  emits: [{edge: {kind: fastapi_route_on, from: {template: '{fn}|{path}', types: [fastapi.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: route_on_imported_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *endpoint
+    - *defined_in
+    - *module
+    - *back
+    - {edge: fastapi_names_route}
+    - {place: edge}
+    - {id_matches: '^fastapi\.route_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)+)\|(?<path>.*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {node: 'py.variable::{target}{rest}'}
+    - {edge: fastapi_holds}
+  emits: [{edge: {kind: fastapi_route_on, from: {template: '{fn}|{path}', types: [fastapi.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: route_on_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *endpoint
+    - *defined_in
+    - *module
+    - *back
+    - {edge: fastapi_names_route}
+    - {place: edge}
+    - {id_matches: '^fastapi\.route_ref::(?<head>[A-Za-z_]\w*)\|(?<path>.*)$'}
+    - {node: 'py.variable::{mod}.{head}'}
+    - {edge: fastapi_holds}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'fastapi.scaffold::{outer}.{head}'}]
+  emits: [{edge: {kind: fastapi_route_on, from: {template: '{fn}|{path}', types: [fastapi.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: route_on_own
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *endpoint
+    - {edge: fastapi_names_route}
+    - {place: edge}
+    - {id_matches: '^fastapi\.route_ref::(?<head>[A-Za-z_]\w*)\|(?<path>.*)$'}
+    - {node: 'fastapi.scaffold::{outer}.{head}'}
+  emits: [{edge: {kind: fastapi_route_on, from: {template: '{fn}|{path}', types: [fastapi.route]}, to: matched_node}}]
+  confidence: inferred
+
+# The methods each path operation answers, read from the decorators of its endpoint.
+- rule: route_methods_verb
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [&route_id {id_matches: '^fastapi\.route::(?<fn>.+)\|(?<path>.*)$'}]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: fastapi_names_route_method}
+    - {place: edge}
+    - {id_matches: '^fastapi\.route_method::{path}\|(?<verb>[a-z]+)$'}
+    - {in_table: {table: fastapi_verb_methods, capture: verb, value: method}}
+  emits: [{attribute: {name: fastapi_methods, template: '{method}'}}]
+  confidence: declared
+
+- rule: route_methods_listed
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [*route_id]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: fastapi_names_route_methods}
+    - {place: edge}
+    - {id_matches: '^fastapi\.route_methods::{path}\|\s*[rR]?["''](?<a>[A-Za-z]+)["'']\s*,?\s*$'}
+  emits: [{attribute: {name: fastapi_methods, template: '{a}'}}]
+  confidence: declared
+
+- rule: route_methods_listed_two
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [*route_id]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: fastapi_names_route_methods}
+    - {place: edge}
+    - {id_matches: '^fastapi\.route_methods::{path}\|\s*[rR]?["''](?<a>[A-Za-z]+)["'']\s*,\s*[rR]?["''](?<b>[A-Za-z]+)["'']\s*,?\s*$'}
+  emits: [{attribute: {name: fastapi_methods, template: '{a}, {b}'}}]
+  confidence: declared
+
+- rule: route_methods_listed_three
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [*route_id]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: fastapi_names_route_methods}
+    - {place: edge}
+    - {id_matches: '^fastapi\.route_methods::{path}\|\s*[rR]?["''](?<a>[A-Za-z]+)["'']\s*,\s*[rR]?["''](?<b>[A-Za-z]+)["'']\s*,\s*[rR]?["''](?<c>[A-Za-z]+)["'']\s*,?\s*$'}
+  emits: [{attribute: {name: fastapi_methods, template: '{a}, {b}, {c}'}}]
+  confidence: declared
+
+# A longer list, or one built of names, as written.
+- rule: route_methods_listed_other
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [*route_id]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: fastapi_names_route_methods}
+    - {place: edge}
+    - {id_matches: '^fastapi\.route_methods::{path}\|(?!\s*[rR]?["''][A-Za-z]+["'']\s*(?:,\s*[rR]?["''][A-Za-z]+["'']\s*){0,2},?\s*$)(?<methods>.+)$'}
+  emits: [{attribute: {name: fastapi_methods, template: '{methods}'}}]
+  confidence: declared

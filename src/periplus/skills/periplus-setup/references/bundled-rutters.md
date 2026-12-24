@@ -12,13 +12,14 @@ says in full what each maps.
 |---|---|---|---|
 | `php_basic` | deep | PHP classes, functions, methods, inheritance, properties, parameters and calls | none |
 | `js_basic` | start | JavaScript scripts, named functions and their calls, in `.js` files | none |
-| `go_basic` | start | Go functions, methods, structs, interfaces and calls; needs the value `go_module` | none |
+| `go_basic` | start | Go packages and imports, functions, methods, types, fields, embedding, method sets, constants, variables and calls; needs the value `go_module` | none |
+| `python_basic` | start | Python modules, packages, classes, functions, methods, variables, imports, bases, decorators and calls | none |
 | `typescript` | start | TypeScript modules, imports and functions; needs the value `typescript_alias_root` | none |
 | `react` | start | React components and hooks, what a component renders and the hooks it uses | `typescript` |
 | `nextjs` | start | Next.js App Router pages, layouts, route handlers, middleware, and the routes code fetches or links to | `react` |
 | `yaml_basic`, `twig_basic` | – | Claim `.yml`, `.yaml` and `.twig` files for the rutters that depend on them | none |
 
-## Drupal and Laravel
+## Drupal
 
 | Rutter | Depth | Maps | Depends on |
 |---|---|---|---|
@@ -26,13 +27,26 @@ says in full what each maps.
 | `drupal_js_basic` | add-on | Drupal behaviors, `drupalSettings`, libraries and the paths scripts request | `js_basic`, `drupal_basic` |
 | `drupal_more` | add-on | Base fields, reference targets, entity handlers, Advanced Queue jobs and permission checks | `drupal_basic`, `advancedqueue_basic` |
 | `drupal_next` | add-on | A Next.js front end joined to Drupal: each front-end call to a Drupal endpoint, and the route that serves it | `drupal_basic`, `php_basic`, `typescript`, `react`, `nextjs` |
-| `laravel_basic` | start | Laravel routes, controllers, models, migrations, Blade views and configuration | `php_basic` |
 
 Pin one of these beside `drupal_basic` when the site uses the contributed module:
 `advancedqueue_basic`, `ai_basic`, `config_pages_basic`, `crop_basic`, `ctools_basic`,
 `drush_basic`, `eca_basic`, `eck_basic`, `migrate_plus_basic`, `paragraphs_basic`,
 `profile_basic`, `salesforce_basic`, `salesforce_eca_basic`, `twig_tweak_basic`,
 `webform_basic`.
+
+## Other frameworks
+
+| Rutter | Depth | Maps | Depends on |
+|---|---|---|---|
+| `laravel_basic` | start | Laravel routes, controllers, models, migrations, Blade views and configuration | `php_basic` |
+| `symfony_basic` | start | Symfony routes, controllers, services, event subscribers, console commands, Doctrine entities, permissions and Twig templates | `php_basic`, `yaml_basic`, `twig_basic` |
+| `wordpress_basic` | start | A site's own plugins and themes: hooks and their callbacks, post types, taxonomies, shortcodes, REST routes and more; needs `wp_own_plugins` or `wp_own_themes` under `folders` | `php_basic` |
+| `django_basic` | start | Django URL patterns and their views, models and fields, admin, forms, signals, commands, settings and templates | `python_basic` |
+| `flask_basic` | start | Flask applications, blueprints, routes and their view functions, hooks, error handlers and templates | `python_basic` |
+| `fastapi_basic` | start | FastAPI applications, routers, path operations, dependencies, models and templates | `python_basic` |
+| `nethttp_basic` | start | Go `net/http` routes and their handlers, servers and middleware | `go_basic` |
+| `gin_basic` | start | Gin engines, groups, routes and their handlers, and middleware | `go_basic` |
+| `echo_basic` | start | Echo instances, groups, routes and their handlers, and middleware | `go_basic` |
 
 ## Which load together
 

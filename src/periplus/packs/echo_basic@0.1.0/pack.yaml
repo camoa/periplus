@@ -1,0 +1,416 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# What it maps, and what it does not map yet.
+# The Echo pack maps, beside go_basic's packages, functions, methods, types and calls, the HTTP
+# servers a Go module builds with Echo (github.com/labstack/echo, v4 and v5):
+# - each instance, echo.New(), echo.NewWithConfig(...) or echo.NewVirtualHostHandler(...), named
+#   <file>:<line>, with echo_constructor (rules/instances.yaml);
+# - each group, x.Group("prefix", middleware...), named <file>:<line>|<prefix>, and each v4
+#   x.Host("name", middleware...), named <file>:<line>| with echo_host (rules/groups.yaml);
+# - each route whose path is one text literal: x.GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD,
+#   CONNECT, TRACE, QUERY, Any, RouteNotFound, Add with a text, net/http or deprecated echo method
+#   constant, Match, Static, StaticFS, File and FileFS, named <file>:<line>|<METHOD> <path>, with
+#   echo_method, echo_path and, for the static and file forms, echo_serves (rules/routes.yaml);
+# - the instance or group each route, group, Use and Pre call is made on, through a local variable
+#   in the same function, a function that returns *echo.Echo or *echo.Group, or a parameter typed
+#   *echo.Echo or *echo.Group and the instances and groups handed to that function or method
+#   (rules/receivers.yaml);
+# - each route's full path and each group's full prefix from the instance down, through up to
+#   three groups (rules/paths.yaml);
+# - each route's handler, the argument after its path, and the middleware after it, and each
+#   group's middleware: a function of the package by name, pkg.F of any import, under an alias
+#   too, mapped or not, a call of one of these joined to the function it calls, a local that holds
+#   such a call or a function literal, a method value on the receiver, on a local of a written type
+#   or on a local a call returns, or a function literal (rules/handlers.yaml, rules/imports.yaml);
+# - the middleware each Use() adds to an instance or a group, and each Pre() to an instance
+#   (rules/middleware.yaml);
+# - HTML templates below any templates folder, by file name and {{define}}, template.New names
+#   in a renderer, the templates c.Render renders, the patterns ParseGlob, ParseFiles and ParseFS
+#   load, and the type set as an instance's Renderer (rules/templates.yaml);
+# - the echo.Context method each handler, a function literal handler or middleware included,
+#   writes its response with, as Context.JSON (rules/responses.yaml);
+# - the struct c.Bind(&x) and the v5 echo.BindBody, BindQueryParams, BindPathValues and
+#   BindHeaders bind into (rules/binding.yaml).
+# Echo's own functions, types and Context methods are the boundary: an end on one is a boundary
+# node of that name.
+# Not mapped yet:
+# - The v4 boundary is the v4 names Echo's v5 change notes give; another v4 name, as
+#   middleware.CORSWithConfig, ends unresolved. The v3 import path,
+#   github.com/labstack/echo, is read, but its names end unresolved.
+# - A route, group, Use or Pre call on an instance or group held in a struct field,
+#   s.echo.GET(...), or in a package-level variable is mapped, but not joined to its instance or
+#   group, so it has no echo_route_on edge and no full path. So is a chained call,
+#   echo.New().GET(...) or e.Group("/a").GET(...). A variable assigned twice in one function
+#   joins each assignment.
+# - e.AddRoute(echo.Route{...}), v5, and routes added from a list are not read.
+# - Use() order is not read: echo_uses joins every Use() of an instance or group, wherever it
+#   stands among the routes.
+# - A bare name that is no local, a parameter or a package-level variable included, is read as
+#   a function of the route's package, and x.f on the receiver as a method, a struct field
+#   included; when the package declares no such function, or the type no such method, as one it
+#   gets from a struct it embeds, the route or group gets no handler or middleware edge. Only
+#   pkg.F of an import gives an unresolved end. A call nested in another call's arguments is not
+#   the handler; go_basic's go_calls still reaches it.
+# - An import under an alias in one file binds no plain name in the package's other files.
+# - A path, a prefix or a host that is not one text literal makes no route or no group. Match's
+#   list of methods is not read. A full path joins the prefixes and the path as written.
+# - c.Render, a response and a bind call are read only on a parameter typed echo.Context, v4, or
+#   *echo.Context, v5, of the function, method or function literal around the call. A template
+#   named by a variable is not read, nor is which files a pattern reaches. A .tmpl, .tpl or .gohtml
+#   template is not read: gin_basic gives those endings its own type, and two types of different
+#   names may not claim one ending. A templates folder by another name needs the folder
+#   echo_templates set in the project settings. A Renderer set on a field or a parameter, or to a
+#   value that is no composite literal, gives no echo_renderer edge.
+# - A bind into a parameter, a field or new(T) gives no echo_binds edge.
+# - Context reads, as c.Param, c.QueryParam, c.Get and c.Set, and their keys are not mapped.
+# Every node type starts with echo. and every edge kind with echo_, the folder is echo_templates
+# and the path value echo_template_file, so the names clash with no other bundled rutter's.
+pack: echo_basic
+version: 0.1.0
+depends: [go_basic]
+
+# Detected by a go.mod at the project folder that requires Echo, v3, v4 or v5.
+detect:
+  any_of:
+    - path: go.mod
+      contains: "github.com/labstack/echo"
+
+folders:
+  # Every templates folder at any depth, read with all below it.
+  echo_templates: ./**/templates/**
+
+files:
+  types:
+    # An HTML template, named by its file name, as html/template names a parsed file. Named
+    # wp_html, the name the other rutters give .html read as text, since two types of different
+    # names may not claim one ending.
+    wp_html:
+      endings: [html]
+      reader: text
+      path_values:
+        echo_template_file:
+          pattern: '^(?:.*/)?(?<name>[^/]+)$'
+          template: '{name}'
+
+# Echo's exported functions, types and Context response methods, under the v5 and the v4 import
+# paths. The v5 names are read from Echo's v5 source. The v4 names are those Echo's v5 change notes
+# give for v4; a v4 name they do not give ends unresolved. go_basic types an unresolved call end as
+# go.function and an unresolved field or embedded type as go.struct; a response ends on go.method,
+# Context.<method>.
+boundary:
+  echo_package:
+    type: go.package
+    ancestry: [go_imports]
+    names:
+      github.com/labstack/echo/v4: ~
+      github.com/labstack/echo/v4/middleware: ~
+      github.com/labstack/echo/v5: ~
+      github.com/labstack/echo/v5/middleware: ~
+  echo_functions:
+    type: go.function
+    ancestry: [go_calls, echo_resolves, echo_handled_by, echo_middleware, echo_uses, echo_pre_uses]
+    names:
+      github.com/labstack/echo/v4.FormFieldBinder: ~
+      github.com/labstack/echo/v4.FormParam: ~
+      github.com/labstack/echo/v4.FormParamOr: ~
+      github.com/labstack/echo/v4.FormParams: ~
+      github.com/labstack/echo/v4.FormParamsOr: ~
+      github.com/labstack/echo/v4.GetPath: ~
+      github.com/labstack/echo/v4.HandlerName: ~
+      github.com/labstack/echo/v4.New: ~
+      github.com/labstack/echo/v4.NewBindingError: ~
+      github.com/labstack/echo/v4.NewHTTPError: ~
+      github.com/labstack/echo/v4.NewResponse: ~
+      github.com/labstack/echo/v4.NewRouter: ~
+      github.com/labstack/echo/v4.ParseValue: ~
+      github.com/labstack/echo/v4.ParseValueOr: ~
+      github.com/labstack/echo/v4.ParseValues: ~
+      github.com/labstack/echo/v4.ParseValuesOr: ~
+      github.com/labstack/echo/v4.PathParam: ~
+      github.com/labstack/echo/v4.PathParamOr: ~
+      github.com/labstack/echo/v4.PathParamsBinder: ~
+      github.com/labstack/echo/v4.QueryParam: ~
+      github.com/labstack/echo/v4.QueryParamOr: ~
+      github.com/labstack/echo/v4.QueryParams: ~
+      github.com/labstack/echo/v4.QueryParamsBinder: ~
+      github.com/labstack/echo/v4.QueryParamsOr: ~
+      github.com/labstack/echo/v4/middleware.BodyLimit: ~
+      github.com/labstack/echo/v4/middleware.CORS: ~
+      github.com/labstack/echo/v4/middleware.CreateExtractors: ~
+      github.com/labstack/echo/v4/middleware.DefaultSkipper: ~
+      github.com/labstack/echo/v4/middleware.Logger: ~
+      github.com/labstack/echo/v4/middleware.LoggerWithConfig: ~
+      github.com/labstack/echo/v4/middleware.NewRateLimiterMemoryStore: ~
+      github.com/labstack/echo/v4/middleware.Timeout: ~
+      github.com/labstack/echo/v4/middleware.TimeoutWithConfig: ~
+      github.com/labstack/echo/v5.BindBody: ~
+      github.com/labstack/echo/v5.BindHeaders: ~
+      github.com/labstack/echo/v5.BindPathValues: ~
+      github.com/labstack/echo/v5.BindQueryParams: ~
+      github.com/labstack/echo/v5.ContextGet: ~
+      github.com/labstack/echo/v5.ContextGetOr: ~
+      github.com/labstack/echo/v5.DefaultHTTPErrorHandler: ~
+      github.com/labstack/echo/v5.ExtractIPDirect: ~
+      github.com/labstack/echo/v5.ExtractIPFromRealIPHeader: ~
+      github.com/labstack/echo/v5.ExtractIPFromXFFHeader: ~
+      github.com/labstack/echo/v5.ExtractSchemeDirect: ~
+      github.com/labstack/echo/v5.ExtractSchemeFromHeaders: ~
+      github.com/labstack/echo/v5.FormFieldBinder: ~
+      github.com/labstack/echo/v5.FormValue: ~
+      github.com/labstack/echo/v5.FormValueOr: ~
+      github.com/labstack/echo/v5.FormValues: ~
+      github.com/labstack/echo/v5.FormValuesOr: ~
+      github.com/labstack/echo/v5.HandlerName: ~
+      github.com/labstack/echo/v5.LegacyIPExtractor: ~
+      github.com/labstack/echo/v5.LegacySchemeExtractor: ~
+      github.com/labstack/echo/v5.MustSubFS: ~
+      github.com/labstack/echo/v5.New: ~
+      github.com/labstack/echo/v5.NewBindingError: ~
+      github.com/labstack/echo/v5.NewConcurrentRouter: ~
+      github.com/labstack/echo/v5.NewContext: ~
+      github.com/labstack/echo/v5.NewDefaultFS: ~
+      github.com/labstack/echo/v5.NewHTTPError: ~
+      github.com/labstack/echo/v5.NewResponse: ~
+      github.com/labstack/echo/v5.NewRouter: ~
+      github.com/labstack/echo/v5.NewVirtualHostHandler: ~
+      github.com/labstack/echo/v5.NewWithConfig: ~
+      github.com/labstack/echo/v5.ParseValue: ~
+      github.com/labstack/echo/v5.ParseValueOr: ~
+      github.com/labstack/echo/v5.ParseValues: ~
+      github.com/labstack/echo/v5.ParseValuesOr: ~
+      github.com/labstack/echo/v5.PathParam: ~
+      github.com/labstack/echo/v5.PathParamOr: ~
+      github.com/labstack/echo/v5.PathValuesBinder: ~
+      github.com/labstack/echo/v5.ProblemDetailsHTTPErrorHandler: ~
+      github.com/labstack/echo/v5.QueryParam: ~
+      github.com/labstack/echo/v5.QueryParamOr: ~
+      github.com/labstack/echo/v5.QueryParams: ~
+      github.com/labstack/echo/v5.QueryParamsBinder: ~
+      github.com/labstack/echo/v5.QueryParamsOr: ~
+      github.com/labstack/echo/v5.ResolveResponseStatus: ~
+      github.com/labstack/echo/v5.StaticDirectoryHandler: ~
+      github.com/labstack/echo/v5.StaticFileHandler: ~
+      github.com/labstack/echo/v5.StatusCode: ~
+      github.com/labstack/echo/v5.TrustIPRange: ~
+      github.com/labstack/echo/v5.TrustLinkLocal: ~
+      github.com/labstack/echo/v5.TrustLoopback: ~
+      github.com/labstack/echo/v5.TrustPrivateNet: ~
+      github.com/labstack/echo/v5.UnwrapResponse: ~
+      github.com/labstack/echo/v5.WrapHandler: ~
+      github.com/labstack/echo/v5.WrapMiddleware: ~
+      github.com/labstack/echo/v5/middleware.AddTrailingSlash: ~
+      github.com/labstack/echo/v5/middleware.AddTrailingSlashWithConfig: ~
+      github.com/labstack/echo/v5/middleware.BasicAuth: ~
+      github.com/labstack/echo/v5/middleware.BasicAuthWithConfig: ~
+      github.com/labstack/echo/v5/middleware.BodyDump: ~
+      github.com/labstack/echo/v5/middleware.BodyDumpWithConfig: ~
+      github.com/labstack/echo/v5/middleware.BodyLimit: ~
+      github.com/labstack/echo/v5/middleware.BodyLimitWithConfig: ~
+      github.com/labstack/echo/v5/middleware.ContextTimeout: ~
+      github.com/labstack/echo/v5/middleware.ContextTimeoutWithConfig: ~
+      github.com/labstack/echo/v5/middleware.CORS: ~
+      github.com/labstack/echo/v5/middleware.CORSWithConfig: ~
+      github.com/labstack/echo/v5/middleware.CreateExtractors: ~
+      github.com/labstack/echo/v5/middleware.CSRF: ~
+      github.com/labstack/echo/v5/middleware.CSRFWithConfig: ~
+      github.com/labstack/echo/v5/middleware.Decompress: ~
+      github.com/labstack/echo/v5/middleware.DecompressWithConfig: ~
+      github.com/labstack/echo/v5/middleware.DefaultSkipper: ~
+      github.com/labstack/echo/v5/middleware.Gzip: ~
+      github.com/labstack/echo/v5/middleware.GzipWithConfig: ~
+      github.com/labstack/echo/v5/middleware.HTTPSNonWWWRedirect: ~
+      github.com/labstack/echo/v5/middleware.HTTPSNonWWWRedirectWithConfig: ~
+      github.com/labstack/echo/v5/middleware.HTTPSRedirect: ~
+      github.com/labstack/echo/v5/middleware.HTTPSRedirectWithConfig: ~
+      github.com/labstack/echo/v5/middleware.HTTPSWWWRedirect: ~
+      github.com/labstack/echo/v5/middleware.HTTPSWWWRedirectWithConfig: ~
+      github.com/labstack/echo/v5/middleware.KeyAuth: ~
+      github.com/labstack/echo/v5/middleware.KeyAuthWithConfig: ~
+      github.com/labstack/echo/v5/middleware.MethodFromForm: ~
+      github.com/labstack/echo/v5/middleware.MethodFromHeader: ~
+      github.com/labstack/echo/v5/middleware.MethodFromQuery: ~
+      github.com/labstack/echo/v5/middleware.MethodOverride: ~
+      github.com/labstack/echo/v5/middleware.MethodOverrideWithConfig: ~
+      github.com/labstack/echo/v5/middleware.NewRandomBalancer: ~
+      github.com/labstack/echo/v5/middleware.NewRateLimiterMemoryStore: ~
+      github.com/labstack/echo/v5/middleware.NewRateLimiterMemoryStoreWithConfig: ~
+      github.com/labstack/echo/v5/middleware.NewRoundRobinBalancer: ~
+      github.com/labstack/echo/v5/middleware.NonWWWRedirect: ~
+      github.com/labstack/echo/v5/middleware.NonWWWRedirectWithConfig: ~
+      github.com/labstack/echo/v5/middleware.Proxy: ~
+      github.com/labstack/echo/v5/middleware.ProxyWithConfig: ~
+      github.com/labstack/echo/v5/middleware.RateLimiter: ~
+      github.com/labstack/echo/v5/middleware.RateLimiterWithConfig: ~
+      github.com/labstack/echo/v5/middleware.Recover: ~
+      github.com/labstack/echo/v5/middleware.RecoverWithConfig: ~
+      github.com/labstack/echo/v5/middleware.RemoveTrailingSlash: ~
+      github.com/labstack/echo/v5/middleware.RemoveTrailingSlashWithConfig: ~
+      github.com/labstack/echo/v5/middleware.RequestID: ~
+      github.com/labstack/echo/v5/middleware.RequestIDWithConfig: ~
+      github.com/labstack/echo/v5/middleware.RequestLogger: ~
+      github.com/labstack/echo/v5/middleware.RequestLoggerWithConfig: ~
+      github.com/labstack/echo/v5/middleware.Rewrite: ~
+      github.com/labstack/echo/v5/middleware.RewriteWithConfig: ~
+      github.com/labstack/echo/v5/middleware.Secure: ~
+      github.com/labstack/echo/v5/middleware.SecureWithConfig: ~
+      github.com/labstack/echo/v5/middleware.Static: ~
+      github.com/labstack/echo/v5/middleware.StaticWithConfig: ~
+      github.com/labstack/echo/v5/middleware.WWWRedirect: ~
+      github.com/labstack/echo/v5/middleware.WWWRedirectWithConfig: ~
+  echo_types:
+    type: go.struct
+    ancestry: [go_field_type, go_embeds, go_underlying, go_aliases, echo_renderer, echo_binds]
+    names:
+      github.com/labstack/echo/v4.Binder: ~
+      github.com/labstack/echo/v4.Context: ~
+      github.com/labstack/echo/v4.DefaultBinder: ~
+      github.com/labstack/echo/v4.Echo: ~
+      github.com/labstack/echo/v4.Group: ~
+      github.com/labstack/echo/v4.HandlerFunc: ~
+      github.com/labstack/echo/v4.HTTPError: ~
+      github.com/labstack/echo/v4.HTTPErrorHandler: ~
+      github.com/labstack/echo/v4.JSONSerializer: ~
+      github.com/labstack/echo/v4.Logger: ~
+      github.com/labstack/echo/v4.Map: ~
+      github.com/labstack/echo/v4.MiddlewareFunc: ~
+      github.com/labstack/echo/v4.Renderer: ~
+      github.com/labstack/echo/v4.Response: ~
+      github.com/labstack/echo/v4.Route: ~
+      github.com/labstack/echo/v4.Router: ~
+      github.com/labstack/echo/v4.ValueBinder: ~
+      github.com/labstack/echo/v4/middleware.BasicAuthValidator: ~
+      github.com/labstack/echo/v4/middleware.BodyDumpHandler: ~
+      github.com/labstack/echo/v4/middleware.CSRFErrorHandler: ~
+      github.com/labstack/echo/v4/middleware.Extractor: ~
+      github.com/labstack/echo/v4/middleware.KeyAuthErrorHandler: ~
+      github.com/labstack/echo/v4/middleware.KeyAuthValidator: ~
+      github.com/labstack/echo/v4/middleware.LogErrorFunc: ~
+      github.com/labstack/echo/v4/middleware.LoggerConfig: ~
+      github.com/labstack/echo/v4/middleware.TargetProvider: ~
+      github.com/labstack/echo/v4/middleware.TimeoutConfig: ~
+      github.com/labstack/echo/v4/middleware.TrailingSlashConfig: ~
+      github.com/labstack/echo/v4/middleware.ValuesExtractor: ~
+      github.com/labstack/echo/v5.AddRouteError: ~
+      github.com/labstack/echo/v5.Binder: ~
+      github.com/labstack/echo/v5.BindingError: ~
+      github.com/labstack/echo/v5.BindUnmarshaler: ~
+      github.com/labstack/echo/v5.Config: ~
+      github.com/labstack/echo/v5.Context: ~
+      github.com/labstack/echo/v5.DefaultBinder: ~
+      github.com/labstack/echo/v5.DefaultJSONSerializer: ~
+      github.com/labstack/echo/v5.DefaultRouter: ~
+      github.com/labstack/echo/v5.Echo: ~
+      github.com/labstack/echo/v5.Group: ~
+      github.com/labstack/echo/v5.HandlerFunc: ~
+      github.com/labstack/echo/v5.HTTPError: ~
+      github.com/labstack/echo/v5.HTTPErrorHandler: ~
+      github.com/labstack/echo/v5.HTTPStatusCoder: ~
+      github.com/labstack/echo/v5.IPExtractor: ~
+      github.com/labstack/echo/v5.JSONSerializer: ~
+      github.com/labstack/echo/v5.MiddlewareConfigurator: ~
+      github.com/labstack/echo/v5.MiddlewareFunc: ~
+      github.com/labstack/echo/v5.PathValue: ~
+      github.com/labstack/echo/v5.PathValues: ~
+      github.com/labstack/echo/v5.ProblemError: ~
+      github.com/labstack/echo/v5.ProblemErrorer: ~
+      github.com/labstack/echo/v5.Renderer: ~
+      github.com/labstack/echo/v5.Response: ~
+      github.com/labstack/echo/v5.Route: ~
+      github.com/labstack/echo/v5.RouteInfo: ~
+      github.com/labstack/echo/v5.Router: ~
+      github.com/labstack/echo/v5.RouterConfig: ~
+      github.com/labstack/echo/v5.Routes: ~
+      github.com/labstack/echo/v5.SchemeExtractor: ~
+      github.com/labstack/echo/v5.StartConfig: ~
+      github.com/labstack/echo/v5.TemplateRenderer: ~
+      github.com/labstack/echo/v5.TimeLayout: ~
+      github.com/labstack/echo/v5.TimeOpts: ~
+      github.com/labstack/echo/v5.TrustOption: ~
+      github.com/labstack/echo/v5.Validator: ~
+      github.com/labstack/echo/v5.ValueBinder: ~
+      github.com/labstack/echo/v5/middleware.AddTrailingSlashConfig: ~
+      github.com/labstack/echo/v5/middleware.BasicAuthConfig: ~
+      github.com/labstack/echo/v5/middleware.BasicAuthValidator: ~
+      github.com/labstack/echo/v5/middleware.BeforeFunc: ~
+      github.com/labstack/echo/v5/middleware.BodyDumpConfig: ~
+      github.com/labstack/echo/v5/middleware.BodyDumpHandler: ~
+      github.com/labstack/echo/v5/middleware.BodyLimitConfig: ~
+      github.com/labstack/echo/v5/middleware.ContextTimeoutConfig: ~
+      github.com/labstack/echo/v5/middleware.CORSConfig: ~
+      github.com/labstack/echo/v5/middleware.CSRFConfig: ~
+      github.com/labstack/echo/v5/middleware.DecompressConfig: ~
+      github.com/labstack/echo/v5/middleware.Decompressor: ~
+      github.com/labstack/echo/v5/middleware.DefaultGzipDecompressPool: ~
+      github.com/labstack/echo/v5/middleware.Extractor: ~
+      github.com/labstack/echo/v5/middleware.ExtractorSource: ~
+      github.com/labstack/echo/v5/middleware.GzipConfig: ~
+      github.com/labstack/echo/v5/middleware.KeyAuthConfig: ~
+      github.com/labstack/echo/v5/middleware.KeyAuthErrorHandler: ~
+      github.com/labstack/echo/v5/middleware.KeyAuthValidator: ~
+      github.com/labstack/echo/v5/middleware.MethodOverrideConfig: ~
+      github.com/labstack/echo/v5/middleware.MethodOverrideGetter: ~
+      github.com/labstack/echo/v5/middleware.PanicStackError: ~
+      github.com/labstack/echo/v5/middleware.ProxyBalancer: ~
+      github.com/labstack/echo/v5/middleware.ProxyConfig: ~
+      github.com/labstack/echo/v5/middleware.ProxyTarget: ~
+      github.com/labstack/echo/v5/middleware.RateLimiterConfig: ~
+      github.com/labstack/echo/v5/middleware.RateLimiterMemoryStore: ~
+      github.com/labstack/echo/v5/middleware.RateLimiterMemoryStoreConfig: ~
+      github.com/labstack/echo/v5/middleware.RateLimiterStore: ~
+      github.com/labstack/echo/v5/middleware.RateLimiterStoreContext: ~
+      github.com/labstack/echo/v5/middleware.RecoverConfig: ~
+      github.com/labstack/echo/v5/middleware.RedirectConfig: ~
+      github.com/labstack/echo/v5/middleware.RemoveTrailingSlashConfig: ~
+      github.com/labstack/echo/v5/middleware.RequestIDConfig: ~
+      github.com/labstack/echo/v5/middleware.RequestLoggerConfig: ~
+      github.com/labstack/echo/v5/middleware.RequestLoggerValues: ~
+      github.com/labstack/echo/v5/middleware.RewriteConfig: ~
+      github.com/labstack/echo/v5/middleware.SecureConfig: ~
+      github.com/labstack/echo/v5/middleware.Skipper: ~
+      github.com/labstack/echo/v5/middleware.StaticConfig: ~
+      github.com/labstack/echo/v5/middleware.ValueExtractorError: ~
+      github.com/labstack/echo/v5/middleware.ValuesExtractor: ~
+      github.com/labstack/echo/v5/middleware.Visitor: ~
+  echo_context_methods:
+    type: go.method
+    ancestry: [echo_responds]
+    names:
+      github.com/labstack/echo/v4.Context.Attachment: ~
+      github.com/labstack/echo/v4.Context.Blob: ~
+      github.com/labstack/echo/v4.Context.File: ~
+      github.com/labstack/echo/v4.Context.HTML: ~
+      github.com/labstack/echo/v4.Context.HTMLBlob: ~
+      github.com/labstack/echo/v4.Context.Inline: ~
+      github.com/labstack/echo/v4.Context.JSON: ~
+      github.com/labstack/echo/v4.Context.JSONBlob: ~
+      github.com/labstack/echo/v4.Context.JSONP: ~
+      github.com/labstack/echo/v4.Context.JSONPBlob: ~
+      github.com/labstack/echo/v4.Context.JSONPretty: ~
+      github.com/labstack/echo/v4.Context.NoContent: ~
+      github.com/labstack/echo/v4.Context.Redirect: ~
+      github.com/labstack/echo/v4.Context.Render: ~
+      github.com/labstack/echo/v4.Context.Stream: ~
+      github.com/labstack/echo/v4.Context.String: ~
+      github.com/labstack/echo/v4.Context.XML: ~
+      github.com/labstack/echo/v4.Context.XMLBlob: ~
+      github.com/labstack/echo/v4.Context.XMLPretty: ~
+      github.com/labstack/echo/v5.Context.Attachment: ~
+      github.com/labstack/echo/v5.Context.Blob: ~
+      github.com/labstack/echo/v5.Context.File: ~
+      github.com/labstack/echo/v5.Context.FileFS: ~
+      github.com/labstack/echo/v5.Context.HTML: ~
+      github.com/labstack/echo/v5.Context.HTMLBlob: ~
+      github.com/labstack/echo/v5.Context.Inline: ~
+      github.com/labstack/echo/v5.Context.JSON: ~
+      github.com/labstack/echo/v5.Context.JSONBlob: ~
+      github.com/labstack/echo/v5.Context.JSONP: ~
+      github.com/labstack/echo/v5.Context.JSONPBlob: ~
+      github.com/labstack/echo/v5.Context.JSONPretty: ~
+      github.com/labstack/echo/v5.Context.NoContent: ~
+      github.com/labstack/echo/v5.Context.Redirect: ~
+      github.com/labstack/echo/v5.Context.Render: ~
+      github.com/labstack/echo/v5.Context.Stream: ~
+      github.com/labstack/echo/v5.Context.String: ~
+      github.com/labstack/echo/v5.Context.XML: ~
+      github.com/labstack/echo/v5.Context.XMLBlob: ~
+      github.com/labstack/echo/v5.Context.XMLPretty: ~

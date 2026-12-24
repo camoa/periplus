@@ -1,0 +1,108 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Named types and aliases. type ID int, type HandlerFunc func(*Context) and any other type_spec
+# whose type is not a struct or an interface is a go.type; type A = B is a go.alias. Each is
+# <package>.<name>, as a struct is.
+#
+# What each is declared from: a type written as a name, *T, []T, [N]T or pkg.T, resolved through
+# the file's imports, gives a go_underlying or go_aliases edge, mapped or unresolved. A
+# predeclared type, such as int or error, and any other composite type, such as a map, a func or a
+# chan, give none. The type is an internal go.type_from, <type>|<from>, that the map rules join.
+rules:
+- rule: named_type
+  reads: file
+  in: [go_source]
+  match: &named_type {declaration: type_spec, name_child: name, filetype: go, where: [{name_matches: {child: type, pattern: '(?s)(?!(?:struct|interface)\s*\{).*'}}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: go.type}}]
+  confidence: declared
+- rule: named_type_package
+  reads: file
+  in: [go_source]
+  match: *named_type
+  id: {from: qualified_name}
+  emits: [{edge: {kind: go_in_package, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: alias
+  reads: file
+  in: [go_source]
+  match: &alias {declaration: type_alias, name_child: name, filetype: go}
+  id: {from: qualified_name}
+  emits: [{node: {type: go.alias}}]
+  confidence: declared
+- rule: alias_package
+  reads: file
+  in: [go_source]
+  match: *alias
+  id: {from: qualified_name}
+  emits: [{edge: {kind: go_in_package, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: named_type_from
+  reads: file
+  in: [go_source]
+  match:
+    declaration: type_spec
+    name_child: name
+    filetype: go
+    where: &named_from
+    - name_matches: {child: type, pattern: &named '(?:\*|\[[\w.]*\])*(?!(?:bool|byte|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|any|comparable)(?:\[|$))[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[[^\]]*\])?'}
+  id: &from_id {from: [qualified_name, {qualified: type}], template: '{qualified_name}|{type}'}
+  emits: [{node: {type: go.type_from}}]
+  confidence: declared
+- rule: alias_from
+  reads: file
+  in: [go_source]
+  match: {declaration: type_alias, name_child: name, filetype: go, where: *named_from}
+  id: *from_id
+  emits: [{node: {type: go.type_from}}]
+  confidence: declared
+- rule: underlying
+  reads: map
+  match:
+    node_type: go.type_from
+    where: [{id_matches: '^go\.type_from::(?<owner>[^|]+)\|(?<from>.+)$'}]
+    follow: [{node: 'go.type::{owner}'}]
+  emits: [{edge: {kind: go_underlying, from: matched_node, to: {template: '{from}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared
+- rule: aliases
+  reads: map
+  match:
+    node_type: go.type_from
+    where: [{id_matches: '^go\.type_from::(?<owner>[^|]+)\|(?<from>.+)$'}]
+    follow: [{node: 'go.alias::{owner}'}]
+  emits: [{edge: {kind: go_aliases, from: matched_node, to: {template: '{from}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared
+
+# Type parameters: type List[K, V any] struct and func Map[T, U any]() give List[K], List[V], Map[T]
+# and Map[U], each under its type's or function's name, with a go_has_type_parameter edge from it.
+# A struct, an interface and a function hold their type parameters. A named type holds nothing, so
+# its rules fire once per declaration in the list, on its first name: type Set[K, V any] map[K]V
+# gives Set[K] only.
+- rule: type_parameter
+  reads: file
+  in: [go_source]
+  match: &param {declaration: type_parameter_declaration, name_child: name, filetype: go, each: {child: name, of: [identifier], pattern: '(?<param>\w+)'}}
+  id: &param_id {from: enclosing_type, template: '{enclosing_type}[{param}]'}
+  emits: [{node: {type: go.type_parameter}}]
+  confidence: declared
+- rule: has_type_parameter
+  reads: file
+  in: [go_source]
+  match: *param
+  id: *param_id
+  emits: [{edge: {kind: go_has_type_parameter, from: enclosing_class, to: this_node}}]
+  confidence: declared
+- rule: named_type_parameter
+  reads: file
+  in: [go_source]
+  match: &named_params {declaration: type_spec, name_child: name, filetype: go, where: [{name_matches: {child: type, pattern: '(?s)(?!(?:struct|interface)\s*\{).*'}}], each: {child: [type_parameters], of: [type_parameter_declaration], pattern: '(?s)(?<param>[A-Za-z_]\w*)\b.*'}}
+  id: &named_param_id {from: qualified_name, template: '{qualified_name}[{param}]'}
+  emits: [{node: {type: go.type_parameter}}]
+  confidence: declared
+- rule: named_type_has_type_parameter
+  reads: file
+  in: [go_source]
+  match: *named_params
+  id: *named_param_id
+  emits: [{edge: {kind: go_has_type_parameter, from: {declared: go.type}, to: this_node}}]
+  confidence: declared

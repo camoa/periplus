@@ -67,7 +67,7 @@ beside it, the end takes the class an argument such as `Name::class` names, reso
 imports ([A class a call's argument names](rutter-author-guide-abilities.md#a-class-a-calls-argument-names)).
 `laravel_basic` reads a view name so:
 
-```yaml laravel_basic@0.0.6/rules/views.yaml
+```yaml laravel_basic@0.1.0/rules/views.yaml
 - rule: view_call
   reads: file
   in: [source]
@@ -101,7 +101,7 @@ Keys under `identity` say how the grammar writes a call's arguments. They are re
 
 `php_basic` wraps each argument and names it:
 
-```yaml php_basic@0.4.0/pack.yaml
+```yaml php_basic@0.5.0/pack.yaml
 # A call's arguments: their field, one argument and the field of its name, and the text
 # literals with the node of their text. view('a') holds 'a' at position 0.
 call_arguments: arguments
@@ -113,7 +113,7 @@ call_literal_content: [string_content]
 
 `go_basic` has no wrapper, and two literals, each with its own node of text:
 
-```yaml go_basic@0.0.4/pack.yaml
+```yaml go_basic@0.1.0/pack.yaml
 # A call's arguments are the named children of its arguments field, by position. Its text
 # literals are an interpreted and a raw string, each with its own node of text.
 call_arguments: arguments

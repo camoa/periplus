@@ -1,0 +1,12 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The types the boundary block in pack.yaml gives the hooks and functions core marks deprecated.
+# Each keeps the id namespace of the type above it, so an edge to the name lands on it.
+
+node_types:
+- name: wp.deprecated_hook
+  description: "a hook core fires only through do_action_deprecated or apply_filters_deprecated, kept for code that still hooks into it"
+  parent: wp.hook
+- name: wp.deprecated_function
+  description: "a function core keeps in its deprecated files, for code that still calls it"
+  parent: php.function

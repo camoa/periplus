@@ -1,0 +1,138 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Functions and methods. Each kind of place has its own rules: a function at module level, also
+# inside an if or try at module level, is <module>.<name>; a function in a class body is a method,
+# <class>.<name>; a function in a module-level function is <function>.<name>. Each is also found
+# on its decorated_definition, the node that holds the function and its decorators, under the same
+# id, so the decorators' uses start at it. The _module twin gives the py_defined_in edge to its
+# module, and the _in twin a nested one's py_contains edge from what holds it; the _async twin
+# marks async def.
+# A function is the holder of what it nests, through body_child.
+rules:
+- rule: function
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{not_within: [class_definition, function_definition]}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: py.function}}]
+  confidence: declared
+- rule: function_module
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{not_within: [class_definition, function_definition]}]}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: py_defined_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: function_decorated
+  reads: file
+  in: [python_source]
+  match: {declaration: decorated_definition, name_child: [definition, name], filetype: python, where: [{has_child: function_definition}, {not_within: [class_definition, function_definition]}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: py.function}}]
+  confidence: declared
+- rule: function_async
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{not_within: [class_definition, function_definition]}, {has_child: async}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: py.function}}, {attribute: {name: async, template: 'yes'}}]
+  confidence: declared
+- rule: method
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.method}}]
+  confidence: declared
+- rule: method_in
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: py_contains, from: enclosing_class, to: this_node}}]
+  confidence: declared
+- rule: method_module
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: py_defined_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: method_decorated
+  reads: file
+  in: [python_source]
+  match: {declaration: decorated_definition, name_child: [definition, name], filetype: python, where: [{has_child: function_definition}, {within: [class_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.method}}]
+  confidence: declared
+- rule: method_async
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition]}, {has_child: async}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.method}}, {attribute: {name: async, template: 'yes'}}]
+  confidence: declared
+- rule: nested_function
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.function}}]
+  confidence: declared
+- rule: nested_function_in
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: py_contains, from: enclosing_class, to: this_node}}]
+  confidence: declared
+- rule: nested_function_module
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: py_defined_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: nested_function_decorated
+  reads: file
+  in: [python_source]
+  match: {declaration: decorated_definition, name_child: [definition, name], filetype: python, where: [{has_child: function_definition}, {within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.function}}]
+  confidence: declared
+- rule: nested_function_async
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [function_definition]}, {has_child: async}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.function}}, {attribute: {name: async, template: 'yes'}}]
+  confidence: declared
+
+# The role a builtin decorator gives a method: staticmethod, classmethod or property, one fire per
+# such decorator, a comment after it on its line allowed.
+- rule: method_role
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: [{has_child: function_definition}, {within: [class_definition]}]
+    each: {child: [decorator], of: [decorator], pattern: '@(?<role>staticmethod|classmethod|property)(?:[ \t]*#[^\n]*)?'}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.method}}, {attribute: {name: role, template: '{role}'}}]
+  confidence: declared
+# A classmethod's internal py.classmethod marker, which uses/calls.yaml reads: cls() there is the
+# class, and cls in any other method is a local.
+- rule: method_classmethod
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: [{has_child: function_definition}, {within: [class_definition]}]
+    each: {child: [decorator], of: [decorator], pattern: '@(?<role>classmethod)(?:[ \t]*#[^\n]*)?'}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.classmethod}}]
+  confidence: declared

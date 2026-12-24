@@ -96,7 +96,7 @@ has no leading backslash, so the end's `pattern` and `template` drop it.
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.4.0
+  - php_basic@0.5.0
   - widgets@0.1.0
 ```
 

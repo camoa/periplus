@@ -1,0 +1,76 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Local variables that hold a handler. A variable declared with := in a function or method, one
+# name to one value, is an internal nethttp.local, <file>:<line>|<variable>, a handler site:
+# the handler rules read its value as they read a registration's handler (handlers.yaml). So
+# srv := NewServer(store) holds what NewServer returns, s := &Server{} and
+# s := Server{} the struct Server, and h := http.HandlerFunc(f) the function f. p := new(T) holds
+# T, read as a type of the variable's own package. A name a registration or a server names is
+# joined to the local of that name in the same function, so ListenAndServe(":5000", server) is
+# served by what server holds. A variable assigned an http.Server literal is no local here: the
+# literal is a server (servers.yaml).
+node_types:
+- name: nethttp.local
+  description: "internal: a local variable declared with := that holds a value, <file>:<line>|<variable>"
+  id_namespace: nethttp.local
+  parent: nethttp.handler_site
+  internal: true
+- name: nethttp.local_new
+  description: "internal: a local variable assigned new(T), <file>:<line>|<variable>|<type>"
+  id_namespace: nethttp.local_new
+  internal: true
+
+edge_kinds:
+- kind: nethttp_local_of
+  cause: none
+  description: "internal step: the new(T) value is held by that local variable"
+  from: nethttp.local_new
+  to: nethttp.local
+
+rules:
+- rule: local
+  reads: file
+  in: [go_source]
+  match: &local
+    declaration: short_var_declaration
+    name_child: left
+    body_child: right
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*'}, {name_matches: {child: right, pattern: '(?s)(?!&?\s*http\.Server\s*\{).*'}}, {within: [function_declaration, method_declaration]}]
+  id: &local_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: nethttp.local}}]
+  confidence: declared
+- rule: local_in
+  reads: file
+  in: [go_source]
+  match: *local
+  id: *local_id
+  emits: [{edge: {kind: nethttp_site_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: local_new
+  reads: file
+  in: [go_source]
+  match: &local_new
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*'}, {within: [function_declaration, method_declaration]}]
+    each: {child: right, of: [call_expression], pattern: 'new\(\s*(?<ntype>[A-Za-z_]\w*)\s*\)'}
+  id: {from: [go_file, declared_name, pkg], template: '{go_file}:{line}|{declared_name}|{pkg}.{ntype}'}
+  emits: [{node: {type: nethttp.local_new}}]
+  confidence: declared
+- rule: local_new_of
+  reads: file
+  in: [go_source]
+  match: *local_new
+  id: {from: [go_file, declared_name, pkg], template: '{go_file}:{line}|{declared_name}|{pkg}.{ntype}'}
+  emits: [{edge: {kind: nethttp_local_of, from: this_node, to: {declared: nethttp.local}}}]
+  confidence: declared
+- rule: local_new_type
+  reads: map
+  match:
+    node_type: nethttp.local
+    follow: [{incoming_edge: nethttp_local_of}, {id_matches: '^nethttp\.local_new::[^|]+\|[^|]+\|(?<ntype>.+)$'}, {node: 'go.struct::{ntype}'}]
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: declared

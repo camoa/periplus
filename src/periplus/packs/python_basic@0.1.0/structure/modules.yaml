@@ -1,0 +1,11 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A module: one node per .py file, at line 1, named by the path value module.
+rules:
+- rule: module
+  reads: file
+  in: [python_source]
+  match: {declaration: module, filetype: python}
+  id: {from: module}
+  emits: [{node: {type: py.module}}]
+  confidence: declared

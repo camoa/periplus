@@ -13,7 +13,7 @@ from periplus.manifest import LoadedPack, load_manifest
 from periplus.packs import parse_pack_name
 
 BUNDLED = Path(validate_module.__file__).parent / "packs"
-RUTTER = "go_basic@0.0.4"
+RUTTER = "go_basic@0.1.0"
 
 
 def _pack(directory: Path) -> LoadedPack:

@@ -1,0 +1,99 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Post types and taxonomies: register_post_type('book', ...) and register_taxonomy('genre', ...)
+# with the name as a text literal give a node at that call, and a wp_registers edge from the
+# function or method around it. register_taxonomy's second argument, one post type as text or a
+# list of them, array('post', 'page') or ['post'], gives wp_taxonomy_for edges to those post types,
+# referenced when no mapped code registers them, and so does
+# register_taxonomy_for_object_type('post_tag', 'book'). A name built at run time goes under skipped.
+
+node_types:
+- name: wp.post_type
+  description: "a post type, named by the name register_post_type registers, as post or book"
+  id_namespace: wp.post_type
+- name: wp.taxonomy
+  description: "a taxonomy, named by the name register_taxonomy registers, as category or genre"
+  id_namespace: wp.taxonomy
+
+edge_kinds:
+- kind: wp_taxonomy_for
+  cause: touch
+  description: "the taxonomy classifies posts of that post type, as register_taxonomy's second argument names it"
+  from: wp.taxonomy
+  to: wp.post_type
+
+rules:
+- rule: post_type
+  reads: file
+  in: [source]
+  match: &post_type
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?register_post_type'}]
+  id: {from: {argument: 0}}
+  emits: [{node: {type: wp.post_type}}]
+  confidence: declared
+
+- rule: post_type_registered
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?register_post_type'}]
+  emits: [{edge: {kind: wp_registers, from: enclosing_declaration, to: {from: {argument: 0}, types: [wp.post_type]}}}]
+  confidence: declared
+
+- rule: taxonomy
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?register_taxonomy'}]
+  id: {from: {argument: 0}}
+  emits: [{node: {type: wp.taxonomy}}]
+  confidence: declared
+
+- rule: taxonomy_registered
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?register_taxonomy'}]
+  emits: [{edge: {kind: wp_registers, from: enclosing_declaration, to: {from: {argument: 0}, types: [wp.taxonomy]}}}]
+  confidence: declared
+
+# The post types, read as text from the call: one quoted name, or the quoted names of a list.
+- rule: taxonomy_for_one
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bregister_taxonomy\s*\(\s*''(?<tax>[^''\\]+)''\s*,\s*''(?<type>[^''\\]+)''\s*[,)]'}
+  id: {template: '{tax}'}
+  emits: [{edge: {kind: wp_taxonomy_for, from: this_node, to: {template: '{type}', types: [wp.post_type]}}}]
+  confidence: declared
+
+- rule: taxonomy_for_list
+  reads: file
+  in: [source]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '\bregister_taxonomy\s*\(\s*''(?<tax>[^''\\]+)''\s*,\s*(?:array\s*\(|\[)\s*(?<types>''[^''\\]+''(?:\s*,\s*''[^''\\]+'')*)\s*,?\s*[)\]]'
+    split: {group: types, on: '\s*,\s*', item: '''(?<type>[^''\\]+)'''}
+  id: {template: '{tax}'}
+  emits: [{edge: {kind: wp_taxonomy_for, from: this_node, to: {template: '{type}', types: [wp.post_type]}}}]
+  confidence: declared
+
+- rule: taxonomy_for_object_type
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bregister_taxonomy_for_object_type\s*\(\s*''(?<tax>[^''\\]+)''\s*,\s*''(?<type>[^''\\]+)''\s*\)'}
+  id: {template: '{tax}'}
+  emits: [{edge: {kind: wp_taxonomy_for, from: this_node, to: {template: '{type}', types: [wp.post_type]}}}]
+  confidence: declared

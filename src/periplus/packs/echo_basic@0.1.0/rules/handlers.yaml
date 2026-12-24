@@ -1,0 +1,282 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What each argument of a route, group, Use or Pre call names (args.yaml), echo_resolves, then the
+# handler and the middleware of each route and group. An argument is joined:
+# - f, a bare name: to the function f of the call's package, mapped or unresolved, unless f is a
+#   local variable of the function the call is in; a local assigned F(...) or pkg.F(...) joins F,
+#   as a call stands for what it returns, and a local assigned a function literal joins the literal;
+# - pkg.F, pkg a name the package imports, as written or under an alias (imports.yaml): to F under
+#   that import path, mapped or unresolved, as github.com/labstack/echo/v4/middleware.Logger, by
+#   the rules at the end of this file, which write the handler or middleware edge themselves;
+# - x.M, x the receiver of the method the call is in: to the method M of the receiver's type;
+# - x.M, x a local assigned F(...) or pkg.F(...) where F is declared to return T or *T, or a local
+#   declared var x T, x := T{} or x := &T{} (binding.yaml): to the method M of T;
+# - a function literal: to that literal.
+# The echo_resolves edges are internal steps; a walk does not cross onto an end a map rule left
+# unresolved, so x.M where T declares no method M, as one T gets from a struct it embeds, gives no
+# handler or middleware edge, and neither does a bare name the package does not declare. A route's handler is the argument after its path, the third argument for Add
+# and Match, echo_handled_by, echo_handled_by_method or echo_handled_by_literal by the end's type.
+# Each later argument is a route middleware, echo_middleware and its two forms, after the
+# folder or file for Static, StaticFS, File and FileFS, and so is every argument after a group's
+# prefix.
+edge_kinds:
+- kind: echo_resolves
+  cause: none
+  description: "internal step: the argument names that function"
+  from: echo.arg
+  to: go.function
+- kind: echo_resolves_method
+  cause: none
+  description: "internal step: the argument names that method"
+  from: echo.arg
+  to: go.method
+- kind: echo_resolves_literal
+  cause: none
+  description: "internal step: the argument is that function literal"
+  from: echo.arg
+  to: go.func_literal
+- kind: echo_handled_by
+  cause: from
+  description: "the route is served by that handler, the argument after its path; for a call, as echo.WrapHandler(h), the function called"
+  from: echo.route
+  to: go.function
+- kind: echo_handled_by_method
+  cause: from
+  description: "as echo_handled_by, to that method"
+  from: echo.route
+  to: go.method
+- kind: echo_handled_by_literal
+  cause: from
+  description: "as echo_handled_by, to that function literal"
+  from: echo.route
+  to: go.func_literal
+- kind: echo_middleware
+  cause: from
+  description: "the route or group runs that middleware before its handler: a route argument after the handler, or a group argument after the prefix"
+  from: echo.chain
+  to: go.function
+- kind: echo_middleware_method
+  cause: from
+  description: "as echo_middleware, to that method"
+  from: echo.chain
+  to: go.method
+- kind: echo_middleware_literal
+  cause: from
+  description: "as echo_middleware, to that function literal"
+  from: echo.chain
+  to: go.func_literal
+
+rules:
+- rule: resolve_name
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [&bare {id_matches: '^echo\.arg::(?<pkg>[^|]+)\|[^|]+\|[^|]+\|(?<name>[A-Za-z_]\w*)$'}]
+    follow: [{edge: echo_arg_in}]
+    unless_matched:
+    - [{incoming_edge: echo_var_in}, {id_matches: '^echo\.call_var::[^|]+\|[^|]+\|{name}\|[^|]+$'}]
+    - [{incoming_edge: echo_var_in}, {id_matches: '^echo\.func_var::[^|]+\|{name}$'}]
+  emits: [{edge: {kind: echo_resolves, from: this_node, to: {template: '{pkg}.{name}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: resolve_call_var
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*bare]
+    follow:
+    - edge: echo_arg_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::[^|]+\|[^|]+\|{name}\|(?<callee>[A-Za-z_]\w*)$'
+  emits: [{edge: {kind: echo_resolves, from: this_node, to: {template: '{pkg}.{callee}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: resolve_call_var_imported
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*bare]
+    follow:
+    - edge: echo_arg_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::[^|]+\|[^|]+\|{name}\|(?<x>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)$'
+    - edge: echo_bound
+    - id_matches: &bound '^go\.import::[^|]+\|(?<path>[^|]+)$'
+  emits: [{edge: {kind: echo_resolves, from: this_node, to: {template: '{path}.{f}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: resolve_func_var
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*bare]
+    follow:
+    - edge: echo_arg_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.func_var::(?<place>[^|]+)\|{name}$'
+    - node: 'go.func_literal::{place}'
+  emits: [{edge: {kind: echo_resolves_literal, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# x.M on the method's receiver, on a local a call returns, or on a local of a written type.
+- rule: resolve_self
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [&dotted {id_matches: '^echo\.arg::(?<pkg>[^|]+)\|[^|]+\|[^|]+\|(?<x>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)$'}]
+    follow:
+    - edge: echo_arg_in
+    - id_matches: '^go\.method::(?<m>(?<tp>.+)\.(?<t>[A-Za-z_]\w*)\.[A-Za-z_]\w*)$'
+    - node: 'echo.self::{m}|{x}'
+  emits: [{edge: {kind: echo_resolves_method, from: this_node, to: {template: '{tp}.{t}.{f}', type: go.method, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: resolve_call_typed
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*dotted]
+    follow:
+    - edge: echo_arg_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::[^|]+\|[^|]+\|{x}\|(?<g>[A-Za-z_]\w*)$'
+    - node: 'go.function::{pkg}.{g}'
+    - incoming_edge: echo_result_of
+    - id_matches: '^echo\.result::[^|]+\|(?<t>[A-Za-z_]\w*)$'
+  emits: [{edge: {kind: echo_resolves_method, from: this_node, to: {template: '{pkg}.{t}.{f}', type: go.method, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: resolve_call_typed_imported
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*dotted]
+    follow:
+    - edge: echo_arg_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::[^|]+\|[^|]+\|{x}\|(?<y>[A-Za-z_]\w*)\.(?<g>[A-Za-z_]\w*)$'
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: &import_path_y '^go\.package::(?<path>(?:.+/)?{y}(?:\.v\d+)?(?:/v(?:[2-9]|[1-9]\d+))?)$'
+    - node: 'go.function::{path}.{g}'
+    - incoming_edge: echo_result_of
+    - id_matches: '^echo\.result::[^|]+\|(?<t>[A-Za-z_]\w*)$'
+  emits: [{edge: {kind: echo_resolves_method, from: this_node, to: {template: '{path}.{t}.{f}', type: go.method, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: resolve_local_typed
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*dotted]
+    follow:
+    - edge: echo_arg_in
+    - incoming_edge: echo_local_in
+    - id_matches: '^echo\.local_type::[^|]+\|{x}\|(?<t>[A-Za-z_]\w*)$'
+  emits: [{edge: {kind: echo_resolves_method, from: this_node, to: {template: '{pkg}.{t}.{f}', type: go.method, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: resolve_local_typed_imported
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*dotted]
+    follow:
+    - edge: echo_arg_in
+    - incoming_edge: echo_local_in
+    - id_matches: '^echo\.local_type::[^|]+\|{x}\|(?<y>[A-Za-z_]\w*)\.(?<t>[A-Za-z_]\w*)$'
+    - edge: echo_bound
+    - id_matches: *bound
+  emits: [{edge: {kind: echo_resolves_method, from: this_node, to: {template: '{path}.{t}.{f}', type: go.method, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: resolve_literal
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [{id_matches: '^echo\.arg::(?<place>[^|]+)\|[^|]+$'}]
+    follow: [{node: 'go.func_literal::{place}'}]
+  emits: [{edge: {kind: echo_resolves_literal, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# The handler, and the middleware of a route or a group, by the argument's method and number.
+- rule: handled_by
+  reads: map
+  match:
+    node_type: echo.route
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?:[^|]+\|)?[^|]+\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound)#2|(?:Add|Match)#3)(?:\|[^|]+)?$'
+    - edge: echo_resolves
+  emits: [{edge: {kind: echo_handled_by, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: handled_by_method
+  reads: map
+  match:
+    node_type: echo.route
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?:[^|]+\|)?[^|]+\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound)#2|(?:Add|Match)#3)(?:\|[^|]+)?$'
+    - edge: echo_resolves_method
+  emits: [{edge: {kind: echo_handled_by_method, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: handled_by_literal
+  reads: map
+  match:
+    node_type: echo.route
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?:[^|]+\|)?[^|]+\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound)#2|(?:Add|Match)#3)(?:\|[^|]+)?$'
+    - edge: echo_resolves_literal
+  emits: [{edge: {kind: echo_handled_by_literal, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: middleware
+  reads: map
+  match:
+    node_type: echo.chain
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?:[^|]+\|)?[^|]+\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Static|StaticFS|File)#(?:[3-9]|\d\d+)|(?:Add|Match|FileFS)#(?:[4-9]|\d\d+)|(?:Group|Host)#(?:[2-9]|\d\d+))(?:\|[^|]+)?$'
+    - edge: echo_resolves
+  emits: [{edge: {kind: echo_middleware, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: middleware_method
+  reads: map
+  match:
+    node_type: echo.chain
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?:[^|]+\|)?[^|]+\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Static|StaticFS|File)#(?:[3-9]|\d\d+)|(?:Add|Match|FileFS)#(?:[4-9]|\d\d+)|(?:Group|Host)#(?:[2-9]|\d\d+))(?:\|[^|]+)?$'
+    - edge: echo_resolves_method
+  emits: [{edge: {kind: echo_middleware_method, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: middleware_literal
+  reads: map
+  match:
+    node_type: echo.chain
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?:[^|]+\|)?[^|]+\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Static|StaticFS|File)#(?:[3-9]|\d\d+)|(?:Add|Match|FileFS)#(?:[4-9]|\d\d+)|(?:Group|Host)#(?:[2-9]|\d\d+))(?:\|[^|]+)?$'
+    - edge: echo_resolves_literal
+  emits: [{edge: {kind: echo_middleware_literal, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# pkg.F, a function of the import the written pkg names (imports.yaml), mapped or not: an argument
+# bound to an import gives no echo_resolves edge, so the edge to a target the map lacks is written
+# here, from the route or the chain.
+- rule: handled_by_imported
+  reads: map
+  match:
+    node_type: echo.route
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?:[^|]+\|)?[^|]+\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound)#2|(?:Add|Match)#3)(?:\|[^|]+)?$'
+    - id_matches: '^echo\.arg::[^|]+\|[^|]+\|[^|]+\|[A-Za-z_]\w*\.(?<f>[A-Za-z_]\w*)$'
+    - edge: echo_bound
+    - id_matches: *bound
+  emits: [{edge: {kind: echo_handled_by, from: this_node, to: {template: '{path}.{f}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: middleware_imported
+  reads: map
+  match:
+    node_type: echo.chain
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?:[^|]+\|)?[^|]+\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Static|StaticFS|File)#(?:[3-9]|\d\d+)|(?:Add|Match|FileFS)#(?:[4-9]|\d\d+)|(?:Group|Host)#(?:[2-9]|\d\d+))(?:\|[^|]+)?$'
+    - id_matches: '^echo\.arg::[^|]+\|[^|]+\|[^|]+\|[A-Za-z_]\w*\.(?<f>[A-Za-z_]\w*)$'
+    - edge: echo_bound
+    - id_matches: *bound
+  emits: [{edge: {kind: echo_middleware, from: this_node, to: {template: '{path}.{f}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred

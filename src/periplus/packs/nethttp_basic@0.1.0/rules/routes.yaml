@@ -1,0 +1,164 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Routes. Each Handle or HandleFunc call whose first argument is a pattern written as one text
+# literal, as http.HandleFunc("/", f) or mux.Handle("GET /items/{id}", h), is a nethttp.route
+# named <package>|<pattern>. The call is also an internal nethttp.registration, <file>:<line>, the
+# start of the edges to the handler it names (handlers.yaml). http.Handle and http.HandleFunc are
+# declared; x.Handle and x.HandleFunc on any other value are inferred, since the value's type is
+# not read: a router of another library with these methods matches too. Map rules split the
+# pattern of the id into its method, host and path, as Go 1.22 reads [METHOD ][HOST]/[PATH].
+node_types:
+- name: nethttp.route
+  description: "a pattern registered with Handle or HandleFunc, named <package>|<pattern>; its method, host and path are attributes"
+  id_namespace: nethttp.route
+- name: nethttp.registration
+  description: "internal: one Handle or HandleFunc call, <file>:<line>, the start of the edges to the handler it names"
+  id_namespace: nethttp.registration
+  parent: nethttp.handler_site
+  internal: true
+
+edge_kinds:
+- kind: nethttp_registered_at
+  cause: none
+  description: "internal step: the route is registered by that call"
+  from: nethttp.route
+  to: nethttp.registration
+- kind: nethttp_registered_in
+  cause: to
+  description: "the route is registered by a call written in that function or method"
+  from: nethttp.route
+  to: [go.function, go.method]
+
+attributes:
+- {name: nethttp_pattern, on: [nethttp.route], description: "the pattern as written"}
+- {name: nethttp_method, on: [nethttp.route], description: "the HTTP method the pattern names, as GET"}
+- {name: nethttp_host, on: [nethttp.route], description: "the host the pattern names, as example.com"}
+- {name: nethttp_path, on: [nethttp.route], description: "the path of the pattern, as /items/{id}"}
+
+rules:
+- rule: registration_default
+  reads: file
+  in: [go_source]
+  match: &default_call
+    declaration: call_expression
+    name_child: function
+    body_child: arguments
+    filetype: go
+    where:
+    - name_matches: 'http\.(?:Handle|HandleFunc)'
+    - &pattern_first {name_matches: {child: arguments, pattern: '(?s)\(\s*"(?:[A-Z]+[ \t]+)?[^/"\s]*/[^"]*"\s*,.*'}}
+  id: &registration_id {from: go_file, template: '{go_file}:{line}'}
+  emits: [{node: {type: nethttp.registration}}]
+  confidence: declared
+
+- rule: registration_mux
+  reads: file
+  in: [go_source]
+  match: &mux_call
+    declaration: call_expression
+    name_child: function
+    body_child: arguments
+    filetype: go
+    where:
+    - name_matches: '(?!http\.)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:Handle|HandleFunc)'
+    - *pattern_first
+  id: *registration_id
+  emits: [{node: {type: nethttp.registration}}]
+  confidence: inferred
+
+- rule: registration_default_in
+  reads: file
+  in: [go_source]
+  match: *default_call
+  id: *registration_id
+  emits: [{edge: {kind: nethttp_site_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: registration_mux_in
+  reads: file
+  in: [go_source]
+  match: *mux_call
+  id: *registration_id
+  emits: [{edge: {kind: nethttp_site_in, from: this_node, to: enclosing_class}}]
+  confidence: inferred
+
+- rule: route_default
+  reads: file
+  in: [go_source]
+  match: &default_route
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: 'http\.(?:Handle|HandleFunc)'
+    - *pattern_first
+    each: &pattern {child: arguments, of: [interpreted_string_literal], pattern: '"(?<pattern>(?:[A-Z]+[ \t]+)?[^/"\s]*/[^"]*)"'}
+  id: &route_id {from: pkg, template: '{pkg}|{pattern}'}
+  emits:
+  - {node: {type: nethttp.route}}
+  - {attribute: {name: nethttp_pattern, template: '{pattern}'}}
+  confidence: declared
+
+- rule: route_mux
+  reads: file
+  in: [go_source]
+  match: &mux_route
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?!http\.)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:Handle|HandleFunc)'
+    - *pattern_first
+    each: *pattern
+  id: *route_id
+  emits:
+  - {node: {type: nethttp.route}}
+  - {attribute: {name: nethttp_pattern, template: '{pattern}'}}
+  confidence: inferred
+
+- rule: route_default_at
+  reads: file
+  in: [go_source]
+  match: *default_route
+  id: *route_id
+  emits: [{edge: {kind: nethttp_registered_at, from: this_node, to: {declared: nethttp.registration}}}]
+  confidence: declared
+
+- rule: route_mux_at
+  reads: file
+  in: [go_source]
+  match: *mux_route
+  id: *route_id
+  emits: [{edge: {kind: nethttp_registered_at, from: this_node, to: {declared: nethttp.registration}}}]
+  confidence: inferred
+
+- rule: route_in
+  reads: map
+  match:
+    node_type: nethttp.route
+    follow: [{edge: nethttp_registered_at}, {edge: nethttp_site_in}]
+  emits: [{edge: {kind: nethttp_registered_in, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# The parts of the pattern, read from the route's id.
+- rule: route_method
+  reads: map
+  match:
+    node_type: nethttp.route
+    where: [{id_matches: '^nethttp\.route::[^|]+\|(?<method>[A-Z]+)[ \t]+.*$'}]
+  emits: [{attribute: {name: nethttp_method, template: '{method}'}}]
+  confidence: declared
+- rule: route_host
+  reads: map
+  match:
+    node_type: nethttp.route
+    where: [{id_matches: '^nethttp\.route::[^|]+\|(?:[A-Z]+[ \t]+)?(?<host>[^/ \t]+)/.*$'}]
+  emits: [{attribute: {name: nethttp_host, template: '{host}'}}]
+  confidence: declared
+- rule: route_path
+  reads: map
+  match:
+    node_type: nethttp.route
+    where: [{id_matches: '^nethttp\.route::[^|]+\|(?:[A-Z]+[ \t]+)?[^/ \t]*(?<path>/.*)$'}]
+  emits: [{attribute: {name: nethttp_path, template: '{path}'}}]
+  confidence: declared

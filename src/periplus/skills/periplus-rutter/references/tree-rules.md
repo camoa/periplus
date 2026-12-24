@@ -70,7 +70,7 @@ too. `direct: true` asks that the match be that child itself; read the grammar's
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.0.4
+  - go_basic@0.1.0
   - kit@0.0.1
 values:
   go_module: example.com/app

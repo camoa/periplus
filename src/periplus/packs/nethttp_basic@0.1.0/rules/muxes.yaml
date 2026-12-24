@@ -1,0 +1,104 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# ServeMuxes. A local variable assigned http.NewServeMux(), as mux := http.NewServeMux() or
+# var mux = http.NewServeMux() in a function, is a nethttp.mux named <file>:<line>|<variable>.
+# A route registered by x.Handle or x.HandleFunc in the same function, where x is that variable,
+# is on that mux; one registered by http.Handle or http.HandleFunc is on http.DefaultServeMux, a
+# boundary node. A server whose handler is nil or not given serves http.DefaultServeMux.
+node_types:
+- name: nethttp.mux
+  description: "a ServeMux a local variable is assigned by http.NewServeMux(), named <file>:<line>|<variable>, or the boundary node net/http.DefaultServeMux"
+  id_namespace: nethttp.mux
+- name: nethttp.default_registration
+  description: "internal: an http.Handle or http.HandleFunc call, which registers on http.DefaultServeMux, <file>:<line>"
+  id_namespace: nethttp.default_registration
+  internal: true
+- name: nethttp.mux_receiver
+  description: "internal: the variable a Handle or HandleFunc call is written on, <file>:<line>|<variable>"
+  id_namespace: nethttp.mux_receiver
+  internal: true
+
+edge_kinds:
+- kind: nethttp_mux_in
+  cause: none
+  description: "the mux is made in that function or method"
+  from: nethttp.mux
+  to: [go.function, go.method]
+- kind: nethttp_route_on
+  cause: to
+  description: "the route is registered on that mux, which dispatches requests to it; http.DefaultServeMux for http.Handle and http.HandleFunc"
+  from: nethttp.route
+  to: nethttp.mux
+
+rules:
+- rule: mux
+  reads: file
+  in: [go_source]
+  match: &mux {declaration: short_var_declaration, name_child: left, filetype: go, where: [&one_name {name_matches: '[A-Za-z_]\w*'}, &new_mux {name_matches: {child: right, pattern: 'http\.NewServeMux\(\s*\)'}}]}
+  id: &mux_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: nethttp.mux}}]
+  confidence: declared
+- rule: mux_in
+  reads: file
+  in: [go_source]
+  match: *mux
+  id: *mux_id
+  emits: [{edge: {kind: nethttp_mux_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: mux_var
+  reads: file
+  in: [go_source]
+  match: &mux_var {declaration: var_spec, name_child: name, filetype: go, where: [{within: [function_declaration, method_declaration]}, {name_matches: {child: value, pattern: 'http\.NewServeMux\(\s*\)'}}]}
+  id: *mux_id
+  emits: [{node: {type: nethttp.mux}}]
+  confidence: declared
+- rule: mux_var_in
+  reads: file
+  in: [go_source]
+  match: *mux_var
+  id: *mux_id
+  emits: [{edge: {kind: nethttp_mux_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# mux.HandleFunc(...): the variable before the method, <file>:<line>|mux, at the registration's
+# line, joined to the mux the same function assigns to that variable.
+- rule: mux_receiver
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?!http\.)[A-Za-z_]\w*\.(?:Handle|HandleFunc)'}]}
+  id: {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}', normalize: [{replace: '\.Handle(?:Func)?$', with: ''}]}
+  emits: [{node: {type: nethttp.mux_receiver}}]
+  confidence: inferred
+- rule: route_on_mux
+  reads: map
+  match:
+    node_type: nethttp.mux_receiver
+    where: [{id_matches: '^nethttp\.mux_receiver::(?<reg>[^|]+)\|(?<var>.+)$'}]
+    follow:
+    - node: 'nethttp.registration::{reg}'
+    - incoming_edge: nethttp_registered_at
+    - id_matches: '^nethttp\.route::(?<route>.+)$'
+    - node: 'nethttp.registration::{reg}'
+    - edge: nethttp_site_in
+    - incoming_edge: nethttp_mux_in
+    - id_matches: '^nethttp\.mux::[^|]+\|{var}$'
+  emits: [{edge: {kind: nethttp_route_on, from: {template: '{route}', type: nethttp.route}, to: matched_node}}]
+  confidence: inferred
+
+# http.Handle and http.HandleFunc register on http.DefaultServeMux: the registration is marked
+# by an internal nethttp.default_registration, joined to its route.
+- rule: default_registration
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: 'http\.(?:Handle|HandleFunc)'}]}
+  id: {from: go_file, template: '{go_file}:{line}'}
+  emits: [{node: {type: nethttp.default_registration}}]
+  confidence: declared
+- rule: route_on_default_mux
+  reads: map
+  match:
+    node_type: nethttp.default_registration
+    where: [{id_matches: '^nethttp\.default_registration::(?<reg>.+)$'}]
+    follow: [{node: 'nethttp.registration::{reg}'}, {incoming_edge: nethttp_registered_at}]
+  emits: [{edge: {kind: nethttp_route_on, from: matched_node, to: {template: 'net/http.DefaultServeMux', type: nethttp.mux}}}]
+  confidence: declared

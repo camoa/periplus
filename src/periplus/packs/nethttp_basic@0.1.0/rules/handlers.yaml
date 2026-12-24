@@ -1,0 +1,530 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The handler a site names (sites.yaml): a registration's second argument, a server call's
+# handler argument, an http.Server literal's Handler field, a local variable's value.
+# - A call, f(...), pkg.F(...) or T(x), resolved through the file's imports as go_basic resolves
+#   a call: a constructor, a middleware, a conversion to a named type, or a net/http function
+#   such as http.StripPrefix or http.FileServer, a boundary node. http.HandlerFunc(f) is read as f.
+# - A composite literal, &T{} or T{}, gives the type T; a local's gives an unmapped T only to
+#   the registration or server that names the local.
+# - A function literal gives the literal.
+# - A name gives the local variable of that name in the same function, else the mux it holds,
+#   else the package-level variable, else the package-level function, mapped or unresolved; at a
+#   server, only inside http.HandlerFunc(), as a server's handler is an http.Handler.
+# - x.m gives the method m of the receiver type when x is the receiver of the method the site is
+#   written in, the method m of the struct a local x holds, or the function m of the package x
+#   imports, when that package is mapped.
+# - A name or x.m passed to a call written as the handler, as mux in logging(mux), gives the mux,
+#   or the function, method or imported function the map holds, never an unresolved one.
+# Any other call or literal nested in a call, other than http.HandlerFunc, is not read.
+node_types:
+- name: nethttp.handler_value
+  description: "internal: a handler written as a name or x.m at a site, <package>|<file>:<line>|<name>"
+  id_namespace: nethttp.handler_value
+  internal: true
+- name: nethttp.converted_value
+  description: "internal: a handler written as http.HandlerFunc(name) or http.HandlerFunc(x.m) at a site, <package>|<file>:<line>|<name>"
+  id_namespace: nethttp.converted_value
+  internal: true
+- name: nethttp.wrapped_value
+  description: "internal: a name or x.m passed to a call written as a handler, as mux in logging(mux), <package>|<file>:<line>|<name>"
+  id_namespace: nethttp.wrapped_value
+  internal: true
+- name: nethttp.receiver_value
+  description: "internal: a handler written as x.m where x is the receiver of the method around the site, <file>:<line>|<method>"
+  id_namespace: nethttp.receiver_value
+  internal: true
+- name: nethttp.local_struct
+  description: "internal: the type of a composite literal a local variable holds, by its full name"
+  id_namespace: nethttp.local_struct
+  internal: true
+
+edge_kinds:
+- kind: nethttp_handler
+  cause: from
+  description: "the server is served by that handler: what its handler argument or Handler field names, and for a middleware call, as logging(mux), the handler it wraps too"
+  from: nethttp.handler_site
+  to: [go.function, go.method, go.struct, go.type, go.var, go.func_literal, nethttp.mux]
+- kind: nethttp_handler_function
+  cause: from
+  description: "the server is served by the package-level function its handler is written as, by name; unresolved when the package declares none"
+  from: nethttp.handler_site
+  to: go.function
+- kind: nethttp_routes_to
+  cause: from
+  description: "the route is served by that handler: what its registration names, and for a middleware call, as logging(mux), the handler it wraps too"
+  from: nethttp.route
+  to: [go.function, go.method, go.struct, go.type, go.var, go.func_literal, nethttp.mux]
+- kind: nethttp_value_of
+  cause: none
+  description: "internal step: the name or x.m is written at that site"
+  from: [nethttp.handler_value, nethttp.converted_value, nethttp.wrapped_value, nethttp.receiver_value]
+  to: nethttp.handler_site
+- kind: nethttp_local_struct
+  cause: none
+  description: "internal step: the local variable holds a composite literal of that type"
+  from: nethttp.local
+  to: nethttp.local_struct
+
+rules:
+- rule: handler_call
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    whole_written: true
+    skip_names: [http.HandlerFunc, http.NewServeMux, new, make, append, len, cap]
+    where: &in_site
+    - within:
+      - {type: call_expression, field: arguments, with: {field: function, text: &site_call '(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc)|http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS)'}}
+      - {type: keyed_element, field: value, with: {field: key, text: Handler}}
+      - {type: short_var_declaration, field: right, with: {field: left, text: '[A-Za-z_]\w*'}}
+    - not_within:
+      - func_literal
+      - {type: call_expression, field: arguments, with: {field: function, text: '(?!(?:(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc|HandlerFunc)|http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS))$).*'}}
+      - {type: composite_literal, field: body, with: {field: type, text: '(?!http\.Server$).*'}}
+  emits:
+  - edge:
+      kind: nethttp_handler
+      from: enclosing_declaration
+      to: {types: [go.function, go.type, go.struct], on_miss: unresolved}
+  confidence: declared
+
+- rule: handler_composite
+  reads: file
+  in: [go_source]
+  match:
+    reference: composite_literal
+    name_child: type
+    filetype: go
+    skip_names: [http.Server]
+    where:
+    - within:
+      - {type: call_expression, field: arguments, with: {field: function, text: *site_call}}
+      - {type: keyed_element, field: value, with: {field: key, text: Handler}}
+    - not_within: &not_nested
+      - func_literal
+      - {type: call_expression, field: arguments, with: {field: function, text: '(?!(?:(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc|HandlerFunc)|http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS))$).*'}}
+      - {type: composite_literal, field: body, with: {field: type, text: '(?!http\.Server$).*'}}
+  emits:
+  - edge:
+      kind: nethttp_handler
+      from: enclosing_declaration
+      to: {types: [go.struct, go.type], on_miss: unresolved}
+  confidence: declared
+
+# A composite literal a local holds, s := &T{}, names T on an internal nethttp.local_struct, so
+# an unmapped T leaves a mark only where a registration or a server names the local.
+- rule: local_composite
+  reads: file
+  in: [go_source]
+  match:
+    reference: composite_literal
+    name_child: type
+    filetype: go
+    skip_names: [http.Server]
+    where:
+    - within: [{type: short_var_declaration, field: right, with: {field: left, text: '[A-Za-z_]\w*'}}]
+    - not_within: *not_nested
+  emits:
+  - edge:
+      kind: nethttp_local_struct
+      from: enclosing_declaration
+      to: {types: [nethttp.local_struct], on_miss: unresolved}
+  confidence: declared
+- rule: local_struct
+  reads: map
+  match:
+    node_type: nethttp.local
+    follow: [{edge: nethttp_local_struct}, {id_matches: '^nethttp\.local_struct::(?<t>.+)$'}, {node: 'go.struct::{t}'}]
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: local_type
+  reads: map
+  match:
+    node_type: nethttp.local
+    follow: [{edge: nethttp_local_struct}, {id_matches: '^nethttp\.local_struct::(?<t>.+)$'}, {node: 'go.type::{t}'}]
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: handler_literal
+  reads: file
+  in: [go_source]
+  match:
+    declaration: func_literal
+    filetype: go
+    where:
+    - within:
+      - {type: call_expression, field: arguments, with: {field: function, text: *site_call}}
+      - {type: keyed_element, field: value, with: {field: key, text: Handler}}
+    - not_within:
+      - {type: call_expression, field: arguments, with: {field: function, text: '(?!(?:(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc|HandlerFunc)|http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS))$).*'}}
+  emits: [{edge: {kind: nethttp_handler, from: enclosing_class, to: {declared: go.func_literal}}}]
+  confidence: declared
+
+# A name or x.m written as the handler, directly or as http.HandlerFunc(x), at a registration, a
+# server call, an http.Server literal's Handler field or a local's value. Each is an internal
+# nethttp.handler_value with an edge to its site.
+- rule: value_registration
+  reads: file
+  in: [go_source]
+  match: &value_registration
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc)'}, &pattern_first {name_matches: {child: arguments, pattern: '(?s)\(\s*"(?:[A-Z]+[ \t]+)?[^/"\s]*/[^"]*"\s*,.*'}}]
+    each: &direct_value {child: arguments, of: [identifier, selector_expression], pattern: '(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)'}
+  id: &value_id {from: [pkg, go_file], template: '{pkg}|{go_file}:{line}|{value}'}
+  emits: [{node: {type: nethttp.handler_value}}]
+  confidence: declared
+- rule: value_registration_of
+  reads: file
+  in: [go_source]
+  match: *value_registration
+  id: *value_id
+  emits: [{edge: {kind: nethttp_value_of, from: this_node, to: {declared: nethttp.registration}}}]
+  confidence: declared
+- rule: value_registration_converted
+  reads: file
+  in: [go_source]
+  match: &value_registration_converted
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc)'}, *pattern_first]
+    each: &converted_value {child: arguments, of: [call_expression], pattern: '(?s)http\.HandlerFunc\(\s*(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\)'}
+  id: *value_id
+  emits: [{node: {type: nethttp.converted_value}}]
+  confidence: declared
+- rule: value_registration_converted_of
+  reads: file
+  in: [go_source]
+  match: *value_registration_converted
+  id: *value_id
+  emits: [{edge: {kind: nethttp_value_of, from: this_node, to: {declared: nethttp.registration}}}]
+  confidence: declared
+- rule: value_server
+  reads: file
+  in: [go_source]
+  match: &value_server
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: 'http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS)'}]
+    each: *direct_value
+  id: *value_id
+  emits: [{node: {type: nethttp.handler_value}}]
+  confidence: declared
+- rule: value_server_of
+  reads: file
+  in: [go_source]
+  match: *value_server
+  id: *value_id
+  emits: [{edge: {kind: nethttp_value_of, from: this_node, to: {declared: nethttp.server}}}]
+  confidence: declared
+- rule: value_server_converted
+  reads: file
+  in: [go_source]
+  match: &value_server_converted
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: 'http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS)'}]
+    each: *converted_value
+  id: *value_id
+  emits: [{node: {type: nethttp.converted_value}}]
+  confidence: declared
+- rule: value_server_converted_of
+  reads: file
+  in: [go_source]
+  match: *value_server_converted
+  id: *value_id
+  emits: [{edge: {kind: nethttp_value_of, from: this_node, to: {declared: nethttp.server}}}]
+  confidence: declared
+- rule: value_server_literal
+  reads: file
+  in: [go_source]
+  match: &value_server_literal
+    declaration: composite_literal
+    name_child: type
+    filetype: go
+    where: [{name_matches: 'http\.Server'}]
+    each: {child: body, of: [keyed_element], pattern: '(?s)Handler\s*:\s*(?:http\.HandlerFunc\(\s*)?(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\)?'}
+  id: *value_id
+  emits: [{node: {type: nethttp.handler_value}}]
+  confidence: declared
+- rule: value_server_literal_of
+  reads: file
+  in: [go_source]
+  match: *value_server_literal
+  id: *value_id
+  emits: [{edge: {kind: nethttp_value_of, from: this_node, to: {declared: nethttp.server}}}]
+  confidence: declared
+- rule: value_local_converted
+  reads: file
+  in: [go_source]
+  match: &value_local_converted
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*'}, {within: [function_declaration, method_declaration]}]
+    each: {child: right, of: [call_expression], pattern: '(?s)http\.HandlerFunc\(\s*(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\)'}
+  id: *value_id
+  emits: [{node: {type: nethttp.converted_value}}]
+  confidence: declared
+- rule: value_local_converted_of
+  reads: file
+  in: [go_source]
+  match: *value_local_converted
+  id: *value_id
+  emits: [{edge: {kind: nethttp_value_of, from: this_node, to: {declared: nethttp.local}}}]
+  confidence: declared
+
+# The names and x.m passed to a call written as the handler of a registration or a server, as mux
+# in logging(mux) or h in http.TimeoutHandler(h, d, msg): one level down, joined only to what the
+# map holds, never to an unresolved function.
+- rule: value_wrapped
+  reads: file
+  in: [go_source]
+  match: &value_wrapped
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?!http\.HandlerFunc$)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'
+    - within:
+      - {type: call_expression, field: arguments, with: {field: function, text: '(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc)|http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS)'}}
+      - {type: keyed_element, field: value, with: {field: key, text: Handler}}
+    - not_within:
+      - func_literal
+      - {type: call_expression, field: arguments, with: {field: function, text: '(?!(?:(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc)|http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS))$).*'}}
+      - {type: composite_literal, field: body, with: {field: type, text: '(?!http\.Server$).*'}}
+    each: *direct_value
+  id: *value_id
+  emits: [{node: {type: nethttp.wrapped_value}}]
+  confidence: declared
+- rule: value_wrapped_of
+  reads: file
+  in: [go_source]
+  match: *value_wrapped
+  id: *value_id
+  emits: [{edge: {kind: nethttp_value_of, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: value_wrapped_function
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^nethttp\.wrapped_value::(?<pkg>[^|]+)\|[^|]+\|(?<name>[A-Za-z_]\w*)$'
+    - node: 'go.function::{pkg}.{name}'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# x.m at a registration in a method whose receiver is x: <file>:<line>|m.
+- rule: receiver_value
+  reads: file
+  in: [go_source]
+  match: &receiver_value
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc)'
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*"(?:[A-Z]+[ \t]+)?[^/"\s]*/[^"]*"\s*,\s*(?:http\.HandlerFunc\(\s*)?(?<receiver>[A-Za-z_]\w*)\.[A-Za-z_]\w*\s*\)?\s*\)'}
+    - within: [{type: method_declaration, field: body, with: {field: receiver, text: '(?s)\(\s*{receiver}\s.*'}}]
+    each: {child: arguments, of: [selector_expression, call_expression], pattern: '(?s)(?:http\.HandlerFunc\(\s*)?[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*)\s*\)?'}
+  id: &receiver_value_id {from: go_file, template: '{go_file}:{line}|{method}'}
+  emits: [{node: {type: nethttp.receiver_value}}]
+  confidence: declared
+- rule: receiver_value_of
+  reads: file
+  in: [go_source]
+  match: *receiver_value
+  id: *receiver_value_id
+  emits: [{edge: {kind: nethttp_value_of, from: this_node, to: {declared: nethttp.registration}}}]
+  confidence: declared
+
+# The joins, each from the site. A name: the local of that name in the same function, its mux,
+# the package-level variable, else the package-level function, mapped or unresolved.
+- rule: value_local
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: &bare '^nethttp\.(?:handler|converted)_value::(?<pkg>[^|]+)\|[^|]+\|(?<name>[A-Za-z_]\w*)$'
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - incoming_edge: nethttp_site_in
+    - id_matches: '^nethttp\.local::[^|]+\|{name}$'
+    - edge: nethttp_handler
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+# The local's composite literal of a type the map lacks: an unresolved go.struct at the site.
+- rule: value_local_struct
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: *bare
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - incoming_edge: nethttp_site_in
+    - id_matches: '^nethttp\.local::[^|]+\|{name}$'
+    - edge: nethttp_local_struct
+    - id_matches: '^nethttp\.local_struct::(?<t>.+)$'
+    unless_matched: [[{node: 'go.type::{t}'}]]
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: {template: '{t}', types: [go.struct], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: value_local_function
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: *bare
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - incoming_edge: nethttp_site_in
+    - id_matches: '^nethttp\.local::[^|]+\|{name}$'
+    - edge: nethttp_handler_function
+  emits: [{edge: {kind: nethttp_handler_function, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: value_mux
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^nethttp\.(?:handler|converted|wrapped)_value::(?<pkg>[^|]+)\|[^|]+\|(?<name>[A-Za-z_]\w*)$'
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - incoming_edge: nethttp_mux_in
+    - id_matches: '^nethttp\.mux::[^|]+\|{name}$'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: value_var
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: &bare_place '^(?<value>nethttp\.(?:handler|converted)_value)::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<name>[A-Za-z_]\w*)$'
+    - node: 'go.var::{pkg}.{name}'
+    unless_matched: &local_or_mux
+    - [{node: '{value}::{pkg}|{place}|{name}'}, {edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: nethttp_site_in}, {id_matches: '^nethttp\.local::[^|]+\|{name}$'}]
+    - [{node: '{value}::{pkg}|{place}|{name}'}, {edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: nethttp_mux_in}, {id_matches: '^nethttp\.mux::[^|]+\|{name}$'}]
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+# A name no local, mux or variable holds: the package-level function of that name, mapped or
+# unresolved, at a registration or a local; at a server only inside http.HandlerFunc(), since a
+# server's handler argument is an http.Handler and a function is one only after the conversion.
+- rule: value_function
+  reads: map
+  match:
+    node_type: nethttp.registration
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: *bare_place
+    unless_matched:
+    - [{edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: nethttp_site_in}, {id_matches: '^nethttp\.local::[^|]+\|{name}$'}]
+    - [{edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: nethttp_mux_in}, {id_matches: '^nethttp\.mux::[^|]+\|{name}$'}]
+    - [{node: 'go.var::{pkg}.{name}'}]
+  emits: [{edge: {kind: nethttp_handler_function, from: this_node, to: {template: '{pkg}.{name}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: value_function_local
+  reads: map
+  match:
+    node_type: nethttp.local
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: *bare_place
+    unless_matched:
+    - [{edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: nethttp_site_in}, {id_matches: '^nethttp\.local::[^|]+\|{name}$'}]
+    - [{edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: nethttp_mux_in}, {id_matches: '^nethttp\.mux::[^|]+\|{name}$'}]
+    - [{node: 'go.var::{pkg}.{name}'}]
+  emits: [{edge: {kind: nethttp_handler_function, from: this_node, to: {template: '{pkg}.{name}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: value_function_server
+  reads: map
+  match:
+    node_type: nethttp.server
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^(?<value>nethttp\.converted_value)::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<name>[A-Za-z_]\w*)$'
+    unless_matched:
+    - [{edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: nethttp_site_in}, {id_matches: '^nethttp\.local::[^|]+\|{name}$'}]
+    - [{edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: nethttp_mux_in}, {id_matches: '^nethttp\.mux::[^|]+\|{name}$'}]
+    - [{node: 'go.var::{pkg}.{name}'}]
+  emits: [{edge: {kind: nethttp_handler_function, from: this_node, to: {template: '{pkg}.{name}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+
+# x.m: the method m on the receiver type, when x is the method's receiver.
+- rule: value_receiver_method
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^nethttp\.receiver_value::[^|]+\|(?<method>[A-Za-z_]\w*)$'
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - edge: go_receiver_type
+    - id_matches: '^go\.receiver_scope::(?<owner>.+)$'
+    - node: 'go.method::{owner}.{method}'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+# x.m: the method m of the struct a local x of the same function holds.
+- rule: value_local_method
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^nethttp\.(?:handler|converted|wrapped)_value::[^|]+\|[^|]+\|(?<name>[A-Za-z_]\w*)\.(?<method>[A-Za-z_]\w*)$'
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - incoming_edge: nethttp_site_in
+    - id_matches: '^nethttp\.local::[^|]+\|{name}$'
+    - edge: nethttp_handler
+    - id_matches: '^go\.struct::(?<owner>.+)$'
+    - node: 'go.method::{owner}.{method}'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+# pkg.F: the function F of a mapped package the site's package imports, by the import path's last
+# segment.
+- rule: value_imported_function
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^nethttp\.(?:handler|converted|wrapped)_value::(?<pkg>[^|]+)\|[^|]+\|(?<name>[A-Za-z_]\w*)\.(?<function>[A-Za-z_]\w*)$'
+    - node: 'go.package::{pkg}'
+    - edge: go_imports
+    - id_matches: '^go\.package::(?<path>(?:.+/)?{name})$'
+    - node: 'go.function::{path}.{function}'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# A route is served by what its registration names.
+- rule: route_handler
+  reads: map
+  match:
+    node_type: nethttp.route
+    follow: [{edge: nethttp_registered_at}, {edge: nethttp_handler}]
+  emits: [{edge: {kind: nethttp_routes_to, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: route_handler_function
+  reads: map
+  match:
+    node_type: nethttp.route
+    follow: [{edge: nethttp_registered_at}, {edge: nethttp_handler_function}]
+  emits: [{edge: {kind: nethttp_routes_to, from: this_node, to: matched_node}}]
+  confidence: inferred

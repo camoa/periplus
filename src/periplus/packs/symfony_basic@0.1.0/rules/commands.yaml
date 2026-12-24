@@ -1,0 +1,138 @@
+
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A console command, named by its name: the AsCommand attribute's name, by its place or as name:,
+# on a class or on a method, or the older protected static $defaultName = 'app:x' and
+# $this->setName('app:x'), each read as text, with an edge to the class or the method that runs it.
+# A name written 'app:x|y|z' is the command app:x, its aliases y and z the attribute aliases; a
+# leading | marks it hidden and is dropped. A name given by a constant or built by an expression
+# gives nothing. The AsCommand attribute is known by its name, not through the use statements.
+
+node_types:
+- name: symfony.command
+  description: "A console command, named by its name, such as app:add-user"
+  id_namespace: symfony.command
+
+edge_kinds:
+- kind: symfony_command_class
+  cause: none
+  description: "the console command is run by that class"
+  from: symfony.command
+  to: php.class_like
+- kind: symfony_command_method
+  cause: none
+  description: "the console command is run by that method, an AsCommand attribute on the method names it"
+  from: symfony.command
+  to: php.method
+
+rules:
+- rule: command_attribute
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Console\\Attribute\\)?AsCommand\s*\((?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    raw: {from: {capture: args}, normalize: [{replace: '^(?![\s\S]*?\bname\s*:)\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^(?=\s*\w+\s*:(?!:))(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    cmd: {template: '{raw}', normalize: [{replace: '^\|', with: ''}, {replace: '\|[\s\S]*$', with: ''}]}
+    aliases: {template: '{raw}', normalize: [{replace: '^\|', with: ''}, {replace: '^[^|]*\|?', with: ''}, {replace: '\|', with: ','}]}
+    full: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{cmd}'}
+  emits:
+  - node: {type: symfony.command}
+  - attribute: {name: aliases, template: '{aliases}'}
+  confidence: declared
+
+- rule: command_attribute_class
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Console\\Attribute\\)?AsCommand\s*\((?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    raw: {from: {capture: args}, normalize: [{replace: '^(?![\s\S]*?\bname\s*:)\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^(?=\s*\w+\s*:(?!:))(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    cmd: {template: '{raw}', normalize: [{replace: '^\|', with: ''}, {replace: '\|[\s\S]*$', with: ''}]}
+    aliases: {template: '{raw}', normalize: [{replace: '^\|', with: ''}, {replace: '^[^|]*\|?', with: ''}, {replace: '\|', with: ','}]}
+    full: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{cmd}'}
+  emits:
+  - edge: {kind: symfony_command_class, from: this_node, to: {template: '{full}', types: [php.class], on_miss: unresolved}}
+  confidence: declared
+
+- rule: command_attribute_on_method
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Console\\Attribute\\)?AsCommand\s*\((?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+)\s*\((?<params>[^)]*)\))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    raw: {from: {capture: args}, normalize: [{replace: '^(?![\s\S]*?\bname\s*:)\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^(?=\s*\w+\s*:(?!:))(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    cmd: {template: '{raw}', normalize: [{replace: '^\|', with: ''}, {replace: '\|[\s\S]*$', with: ''}]}
+    aliases: {template: '{raw}', normalize: [{replace: '^\|', with: ''}, {replace: '^[^|]*\|?', with: ''}, {replace: '\|', with: ','}]}
+    meth: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{cmd}'}
+  emits:
+  - node: {type: symfony.command}
+  - attribute: {name: aliases, template: '{aliases}'}
+  confidence: declared
+
+- rule: command_attribute_method
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Console\\Attribute\\)?AsCommand\s*\((?<args>(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*)\)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?(?<fn>\w+)\s*\((?<params>[^)]*)\))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    raw: {from: {capture: args}, normalize: [{replace: '^(?![\s\S]*?\bname\s*:)\s*\w+\s*:(?!:)[\s\S]*$', with: ''}, {replace: '^(?=\s*\w+\s*:(?!:))(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*', with: ''}, {replace: '^\s*[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    cmd: {template: '{raw}', normalize: [{replace: '^\|', with: ''}, {replace: '\|[\s\S]*$', with: ''}]}
+    aliases: {template: '{raw}', normalize: [{replace: '^\|', with: ''}, {replace: '^[^|]*\|?', with: ''}, {replace: '\|', with: ','}]}
+    meth: {template: '{ns}\{cls}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{cmd}'}
+  emits:
+  - edge: {kind: symfony_command_method, from: this_node, to: {template: '{meth}', types: [php.method], on_miss: unresolved}}
+  confidence: declared
+
+- rule: command_default_name
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:\bstatic\s+(?:\??string\s+)?\$defaultName\s*=\s*|\$this\s*->\s*setName\(\s*)[''"](?<raw>[^''"]+)[''"]'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cmd: {from: {capture: raw}, normalize: [{replace: '^\|', with: ''}, {replace: '\|[\s\S]*$', with: ''}]}
+    full: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{cls}§{cmd}', normalize: [{replace: '^[^§]*§', with: ''}]}
+  emits:
+  - node: {type: symfony.command}
+  confidence: declared
+
+- rule: command_default_name_class
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:\bstatic\s+(?:\??string\s+)?\$defaultName\s*=\s*|\$this\s*->\s*setName\(\s*)[''"](?<raw>[^''"]+)[''"]'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cmd: {from: {capture: raw}, normalize: [{replace: '^\|', with: ''}, {replace: '\|[\s\S]*$', with: ''}]}
+    full: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{cls}§{cmd}', normalize: [{replace: '^[^§]*§', with: ''}]}
+  emits:
+  - edge: {kind: symfony_command_class, from: this_node, to: {template: '{full}', types: [php.class], on_miss: unresolved}}
+  confidence: declared
+

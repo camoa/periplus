@@ -1,0 +1,69 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Responses. A call of one of the echo.Context methods that writes a response, as c.JSON, c.String,
+# c.Render, c.Redirect or c.NoContent, in a function or method whose parameter c is an
+# echo.Context, the v4 interface, or an *echo.Context, the v5 struct, or in a function literal that
+# takes one, gives that function, method or literal an echo_responds edge to the boundary node of
+# that method under the Echo import path its package imports, as
+# github.com/labstack/echo/v4.Context.JSON. A call on a Context held any other way, as a struct
+# field, is not read.
+node_types:
+- name: echo.response
+  description: "internal: a call of a response method on an echo.Context parameter, <package>|<file>:<line>|<method>"
+  id_namespace: echo.response
+  internal: true
+
+edge_kinds:
+- kind: echo_responds
+  cause: from
+  description: "the function, method or function literal writes the response with that echo.Context method, as Context.JSON"
+  from: [go.function, go.method, go.func_literal]
+  to: go.method
+
+rules:
+# A function literal that takes an echo.Context is the function its responses, renders and binds
+# are written in, not the function around it.
+- rule: context_literal
+  reads: file
+  in: [go_source]
+  match: {declaration: func_literal, name_child: parameters, body_child: body, filetype: go, where: [{name_matches: '(?s)\(.*\b[A-Za-z_]\w*\s+\*?\s*echo\.Context\b.*\)'}]}
+  id: {from: go_file, template: '{go_file}:{line}'}
+  emits: [{node: {type: go.func_literal}}]
+  confidence: declared
+- rule: response
+  reads: file
+  in: [go_source]
+  match: &response
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?<recv>[A-Za-z_]\w*)\.(?:Render|HTML|HTMLBlob|String|JSON|JSONPretty|JSONBlob|JSONP|JSONPBlob|XML|XMLPretty|XMLBlob|Blob|Stream|File|FileFS|Attachment|Inline|NoContent|Redirect)'
+    - within:
+      - {type: function_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+      - {type: func_literal, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+  id: &response_id {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}', normalize: [{replace: '\|[A-Za-z_]\w*\.(?=[A-Za-z]+$)', with: '|'}]}
+  emits: [{node: {type: echo.response}}]
+  confidence: declared
+- rule: response_in
+  reads: file
+  in: [go_source]
+  match: *response
+  id: *response_id
+  emits: [{edge: {kind: echo_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: responds
+  reads: map
+  match:
+    node_type: go.import
+    where: [{id_matches: '^go\.import::(?<pkg>[^|]+)\|(?<echo>github\.com/labstack/echo(?:/v\d+)?)$'}]
+    follow:
+    - node: 'go.package::{pkg}'
+    - incoming_edge: go_in_package
+    - incoming_edge: echo_call_in
+    - id_matches: '^echo\.response::{pkg}\|[^|]+\|(?<method>[A-Za-z]+)$'
+    - edge: echo_call_in
+    - place: edge
+  emits: [{edge: {kind: echo_responds, from: matched_node, to: {template: '{echo}.Context.{method}', type: go.method, on_miss: unresolved}}}]
+  confidence: inferred

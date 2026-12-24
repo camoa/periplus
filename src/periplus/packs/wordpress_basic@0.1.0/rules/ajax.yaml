@@ -1,0 +1,43 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# AJAX actions. add_action('wp_ajax_my_action', ...) and add_action('wp_ajax_nopriv_my_action',
+# ...) give the AJAX action my_action, the action admin-ajax.php is asked for, with a
+# wp_ajax_hook edge to each of the two hooks, which run the action's callbacks for a signed-in
+# visitor and for one who is not.
+
+node_types:
+- name: wp.ajax_action
+  description: "an AJAX action admin-ajax.php answers, named by the action a wp_ajax_ or wp_ajax_nopriv_ hook carries"
+  id_namespace: wp.ajax_action
+
+edge_kinds:
+- kind: wp_ajax_hook
+  cause: from
+  description: "the AJAX action fires that wp_ajax_ hook for a signed-in visitor, or that wp_ajax_nopriv_ hook for one who is not"
+  from: wp.ajax_action
+  to: wp.hook
+
+rules:
+- rule: ajax_action
+  reads: file
+  in: [source]
+  match: &ajax
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_action'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?:''wp_ajax_[^''\\]+''|"wp_ajax_[^"\\$]+")\s*,.*'}
+  id: &ajax_id {from: {argument: 0}, normalize: [{replace: '^wp_ajax_(?:nopriv_)?', with: ''}]}
+  emits: [{node: {type: wp.ajax_action}}]
+  confidence: declared
+
+# The hook, read as text from the call: wp_ajax_{action} is a hook core builds at run time, so it
+# ends at an unknown boundary unless the site's code fires it too.
+- rule: ajax_action_hook
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\badd_action\s*\(\s*''(?<hook>wp_ajax_(?:nopriv_)?(?<action>[^''\\]+))''\s*,'}
+  id: {template: '{action}'}
+  emits: [{edge: {kind: wp_ajax_hook, from: this_node, to: {template: '{hook}', types: [wp.hook], on_miss: unknown_boundary}}}]
+  confidence: declared
