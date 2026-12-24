@@ -92,7 +92,8 @@ rules:
   confidence: declared
 
 # The first try rebinds the type to the name as written when the map holds it; the second is
-# calls_through_typed_property's method lookup.
+# calls_through_typed_property's method lookup. A type the map holds in neither reading gives no edge when
+# the property is also assigned a class the map holds, as in calls_through_typed_property.
 - rule: calls_through_written_var_type
   reads: map
   match:
@@ -126,6 +127,28 @@ rules:
       - node: 'php.method::{declarer}::{method}'
     - node: 'php.call_site::{site}'
     - edge: call_site_in
+    unless_matched:
+    - - &type_not_held {not: [{node: 'php.type::{type}'}]}
+      - node: 'php.member_assignment::{owner}::$this->{member}'
+      - edge: assigned_value
+      - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+      - node: 'php.parameter::{owner}::{setter}::${parameter}'
+      - edge: parameter_typed_as
+      - id_matches: '^php\.parameter_type::[^:]+::\$\w+::(?<held>\\?[A-Za-z_][\w\\]*)$'
+      - node: 'php.type::{held}'
+    - - *type_not_held
+      - node: 'php.member_assignment::{class}::$this->{member}'
+      - edge: assigned_value
+      - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+      - node: 'php.parameter::{class}::{setter}::${parameter}'
+      - edge: parameter_typed_as
+      - id_matches: '^php\.parameter_type::[^:]+::\$\w+::(?<held>\\?[A-Za-z_][\w\\]*)$'
+      - node: 'php.type::{held}'
+    - - *type_not_held
+      - node: 'php.member_assignment::{owner}::$this->{member}'
+      - edge: member_new_typed_as
+      - id_matches: '^php\.member_new_type::[^:]+::\$this->\w+::(?<held>\\?[A-Za-z_][\w\\]*)$'
+      - node: 'php.type::{held}'
   emits: [{edge: {kind: calls, from: matched_node, to: {template: '{declarer}::{method}', types: [php.method], on_miss: unresolved}}}]
   confidence: inferred
 

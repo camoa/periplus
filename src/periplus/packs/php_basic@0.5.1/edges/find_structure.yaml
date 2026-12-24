@@ -358,7 +358,10 @@ rules:
 # that declares the property declares its type: on the property, on a promoted constructor
 # parameter or in a @var docblock. The edge runs from the method around the call, at the call's
 # line. Inferred: the declared type is a claim about what runs, not an observation of it. A call no
-# rule types keeps its call site and gets no edge.
+# rule types keeps its call site and gets no edge. A type the map does not hold gives no edge when
+# the property is also assigned a class the map holds, from a typed parameter or by a new. So a
+# stale @var beside a typed constructor gives no edge, and a @var that is the only source keeps its
+# unresolved end.
 - rule: calls_through_typed_property
   reads: map
   match:
@@ -377,5 +380,27 @@ rules:
     - try: *method_on_type_or_ancestor
     - node: 'php.call_site::{site}'
     - edge: call_site_in
+    unless_matched:
+    - - &type_not_held {not: [{node: 'php.type::{type}'}]}
+      - node: 'php.member_assignment::{owner}::$this->{member}'
+      - edge: assigned_value
+      - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+      - node: 'php.parameter::{owner}::{setter}::${parameter}'
+      - edge: parameter_typed_as
+      - id_matches: '^php\.parameter_type::[^:]+::\$\w+::(?<held>\\?[A-Za-z_][\w\\]*)$'
+      - node: 'php.type::{held}'
+    - - *type_not_held
+      - node: 'php.member_assignment::{class}::$this->{member}'
+      - edge: assigned_value
+      - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+      - node: 'php.parameter::{class}::{setter}::${parameter}'
+      - edge: parameter_typed_as
+      - id_matches: '^php\.parameter_type::[^:]+::\$\w+::(?<held>\\?[A-Za-z_][\w\\]*)$'
+      - node: 'php.type::{held}'
+    - - *type_not_held
+      - node: 'php.member_assignment::{owner}::$this->{member}'
+      - edge: member_new_typed_as
+      - id_matches: '^php\.member_new_type::[^:]+::\$this->\w+::(?<held>\\?[A-Za-z_][\w\\]*)$'
+      - node: 'php.type::{held}'
   emits: [{edge: {kind: calls, from: matched_node, to: {template: '{declarer}::{method}', types: [php.method], on_miss: unresolved}}}]
   confidence: inferred

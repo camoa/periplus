@@ -61,6 +61,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `flask_basic@0.1.0` also maps an application built from a subclass of `Flask` and the hooks written on a parameter annotated with that class, blueprints held in a function's own name with their registrations, hooks and routes, a `register_blueprint()` whose `url_prefix` is computed, `url_for('static')` as Flask's endpoint, an `add_url_rule()` with a computed rule as decided at run time, and filters and globals set on `jinja_env`, and no longer counts `del config['KEY']` as a read; its boundary adds `flask.typing`, the methods of `Flask` and `Blueprint`, the common members of `request`, `g`, `session` and `current_app`, and click.
 - `tree-sitter-php`, `tree-sitter-go` and `tree-sitter-javascript` are no longer Periplus dependencies. The bundled rutters that pin them get them the way any rutter does, on the first `periplus map` or `periplus grammars install`. `tree-sitter` stays.
 
+### Fixed
+
+- `php_basic@0.5.1`: a call through a property whose `@var` names a class the map does not hold no longer gets a `calls` edge to that class when the property is also assigned a class the map holds, from a typed parameter or by a `new`: PHP ignores a docblock, so that edge was false. The same holds for a `@var` written with a backslash inside and none in front. A call in a trait, through a property the using class declares with such a `@var`, now ends on the assigned class. A `@var` that is the property's only type keeps its unresolved end (#1).
+
 ## [0.14.1] - 2026-12-22
 
 ### Fixed

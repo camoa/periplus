@@ -11,6 +11,10 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # A using class that does not declare p itself, or declares it with no type, gives no edge from
 # that class. A trait that declares p itself is calls_through_typed_property's case, and this rule
 # makes nothing for it. A class that uses the trait through another trait is not walked.
+#
+# A declared type the map does not hold yields to the class the map holds that the using class
+# assigns to p, from a typed parameter or by a new: a stale @var beside a typed constructor ends on
+# the assigned class. A @var that is the only source keeps its unresolved end.
 rules:
 
 - rule: calls_through_user_typed_property
@@ -25,6 +29,21 @@ rules:
     - node: 'php.property::{user}::${member}'
     - edge: property_typed_as
     - id_matches: '^php\.property_type::[^:]+::\$\w+::(?<type>(?<declarer>\\?[A-Za-z_][\w\\]*))$'
+    - try:
+      - &type_not_held {not: [{node: 'php.type::{type}'}]}
+      - node: 'php.member_assignment::{user}::$this->{member}'
+      - edge: assigned_value
+      - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+      - node: 'php.parameter::{user}::{setter}::${parameter}'
+      - edge: parameter_typed_as
+      - id_matches: '^php\.parameter_type::[^:]+::\$\w+::(?<type>(?<declarer>\\?[A-Za-z_][\w\\]*))$'
+      - node: 'php.type::{type}'
+    - try:
+      - *type_not_held
+      - node: 'php.member_assignment::{user}::$this->{member}'
+      - edge: member_new_typed_as
+      - id_matches: '^php\.member_new_type::[^:]+::\$this->\w+::(?<type>(?<declarer>\\?[A-Za-z_][\w\\]*))$'
+      - node: 'php.type::{type}'
     - try:
       - node: 'php.type::{type}'
       - id_matches: '^(?<from_node>.+)$'
