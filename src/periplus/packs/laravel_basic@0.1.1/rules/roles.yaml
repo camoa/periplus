@@ -1,0 +1,182 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A middleware, a service provider, an event, a listener, a job, a policy, a form request, a
+# mailable and a model observer, each its own node beside the php.class php_basic makes for the
+# same class, with an implemented_by edge to that class. Each is found by its folder alone, as a controller is
+# (classes.yaml): any class in app/Http/Middleware is a middleware, any class in app/Jobs a job.
+# So inferred: a plain helper class in one of these folders gets the role too.
+
+node_types:
+- name: laravel.middleware
+  description: "A class in the middleware folder, taken as an HTTP middleware by its folder alone"
+  id_namespace: laravel.middleware
+- name: laravel.provider
+  description: "A service provider: a class in the providers folder, or a class bootstrap/providers.php lists"
+  id_namespace: laravel.provider
+- name: laravel.event
+  description: "A class in the events folder, taken as an event by its folder alone"
+  id_namespace: laravel.event
+- name: laravel.listener
+  description: "A class in the listeners folder, taken as an event listener by its folder alone"
+  id_namespace: laravel.listener
+- name: laravel.job
+  description: "A class in the jobs folder, taken as a queued job by its folder alone"
+  id_namespace: laravel.job
+- name: laravel.policy
+  description: "A class in the policies folder, taken as an authorization policy by its folder alone"
+  id_namespace: laravel.policy
+- name: laravel.form_request
+  description: "A class in the requests folder, taken as a form request by its folder alone"
+  id_namespace: laravel.form_request
+- name: laravel.mailable
+  description: "A class in the mail folder, taken as a mailable by its folder alone"
+  id_namespace: laravel.mailable
+- name: laravel.observer
+  description: "A class in the observers folder, taken as an Eloquent model observer by its folder alone"
+  id_namespace: laravel.observer
+
+rules:
+
+- rule: middleware_class
+  reads: file
+  in: [laravel_middleware]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.middleware}}]
+  confidence: inferred
+
+- rule: middleware_is_class
+  reads: file
+  in: [laravel_middleware]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred
+
+- rule: provider_class
+  reads: file
+  in: [laravel_providers]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.provider}}]
+  confidence: inferred
+
+- rule: provider_is_class
+  reads: file
+  in: [laravel_providers]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred
+
+- rule: event_class
+  reads: file
+  in: [laravel_events]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.event}}]
+  confidence: inferred
+
+- rule: event_is_class
+  reads: file
+  in: [laravel_events]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred
+
+- rule: listener_class
+  reads: file
+  in: [laravel_listeners]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.listener}}]
+  confidence: inferred
+
+- rule: listener_is_class
+  reads: file
+  in: [laravel_listeners]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred
+
+- rule: job_class
+  reads: file
+  in: [laravel_jobs]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.job}}]
+  confidence: inferred
+
+- rule: job_is_class
+  reads: file
+  in: [laravel_jobs]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred
+
+- rule: policy_class
+  reads: file
+  in: [laravel_policies]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.policy}}]
+  confidence: inferred
+
+- rule: policy_is_class
+  reads: file
+  in: [laravel_policies]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred
+
+- rule: form_request_class
+  reads: file
+  in: [laravel_requests]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.form_request}}]
+  confidence: inferred
+
+- rule: form_request_is_class
+  reads: file
+  in: [laravel_requests]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred
+
+- rule: mailable_class
+  reads: file
+  in: [laravel_mail]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.mailable}}]
+  confidence: inferred
+
+- rule: mailable_is_class
+  reads: file
+  in: [laravel_mail]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred
+
+- rule: observer_class
+  reads: file
+  in: [laravel_observers]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.observer}}]
+  confidence: inferred
+
+- rule: observer_is_class
+  reads: file
+  in: [laravel_observers]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred

@@ -290,8 +290,29 @@ name no `name_matches` pattern captures is refused with exit 26.
   without the key reads the default table. A table no entry fills is refused, exit 26. On a
   template end, or an end from a call's argument, the key needs `resolve` or `fallback`, which
   alone read it; without them it is refused, exit 26. Both
-  entries go in the rutter that owns the imports for that node type; the example is in
+  entries go in the rutter that owns the imports for that node type; the full example is in
   [Named import tables](https://github.com/camoa/periplus/blob/v0.14.1/docs/rutter-author-guide-imports.md#named-import-tables).
+  The second entry and the end that reads it:
+
+  ```yaml
+  imports:
+  - ast: namespace_use_declaration
+    group_ast: namespace_use_group
+    clause: namespace_use_clause
+    facts: {alias: alias}
+    bind: {table: function, name: [alias, last_segment], prefix_from_group: true, strip_prefix: "\\"}
+  rules:
+  - rule: calls_function
+    reads: file
+    in: [source]
+    match: {reference: function_call_expression, name_child: function, filetype: php}
+    emits: [{edge: {kind: calls, from: enclosing_declaration,
+      to: {types: [fn_tables.function], on_miss: unresolved, imports_table: function}}}]
+    confidence: declared
+  ```
+
+  With `use Lib\Str\Foo;` and `use function Lib\Fn\Foo;` in one file, `Foo()` lands on
+  `Lib\Fn\Foo`, and `new Foo()`, from an end that names no table, on `Lib\Str\Foo`.
 - `match.encloses_for: [<pack>]` on a declaration rule makes its node the start of that pack's
   reference-rule edges written inside it, in place of copying those rules.
 

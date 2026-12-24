@@ -208,7 +208,7 @@ class Shapes
 
 
 def _shapes(root: Path) -> Any:
-    plant(root, {**settings("php_basic@0.5.0"), "src/Shapes.php": SHAPES})
+    plant(root, {**settings("php_basic@0.5.1"), "src/Shapes.php": SHAPES})
     _, document = clean_map(root)
     return document
 

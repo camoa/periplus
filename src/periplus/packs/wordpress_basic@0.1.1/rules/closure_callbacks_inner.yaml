@@ -1,0 +1,262 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A closure or arrow function given as a callback by a call that is itself inside another closure,
+# in a method or a function, as add_action('a', function () { add_action('b', function () {}); }).
+# php_basic names such a closure <member>::closure@<line>:<column>:inner, with a holds_closure edge
+# from its method or function. The column is that of its parameters, which the call does not give,
+# so each such callback is a wp.callback_ref node naming the holder and the line, and the map rules
+# at the end walk holds_closure from the holder to the inner closure on that line. When none is
+# found, the edge ends at an unresolved closure named <member>::closure@<line>:inner.
+
+rules:
+
+- rule: hook_inner_closure_in_method
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_(?:action|filter)'}
+    - name_matches: '(?s)^\(\s*(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    - within: [method_declaration]
+    - within: [anonymous_function, arrow_function]
+    each: {child: arguments, of: [argument], pattern: '(?s)(?<closure>(?:static\s+)?(?:function|fn)\s*\(.*)'}
+  id:
+    from: declared_name
+    pattern: '(?s)^\(\s*(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    template: 'wp.hook::{o1}|inner|php.method|{enclosing_type}::{enclosing_method}::closure@{line}:inner'
+    normalize:
+    - {replace: '(?<=^wp\.hook::)[''\"]', with: ''}
+    - {replace: '[''\"](?=\|inner\|)', with: ''}
+  emits: [{node: {type: wp.callback_ref}}]
+  confidence: declared
+- rule: hook_inner_closure_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_(?:action|filter)'}
+    - name_matches: '(?s)^\(\s*(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    - within: [function_definition]
+    - not_within: [method_declaration]
+    - within: [anonymous_function, arrow_function]
+    each: {child: arguments, of: [argument], pattern: '(?s)(?<closure>(?:static\s+)?(?:function|fn)\s*\(.*)'}
+  id:
+    from: declared_name
+    pattern: '(?s)^\(\s*(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    template: 'wp.hook::{o1}|inner|php.function|{enclosing_type}::closure@{line}:inner'
+    normalize:
+    - {replace: '(?<=^wp\.hook::)[''\"]', with: ''}
+    - {replace: '[''\"](?=\|inner\|)', with: ''}
+  emits: [{node: {type: wp.callback_ref}}]
+  confidence: declared
+- rule: hook_runtime_inner_closure_in_method
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_(?:action|filter)'}
+    - name_matches: '(?s)^\(\s*(?=\S)(?!(?:''(?:[^''\\]|\\.)*''|\"(?:[^\"\\$]|\\.)*\")\s*,)(?<o3>(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?)\s*,.*$'
+    - within: [method_declaration]
+    - within: [anonymous_function, arrow_function]
+    each: {child: arguments, of: [argument], pattern: '(?s)(?<closure>(?:static\s+)?(?:function|fn)\s*\(.*)'}
+  id:
+    from: declared_name
+    pattern: '(?s)^\(\s*(?=\S)(?!(?:''(?:[^''\\]|\\.)*''|\"(?:[^\"\\$]|\\.)*\")\s*,)(?<o3>(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?)\s*,.*$'
+    template: 'wp.hook::{o3}|inner|php.method|{enclosing_type}::{enclosing_method}::closure@{line}:inner'
+  emits: [{node: {type: wp.callback_ref}}]
+  confidence: declared
+- rule: hook_runtime_inner_closure_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_(?:action|filter)'}
+    - name_matches: '(?s)^\(\s*(?=\S)(?!(?:''(?:[^''\\]|\\.)*''|\"(?:[^\"\\$]|\\.)*\")\s*,)(?<o3>(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?)\s*,.*$'
+    - within: [function_definition]
+    - not_within: [method_declaration]
+    - within: [anonymous_function, arrow_function]
+    each: {child: arguments, of: [argument], pattern: '(?s)(?<closure>(?:static\s+)?(?:function|fn)\s*\(.*)'}
+  id:
+    from: declared_name
+    pattern: '(?s)^\(\s*(?=\S)(?!(?:''(?:[^''\\]|\\.)*''|\"(?:[^\"\\$]|\\.)*\")\s*,)(?<o3>(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?)\s*,.*$'
+    template: 'wp.hook::{o3}|inner|php.function|{enclosing_type}::closure@{line}:inner'
+  emits: [{node: {type: wp.callback_ref}}]
+  confidence: declared
+- rule: shortcode_inner_closure_in_method
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_shortcode'}
+    - name_matches: '(?s)^\(\s*(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    - within: [method_declaration]
+    - within: [anonymous_function, arrow_function]
+    each: {child: arguments, of: [argument], pattern: '(?s)(?<closure>(?:static\s+)?(?:function|fn)\s*\(.*)'}
+  id:
+    from: declared_name
+    pattern: '(?s)^\(\s*(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    template: 'wp.shortcode::{o1}|inner|php.method|{enclosing_type}::{enclosing_method}::closure@{line}:inner'
+    normalize:
+    - {replace: '(?<=^wp\.shortcode::)[''\"]', with: ''}
+    - {replace: '[''\"](?=\|inner\|)', with: ''}
+  emits: [{node: {type: wp.callback_ref}}]
+  confidence: declared
+- rule: shortcode_inner_closure_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_shortcode'}
+    - name_matches: '(?s)^\(\s*(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    - within: [function_definition]
+    - not_within: [method_declaration]
+    - within: [anonymous_function, arrow_function]
+    each: {child: arguments, of: [argument], pattern: '(?s)(?<closure>(?:static\s+)?(?:function|fn)\s*\(.*)'}
+  id:
+    from: declared_name
+    pattern: '(?s)^\(\s*(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    template: 'wp.shortcode::{o1}|inner|php.function|{enclosing_type}::closure@{line}:inner'
+    normalize:
+    - {replace: '(?<=^wp\.shortcode::)[''\"]', with: ''}
+    - {replace: '[''\"](?=\|inner\|)', with: ''}
+  emits: [{node: {type: wp.callback_ref}}]
+  confidence: declared
+- rule: menu_page_inner_closure_in_method
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_(?:menu|object|utility|dashboard|posts|media|links|pages|comments|theme|plugins|users|management|options)_page'}
+    - name_matches: '(?s)^\(\s*(?:(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*){3}(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    - within: [method_declaration]
+    - within: [anonymous_function, arrow_function]
+    each: {child: arguments, of: [argument], pattern: '(?s)(?<closure>(?:static\s+)?(?:function|fn)\s*\(.*)'}
+  id:
+    from: declared_name
+    pattern: '(?s)^\(\s*(?:(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*){3}(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    template: 'wp.admin_page::{o1}|inner|php.method|{enclosing_type}::{enclosing_method}::closure@{line}:inner'
+    normalize:
+    - {replace: '(?<=^wp\.admin_page::)[''\"]', with: ''}
+    - {replace: '[''\"](?=\|inner\|)', with: ''}
+  emits: [{node: {type: wp.callback_ref}}]
+  confidence: declared
+- rule: menu_page_inner_closure_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_(?:menu|object|utility|dashboard|posts|media|links|pages|comments|theme|plugins|users|management|options)_page'}
+    - name_matches: '(?s)^\(\s*(?:(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*){3}(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    - within: [function_definition]
+    - not_within: [method_declaration]
+    - within: [anonymous_function, arrow_function]
+    each: {child: arguments, of: [argument], pattern: '(?s)(?<closure>(?:static\s+)?(?:function|fn)\s*\(.*)'}
+  id:
+    from: declared_name
+    pattern: '(?s)^\(\s*(?:(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*){3}(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    template: 'wp.admin_page::{o1}|inner|php.function|{enclosing_type}::closure@{line}:inner'
+    normalize:
+    - {replace: '(?<=^wp\.admin_page::)[''\"]', with: ''}
+    - {replace: '[''\"](?=\|inner\|)', with: ''}
+  emits: [{node: {type: wp.callback_ref}}]
+  confidence: declared
+- rule: submenu_page_inner_closure_in_method
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_submenu_page'}
+    - name_matches: '(?s)^\(\s*(?:(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*){4}(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    - within: [method_declaration]
+    - within: [anonymous_function, arrow_function]
+    each: {child: arguments, of: [argument], pattern: '(?s)(?<closure>(?:static\s+)?(?:function|fn)\s*\(.*)'}
+  id:
+    from: declared_name
+    pattern: '(?s)^\(\s*(?:(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*){4}(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    template: 'wp.admin_page::{o1}|inner|php.method|{enclosing_type}::{enclosing_method}::closure@{line}:inner'
+    normalize:
+    - {replace: '(?<=^wp\.admin_page::)[''\"]', with: ''}
+    - {replace: '[''\"](?=\|inner\|)', with: ''}
+  emits: [{node: {type: wp.callback_ref}}]
+  confidence: declared
+- rule: submenu_page_inner_closure_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?add_submenu_page'}
+    - name_matches: '(?s)^\(\s*(?:(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*){4}(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    - within: [function_definition]
+    - not_within: [method_declaration]
+    - within: [anonymous_function, arrow_function]
+    each: {child: arguments, of: [argument], pattern: '(?s)(?<closure>(?:static\s+)?(?:function|fn)\s*\(.*)'}
+  id:
+    from: declared_name
+    pattern: '(?s)^\(\s*(?:(?://[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|[^,()\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*|[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|\[(?:[^\[\]''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])+?\s*,\s*){4}(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*,.*$'
+    template: 'wp.admin_page::{o1}|inner|php.function|{enclosing_type}::closure@{line}:inner'
+    normalize:
+    - {replace: '(?<=^wp\.admin_page::)[''\"]', with: ''}
+    - {replace: '[''\"](?=\|inner\|)', with: ''}
+  emits: [{node: {type: wp.callback_ref}}]
+  confidence: declared
+
+# The joins: from the holder, the closure it holds whose id names the line of the callback. A hook's
+# callback starts at the hook by name, as in rules/hook_callbacks.yaml; when the holder holds no
+# closure on that line, the edge from a mapped hook ends at an unresolved closure.
+- rule: hook_runs_inner_closure
+  reads: map
+  match:
+    node_type: wp.callback_ref
+    where: [{id_matches: &hook_inner '^wp\.callback_ref::wp\.hook::(?<hook>.+)\|inner\|(?<holder_type>php\.(?:method|function))\|(?<closure>(?<holder>.+)::closure@(?<at>\d+):inner)$'}]
+    follow: &inner_closure [{node: '{holder_type}::{holder}'}, {edge: holds_closure}, {id_matches: '^php\.closure::.+::closure@{at}:\d+:inner$'}]
+  emits: [{edge: {kind: wp_runs_callback, from: {template: '{hook}', types: [wp.hook], on_miss: unknown_boundary}, to: matched_node}}]
+  confidence: declared
+- rule: hook_runs_unmapped_inner_closure
+  reads: map
+  match:
+    node_type: wp.callback_ref
+    where: [{id_matches: *hook_inner}]
+    unless: [*inner_closure]
+    follow: [{node: 'wp.hook::{hook}'}]
+  emits: [{edge: {kind: wp_runs_callback, from: matched_node, to: &closure_end {template: '{closure}', types: [php.closure], on_miss: unresolved}}}]
+  confidence: declared
+- rule: runs_inner_closure
+  reads: map
+  match:
+    node_type: wp.callback_ref
+    where: [{id_matches: '^wp\.callback_ref::(?<owner>(?!wp\.hook::).+)\|inner\|(?<holder_type>php\.(?:method|function))\|(?<closure>(?<holder>.+)::closure@(?<at>\d+):inner)$'}]
+    follow:
+    - try: [{node: '{holder_type}::{holder}'}, {edge: holds_closure}, {id_matches: '^php\.closure::(?<closure>.+::closure@{at}:\d+:inner)$'}]
+    - node: '{owner}'
+  emits: [{edge: {kind: wp_runs_callback, from: matched_node, to: *closure_end}}]
+  confidence: declared

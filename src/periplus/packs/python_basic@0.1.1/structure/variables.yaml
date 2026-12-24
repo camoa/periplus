@@ -1,0 +1,57 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Variables: a name a module assigns outside any class or function, <module>.<name>, and a name a
+# class body assigns, <class>.<name>, with or without an annotation. Only a plain name on the
+# left counts: a, b = 1, 2 and self.x = 1 make none. A name of two or more capitals, digits or
+# underscores, leading underscores allowed, is also a py.constant, by naming convention, so those
+# twins are inferred; a single capital, as a TypeVar T, is not.
+rules:
+- rule: variable
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{not_within: [class_definition, function_definition]}, {name_matches: {child: left, pattern: '[A-Za-z_]\w*'}}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: py.variable}}]
+  confidence: declared
+- rule: variable_module
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{not_within: [class_definition, function_definition]}, {name_matches: {child: left, pattern: '[A-Za-z_]\w*'}}]}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: py_defined_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: variable_constant
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{not_within: [class_definition, function_definition]}, {name_matches: {child: left, pattern: '_*[A-Z][A-Z0-9_]+'}}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: py.constant}}]
+  confidence: inferred
+- rule: class_variable
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{within: [class_definition]}, {name_matches: {child: left, pattern: '[A-Za-z_]\w*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.variable}}]
+  confidence: declared
+- rule: class_variable_in
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{within: [class_definition]}, {name_matches: {child: left, pattern: '[A-Za-z_]\w*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: py_contains, from: enclosing_class, to: this_node}}]
+  confidence: declared
+- rule: class_variable_module
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{within: [class_definition]}, {name_matches: {child: left, pattern: '[A-Za-z_]\w*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: py_defined_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: class_variable_constant
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{within: [class_definition]}, {name_matches: {child: left, pattern: '_*[A-Z][A-Z0-9_]+'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.constant}}]
+  confidence: inferred

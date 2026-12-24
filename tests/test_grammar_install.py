@@ -391,7 +391,7 @@ def test_status_lists_each_grammar_with_its_version_and_where_it_is(
 ) -> None:
     """php_basic's grammar is in the Python environment; the fake one is missing, then in the
     grammar folder."""
-    monkeypatch.chdir(_project(tmp_path / "project", "acme_script@0.0.1", "php_basic@0.5.0"))
+    monkeypatch.chdir(_project(tmp_path / "project", "acme_script@0.0.1", "php_basic@0.5.1"))
 
     main(["status"])
     lines = capsys.readouterr().out.splitlines()

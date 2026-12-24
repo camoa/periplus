@@ -1,0 +1,24 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A facade whose getFacadeAccessor() returns X::class stands for the class X, read in the map from
+# php_basic's references_class edge from that method: an edge from the facade's class to X, at the
+# line of X::class. Inferred: the method's name says the class is a facade. An accessor that returns
+# a text name, return 'cache', gives no edge, since the container binds that name elsewhere.
+
+edge_kinds:
+- kind: laravel_facade_for
+  cause: from
+  description: "the facade class stands for that class, which its getFacadeAccessor() method returns as X::class"
+  from: php.class_like
+  to: php.class_like
+
+rules:
+
+- rule: facade_accessor_class
+  reads: map
+  match:
+    node_type: php.method
+    where: [{id_matches: '^php\.method::(?<facade>.+)::getFacadeAccessor$'}]
+    follow: [{edge: references_class}, {place: edge}]
+  emits: [{edge: {kind: laravel_facade_for, from: {template: '{facade}', types: [php.class]}, to: matched_node}}]
+  confidence: inferred

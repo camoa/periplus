@@ -34,7 +34,7 @@ claim a file type for the rutters that depend on them, so they carry no mark.
 
 | Rutter | Depth | What it maps | Depends on |
 |---|---|---|---|
-| `php_basic@0.5.0` | deep | PHP classes, interfaces, traits, enums, functions and methods. Inheritance, interface use, trait use, containment, properties and parameters with their types, and call sites. Plain and static calls, calls on `self`, `static`, `parent` and `$this`, and method calls through a typed or assigned property. Method calls on a variable, in a method or a function, joined through a typed parameter, a local assigned `new Foo()` or `$this->m()`, or a property assigned `new Foo()`, and calls on what `$this->m()` returns. A trait's `$this->m()` joined in each class that uses it, and `overrides` from a method to the inherited one it replaces. The classes a `new` creates, as `instantiates`, and a `Foo::class` or `\A\B\Foo::class`, as `references_class`. A call on a method parameter that no code could type, in a class with no parent, interface or trait, keeps its call site marked `resolution: runtime`. A `class_alias('A', 'B')` call, as a `php.class_alias` node that inherits from `A`. Class constants, interface constants and enum cases as nodes of their type, global constants from `const X` and `define('X', ...)`, and each read of `Foo::X`, `self::X`, `static::X` or `parent::X` as `reads_constant` to the nearest declaration, and a trait's `self::X` also to the `X` of each class that uses it. Closures and arrow functions as `php.closure` nodes their method or function holds. A call to a PHP builtin makes nothing. Reads a parse tree. | none |
+| `php_basic@0.5.1` | deep | PHP classes, interfaces, traits, enums, functions and methods. Inheritance, interface use, trait use, containment, properties and parameters with their types, and call sites. Plain and static calls, calls on `self`, `static`, `parent` and `$this`, and method calls through a typed or assigned property. Method calls on a variable, in a method or a function, joined through a typed parameter, a local assigned `new Foo()` or `$this->m()`, or a property assigned `new Foo()`, and calls on what `$this->m()` returns. A trait's `$this->m()` joined in each class that uses it, and `overrides` from a method to the inherited one it replaces. The classes a `new` creates, as `instantiates`, and a `Foo::class` or `\A\B\Foo::class`, as `references_class`. A call on a method parameter that no code could type, in a class with no parent, interface or trait, keeps its call site marked `resolution: runtime`. A `class_alias('A', 'B')` call, as a `php.class_alias` node that inherits from `A`. Class constants, interface constants and enum cases as nodes of their type, global constants from `const X` and `define('X', ...)`, and each read of `Foo::X`, `self::X`, `static::X` or `parent::X` as `reads_constant` to the nearest declaration, and a trait's `self::X` also to the `X` of each class that uses it. Closures and arrow functions as `php.closure` nodes their method or function holds, and at file scope, as in a routes file, named by their file. Code at file scope, inside a file-scope closure too, makes none of these edges, since no node stands for the file. An anonymous class written in a class-like as a `php.class` with its members. A plain function call through `use function` and its alias, unresolved under the imported name when the map lacks it; a function imported under a builtin's name makes nothing. A call to a PHP builtin makes nothing. Reads a parse tree. | none |
 | `js_basic@0.0.3` | starting point | JavaScript scripts, and the functions that have a name of their own, each under its script's path. Functions assigned to a dotted name, `A.b.c = function () {}`, under the dotted name when `A` is a global object such as `window`, else under its script's path, and functions written in an object literal assigned to one, the same way. Calls written `f(x)`, and member calls such as `A.b.c()` to a mapped member function, from the function or the script that holds them, as `js_calls`, at the call's line for a call on a shared object. A member call on a shared object that is not a browser one, which no script assigns, ends at one unresolved member function. A call to a JavaScript or browser global, such as `parseInt` or `fetch`, makes nothing. It reads `.js` files only. Reads a parse tree. | none |
 | `go_basic@0.1.0` | starting point | Go packages, under their import paths, and in each its functions, methods, structs, interfaces, named types, aliases, type parameters, and package-level constants and variables. Imports, as edges from package to package, aliased, dot and blank ones too. Struct fields with their types, embedded structs and interfaces, an interface's method set, and the methods of each receiver type, marked pointer or value. Function literals, held by the function around them. Calls written `f(x)` inside one package, and `pkg.F(x)` through an import, to another package of the module or to an unresolved function outside it, and `c.M()` on a method's receiver to `M` on the receiver type or a struct it embeds, as `go_calls`. Structural interface satisfaction is not mapped. It skips test files and `vendor`, and needs the module path in the settings as `values.go_module`. Reads a parse tree. | none |
 | `yaml_basic@0.1.0` | – | Claims `.yml` and `.yaml` files for the rutters that depend on it. It has no rules of its own. | none |
@@ -89,10 +89,10 @@ Pin one of these beside `drupal_basic` when the site uses the module.
 
 | Rutter | Depth | What it maps | Depends on |
 |---|---|---|---|
-| `laravel_basic@0.1.0` | starting point | Routes in every route file, with the prefixes and names of `Route::prefix()->name()->group()` groups, each joined to its controller method, its invokable controller's `__invoke`, its resource controller or the view it renders. Route groups, and the middleware each group and route names, joined to the aliases, groups and global stack `bootstrap/app.php` registers and to their classes. Controllers, models, middleware, service providers, events, listeners, jobs, policies, form requests and mailables, typed by their folders. The providers `bootstrap/providers.php` lists and what a provider binds in the container. Event-listener pairs from a `$listen` array, and `event(new X)` and `dispatch(new X)` calls. Each policy's model, Eloquent relations between models, the methods that take a form request, mail sent with `Mail::to()`, artisan commands by their signature, and `Schedule::job()` entries. Migrations, Blade views outside `resources/views/vendor` with their includes, extends and component tags, and configuration files with the text keys of the array each returns. The views and configuration keys that PHP code names in `view()` and `config()` calls, and the configuration keys that views and anonymous-class migrations name in `config()`. It reads the standard Laravel folders. Reads text, and a parse tree for the calls. | `php_basic` |
+| `laravel_basic@0.1.1` | starting point | Routes in every route file, with the prefixes and names of `Route::prefix()->name()->group()` groups, each joined to its controller method, its invokable controller's `__invoke`, its resource controller or the view it renders, `Route::view()` or an arrow function that returns `view()`. A `Route::match()` route whose verbs or URI the code builds is named as written and marked as decided at run time. Route groups, and the middleware each group and route names, joined to the aliases, groups and global stack `bootstrap/app.php` registers and to their classes. Controllers, models, middleware, service providers, events, listeners, jobs, policies, form requests, mailables and observers, typed by their folders. The providers `bootstrap/providers.php` lists and what a provider binds in the container. Event-listener pairs from a `$listen` array, `event(new X)` and `dispatch(new X)` calls, and a static `X::dispatch()` on a job. The classes a model names in Eloquent attributes such as `#[ObservedBy]` and `#[UseEloquentBuilder]`, the class a facade's `getFacadeAccessor()` returns, and broadcast channels. Each policy's model, Eloquent relations between models, the methods that take a form request, mail sent with `Mail::to()`, artisan commands by their signature, and `Schedule::job()` entries. Migrations, Blade views outside `resources/views/vendor` with their includes, extends and component tags, and configuration files with the text keys of the array each returns. The views and configuration keys that PHP code names in `view()` and `config()` calls and `#[Config]` parameters, and the configuration keys that views and anonymous-class migrations name in `config()`. It reads the standard Laravel folders. Reads text, and a parse tree for the calls. | `php_basic` |
 
 To map a Laravel application, run Periplus at the application's root. `periplus init` pins
-`laravel_basic@0.1.0` when `composer.json` requires `laravel/framework`, and `php_basic` loads
+`laravel_basic@0.1.1` when `composer.json` requires `laravel/framework`, and `php_basic` loads
 with it. The default Laravel folders need no settings. To move the templates,
 set `views_root` under `folders`; a template is named by its path below `views_root`. To move the
 migrations, set `migration_files` under `folders`; the other folders, such as `laravel_jobs` or
@@ -111,18 +111,18 @@ contributed code included. A project that pins both sets `source` under `folders
 
 | Rutter | Depth | What it maps | Depends on |
 |---|---|---|---|
-| `wordpress_basic@0.1.0` | starting point | A site's own plugins and themes, never WordPress core or a plugin or theme installed from elsewhere. The hooks the site's code fires, and the function, method, closure or run-time callback each `add_action` and `add_filter` adds to a hook. Post types, taxonomies, shortcodes, admin pages, REST routes with their methods and callbacks, AJAX actions, cron hooks, options, script and style handles with their dependencies, and `wp-config.php` constants with the code that reads them by `defined()` or `constant()`. Block types from `block.json` with their scripts, styles and render file, and `register_block_type` by name or by folder. Plugin headers and theme `style.css` headers. Each theme file by its place in the template hierarchy, custom page templates, block templates and template parts, and the templates each file loads with `get_template_part`, `get_header`, `get_footer`, `get_sidebar`, `locate_template`, `load_template` or an include. The blocks, template parts and patterns in block markup, `theme.json` presets, per-block settings and styles, custom templates and template parts, and ACF Local JSON field groups and fields with the code that reads them. A call to core, a hook core fires, and a core class, constant, post type, taxonomy, script, style, option or block type end at a boundary node named after it. Reads a parse tree, and text for the rest. | `php_basic` |
+| `wordpress_basic@0.1.1` | starting point | A site's own plugins and themes, never WordPress core or a plugin or theme installed from elsewhere. The hooks the site's code fires, and the function, method, closure or run-time callback each `add_action` and `add_filter` adds to a hook, a closure at the top of a file or nested in another closure included. Post types, taxonomies, shortcodes, admin pages, REST routes with their methods and callbacks, AJAX actions, cron hooks, options, script and style handles with their dependencies, a theme file's own reads of an option and enqueues of a script or style outside every function, and `wp-config.php` constants with the code that reads them by `defined()` or `constant()`. Block types from `block.json` with their scripts, styles and render file, and `register_block_type` by name or by folder. Plugin headers and theme `style.css` headers. Each theme file by its place in the template hierarchy, custom page templates, block templates and template parts, and the templates each file loads with `get_template_part`, `get_header`, `get_footer`, `get_sidebar`, `locate_template`, `load_template` or an include. The blocks, template parts and patterns in block markup, `theme.json` presets, per-block settings and styles, custom templates and template parts, and ACF Local JSON field groups and fields with the code that reads them. A call to core, a hook core fires, and a core class, constant, post type, taxonomy, script, style, option or block type end at a boundary node named after it. Reads a parse tree, and text for the rest. | `php_basic` |
 | `elementor_basic@0.1.0` | add-on | The Elementor extensions in a site's own plugins and themes: widgets by their `get_name()`, with their title, class, categories and the script and style handles they need, dynamic tags, custom controls, Elementor Pro form actions, widget categories, the controls and control sections a class adds, and what a method registers with `register()` or `register_widget_type()`. Saved templates and kit documents as JSON, each joined to the widgets its `widgetType` keys name. Elementor's own classes, hooks, script and style handles, widgets and widget categories end at boundary nodes. Reads text, and a parse tree for the calls. | `wordpress_basic`, `php_basic` |
 
 To map a WordPress site, run Periplus at the folder that holds `wp-config.php` or `wp-content`.
-`periplus init` pins `wordpress_basic@0.1.0` when `wp-config.php` names `ABSPATH` or
+`periplus init` pins `wordpress_basic@0.1.1` when `wp-config.php` names `ABSPATH` or
 `wp-content/index.php` exists, and `php_basic` loads with it. Nothing is mapped until the settings
 name the site's own plugin and theme folders, below `wp-content/plugins` and `wp-content/themes`:
 
 ```yaml
 periplus_version: 0
 packs:
-  - wordpress_basic@0.1.0
+  - wordpress_basic@0.1.1
 folders:
   wp_own_plugins: [acme-shop]
   wp_own_themes: [acme-theme]
@@ -144,7 +144,7 @@ needs no settings of its own and reads the plugins and themes `wp_own_plugins` a
 ```yaml
 periplus_version: 0
 packs:
-  - wordpress_basic@0.1.0
+  - wordpress_basic@0.1.1
   - elementor_basic@0.1.0
 folders:
   wp_own_plugins: [acme-widgets]
@@ -166,7 +166,7 @@ To map a Symfony application, run Periplus at the application's root. `periplus 
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.5.0
+  - php_basic@0.5.1
   - yaml_basic@0.1.0
   - twig_basic@0.1.0
   - symfony_basic@0.1.0
@@ -184,10 +184,10 @@ values add up, so set `source` under `folders`. The list of what it does not map
 
 | Rutter | Depth | What it maps | Depends on |
 |---|---|---|---|
-| `python_basic@0.1.0` | starting point | Python modules and packages, under their dotted names, with classes, functions, methods, nested functions and module- or class-level variables, the ones in capitals as constants. Imports, relative ones made absolute, with each name they bind and each mapped module they bring in. Bases, metaclasses, decorators, the exceptions a function raises or catches, builtin ones under `builtins`, and the classes its parameter and return annotations name, in a union too. A call site for each call, joined as `py_calls` or `py_instantiates` to a name the module defines or imports, to a function through an imported module, to `self.m()` and `cls.m()` on the method or class variable of the class or its nearest base that declares `m`, to `super().m()` on a base, and to `cls()` in a class method. Async functions, static methods, class methods and properties are marked. A call to a Python builtin makes nothing, nor does a builtin decorator or annotation. Reads a parse tree, and text for the imports. | none |
+| `python_basic@0.1.1` | starting point | Python modules and packages, under their dotted names, with classes, functions, methods and module- or class-level variables, the ones named in two or more capitals as constants; a class or function nested in a class, function or method is named under what holds it. Imports, relative ones made absolute, with each name they bind and each mapped module they bring in. Bases, metaclasses, decorators, one written as an attribute of a variable, as `@bp.route`, unresolved under that variable's name, the exceptions a function raises or catches, builtin ones under `builtins`, and the classes its parameter and return annotations name, in a union too. A call site for each call, joined as `py_calls` or `py_instantiates` to a name the module defines or imports, to a class the caller declares in its own body, to a function through an imported module, to `self.m()` and `cls.m()` on the method or class variable of the class or its nearest base that declares `m`, to `self.C()` on a class its class declares, to `super().m()` on a base, and to `cls()` in a class method. Async functions, static methods, class methods and properties are marked. A call to a Python builtin makes nothing, nor does a builtin decorator or annotation. Reads a parse tree, and text for the imports. | none |
 
 To map a Python project, run Periplus at the project's root. `periplus init` pins
-`python_basic@0.1.0` when a package folder sits at the root or under `src`, or a Python file sits at
+`python_basic@0.1.1` when a package folder sits at the root or under `src`, or a Python file sits at
 the root. A module is named by its path from the root, with a first `src` folder passed over:
 `src/shop/cart.py` is `shop.cart`. The rutter reads every folder except virtual environments and
 build output, and maps test files as supporting files. To map only the package, set `python_source`
@@ -196,7 +196,7 @@ under `folders`:
 ```yaml
 periplus_version: 0
 packs:
-  - python_basic@0.1.0
+  - python_basic@0.1.1
 folders:
   python_source: ./src/**
 ```
@@ -214,7 +214,7 @@ module of a `settings` folder lists `INSTALLED_APPS`, and `python_basic` loads w
 ```yaml
 periplus_version: 0
 packs:
-  - python_basic@0.1.0
+  - python_basic@0.1.1
   - django_basic@0.1.0
 ```
 
@@ -238,7 +238,7 @@ or a module at the root, a package's `__init__.py` or one under `src` imports fl
 ```yaml
 periplus_version: 0
 packs:
-  - python_basic@0.1.0
+  - python_basic@0.1.1
   - flask_basic@0.1.0
 ```
 
@@ -267,7 +267,7 @@ fastapi, and `python_basic` loads with it:
 ```yaml
 periplus_version: 0
 packs:
-  - python_basic@0.1.0
+  - python_basic@0.1.1
   - fastapi_basic@0.1.0
 ```
 

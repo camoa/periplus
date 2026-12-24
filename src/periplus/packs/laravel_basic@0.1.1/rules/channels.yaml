@@ -1,0 +1,22 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A broadcast channel, Broadcast::channel('user.{id}', ...) in a route file, read as text: a node
+# named by the channel's name as written. Its authorization callback is not joined.
+
+node_types:
+- name: laravel.channel
+  description: "A broadcast channel a route file registers with Broadcast::channel(), named as written, such as user.{id}"
+  id_namespace: laravel.channel
+
+rules:
+
+- rule: broadcast_channel
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: 'Broadcast::channel\(\s*[''"](?<name>[^''"]+)[''"]'
+  id: {from: {capture: name}}
+  emits: [{node: {type: laravel.channel}}]
+  confidence: declared

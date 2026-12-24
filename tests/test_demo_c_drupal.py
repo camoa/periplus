@@ -8016,12 +8016,22 @@ function my_module_listen() {}
 """,
 }
 
-# php_basic's rows for an anonymous class that extends a class, and for one outside any function.
+# php_basic's rows for an anonymous class that extends a class, and for one outside any function,
+# whose members it lists since that class mints no id.
 _PHP_ANONYMOUS_CLASS_ROWS = {
+    "constant_site_of_class_in_method",
+    "contains_method",
+    "find_method",
+    "find_method_slot",
+    "find_parameter",
+    "find_variable_call",
     "inherits_from_base_clause",
+    "method_has_parameter",
     "php_literal",
+    "php_literal_site_in_method",
     "reads_constant_of_class",
     "reads_constant_of_qualified_class",
+    "variable_call_method",
 }
 
 
@@ -9360,4 +9370,11 @@ def test_every_registration_and_dispatch_form_gives_one_result_at_its_line(tmp_p
     _plant(tmp_path, EVENT_FORMS)
     document, report = _map(tmp_path)
     assert _event_results(document) == _EVENT_FORM_RESULTS
-    assert report.skipped == ()
+    # php_basic's rows for a closure in an anonymous class's arguments, which the class holds.
+    assert {rule for _, _, rule, _ in report.skipped} <= {
+        "closure_parameter",
+        "closure_variable_call_method",
+        "find_closure_variable_call",
+        "find_method_slot",
+    }
+    assert all("@" in reason and reason.endswith("holds it") for *_, reason in report.skipped)

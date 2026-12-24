@@ -1,0 +1,91 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A get_option, wp_enqueue_script or wp_enqueue_style in a theme's PHP file outside every function,
+# method and closure, as at the top of comments.php or header.php, with the name as a text literal.
+# Each is an internal wp.file_call_ref node at the call, named by the theme file and the name; the
+# map rules join that wp.theme_file to the option, script or style, by the edge rules/options.yaml
+# and rules/assets.yaml give a function or method, unresolved when the map lacks the name. A call
+# in a plugin's file outside every function and method gives no edge: no node stands for the file.
+
+node_types:
+- name: wp.file_call_ref
+  description: "a get_option, wp_enqueue_script or wp_enqueue_style call outside every function, method and closure of a theme file, kept for the map rule that joins the file to what it names"
+  internal: true
+  id_namespace: wp.file_call_ref
+
+rules:
+- rule: option_read_at_file
+  reads: file
+  in: [wp_theme_tree]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?get_option'}
+    - &literal_first {name_matches: '(?s)^\(\s*(?:''[^''\\|]+''|\"[^\"\\$|]+\")\s*[,)].*$'}
+    - &at_file {not_within: [function_definition, method_declaration, anonymous_function, arrow_function]}
+  id:
+    from: declared_name
+    pattern: &first_name '(?s)^\(\s*(?<o1>''[^''\\|]+''|\"[^\"\\$|]+\")\s*[,)].*$'
+    template: '{wp_theme_file}|option|{o1}'
+    normalize: &unquote [{replace: '[''\"]', with: ''}]
+  emits: [{node: {type: wp.file_call_ref}}]
+  confidence: declared
+
+- rule: script_enqueued_at_file
+  reads: file
+  in: [wp_theme_tree]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?wp_enqueue_script'}
+    - *literal_first
+    - *at_file
+  id: {from: declared_name, pattern: *first_name, template: '{wp_theme_file}|script|{o1}', normalize: *unquote}
+  emits: [{node: {type: wp.file_call_ref}}]
+  confidence: declared
+
+- rule: style_enqueued_at_file
+  reads: file
+  in: [wp_theme_tree]
+  match:
+    declaration: function_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - name_matches: {child: function, pattern: '\\?wp_enqueue_style'}
+    - *literal_first
+    - *at_file
+  id: {from: declared_name, pattern: *first_name, template: '{wp_theme_file}|style|{o1}', normalize: *unquote}
+  emits: [{node: {type: wp.file_call_ref}}]
+  confidence: declared
+
+- rule: theme_file_reads_option
+  reads: map
+  match:
+    node_type: wp.file_call_ref
+    where: [{id_matches: '^wp\.file_call_ref::(?<file>[^|]+)\|option\|(?<name>.+)$'}]
+    follow: [{node: 'wp.theme_file::{file}'}]
+  emits: [{edge: {kind: wp_reads_option, from: matched_node, to: {template: '{name}', types: [wp.option], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: theme_file_enqueues_script
+  reads: map
+  match:
+    node_type: wp.file_call_ref
+    where: [{id_matches: '^wp\.file_call_ref::(?<file>[^|]+)\|script\|(?<name>.+)$'}]
+    follow: [{node: 'wp.theme_file::{file}'}]
+  emits: [{edge: {kind: wp_enqueues, from: matched_node, to: {template: '{name}', types: [wp.script], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: theme_file_enqueues_style
+  reads: map
+  match:
+    node_type: wp.file_call_ref
+    where: [{id_matches: '^wp\.file_call_ref::(?<file>[^|]+)\|style\|(?<name>.+)$'}]
+    follow: [{node: 'wp.theme_file::{file}'}]
+  emits: [{edge: {kind: wp_enqueues, from: matched_node, to: {template: '{name}', types: [wp.style], on_miss: unresolved}}}]
+  confidence: declared

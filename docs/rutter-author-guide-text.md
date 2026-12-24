@@ -12,7 +12,7 @@ A span is a region of a text file that holds other matches, such as a Laravel ro
 type declares its spans beside its sections, each with a `name`, an `open` pattern and a
 `balance` pair of an opening and a closing token:
 
-```yaml laravel_basic@0.1.0/pack.yaml
+```yaml laravel_basic@0.1.1/pack.yaml
 spans:
 - name: group
   open: 'Route::(?:(?:prefix\(\s*[''"](?<prefix>[^''"]*)[''"]\s*\)|name\(\s*[''"](?<name>[^''"]*)[''"]\s*\)|middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\))\s*->\s*)+group(?=\s*\()'
@@ -89,7 +89,7 @@ only where the opening token matches never closes, and that span runs to the end
 
 A text rule's value may read a capture of every span that holds the match:
 
-```yaml laravel_basic@0.1.0/rules/routes.yaml
+```yaml laravel_basic@0.1.1/rules/routes.yaml
   values:
     method: {from: {capture: verb}, case: upper}
     prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
@@ -113,7 +113,7 @@ tell the two cases apart: with no prefix the leading space goes and the URI stay
 `/outside`; with one the space becomes a slash, `admin/stats`, and a URI of `/` alone leaves
 `admin/v1`. A name prefix works the same way, `join` left empty:
 
-```yaml laravel_basic@0.1.0/rules/routes.yaml
+```yaml laravel_basic@0.1.1/rules/routes.yaml
     name_prefix: {from: {enclosing: group, capture: name}}
     full_name: {template: '{name_prefix}{name}'}
 ```
@@ -148,7 +148,7 @@ that capture's own line. A capture that took no part leaves the match's line.
 A path value searches its `pattern` in the file's path from the project folder. With
 `relative_to`, it searches the path below a named folder:
 
-```yaml laravel_basic@0.1.0/pack.yaml
+```yaml laravel_basic@0.1.1/pack.yaml
 view:
   pattern: '^(?<name>.+)\.blade\.php$'
   template: '{name}'

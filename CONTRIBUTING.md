@@ -37,7 +37,7 @@ that project until the map holds what the code holds.
 A pull request for a rutter contains:
 
 - The rutter folder, with `pack.yaml` and its pack files.
-- A list of known gaps at the top of `pack.yaml`, as comments. `laravel_basic@0.1.0/pack.yaml`
+- A list of known gaps at the top of `pack.yaml`, as comments. `laravel_basic@0.1.1/pack.yaml`
   and `go_basic@0.1.0/pack.yaml` show the form.
 - In-process pytest tests of the rutter's rule shapes. Each test plants a small project and maps it
   by calling the code in the test process, not by running the `periplus` program or a script.

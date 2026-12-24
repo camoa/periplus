@@ -14,7 +14,7 @@ on `laravel_basic` and tests both:
 ```yaml
 periplus_version: 0
 packs:
-  - laravel_basic@0.1.0
+  - laravel_basic@0.1.1
   - facades@0.0.1
 ```
 
@@ -145,7 +145,7 @@ settings value, and the id pattern names it in braces:
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.5.0
+  - php_basic@0.5.1
   - wp_prefix@0.0.1
 values:
   plugin: acme
@@ -847,7 +847,7 @@ for the list example:
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.5.0
+  - php_basic@0.5.1
   - acme@0.0.1
 ```
 
@@ -1786,7 +1786,7 @@ This rutter declares the grammar keys for PHP itself, beside `php_basic`, and re
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.5.0
+  - php_basic@0.5.1
   - acme@0.0.1
 ```
 

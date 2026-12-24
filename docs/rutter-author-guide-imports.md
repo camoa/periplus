@@ -21,7 +21,9 @@ A grouped import binds each of its members joined to the group's written prefix 
 holds `prefix_from_group: true`, and `group_ast` names the group's node. Under `php_basic`,
 `use A\B\{C, D as E};` binds `C` to `A\B\C` and `E` to `A\B\D`. A member written `function f` or
 `const X` sets the `use_kind` fact on its own clause, so `skip_when_field_set` binds nothing for
-it, as for a whole `use function` or `use const`: the imports bind type names only.
+it, as for a whole `use function` or `use const`: the default table binds type names only.
+`php_basic`'s second entry binds every clause into the table `function`
+([Named import tables](#named-import-tables)).
 `drupal_basic`'s text rules read the same members as text, inside the span `use_group`
 (`event/use_binding.yaml`).
 
@@ -77,10 +79,14 @@ without them reads no table`.
 
 Two entries for one declaration bind into two tables. Both belong in the rutter that owns the
 imports for that node type: a later rutter's entries for the same `ast` that differ are a clash.
-This standalone rutter keeps type names in the default table and function imports in the table
-`function`:
+This standalone rutter, with the PHP grammar and `identity` of `php_basic`, keeps type names in
+the default table and function imports in the table `function`:
 
 ```yaml
+node_types:
+- {name: fn_tables.function, id_namespace: fn_tables.function}
+edge_kinds:
+- {kind: calls, cause: from, from: fn_tables.function, to: fn_tables.function}
 imports:
 - ast: namespace_use_declaration
   group_ast: namespace_use_group
@@ -101,6 +107,13 @@ imports:
     prefix_from_group: true
     strip_prefix: "\\"
 rules:
+- rule: function
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: fn_tables.function}}]
+  confidence: declared
 - rule: calls_function
   reads: file
   in: [source]
@@ -130,7 +143,7 @@ beside it, the end takes the class an argument such as `Name::class` names, reso
 imports ([A class a call's argument names](rutter-author-guide-abilities.md#a-class-a-calls-argument-names)).
 `laravel_basic` reads a view name so:
 
-```yaml laravel_basic@0.1.0/rules/views.yaml
+```yaml laravel_basic@0.1.1/rules/views.yaml
 - rule: view_call
   reads: file
   in: [source]
@@ -164,7 +177,7 @@ Keys under `identity` say how the grammar writes a call's arguments. They are re
 
 `php_basic` wraps each argument and names it:
 
-```yaml php_basic@0.5.0/pack.yaml
+```yaml php_basic@0.5.1/pack.yaml
 # A call's arguments: their field, one argument and the field of its name, and the text
 # literals with the node of their text. view('a') holds 'a' at position 0.
 call_arguments: arguments

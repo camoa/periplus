@@ -103,10 +103,10 @@ def test_the_bundled_laravel_manifest_reads_back_what_the_shipped_file_declares(
     consumers this reader exists for — `periplus spec`, framework detection — will read, and a
     reader that parsed a manifest and kept only three keys would pass every other test here.
     """
-    manifest = load_manifest(_bundled_pack("laravel_basic@0.1.0"))
+    manifest = load_manifest(_bundled_pack("laravel_basic@0.1.1"))
 
     assert manifest.pack == "laravel_basic"
-    assert manifest.version == "0.1.0"
+    assert manifest.version == "0.1.1"
     assert manifest.depends == ("php_basic",)
     assert manifest.document["folders"] == {
         "source": "./**",
@@ -126,6 +126,7 @@ def test_the_bundled_laravel_manifest_reads_back_what_the_shipped_file_declares(
         "laravel_policies": "./app/Policies/**",
         "laravel_requests": "./app/Http/Requests/**",
         "laravel_mail": "./app/Mail/**",
+        "laravel_observers": "./app/Observers/**",
         "laravel_commands": "./app/Console/Commands/**",
     }
     assert "files" in manifest.document

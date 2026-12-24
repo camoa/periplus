@@ -6,7 +6,7 @@ A tree rutter states one with a reference rule. `php_basic` has several for PHP 
 with [php.function, php.method] at each end; each block below is from the file its fence names, in
 src/periplus/packs.
 
-```yaml php_basic@0.5.0/edges/find_structure.yaml
+```yaml php_basic@0.5.1/edges/find_structure.yaml
 - rule: calls_function
   reads: file
   in: [source]
@@ -19,7 +19,7 @@ src/periplus/packs.
       include_once, require_once, _, abs, acos,
       # ...
       zlib_get_coding_type]
-  emits: [{edge: {kind: calls, from: enclosing_declaration, to: {types: [php.function], fallback: [as_written], on_miss: unresolved, on_miss_name: fallback}}}]
+  emits: [{edge: {kind: calls, from: enclosing_declaration, to: {types: [php.function], fallback: [bound_first_segment, as_written], on_miss: unresolved, on_miss_name: fallback, imports_table: function}}}]
   confidence: declared
 
 - rule: calls_static_method
@@ -108,8 +108,10 @@ then of the fallback name under each. PHP falls back from a namespaced function 
 under `php_basic`, whose identity already resolves `helper()` in namespace `App` to `App\helper`,
 the end needs only `fallback: [as_written]` to land on `App\helper`, else on `helper`; a pack whose
 identity does not prefix the namespace writes `resolve: [prefix_with: namespace]` beside it. When
-neither is mapped, `on_miss` applies under the first name, `App\helper`. A `fallback` that is not a
-list of resolve steps refuses the rule.
+neither is mapped, `on_miss` applies under the first name, `App\helper`. `php_basic` writes
+`fallback: [bound_first_segment, as_written]`: an imported name has no global fallback in PHP, so
+its fallback name is the imported one. A `fallback` that is not a list of resolve steps refuses the
+rule.
 
 `on_miss_name: fallback` puts that mark under the fallback name instead: with it, the same call
 lands on `App\helper`, else on `helper`, and when neither is mapped it is an unresolved `helper`,
@@ -129,8 +131,10 @@ map rule per name, each with an `unless` chain for every name before it. The thi
   a call on a variable whose class a parameter type, a `new` or a return type names, are joined in
   the map by map rules, so a call in a parent to a method a child overrides lands on the parent's
   method; an `overrides` edge joins the child's method to it.
-- A function imported by `use function x as y`. The imports bind type names only, so `y()` is an
-  unresolved `y` in the namespace: one table would merge a function and a class PHP keeps apart.
+- A function call where the file also imports a class of that short name. `php_basic`'s
+  function table holds every import, since an imports entry cannot bind only the `use function`
+  clauses, so `Foo()` after `use Lib\Str\Foo;` lands on a function `Lib\Str\Foo` when the map
+  holds one.
 - A call in a class constant or a property default, which no function or method holds: skipped.
 - A call on a variable function or class, `$f()` or `$class::m()`. The name is not written.
 - A variable or parameter called by name, Go's `fn()`: an unresolved function of the namespace.
@@ -780,7 +784,7 @@ rutter writes. The type resolves through the file's imports and namespace, as a 
 A `property_typed_as` edge runs from each property to its type node. The map rule
 `calls_through_typed_property` reads each call site:
 
-```yaml php_basic@0.5.0/edges/find_structure.yaml
+```yaml php_basic@0.5.1/edges/find_structure.yaml
 - rule: calls_through_typed_property
   reads: map
   match:
@@ -833,7 +837,7 @@ site `$this-><member>-><method>()`, with an edge to and from its enclosing metho
 node, not its twin. A function's parameter has no enclosing method;
 `variable_calls_in_function.yaml` gives it the id `<function>::$<name>`. The map rule reads each call site:
 
-```yaml php_basic@0.5.0/edges/find_structure.yaml
+```yaml php_basic@0.5.1/edges/find_structure.yaml
 - rule: calls_through_assigned_property
   reads: map
   match:

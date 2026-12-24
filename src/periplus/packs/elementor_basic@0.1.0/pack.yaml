@@ -35,10 +35,10 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   (rules/templates.yaml).
 # The callbacks a site's code adds to elementor/widgets/register and Elementor's other hooks are
 # wordpress_basic's wp_runs_callback edges; the hooks Elementor fires are listed below, so they end
-# at boundary nodes. wordpress_basic gives no such edge for a closure written at the top of a file
-# or inside another closure, or for a core function, as '__return_false', on a hook no other code
-# of the site names; a hook nothing else names then has no node. A mapped class that extends Widget_Base, Tag, Data_Tag or a control base takes
-# the type elementor.widget_class, elementor.dynamic_tag_class or elementor.control_class.
+# at boundary nodes. wordpress_basic gives no such edge for a core function, as '__return_false',
+# on a hook no other code of the site names; a hook nothing else names then has no node. A mapped
+# class that extends Widget_Base, Tag, Data_Tag or a control base takes the type
+# elementor.widget_class, elementor.dynamic_tag_class or elementor.control_class.
 #
 # Not mapped yet. A dynamic tag, control or form action whose class reaches its base through
 # classes of the site's own, or names it under an alias, gives no node, though a dynamic tag's or a

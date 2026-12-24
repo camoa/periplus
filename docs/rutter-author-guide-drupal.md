@@ -13,7 +13,7 @@ A bundled path value that misreads a path is fixed in its own pack, never shadow
 `grammar` pins the parser exactly, because the rules name tree node types and those change across
 releases. `folders` names where the rules read. `files` claims the endings and excludes folders.
 
-```yaml php_basic@0.5.0/pack.yaml
+```yaml php_basic@0.5.1/pack.yaml
 grammar:
   provider: tree-sitter
   provider_version: "0.26.0"
@@ -30,7 +30,7 @@ name. `namespace` names the tree node that declares one. `written_names` lists t
 written name. `resolve` turns a written name into a full one. The next two keys, `attribute` and
 `comment`, name the tree nodes of an attribute and a docblock; the plugin rules below read them.
 
-```yaml php_basic@0.5.0/pack.yaml
+```yaml php_basic@0.5.1/pack.yaml
 identity:
   qualified_name:
     parts: [namespace, declared_name]
@@ -52,10 +52,12 @@ identity:
 
 An import rule names the tree nodes of a `use` statement. Its `bind` names a clause by its alias,
 which must be a field of the clause, else by its path's last segment; a grouped use joins its
-prefix; a function or const use binds nothing. Segments split on the `qualified_name` separator only, so with Go's dot
+prefix; a function or const use binds nothing. A second entry, not shown, binds every use into
+the table `function`, which only a plain function call reads ([Named import
+tables](rutter-author-guide-imports.md#named-import-tables)). Segments split on the `qualified_name` separator only, so with Go's dot
 separator `"a/b"` binds whole; [`path` and `normalize`](rutter-author-guide-imports.md) bind b.
 
-```yaml php_basic@0.5.0/imports/imports.yaml
+```yaml php_basic@0.5.1/imports/imports.yaml
 imports:
 - ast: namespace_use_declaration
   group_ast: namespace_use_group
@@ -73,7 +75,7 @@ imports:
 A declaration rule fires once per tree node of the named type. `name_child` holds the name and
 `body_child` the methods; the id is the full name.
 
-```yaml php_basic@0.5.0/types/find_declarations.yaml
+```yaml php_basic@0.5.1/types/find_declarations.yaml
 - rule: find_class
   reads: file
   in: [source]
@@ -86,7 +88,7 @@ A declaration rule fires once per tree node of the named type. `name_child` hold
 A structure rule makes one edge per name written in a clause, from the enclosing class to the
 name's full form.
 
-```yaml php_basic@0.5.0/edges/find_structure.yaml
+```yaml php_basic@0.5.1/edges/find_structure.yaml
 - rule: inherits_from_base_clause
   reads: file
   in: [source]
@@ -419,7 +421,7 @@ two calls share holds each place's value under `differs`.
   read, `(unread)`, as one with a third argument; a call with no argument gives nothing. The object the call runs on is checked as for `->addListener()`. The
   method may belong to a class under `src` or to a class kept in a module, install, inc, theme,
   profile or plain `.php` file, named by the file's namespace. A call in a method of an anonymous
-  class, which no rule maps, starts at the named method or function that creates the class, read
+  class, which no rule of these maps, starts at the named method or function that creates the class, read
   through the span `function_scope`, which reads the class's arguments with their parentheses
   balanced, so a closure or an array among them is not taken for its body; there `self::`,
   `static::`, `parent::`, `$this`, a property, a variable and the object the call runs on get the

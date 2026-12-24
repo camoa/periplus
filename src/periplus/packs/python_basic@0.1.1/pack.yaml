@@ -1,0 +1,198 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# The basic Python pack: every module, package, class, function, method and module- or class-level
+# variable becomes a node under its dotted name, where a module's name is its path from the project
+# folder, with a first src folder passed over; a class, function or method nested in a class,
+# function or method is named under what holds it, as module.Outer.Inner or module.f.Local. A
+# class gets py_inherits and py_metaclass edges to its bases and metaclass, and a class or
+# function a py_decorated_by edge to each decorator; one written as an attribute of a variable, as
+# @bp.route, ends unresolved under the variable's name. A function or method keeps a call site for
+# each call it holds, with a py_calls or py_instantiates edge where the callee is known: a name the
+# module defines or imports, a class the caller declares in its own body, a dotted name through an
+# imported module, self.m() and cls.m() on the method or class variable m of the class or its
+# nearest base that declares m, self.C() on a class C its class declares, super().m() on a mapped
+# base, cls() in a classmethod and self.__class__(). It
+# also gets py_raises and py_catches edges to the exceptions it names, builtin ones at
+# builtins.<name>, and py_parameter_type and py_returns edges to the classes its annotations name,
+# in a union too. A module gets a py_imports edge to each module it imports, relative imports made
+# absolute, and to each mapped module an import binds, as from . import cli. Async functions and
+# methods carry async: yes, and a staticmethod, classmethod or property decorator sets role. A
+# module-level or class-level name of two or more capitals, digits or underscores, leading
+# underscores allowed, is a py.constant, by convention only; a single capital, as T =
+# TypeVar('T'), stays a variable.
+#
+# Not mapped yet. A call to a Python builtin, such as len() or print(), makes nothing, and nor
+# does a builtin decorator or annotation, such as @property or -> str: the table builtins lists the
+# public names of the builtins module of CPython 3.15, beside __import__. self.m() and super().m()
+# reach a base outside the map only when an import binds that base by name, as from x import Base;
+# a dotted or builtin base, as x.Base or dict, is an end a map rule made, which no map rule reads,
+# so self.m() then ends unresolved under its own class and super().m() keeps its call site only.
+# super().m() takes the nearest mapped declarer through each base, not the method resolution
+# order, so with two bases it may name more than one m.
+# A call on a parameter, a local or an attribute other than self and cls, such as obj.save() or
+# self.x.save(), keeps its call site only. A call whose callee is computed, such as f()() or
+# handlers[k](), keeps no call site and is listed under skipped. A bare call to a function the
+# caller declares in its own body, as helper() beside def helper(), keeps its call site only.
+# Local variables, instance attributes such as self.x = 1, tuple and starred assignment targets,
+# and lambdas make no node. Annotations are read when they are a plain or dotted name:
+# subscripted ones, such as list[Item] or Optional[Item], string annotations and variable annotations are not, and a union of four or
+# more names reads only its last two. A base written as a call or a subscript, such as Generic[T],
+# makes no edge, and so does a fifth bare base or a third dotted base in one class statement.
+# Imports are read as text, so an import inside a
+# function, an if block or a try block binds its name for the whole module, and a line of a string
+# that starts with import or from is read too; importlib, __import__ calls and __all__ are not
+# read. A name that from x import * brings in binds nothing, and nor does a name on a line a
+# backslash continues in a plain import a, b statement. A base, decorator, exception or
+# annotation name that nothing defines or imports ends at an unresolved py.external under its
+# module, except on a function or class nested in a function or method, where it may be a local
+# of the outer one and makes nothing.
+pack: python_basic
+version: 0.1.1
+depends: []
+
+# Detected by a package folder at the project folder or under src, or a Python file at the project
+# folder.
+detect:
+  any_of:
+    - path: "*/__init__.py"
+    - path: "src/*/__init__.py"
+    - path: "*.py"
+
+# Pinned exactly: the rules name tree node types, and those can change across grammar releases.
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: python
+  grammar_version: "0.25.0"
+
+# The whole project at any depth; the project settings may narrow it.
+folders:
+  python_source: ./**
+
+files:
+  # Test files by the names pytest looks for: mapped, and printed after the rest.
+  supporting: ['**/tests/**', '**/test/**', '**/test_*.py', '**/*_test.py', '**/conftest.py']
+  exclude: ['**/.venv/**', '**/venv/**', '**/.tox/**', '**/.nox/**', '**/site-packages/**',
+    '**/node_modules/**', '**/build/**', '**/dist/**']
+  types:
+    python:
+      endings: [py]
+      reader: tree
+      path_values: &python_paths
+        # A module's dotted name is its path from the project folder: shop/cart.py is shop.cart,
+        # shop/__init__.py is shop. A first folder named src is passed over, as the src layout
+        # keeps the packages there: src/shop/cart.py is shop.cart too.
+        module:
+          pattern: '^(?:src/)?(?<path>.+)\.py$'
+          template: '{path}'
+          normalize:
+          - {replace: '/__init__$', with: ''}
+          - {replace: '/', with: '.'}
+        # The package a one-dot relative import starts from: shop for shop/__init__.py and for
+        # shop/cart.py. A module in the project folder itself has none.
+        package:
+          pattern: '^(?:src/)?(?<folder>.+)/[^/]+\.py$'
+          template: '{folder}'
+          normalize:
+          - {replace: '/', with: '.'}
+        # The package of a module that is not its package's __init__.py, which from . import x
+        # imports; in an __init__.py that package is the module itself.
+        plain_package:
+          pattern: '^(?:src/)?(?<folder>.+)/(?!__init__\.py$)[^/]+\.py$'
+          template: '{folder}'
+          normalize:
+          - {replace: '/', with: '.'}
+        # The packages a two-dot and a three-dot relative import start from.
+        package_up:
+          pattern: '^(?:src/)?(?<folder>.+)/[^/]+/[^/]+\.py$'
+          template: '{folder}'
+          normalize:
+          - {replace: '/', with: '.'}
+        package_up2:
+          pattern: '^(?:src/)?(?<folder>.+)/[^/]+/[^/]+/[^/]+\.py$'
+          template: '{folder}'
+          normalize:
+          - {replace: '/', with: '.'}
+    # Python read as text, beside the tree, for the import rules in imports/imports.yaml. The
+    # sections, text a rule does not read, are the strings and the comments; the triple quotes
+    # come first, so that one opens a single section.
+    python_text:
+      endings: [py]
+      reader: text
+      path_values: *python_paths
+      sections:
+      - name: long_string
+        open: '(?<mark>"""|'''''')'
+        close: '{mark}'
+      - name: string
+        open: '"'
+        close: '(?:[^"\\\n]|\\.)*["\n]'
+      - name: string
+        open: ''''
+        close: '(?:[^''\\\n]|\\.)*[''\n]'
+      - name: comment
+        open: '#'
+        close: '\n'
+
+# A full name is the module's dotted name, a dot, and the declared name. A written name is an
+# identifier or a dotted attribute, as written. No step resolves it here: the map rules in uses/
+# join each use to what it names through the module's imports and its own definitions.
+identity:
+  qualified_name:
+    parts: [namespace, declared_name]
+    separator: "."
+  namespace:
+    path_value: module
+  written_names: [identifier, attribute]
+  comment: comment
+
+tables:
+  # The names Python's builtins module defines, each the value of its own key. A call to one makes
+  # no call site, and a base, an exception, a decorator or an annotation that names one makes no
+  # unresolved end. Read from dir(builtins) of CPython 3.15, the names that start with an
+  # underscore left out, but __import__.
+  builtins: {
+    ArithmeticError: ArithmeticError, AssertionError: AssertionError,
+    AttributeError: AttributeError, BaseException: BaseException,
+    BaseExceptionGroup: BaseExceptionGroup, BlockingIOError: BlockingIOError,
+    BrokenPipeError: BrokenPipeError, BufferError: BufferError, BytesWarning: BytesWarning,
+    ChildProcessError: ChildProcessError, ConnectionAbortedError: ConnectionAbortedError,
+    ConnectionError: ConnectionError, ConnectionRefusedError: ConnectionRefusedError,
+    ConnectionResetError: ConnectionResetError, DeprecationWarning: DeprecationWarning,
+    EOFError: EOFError, Ellipsis: Ellipsis, EncodingWarning: EncodingWarning,
+    EnvironmentError: EnvironmentError, Exception: Exception, ExceptionGroup: ExceptionGroup,
+    'False': 'False', FileExistsError: FileExistsError, FileNotFoundError: FileNotFoundError,
+    FloatingPointError: FloatingPointError, FutureWarning: FutureWarning,
+    GeneratorExit: GeneratorExit, IOError: IOError, ImportCycleError: ImportCycleError,
+    ImportError: ImportError, ImportWarning: ImportWarning, IndentationError: IndentationError,
+    IndexError: IndexError, InterruptedError: InterruptedError,
+    IsADirectoryError: IsADirectoryError, KeyError: KeyError,
+    KeyboardInterrupt: KeyboardInterrupt, LookupError: LookupError, MemoryError: MemoryError,
+    ModuleNotFoundError: ModuleNotFoundError, NameError: NameError, 'None': 'None',
+    NotADirectoryError: NotADirectoryError, NotImplemented: NotImplemented,
+    NotImplementedError: NotImplementedError, OSError: OSError, OverflowError: OverflowError,
+    PendingDeprecationWarning: PendingDeprecationWarning, PermissionError: PermissionError,
+    ProcessLookupError: ProcessLookupError, PythonFinalizationError: PythonFinalizationError,
+    RecursionError: RecursionError, ReferenceError: ReferenceError,
+    ResourceWarning: ResourceWarning, RuntimeError: RuntimeError, RuntimeWarning: RuntimeWarning,
+    StopAsyncIteration: StopAsyncIteration, StopIteration: StopIteration,
+    SyntaxError: SyntaxError, SyntaxWarning: SyntaxWarning, SystemError: SystemError,
+    SystemExit: SystemExit, TabError: TabError, TimeoutError: TimeoutError, 'True': 'True',
+    TypeError: TypeError, UnboundLocalError: UnboundLocalError,
+    UnicodeDecodeError: UnicodeDecodeError, UnicodeEncodeError: UnicodeEncodeError,
+    UnicodeError: UnicodeError, UnicodeTranslateError: UnicodeTranslateError,
+    UnicodeWarning: UnicodeWarning, UserWarning: UserWarning, ValueError: ValueError,
+    Warning: Warning, ZeroDivisionError: ZeroDivisionError, abs: abs, aiter: aiter, all: all,
+    anext: anext, any: any, ascii: ascii, bin: bin, bool: bool, breakpoint: breakpoint,
+    bytearray: bytearray, bytes: bytes, callable: callable, chr: chr, classmethod: classmethod,
+    compile: compile, complex: complex, copyright: copyright, credits: credits, delattr: delattr,
+    dict: dict, dir: dir, divmod: divmod, enumerate: enumerate, eval: eval, exec: exec,
+    exit: exit, filter: filter, float: float, format: format, frozendict: frozendict,
+    frozenset: frozenset, getattr: getattr, globals: globals, hasattr: hasattr, hash: hash,
+    help: help, hex: hex, id: id, input: input, int: int, isinstance: isinstance,
+    issubclass: issubclass, iter: iter, len: len, license: license, list: list, locals: locals,
+    map: map, max: max, memoryview: memoryview, min: min, next: next, object: object, oct: oct,
+    open: open, ord: ord, pow: pow, print: print, property: property, quit: quit, range: range,
+    repr: repr, reversed: reversed, round: round, sentinel: sentinel, set: set, setattr: setattr,
+    slice: slice, sorted: sorted, staticmethod: staticmethod, str: str, sum: sum, super: super,
+    tuple: tuple, type: type, vars: vars, zip: zip, __import__: __import__}

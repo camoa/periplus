@@ -1,0 +1,73 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Classes. A class at module level is <module>.<name>; a class nested in a class or a function is
+# named under what holds it, <holder>.<name>, so two nested classes of one name, as two Meta, stay
+# two nodes. Its methods, named from the class the holder walk gives, start with the class's id.
+# The class is the holder of its body through body_child. class_decorated and
+# nested_class_decorated find the class again on its decorated_definition, so its decorators' uses
+# start at it. class_scope is the first holder rule on a class, so it and its nested twin carry the
+# class's own id.
+rules:
+- rule: class
+  reads: file
+  in: [python_source]
+  match: {declaration: class_definition, name_child: name, body_child: body, filetype: python, where: [{not_within: [class_definition, function_definition]}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: py.class}}]
+  confidence: declared
+- rule: class_module
+  reads: file
+  in: [python_source]
+  match: {declaration: class_definition, name_child: name, body_child: body, filetype: python, where: [{not_within: [class_definition, function_definition]}]}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: py_defined_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: nested_class
+  reads: file
+  in: [python_source]
+  match: {declaration: class_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition, function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.class}}]
+  confidence: declared
+- rule: nested_class_in
+  reads: file
+  in: [python_source]
+  match: {declaration: class_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition, function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: py_contains, from: enclosing_class, to: this_node}}]
+  confidence: declared
+- rule: nested_class_module
+  reads: file
+  in: [python_source]
+  match: {declaration: class_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition, function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: py_defined_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: class_decorated
+  reads: file
+  in: [python_source]
+  match: {declaration: decorated_definition, name_child: [definition, name], filetype: python, where: [{has_child: class_definition}, {not_within: [class_definition, function_definition]}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: py.class}}]
+  confidence: declared
+- rule: nested_class_decorated
+  reads: file
+  in: [python_source]
+  match: {declaration: decorated_definition, name_child: [definition, name], filetype: python, where: [{has_child: class_definition}, {within: [class_definition, function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.class}}]
+  confidence: declared
+- rule: class_scope
+  reads: file
+  in: [python_source]
+  match: {declaration: class_definition, name_child: name, body_child: body, filetype: python, where: [{not_within: [class_definition, function_definition]}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: py.class_scope}}]
+  confidence: declared
+- rule: nested_class_scope
+  reads: file
+  in: [python_source]
+  match: {declaration: class_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition, function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.class_scope}}]
+  confidence: declared

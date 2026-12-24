@@ -89,7 +89,7 @@ CALLER, RUN = F + "App\\caller", M + "App\\Main::run"
 MAKE = M + "App\\Lib\\Util::make"
 
 
-def _plant(root: Path, settings: str = "  - php_basic@0.5.0\n") -> list[str]:
+def _plant(root: Path, settings: str = "  - php_basic@0.5.1\n") -> list[str]:
     (root / ".periplus").mkdir(exist_ok=True)
     (root / ".periplus" / "settings.yml").write_text("periplus_version: 0\npacks:\n" + settings)
     (root / "src" / "App").mkdir(parents=True, exist_ok=True)
@@ -126,16 +126,18 @@ def _calls(document: dict[str, Any], kind: str = "calls") -> dict[tuple[str, str
 
 
 def test_plain_and_static_calls_give_a_calls_edge_by_exact_value(tmp_path: Path) -> None:
-    """Through an alias, a full name and a used class; a miss ends at an unresolved node that
-    keeps what was searched for; an unqualified miss and the function imported as h() end at the
-    global name; self::, static:: and $this-> end at the enclosing class's method."""
+    """Through an alias, a full name, a used class and a use function alias, h(); a miss ends at
+    an unresolved node that keeps what was searched for; an unqualified miss ends at the global
+    name; self::, static:: and $this-> end at the enclosing class's method."""
     lines = _plant(tmp_path)
     document, _ = _map(tmp_path)
     closure, method = _at(lines, r"        local\(\);")
     expected = {  # (from, to): (lines, searched_for when unresolved)
         (CALLER, F + "App\\local"): (_at(lines, r"    local\(\);") + [closure], None),
         (CALLER, F + "App\\Lib\\helper"): (
-            _at(lines, r"    L\\helper\(\);") + _at(lines, r"    \\App\\Lib\\helper\(\);"),
+            _at(lines, r"    L\\helper\(\);")
+            + _at(lines, r"    \\App\\Lib\\helper\(\);")
+            + _at(lines, r"    h\(\);"),
             None,
         ),
         (CALLER, MAKE): (_at(lines, r"    Util::make\(\);"), None),
@@ -144,7 +146,6 @@ def test_plain_and_static_calls_give_a_calls_edge_by_exact_value(tmp_path: Path)
             "Drupal::service",
         ),
         (CALLER, F + "missing"): (_at(lines, r"    missing\(\);"), "missing"),
-        (CALLER, F + "h"): (_at(lines, r"    h\(\);"), "h"),
         (RUN, F + "App\\local"): ([method], None),
         (RUN, M + "App\\Main::other"): (
             _at(lines, r"        \$this->other\(\);")
@@ -171,6 +172,8 @@ def test_plain_and_static_calls_give_a_calls_edge_by_exact_value(tmp_path: Path)
         confidence, count = "declared", 1
         if edge["to"] == M + "App\\Main::other":
             rules, confidence, count = {"calls_self_method", "calls_this_method"}, "inferred", 2
+        if edge["to"] == F + "App\\Lib\\helper" and edge["from"] == CALLER:
+            count = 2
         assert len(edge["provenance"]) == count, edge
         for provenance in edge["provenance"]:
             assert provenance["rule"] in rules, edge
@@ -221,7 +224,7 @@ def test_a_rutter_can_narrow_php_basics_source_and_read_an_extra_folder_by_its_o
 ) -> None:
     """The rule reads src and extra; the declaration rules read only src, so the call in extra
     is skipped and gets no phantom source node. The rule writes its end as to: {type: ...}."""
-    _plant(tmp_path)
+    lines = _plant(tmp_path)
     plain, _ = _map(tmp_path, "plain.json")
     pack = tmp_path / ".periplus" / "packs" / "calls@0.0.1"
     (pack / "rules").mkdir(parents=True)
@@ -241,7 +244,7 @@ def test_a_rutter_can_narrow_php_basics_source_and_read_an_extra_folder_by_its_o
         " where: [{name_matches: {child: function, pattern: '[^\\W\\d]\\w*'}}]}\n"
         "  emits:\n  - edge:\n      kind: calls_planted\n      from: enclosing_declaration\n"
         "      to: {type: php.function, fallback: [as_written], on_miss: unresolved,"
-        " on_miss_name: fallback}\n  confidence: declared\n"
+        " on_miss_name: fallback, imports_table: function}\n  confidence: declared\n"
     )
     (tmp_path / "extra" / "Side.php").write_text("<?php\n\nfunction side()\n{\n    local();\n}\n")
     document, report = _map(tmp_path, "planted.json")
@@ -249,8 +252,10 @@ def test_a_rutter_can_narrow_php_basics_source_and_read_an_extra_folder_by_its_o
         (e["from"], e["to"]): sorted(loc["line"] for loc in e["locations"])
         for e in plain["edges"]
         if e["kind"] == "calls"
-        and e["provenance"][0]["rule"] == "calls_function"
+        and [p["rule"] for p in e["provenance"]] == ["calls_function"]
     }
+    # h() shares its edge with the two qualified calls, which calls_qualified_function reads.
+    want[(CALLER, F + "App\\Lib\\helper")] = _at(lines, r"    h\(\);")
     assert _calls(document, "calls_planted") == want
     nodes = {n["id"]: n for n in document["nodes"]}
     assert nodes["php.function::missing"]["type"] == "php.function"
@@ -284,7 +289,7 @@ def test_functions_php_reports_as_internal_make_no_node_and_a_declared_function_
 ) -> None:
     (tmp_path / ".periplus").mkdir()
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - php_basic@0.5.0\n"
+        "periplus_version: 0\npacks:\n  - php_basic@0.5.1\n"
     )
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "Main.php").write_text(BUILTINS)
@@ -326,7 +331,7 @@ def test_a_grouped_use_binds_each_class_member_and_no_function_or_const(tmp_path
     bind no class name, so f::m() stays in the file's namespace."""
     (tmp_path / ".periplus").mkdir()
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - php_basic@0.5.0\n"
+        "periplus_version: 0\npacks:\n  - php_basic@0.5.1\n"
     )
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "User.php").write_text(GROUPED)

@@ -1,0 +1,193 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Imports, read as text. Each statement binds names in its module, as a py.binding node
+# <module>:<name> with a py_binds edge to what the name means, which the map rules in uses/ read;
+# and gives the module a py_imports edge to the module it names. A binding holds for the whole
+# module, wherever the statement stands, inside a function or an if block too.
+#
+# import a.b binds a to a; import a.b as c binds c to a.b. The pair value picks the target: the
+# name before as, else the bound first segment.
+rules:
+- rule: import_binding
+  reads: file
+  in: [python_source]
+  match: &import {file: '**', filetype: python_text, text: '(?m)^[ \t]*import[ \t]+(?<names>[A-Za-z_][^\n#;\\]*)', split: {group: names, on: ',', item: '[ \t]*(?<item>[A-Za-z_][\w.]*(?:[ \t]+as[ \t]+[A-Za-z_]\w*)?)[ \t]*'}}
+  values: &import_values
+    bound: {from: {capture: item}, normalize: [{replace: '^[\w.]+[ \t]+as[ \t]+', with: ''}, {replace: '\..*$', with: ''}]}
+    target: {template: '{item}={bound}', normalize: [{replace: '[ \t]+as[ \t]+\w+=\w+$', with: ''}, {replace: '^[\w.]+=', with: ''}]}
+    imported: {from: {capture: item}, normalize: [{replace: '[ \t]+as[ \t]+\w+$', with: ''}]}
+  id: {template: '{module}:{bound}'}
+  emits: [{node: {type: py.binding}}]
+  confidence: declared
+- rule: import_binds
+  reads: file
+  in: [python_source]
+  match: *import
+  values: *import_values
+  id: {template: '{module}:{bound}'}
+  emits: [{edge: {kind: py_binds, from: this_node, to: {template: '{target}', types: [py.external, py.module], on_miss: unresolved}}}]
+  confidence: declared
+- rule: import_module
+  reads: file
+  in: [python_source]
+  match: *import
+  values: *import_values
+  id: {template: '{module}'}
+  emits: [{edge: {kind: py_imports, from: this_node, to: {template: '{imported}', types: [py.external, py.module], on_miss: unresolved}}}]
+  confidence: declared
+
+# from a.b import c, d as e binds c to a.b.c and e to a.b.d, on one line, in parentheses over
+# several, or over lines a backslash continues. from a.b import * binds nothing.
+- rule: from_import_binding
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<src>[A-Za-z_][\w.]*)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  values:
+    bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
+    orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
+    target: {template: '{src}.{orig}'}
+  id: {template: '{module}:{bound}'}
+  emits: [{node: {type: py.binding}}]
+  confidence: declared
+- rule: from_import_binds
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<src>[A-Za-z_][\w.]*)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  values:
+    bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
+    orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
+    target: {template: '{src}.{orig}'}
+  id: {template: '{module}:{bound}'}
+  emits: [{edge: {kind: py_binds, from: this_node, to: {template: '{target}', types: [py.external, py.class, py.module, py.function, py.variable], on_miss: unresolved}}}]
+  confidence: declared
+- rule: from_import_module
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<src>[A-Za-z_][\w.]*)[ \t]+import\b'}
+  values:
+    imported: {template: '{src}'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: py_imports, from: this_node, to: {template: '{imported}', types: [py.external, py.module], on_miss: unresolved}}}]
+  confidence: declared
+
+# from .m import c binds c to <package>.m.c, and from . import m binds m to <package>.m.
+- rule: from_here_binding
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  values:
+    bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
+    orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
+    target: {template: '{package}{rel}.{orig}', normalize: [{replace: '\.{2,}', with: '.'}]}
+  id: {template: '{module}:{bound}'}
+  emits: [{node: {type: py.binding}}]
+  confidence: declared
+- rule: from_here_binds
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  values:
+    bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
+    orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
+    target: {template: '{package}{rel}.{orig}', normalize: [{replace: '\.{2,}', with: '.'}]}
+  id: {template: '{module}:{bound}'}
+  emits: [{edge: {kind: py_binds, from: this_node, to: {template: '{target}', types: [py.external, py.class, py.module, py.function, py.variable], on_miss: unresolved}}}]
+  confidence: declared
+- rule: from_here_module
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.[A-Za-z_][\w.]*)[ \t]+import\b'}
+  values:
+    imported: {template: '{package}{rel}'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: py_imports, from: this_node, to: {template: '{imported}', types: [py.external, py.module], on_miss: unresolved}}}]
+  confidence: declared
+# from . import x imports the package; in its own __init__.py that is the module, so no edge.
+- rule: from_here_package
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+\.[ \t]+import\b'}
+  values:
+    imported: {template: '{plain_package}'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: py_imports, from: this_node, to: {template: '{imported}', types: [py.external, py.module], on_miss: unresolved}}}]
+  confidence: declared
+
+# from ..m import c starts from the package above, and from ...m import c from the one above it.
+- rule: from_parent_binding
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  values:
+    bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
+    orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
+    target: {template: '{package_up}{rel}.{orig}', normalize: [{replace: '\.{2,}', with: '.'}]}
+  id: {template: '{module}:{bound}'}
+  emits: [{node: {type: py.binding}}]
+  confidence: declared
+- rule: from_parent_binds
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  values:
+    bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
+    orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
+    target: {template: '{package_up}{rel}.{orig}', normalize: [{replace: '\.{2,}', with: '.'}]}
+  id: {template: '{module}:{bound}'}
+  emits: [{edge: {kind: py_binds, from: this_node, to: {template: '{target}', types: [py.external, py.class, py.module, py.function, py.variable], on_miss: unresolved}}}]
+  confidence: declared
+- rule: from_parent_module
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import\b'}
+  values:
+    imported: {template: '{package_up}{rel}', normalize: [{replace: '\.{2,}', with: '.'}, {replace: '\.$', with: ''}]}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: py_imports, from: this_node, to: {template: '{imported}', types: [py.external, py.module], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: from_grandparent_binding
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  values:
+    bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
+    orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
+    target: {template: '{package_up2}{rel}.{orig}', normalize: [{replace: '\.{2,}', with: '.'}]}
+  id: {template: '{module}:{bound}'}
+  emits: [{node: {type: py.binding}}]
+  confidence: declared
+- rule: from_grandparent_binds
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  values:
+    bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
+    orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
+    target: {template: '{package_up2}{rel}.{orig}', normalize: [{replace: '\.{2,}', with: '.'}]}
+  id: {template: '{module}:{bound}'}
+  emits: [{edge: {kind: py_binds, from: this_node, to: {template: '{target}', types: [py.external, py.class, py.module, py.function, py.variable], on_miss: unresolved}}}]
+  confidence: declared
+- rule: from_grandparent_module
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import\b'}
+  values:
+    imported: {template: '{package_up2}{rel}', normalize: [{replace: '\.{2,}', with: '.'}, {replace: '\.$', with: ''}]}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: py_imports, from: this_node, to: {template: '{imported}', types: [py.external, py.module], on_miss: unresolved}}}]
+  confidence: declared
+
+# A name an import binds to a mapped module, as from . import cli or from a import b where a/b.py
+# is mapped, gives the importing module a py_imports edge to that module too.
+- rule: imports_bound_module
+  reads: map
+  match:
+    node_type: py.module
+    follow:
+    - {incoming_edge: py_binds}
+    - {place: edge}
+    - {id_matches: '^py\.binding::(?<importer>[^:]+):'}
+    - {node: 'py::{importer}'}
+  emits: [{edge: {kind: py_imports, from: matched_node, to: this_node}}]
+  confidence: inferred

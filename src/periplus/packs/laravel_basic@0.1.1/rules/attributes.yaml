@@ -1,0 +1,85 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The PHP attributes Laravel reads, read from the parse tree. The attribute's name is resolved
+# through the file's use statements and tested against a table in pack.yaml, so a project's own
+# attribute of the same short name gives nothing.
+# - An Eloquent class attribute on a model, #[ObservedBy(X::class)], #[UseEloquentBuilder(X::class)]
+#   and the others of laravel_eloquent_class_attributes: an edge from the class to X, with the
+#   attribute's name. A list, #[ObservedBy([A::class, B::class])], gives no edge and goes under
+#   skipped.
+# - The container attribute #[Config('x.y')] on a parameter: a reads_config edge from the method
+#   to the key x.y, unresolved when no config file declares it.
+
+edge_kinds:
+- kind: laravel_eloquent_uses
+  cause: from
+  description: "the model names that class in an Eloquent attribute, such as #[ObservedBy(X::class)] for its observer or #[UseEloquentBuilder(X::class)] for its query builder"
+  from: php.class_like
+  to: php.class_like
+
+edge_attributes:
+- name: eloquent_attribute
+  on: [laravel_eloquent_uses]
+  description: "the Eloquent attribute that names the class, such as ObservedBy or UseEloquentBuilder"
+
+rules:
+
+- rule: eloquent_class_attribute
+  reads: file
+  in: [source]
+  match:
+    reference: attribute
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<attr>\w+)'
+    - &eloquent_attribute {in_table: {table: laravel_eloquent_class_attributes, fill: qualified_name}}
+  emits: &eloquent_edge
+  - edge:
+      kind: laravel_eloquent_uses
+      from: enclosing_declaration
+      to: {from: {argument: 0, qualified: true}, types: [php.class_like], on_miss: unresolved}
+      attributes: {eloquent_attribute: {template: '{attr}'}}
+  confidence: declared
+
+# The same attribute written with its namespace, #[\Illuminate\Database\Eloquent\Attributes\ObservedBy(X::class)].
+- rule: eloquent_class_attribute_qualified
+  reads: file
+  in: [source]
+  match:
+    reference: attribute
+    name_child: qualified_name
+    filetype: php
+    where:
+    - name_matches: {child: qualified_name, pattern: '(?:\\?\w+\\)*(?<attr>\w+)'}
+    - *eloquent_attribute
+  emits: *eloquent_edge
+  confidence: declared
+
+- rule: config_attribute
+  reads: file
+  in: [source]
+  match:
+    reference: attribute
+    name_child: name
+    filetype: php
+    where:
+    - &config_attribute {in_table: {table: laravel_config_attributes, fill: qualified_name}}
+  emits: &config_edge
+  - edge:
+      kind: reads_config
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [laravel.config_key], on_miss: unresolved}
+  confidence: declared
+
+- rule: config_attribute_qualified
+  reads: file
+  in: [source]
+  match:
+    reference: attribute
+    name_child: qualified_name
+    filetype: php
+    where:
+    - *config_attribute
+  emits: *config_edge
+  confidence: declared

@@ -77,6 +77,9 @@ Before you write a workaround, check whether one of these abilities states the s
 - Code nested in a method, or in a class with no name, mapped under the node its holder made:
   a holder rule whose id names `enclosing_type` hands that id on
   ([Code nested in a method or in a nameless holder](rutter-author-guide-abilities.md#code-nested-in-a-method-or-in-a-nameless-holder)).
+- Two imports of one short name in separate tables, as PHP's `use function`: `bind.table` on an
+  imports entry, and `imports_table` on the end that reads it
+  ([Named import tables](rutter-author-guide-imports.md#named-import-tables)).
 - A match that is not the rule's business, such as a call in a closure or in an attribute:
   `within` or `not_within`, on a declaration or a reference rule; an entry
   `{type, field}` tells the left side of an assignment from the right. `direct: true` asks that
