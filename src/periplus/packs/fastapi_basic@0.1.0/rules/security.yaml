@@ -1,0 +1,51 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Security schemes. A module variable assigned a call to one of FastAPI's security scheme classes,
+# api_key = APIKeyHeader(name='X-API-KEY') or oauth2 = OAuth2PasswordBearer(tokenUrl='token'),
+# bound by an import from fastapi.security or written through it, as security.HTTPBearer(), is a
+# fastapi.security_scheme: APIKeyCookie, APIKeyHeader, APIKeyQuery, HTTPBasic, HTTPBearer,
+# HTTPDigest, OAuth2, OAuth2AuthorizationCodeBearer, OAuth2PasswordBearer and OpenIdConnect. The
+# endpoints and dependencies that need it reach it by fastapi_depends_on.
+node_types:
+
+- name: fastapi.security_scheme
+  description: "a security scheme: a module variable holding an API key, HTTP, OAuth2 or OpenID Connect scheme of fastapi.security"
+  parent: py.variable
+
+rules:
+
+- rule: security_scheme
+  reads: map
+  match:
+    node_type: py.variable
+    where: [&me {id_matches: '^py\.variable::(?<fq>.+)$'}]
+    follow:
+    - &defined_in {edge: py_defined_in}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: 'py.variable::{fq}'}
+    - &instance {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - &binding {node: 'py.binding::{mod}:{head}'}
+    - &binds {edge: py_binds}
+    - {id_matches: '^py::fastapi\.security(?:\.[a-z_]+)?\.(?:APIKeyCookie|APIKeyHeader|APIKeyQuery|HTTPBasic|HTTPBearer|HTTPDigest|OAuth2|OAuth2AuthorizationCodeBearer|OAuth2PasswordBearer|OpenIdConnect)$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: fastapi.security_scheme}}]
+  confidence: inferred
+
+- rule: security_scheme_dotted
+  reads: map
+  match:
+    node_type: py.variable
+    where: [*me]
+    follow:
+    - *defined_in
+    - *module
+    - *back
+    - *instance
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)\.(?:APIKeyCookie|APIKeyHeader|APIKeyQuery|HTTPBasic|HTTPBearer|HTTPDigest|OAuth2|OAuth2AuthorizationCodeBearer|OAuth2PasswordBearer|OpenIdConnect)$'}
+    - *binding
+    - *binds
+    - {id_matches: '^py::fastapi\.security(?:\.[a-z_]+)?$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: fastapi.security_scheme}}]
+  confidence: inferred

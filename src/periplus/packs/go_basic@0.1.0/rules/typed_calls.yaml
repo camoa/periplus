@@ -1,0 +1,83 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method call x.M() on a value whose type a rule found: a field of the receiver, h.store.Save()
+# (field_calls.yaml), a parameter or a local, st.Load() (local_calls.yaml), or a package-level
+# variable, config.Opts.Port() (var_calls.yaml). Each is a go.typed_call node at the call, with a
+# go_typed_call_in edge to the function or method around it, and a map rule of its file gives it a
+# go_value_type edge to the value's type, a go.value_type that a file rule declares where the type
+# is written. A map rule walks no end another map rule left unresolved, so each go.value_type is a
+# file rule's node. The joins below run a pass later, once every embedding is
+# joined, and give the function a go_calls edge, inferred:
+# - to M on the type, or on the nearest struct it embeds that declares M, when the map holds it;
+# - to the interface method M, mapped or unresolved, when the type is a mapped interface;
+# - to an unresolved <type>.M when the map holds no type of that name, as for a type of the
+#   standard library.
+# A mapped type on which no method M is found, as one promoted from a type outside the map, gives
+# no edge.
+node_types:
+- name: go.typed_call
+  description: "internal: a method call on a value whose type a rule reads; no node has this type itself"
+  id_namespace: go.typed_call
+  internal: true
+- name: go.value_type
+  description: "internal: the type of the value a method is called on, by its full name"
+  id_namespace: go.value_type
+  internal: true
+
+edge_kinds:
+- kind: go_typed_call_in
+  cause: none
+  description: "internal step: the method call is written in that function or method, or in the value of that package-level variable"
+  from: go.typed_call
+  to: [go.function, go.method, go.var]
+- kind: go_value_type
+  cause: none
+  description: "internal step: the value the method is called on has that type"
+  from: [go.value_call, go.var_call, go.package_var_call, go.field_call]
+  to: go.value_type
+
+rules:
+- rule: typed_calls
+  reads: map
+  match:
+    node_type: go.typed_call
+    where: [{id_matches: '^(?<site>go\.\w+::[^|]+\|.*\.(?<method>\w+))$'}]
+    follow:
+    - edge: go_value_type
+    - id_matches: '^go\.value_type::(?<declarer>(?<type>.+))$'
+    - try:
+      - node: 'go.struct::{type}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<declarer>.+)$'
+      - node: 'go.method::{declarer}.{method}'
+    - node: 'go.method::{declarer}.{method}'
+    - node: '{site}'
+    - edge: go_typed_call_in
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{declarer}.{method}', types: [go.method]}}}]
+  confidence: inferred
+- rule: typed_interface_calls
+  reads: map
+  match:
+    node_type: go.typed_call
+    where: [{id_matches: '^(?<site>go\.\w+::[^|]+\|.*\.(?<method>\w+))$'}]
+    follow:
+    - edge: go_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - node: 'go.interface::{type}'
+    - node: '{site}'
+    - edge: go_typed_call_in
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{type}.{method}', types: [go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: typed_unmapped_calls
+  reads: map
+  match:
+    node_type: go.typed_call
+    where: [{id_matches: '^(?<site>go\.\w+::[^|]+\|.*\.(?<method>\w+))$'}]
+    follow:
+    - edge: go_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - node: '{site}'
+    - edge: go_typed_call_in
+    unless_matched: [[{node: 'go.struct::{type}'}], [{node: 'go.type::{type}'}], [{node: 'go.interface::{type}'}], [{node: 'go.alias::{type}'}]]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{type}.{method}', types: [go.method], on_miss: unresolved}}}]
+  confidence: inferred

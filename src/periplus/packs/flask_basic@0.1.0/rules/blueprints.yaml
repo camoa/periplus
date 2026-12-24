@@ -6,14 +6,19 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # the call at the start of a line holds it. register_blueprint(bp, ...) gives flask_registers from
 # the function or module that calls it to the blueprint the name holds, through the module's
 # imports, as bp, auth_bp after from app.auth import bp as auth_bp, or auth.bp after from . import
-# auth, with its url_prefix= when given as a string; on_miss unresolved where no file defines the
-# name.
+# auth, with its url_prefix= when given as a string, and with none when the call computes it, as
+# url_prefix=app.config['PREFIX']; on_miss unresolved where no file defines the name.
 node_types:
 
 - name: flask.blueprint
   description: "a blueprint, Blueprint('name', __name__), named by its name, the prefix of its endpoints"
   parent: flask.scaffold
   id_namespace: flask.blueprint
+
+- name: flask.local_holder
+  description: "internal: a name a function assigns Blueprint(...) to, <name>|<blueprint>"
+  id_namespace: flask.local_holder
+  internal: true
 
 - name: flask.registration_ref
   description: "internal: a register_blueprint(bp, ...) call as written, <name>|<url_prefix>, joined by the map rules below"
@@ -34,6 +39,12 @@ edge_kinds:
   from: [py.module, py.function, py.method]
   to: flask.blueprint
 
+- kind: flask_assigns_blueprint
+  cause: from
+  description: "internal step: the function assigns that blueprint to a name of its own"
+  from: [py.function, py.method]
+  to: flask.local_holder
+
 - kind: flask_names_registration
   cause: from
   description: "internal step: the code registers the blueprint written so"
@@ -41,7 +52,7 @@ edge_kinds:
   to: flask.registration_ref
 
 edge_attributes:
-- {name: flask_url_prefix, on: [flask_registers], description: "the url_prefix= register_blueprint() gives; the edge has none when the call gives none"}
+- {name: flask_url_prefix, on: [flask_registers], description: "the url_prefix= register_blueprint() gives; the edge has none when the call gives none or computes it"}
 
 attributes:
 - {name: flask_url_prefix, on: [flask.blueprint], description: "the url_prefix= the Blueprint() call gives"}
@@ -75,6 +86,24 @@ rules:
   match: {file: '**', filetype: python_text, text: '(?m)^(?<var>[A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=[ \t]*(?:flask\.)?(?:blueprints\.)?Blueprint\(\s*[rR]?["''](?<name>[A-Za-z_][\w-]*)["'']'}
   id: {template: '{module}.{var}'}
   emits: [{edge: {kind: flask_holds, from: this_node, to: {template: '{name}', types: [flask.blueprint]}}}]
+  confidence: declared
+
+# A name a function assigns the call, user = Blueprint('user', __name__) in a factory: an
+# internal edge from the function to <name>|<blueprint>, which the joins read as they read a
+# module variable that holds a blueprint.
+- rule: blueprint_in_function
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {within: [function_definition]}
+    - {not_within: [class_definition]}
+    - {name_matches: {child: left, pattern: '(?<var>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: right, pattern: '(?s)(?:flask\.)?(?:blueprints\.)?Blueprint\(\s*[rR]?["''](?<name>[A-Za-z_][\w-]*)["''].*'}}
+  emits: [{edge: {kind: flask_assigns_blueprint, from: enclosing_declaration, to: {template: '{var}|{name}', types: [flask.local_holder]}}}]
   confidence: declared
 
 # A keyword of the Blueprint(...) call around it, one rule per keyword; outside such a call the id
@@ -167,6 +196,20 @@ rules:
     - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)*register_blueprint'}}
     - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<bp>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,.*\burl_prefix\s*=\s*[rR]?["''](?<prefix>[^"''\\\n]*)["''].*'}}
   emits: [{edge: {kind: flask_names_registration, from: enclosing_declaration, to: {template: '{bp}|{prefix}', types: [flask.registration_ref]}}}]
+  confidence: declared
+
+# A url_prefix= the call computes joins as a call with none.
+- rule: registration_computed_prefix
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)*register_blueprint'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<bp>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,.*\burl_prefix\s*=\s*(?![rR]?["''\s]).*'}}
+  emits: [{edge: {kind: flask_names_registration, from: enclosing_declaration, to: {template: '{bp}|', types: [flask.registration_ref]}}}]
   confidence: declared
 
 # The joins. The registering code's module is the one its py_defined_in edge reaches, or itself.
@@ -289,5 +332,38 @@ rules:
     - {id_matches: '^flask\.blueprint::'}
     unless_matched:
     - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_registers, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# A blueprint the registering function holds in a name it assigns.
+- rule: registers_function_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_names_registration}
+    - {place: edge}
+    - {id_matches: '^flask\.registration_ref::(?<head>[A-Za-z_]\w*)\|(?<prefix>.+)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_assigns_blueprint}
+    - {id_matches: '^flask\.local_holder::{head}\|(?<bp>.+)$'}
+    - {node: 'flask.blueprint::{bp}'}
+  emits: [{edge: {kind: flask_registers, from: this_node, to: matched_node, attributes: {flask_url_prefix: {template: '{prefix}'}}}}]
+  confidence: inferred
+
+- rule: registers_function_local_bare
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_names_registration}
+    - {place: edge}
+    - {id_matches: '^flask\.registration_ref::(?<head>[A-Za-z_]\w*)\|$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_assigns_blueprint}
+    - {id_matches: '^flask\.local_holder::{head}\|(?<bp>.+)$'}
+    - {node: 'flask.blueprint::{bp}'}
   emits: [{edge: {kind: flask_registers, from: this_node, to: matched_node}}]
   confidence: inferred

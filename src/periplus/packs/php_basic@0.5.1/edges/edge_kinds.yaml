@@ -13,18 +13,18 @@ edge_kinds:
   to: php.class_like
 
 - kind: implements
-  description: "the class or enum names that interface in its implements clause"
+  description: "the class or enum names that interface in its implements clause, or a second name class_alias() gives one"
   from: [php.class, php.enum]
-  to: php.interface
+  to: [php.interface, php.class_alias]
   # realizes: the from end is a concrete form of the to end; a walk that reaches the to end
   # adds the from ends at the same hop.
   realizes: true
 
 - kind: mixes_in
   cause: none
-  description: "the class or trait uses that trait with a use statement in its body"
+  description: "the class or trait uses that trait with a use statement in its body, or a second name class_alias() gives one"
   from: php.class_like
-  to: php.trait
+  to: [php.trait, php.class_alias]
 
 - kind: contains
   cause: none

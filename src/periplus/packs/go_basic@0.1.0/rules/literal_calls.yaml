@@ -1,0 +1,64 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method call on a parameter of a function literal, ctx.Request() in
+# return func(ctx echo.Context) error {...}. The parameter is a go.local of the function or method
+# around the literal, or of the package-level variable whose value holds it, as the calls in a
+# literal count for that holder, and the call a
+# go.value_call there; the joins of local_calls.yaml and typed_calls.yaml give it its edge. A name
+# the function gives a second type, as a literal parameter and a function parameter of one name
+# with two types, gives no edge.
+rules:
+- rule: literal_parameter
+  reads: file
+  in: [go_source]
+  match: &literal_parameter
+    declaration: parameter_declaration
+    name_child: name
+    filetype: go
+    where:
+    - within: [{type: func_literal, field: parameters}]
+    - within: [function_declaration, method_declaration, var_spec]
+    - name_matches: {child: type, pattern: '\*?(?!(?:bool|byte|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|any|comparable)(?:\[|$))(?<tname>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)?(?:\[[^\]]*\])?'}
+    - not_within: [{type: function_declaration, field: body, with: {field: type_parameters, text: '(?s).*(?<!\w){tname}(?!\w).*'}}]
+    each: {child: name, of: [identifier], pattern: '(?!_$)(?<local>\w+)'}
+  id: &local_id {from: [go_file, {qualified: type}], template: '{go_file}:{line}|{local}|{type}'}
+  emits: [{node: {type: go.local}}]
+  confidence: declared
+- rule: literal_parameter_type
+  reads: file
+  in: [go_source]
+  match: *literal_parameter
+  id: {from: [pkg, {qualified: type}], template: '{pkg}|{type}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: go.value_type}}]
+  confidence: declared
+- rule: literal_parameter_in
+  reads: file
+  in: [go_source]
+  match: *literal_parameter
+  id: *local_id
+  emits: [{edge: {kind: go_local_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# x.M() inside a literal whose parameters name x, which value_call leaves out.
+- rule: literal_value_call
+  reads: file
+  in: [go_source]
+  match: &literal_value_call
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?<variable>[A-Za-z_]\w*)\.[A-Za-z_]\w*'
+    - within: [function_declaration, method_declaration, var_spec]
+    - within: [{type: func_literal, field: body, with: {field: parameters, text: '(?s)\((?:.*,)?\s*{variable}[\s,].*'}}]
+    - not_within: [{type: short_var_declaration, field: right, with: {field: left, text: '(?s)(?:.*,)?\s*{variable}\s*(?:,.*)?'}}]
+  id: &value_call_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: go.value_call}}]
+  confidence: declared
+- rule: literal_value_call_in
+  reads: file
+  in: [go_source]
+  match: *literal_value_call
+  id: *value_call_id
+  emits: [{edge: {kind: go_typed_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared

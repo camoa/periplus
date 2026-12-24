@@ -44,7 +44,7 @@ edge_kinds:
   cause: from
   description: "the server is served by that handler: what its handler argument or Handler field names, and for a middleware call, as logging(mux), the handler it wraps too"
   from: nethttp.handler_site
-  to: [go.function, go.method, go.struct, go.type, go.var, go.func_literal, nethttp.mux]
+  to: [go.function, go.method, go.struct, go.type, go.var, go.func_literal, go.func_value, nethttp.mux]
 - kind: nethttp_handler_function
   cause: from
   description: "the server is served by the package-level function its handler is written as, by name; unresolved when the package declares none"
@@ -54,7 +54,7 @@ edge_kinds:
   cause: from
   description: "the route is served by that handler: what its registration names, and for a middleware call, as logging(mux), the handler it wraps too"
   from: nethttp.route
-  to: [go.function, go.method, go.struct, go.type, go.var, go.func_literal, nethttp.mux]
+  to: [go.function, go.method, go.struct, go.type, go.var, go.func_literal, go.func_value, nethttp.mux]
 - kind: nethttp_value_of
   cause: none
   description: "internal step: the name or x.m is written at that site"
@@ -513,18 +513,19 @@ rules:
   emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
   confidence: inferred
 
-# A route is served by what its registration names.
+# A route is served by what its registration names, at that registration's line. The edge joins
+# the route to a handler another rule found, so it is inferred.
 - rule: route_handler
   reads: map
   match:
     node_type: nethttp.route
-    follow: [{edge: nethttp_registered_at}, {edge: nethttp_handler}]
+    follow: [{edge: nethttp_registered_at}, {place: edge}, {edge: nethttp_handler}]
   emits: [{edge: {kind: nethttp_routes_to, from: this_node, to: matched_node}}]
-  confidence: declared
+  confidence: inferred
 - rule: route_handler_function
   reads: map
   match:
     node_type: nethttp.route
-    follow: [{edge: nethttp_registered_at}, {edge: nethttp_handler_function}]
+    follow: [{edge: nethttp_registered_at}, {place: edge}, {edge: nethttp_handler_function}]
   emits: [{edge: {kind: nethttp_routes_to, from: this_node, to: matched_node}}]
   confidence: inferred

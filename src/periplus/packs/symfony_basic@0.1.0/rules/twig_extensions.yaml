@@ -9,14 +9,35 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # $this->method(...), and an attribute's method, are an edge to that method of the class.
 # [Runtime::class, 'method'] is an edge to the runtime class's method, the class read through the
 # file's use statements, else taken as written. A closure, a string callable such as 'strtoupper',
-# or a name built at run time gives no edge. Calls of these names from templates are not mapped.
+# or a name built at run time gives no edge.
+#
+# A template that calls one of these functions, name(, or filters through one, |name, gets an edge
+# to it at the line of the use, inferred from the name. Each use is first kept as an internal
+# node named function|name or filter|name; the map rule joins it only to a callable the code
+# provides, so Twig's own functions and filters, and a name( in the template's HTML or script,
+# give nothing. A test, is name, and a callable named in a variable are not read.
 
 node_types:
 - name: symfony.twig_callable
   description: "A Twig function, filter or test the code provides, named function|name, filter|name or test|name"
   id_namespace: symfony.twig_callable
 
+- name: symfony.twig_name
+  description: "Internal: a Twig function or filter a template uses, named function|name or filter|name, which a map rule joins to the callable the code provides"
+  id_namespace: symfony.twig_name
+  internal: true
+
 edge_kinds:
+- kind: symfony_template_names_callable
+  cause: from
+  description: "internal step: the template uses a Twig function or filter by that name"
+  from: symfony.template
+  to: symfony.twig_name
+- kind: symfony_template_calls
+  cause: from
+  description: "the template calls that Twig function or filters through that filter, which an extension of the code provides"
+  from: symfony.template
+  to: symfony.twig_callable
 - kind: symfony_twig_callable_method
   cause: to
   description: "the Twig function, filter or test runs that method when a template calls it"
@@ -112,3 +133,35 @@ rules:
   - edge: {kind: symfony_twig_callable_method, from: this_node, to: {template: '{meth}', types: [php.method], on_miss: unresolved}}
   confidence: declared
 
+
+- rule: template_names_function
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '(?<![\w.$>|-])(?<name>[A-Za-z_]\w*)\s*\('
+  id: {template: '{symfony_template}'}
+  emits:
+  - edge: {kind: symfony_template_names_callable, from: this_node, to: {template: 'function|{name}'}}
+  confidence: declared
+
+- rule: template_names_filter
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '(?<!\|)\|\s*(?<name>[A-Za-z_]\w*)'
+  id: {template: '{symfony_template}'}
+  emits:
+  - edge: {kind: symfony_template_names_callable, from: this_node, to: {template: 'filter|{name}'}}
+  confidence: declared
+
+- rule: template_calls_callable
+  reads: map
+  match:
+    node_type: symfony.template
+    follow: [{edge: symfony_template_names_callable}, {place: edge}, {id_matches: '^symfony\.twig_name::(?<callable>.+)$'}, {node: 'symfony.twig_callable::{callable}'}]
+  emits: [{edge: {kind: symfony_template_calls, from: this_node, to: matched_node}}]
+  confidence: inferred

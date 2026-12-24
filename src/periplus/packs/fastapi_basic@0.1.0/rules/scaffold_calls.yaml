@@ -1,0 +1,87 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method called on an application or router a function assigns or takes as a parameter,
+# app.add_middleware() or router.get(), where python_basic reads no local: py_calls to that
+# method of FastAPI or APIRouter, as fastapi.FastAPI.add_middleware, a boundary node where the
+# boundary block lists it and unresolved where it does not. One on a module variable is
+# python_basic's.
+rules:
+
+- rule: calls_on_app
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &scope {id_matches: '^py::(?<scope>.+)$'}
+    - {edge: py_defined_in}
+    - &back {node: 'py::{scope}'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - &call {id_matches: '^py\.call_site::[^:]+:(?<v>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'fastapi.scaffold::{scope}.{v}'}
+    - *back
+    - {edge: fastapi_assigns_app}
+    - {id_matches: '^fastapi\.app_mark::{v}$'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: 'fastapi.FastAPI.{m}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: calls_on_router
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *scope
+    - {edge: py_defined_in}
+    - *back
+    - {edge: py_makes_call}
+    - {place: edge}
+    - *call
+    - {node: 'fastapi.scaffold::{scope}.{v}'}
+    unless_matched:
+    - [*back, {edge: fastapi_assigns_app}, {id_matches: '^fastapi\.app_mark::{v}$'}]
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: 'fastapi.APIRouter.{m}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+
+# A function nested in the one that holds the object, as a path operation's decorator in an
+# application factory, @app.get() in create_app(), when the nested function holds none of that
+# name itself.
+- rule: calls_on_enclosing_app
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &nested {id_matches: '^py::(?<scope>(?<outer>.+)\.[A-Za-z_]\w*)$'}
+    - {edge: py_defined_in}
+    - *back
+    - {edge: py_makes_call}
+    - {place: edge}
+    - *call
+    - {not: [{node: 'fastapi.scaffold::{scope}.{v}'}]}
+    - {node: 'fastapi.scaffold::{outer}.{v}'}
+    - {node: 'py::{outer}'}
+    - {edge: py_defined_in}
+    - {node: 'py::{outer}'}
+    - {edge: fastapi_assigns_app}
+    - {id_matches: '^fastapi\.app_mark::{v}$'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: 'fastapi.FastAPI.{m}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: calls_on_enclosing_router
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *nested
+    - {edge: py_defined_in}
+    - *back
+    - {edge: py_makes_call}
+    - {place: edge}
+    - *call
+    - {not: [{node: 'fastapi.scaffold::{scope}.{v}'}]}
+    - {node: 'fastapi.scaffold::{outer}.{v}'}
+    - {node: 'py::{outer}'}
+    - {edge: py_defined_in}
+    unless_matched:
+    - [{node: 'py::{outer}'}, {edge: fastapi_assigns_app}, {id_matches: '^fastapi\.app_mark::{v}$'}]
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: 'fastapi.APIRouter.{m}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred

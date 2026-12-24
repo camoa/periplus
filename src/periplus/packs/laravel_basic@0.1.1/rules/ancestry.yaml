@@ -1,0 +1,109 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A class typed by what it descends from, read in the map, wherever its file sits: a class whose
+# extends line, through the mapped classes above it, reaches Laravel's Illuminate\Routing\Controller
+# is a controller, one that reaches Eloquent's Model, Pivot, MorphPivot or the Foundation User is a
+# model, Mailable a mailable, Notification a notification (rules/notifications.yaml), Factory a
+# factory and Seeder a seeder (rules/factories.yaml), ServiceProvider a provider and FormRequest a
+# form request; a class that uses the Illuminate\Foundation\Bus\Dispatchable trait is a job. Each
+# gets the node of its role, the same one the folder rules give, with an implemented_by edge to
+# its class. Inferred: the base class is the convention. A chain that passes through a class the
+# map does not hold stops there.
+
+rules:
+
+- rule: controller_by_ancestry
+  reads: map
+  match: &controller
+    node_type: php.class
+    where: [&class {id_matches: '^php\.type::(?<cls>.+)$'}]
+    follow: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\Routing\\Controller$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.controller}}]
+  confidence: inferred
+
+- rule: controller_by_ancestry_is_class
+  reads: map
+  match: *controller
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.controller]}, to: this_node}}]
+  confidence: inferred
+
+- rule: model_by_ancestry
+  reads: map
+  match: &model
+    node_type: php.class
+    where: [*class]
+    follow: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\(?:Database\\Eloquent\\(?:Model|Relations\\(?:Pivot|MorphPivot))|Foundation\\Auth\\User)$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.model}}]
+  confidence: inferred
+
+- rule: model_by_ancestry_is_class
+  reads: map
+  match: *model
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.model]}, to: this_node}}]
+  confidence: inferred
+
+- rule: mailable_by_ancestry
+  reads: map
+  match: &mailable
+    node_type: php.class
+    where: [*class]
+    follow: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\Mail\\Mailable$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.mailable}}]
+  confidence: inferred
+
+- rule: mailable_by_ancestry_is_class
+  reads: map
+  match: *mailable
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.mailable]}, to: this_node}}]
+  confidence: inferred
+
+- rule: provider_by_ancestry
+  reads: map
+  match: &provider
+    node_type: php.class
+    where: [*class]
+    follow: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\(?:Support\\|Foundation\\Support\\Providers\\(?:Auth|Event|Route))ServiceProvider$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.provider}}]
+  confidence: inferred
+
+- rule: provider_by_ancestry_is_class
+  reads: map
+  match: *provider
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.provider]}, to: this_node}}]
+  confidence: inferred
+
+- rule: form_request_by_ancestry
+  reads: map
+  match: &form_request
+    node_type: php.class
+    where: [*class]
+    follow: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\Foundation\\Http\\FormRequest$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.form_request}}]
+  confidence: inferred
+
+- rule: form_request_by_ancestry_is_class
+  reads: map
+  match: *form_request
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.form_request]}, to: this_node}}]
+  confidence: inferred
+
+- rule: job_by_trait
+  reads: map
+  match: &job
+    node_type: php.class
+    where: [*class]
+    follow: [{ancestors: [inherits]}, {edge: mixes_in}, {id_matches: '^php\.type::Illuminate\\Foundation\\Bus\\Dispatchable$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.job}}]
+  confidence: inferred
+
+- rule: job_by_trait_is_class
+  reads: map
+  match: *job
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.job]}, to: this_node}}]
+  confidence: inferred

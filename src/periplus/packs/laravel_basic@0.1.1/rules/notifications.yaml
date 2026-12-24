@@ -1,0 +1,96 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Notifications. Each class in app/Notifications, and each class that descends from
+# Illuminate\Notifications\Notification (rules/ancestry.yaml), is a notification, with an
+# implemented_by edge to its class. And $user->notify(new X), notifyNow(new X) and
+# Notification::send($users, new X) or sendNow in a function or method, read from the parse tree:
+# an edge to the class X. A notification held in a variable, ->notify($n), or created with
+# new $class, gives no edge.
+
+node_types:
+- name: laravel.notification
+  description: "A class in the notifications folder, or one that descends from Laravel's Notification, taken as a notification"
+  id_namespace: laravel.notification
+
+edge_kinds:
+- kind: laravel_notifies
+  cause: from
+  description: "the function or method sends that notification class, written ->notify(new X), notifyNow(new X) or Notification::send(..., new X)"
+  from: [php.function, php.method]
+  to: php.class_like
+
+rules:
+
+- rule: notification_class
+  reads: file
+  in: [laravel_notifications]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.notification}}]
+  confidence: inferred
+
+- rule: notification_is_class
+  reads: file
+  in: [laravel_notifications]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred
+
+- rule: notification_by_ancestry
+  reads: map
+  match: &notification
+    node_type: php.class
+    where: [{id_matches: '^php\.type::(?<cls>.+)$'}]
+    follow: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\Notifications\\Notification$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.notification}}]
+  confidence: inferred
+
+- rule: notification_by_ancestry_is_class
+  reads: map
+  match: *notification
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.notification]}, to: this_node}}]
+  confidence: inferred
+
+- rule: notifies
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [name]
+    filetype: php
+    where:
+    - name_matches: {child: name, pattern: '\w+'}
+    - &notify_call {within: [{type: member_call_expression, field: arguments, with: {field: name, text: 'notify|notifyNow'}}]}
+    skip_names: [self, static, parent]
+  emits: [{edge: {kind: laravel_notifies, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: notifies_qualified
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    where:
+    - name_matches: {child: qualified_name, pattern: '.+'}
+    - *notify_call
+  emits: [{edge: {kind: laravel_notifies, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: notification_facade_sends
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [name]
+    filetype: php
+    where:
+    - name_matches: {child: name, pattern: '\w+'}
+    - &facade_send {within: [{type: scoped_call_expression, field: arguments, with: {field: scope, text: '\\?(?:Illuminate\\Support\\Facades\\)?Notification'}}]}
+    - {within: [{type: scoped_call_expression, field: arguments, with: {field: name, text: 'send|sendNow'}}]}
+    skip_names: [self, static, parent]
+  emits: [{edge: {kind: laravel_notifies, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared

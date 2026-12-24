@@ -66,6 +66,22 @@ rules:
     where: [{within: [{type: class_definition, field: superclasses, direct: true}]}, {name_matches: {child: identifier, nth: 4, pattern: '(?<base>[A-Za-z_]\w*)'}}]
   emits: [{edge: {kind: py_names_base, from: enclosing_declaration, to: {template: '{base}', type: py.ref}}}]
   confidence: declared
+# Every base of a module-level class, a fifth bare name or a third dotted one too, read from the
+# text of its class statement, over several lines too. A keyword, as metaclass=M, and a base
+# written as a call or a subscript give nothing; a subscript with a comma, Generic[K, V], ends the
+# reading there. A reference rule's edge runs from the declaration around the class, its module,
+# so this one rule reads the text.
+- rule: base_every
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?m)^class[ \t]+(?<cls>[A-Za-z_]\w*)[ \t]*\((?<bases>[^()]*)\)[ \t]*(?:->[^:\n]*)?:'
+    split: {group: bases, on: ',', item: '\s*(?:#[^\n]*\n\s*)*(?:(?<item>[A-Za-z_][\w.]*)(?![\w.]|\s*[=\[])|[A-Za-z_]\w*\s*=\s*[^,]*?|[^,\s][^,]*?)\s*(?:#[^\n]*\n\s*)*'}
+  id: {template: '{module}.{cls}'}
+  emits: [{edge: {kind: py_names_base, from: this_node, to: {template: '{item}', type: py.ref}}}]
+  confidence: declared
 - rule: base_dotted_second
   reads: file
   in: [python_source]
@@ -101,6 +117,8 @@ rules:
     - {node: 'py.binding::{mod}:{head}'}
     - {edge: py_binds}
     - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
   emits: [{edge: {kind: py_inherits, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved}}}]
   confidence: inferred
 - rule: inherits_imported_variable
@@ -230,6 +248,8 @@ rules:
     - {node: 'py.binding::{mod}:{head}'}
     - {edge: py_binds}
     - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
   emits: [{edge: {kind: py_metaclass, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved}}}]
   confidence: inferred
 - rule: metaclass_imported_variable

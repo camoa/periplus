@@ -1,0 +1,237 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method call on a package-level variable of another package, config.Opts.Port() after
+# var Opts *options in package config. go_basic's calls rule reads it as the function Opts.Port
+# of that package, an unresolved end. A package-level variable whose type is written as a name,
+# *T or pkg.T is an internal go.var_type, <variable>|<type>, the type resolved through the
+# file's imports. The call is a go.var_call, <file>:<line>|<path>.<variable>.<method>, the first
+# segment resolved through the imports, whose value type is the variable's type
+# (typed_calls.yaml joins the call). A variable declared with no type and given a composite
+# literal, var client = &http.Client{}, has the literal's type. Where the type itself declares the
+# method, or is an interface that holds it, the withhold rules take the false end out at the
+# call's line. A call written in the variable's own package, Opts.Port(), is a
+# go.package_var_call joined the same way. A variable typed by another value, var m = New(), and
+# a variable of a package outside the map give no edge.
+node_types:
+- name: go.var_type
+  description: "internal: a package-level variable and the type it is declared with, <variable>|<type>"
+  id_namespace: go.var_type
+  internal: true
+- name: go.var_call
+  description: "internal: a call pkg.V.M(), <file>:<line>|<import path>.<V>.<M>"
+  id_namespace: go.var_call
+  parent: go.typed_call
+  internal: true
+- name: go.package_var_call
+  description: "internal: a call V.M() written in the package that declares V, <file>:<line>|<V>.<M>"
+  id_namespace: go.package_var_call
+  parent: go.typed_call
+  internal: true
+
+edge_kinds:
+- kind: go_var_type_in
+  cause: none
+  description: "internal step: the variable and its type are declared in that package"
+  from: go.var_type
+  to: go.package
+- kind: go_var_literal_type
+  cause: none
+  description: "internal step: the package-level variable, declared with no type, is given a composite literal of that type"
+  from: go.var
+  to: go.value_type
+
+rules:
+- rule: var_type
+  reads: file
+  in: [go_source]
+  match: &var_type
+    declaration: var_spec
+    name_child: name
+    filetype: go
+    where:
+    - not_within: [function_declaration, method_declaration, func_literal]
+    - name_matches: {child: type, pattern: '\*?(?!(?:bool|byte|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|any|comparable)(?:\[|$))[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[[^\]]*\])?'}
+    each: {child: name, of: [identifier], pattern: '(?!_$)(?<value>\w+)'}
+  id: &var_type_id {from: [pkg, {qualified: type}], template: '{pkg}.{value}|{type}'}
+  emits: [{node: {type: go.var_type}}]
+  confidence: declared
+- rule: var_type_value
+  reads: file
+  in: [go_source]
+  match: *var_type
+  id: {from: [pkg, {qualified: type}], template: '{pkg}|{type}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: go.value_type}}]
+  confidence: declared
+- rule: var_type_in
+  reads: file
+  in: [go_source]
+  match: *var_type
+  id: *var_type_id
+  emits: [{edge: {kind: go_var_type_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+
+- rule: var_call
+  reads: file
+  in: [go_source]
+  match: &var_call
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*\.[A-Za-z_]\w*\.[A-Za-z_]\w*'
+    - within: [function_declaration, method_declaration]
+  id: &var_call_id {from: [go_file, {qualified: function}], template: '{go_file}:{line}|{function}'}
+  emits: [{node: {type: go.var_call}}]
+  confidence: declared
+- rule: var_call_in
+  reads: file
+  in: [go_source]
+  match: *var_call
+  id: *var_call_id
+  emits: [{edge: {kind: go_typed_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: var_value_type
+  reads: map
+  match:
+    node_type: go.var_call
+    where: [{id_matches: '^go\.var_call::[^|]+\|(?<variable>[^|]+\.\w+)\.\w+$'}]
+    follow:
+    - node: 'go.var::{variable}'
+    - edge: go_in_package
+    - incoming_edge: go_var_type_in
+    - id_matches: '^go\.var_type::{variable}\|(?<type>.+)$'
+  emits: [{edge: {kind: go_value_type, from: this_node, to: {template: '{type}', type: go.value_type}}}]
+  confidence: inferred
+- rule: var_call_not_function
+  reads: map
+  match:
+    node_type: go.var_call
+    where: [{id_matches: '^go\.var_call::[^|]+\|(?<variable>[^|]+\.\w+)\.(?<method>\w+)$'}]
+    follow:
+    - node: 'go.var::{variable}'
+    - edge: go_in_package
+    - incoming_edge: go_var_type_in
+    - id_matches: '^go\.var_type::{variable}\|(?<type>.+)$'
+    - node: 'go.method::{type}.{method}'
+    - node: 'go.function::{variable}.{method}'
+  emits: [{withhold: matched_node}]
+  confidence: inferred
+- rule: var_call_not_function_interface
+  reads: map
+  match:
+    node_type: go.var_call
+    where: [{id_matches: '^go\.var_call::[^|]+\|(?<variable>[^|]+\.\w+)\.(?<method>\w+)$'}]
+    follow:
+    - node: 'go.var::{variable}'
+    - edge: go_in_package
+    - incoming_edge: go_var_type_in
+    - id_matches: '^go\.var_type::{variable}\|(?<type>.+)$'
+    - node: 'go.interface_method::{type}.{method}'
+    - node: 'go.function::{variable}.{method}'
+  emits: [{withhold: matched_node}]
+  confidence: inferred
+
+# A package-level variable declared with no type and given a composite literal,
+# var client = &http.Client{} or var pool = sync.Pool{}, has the literal's type. A variable given
+# two literals of two types, var a, b = T{}, U{}, has none.
+- rule: var_literal_type
+  reads: file
+  in: [go_source]
+  match:
+    reference: composite_literal
+    name_child: type
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'
+    - within: [{type: var_spec, field: value}]
+    - not_within: [function_declaration, method_declaration, func_literal, {type: var_spec, field: value, with: {field: type, text: '(?s).+'}}, {type: call_expression, field: arguments}, {type: composite_literal, field: body}, selector_expression, index_expression, slice_expression, type_assertion_expression, binary_expression]
+  emits: [{edge: {kind: go_var_literal_type, from: enclosing_declaration, to: {types: [go.value_type], on_miss: unresolved}}}]
+  confidence: declared
+- rule: var_literal_value_type
+  reads: map
+  match:
+    node_type: go.var_call
+    where: [{id_matches: '^go\.var_call::[^|]+\|(?<variable>[^|]+\.\w+)\.\w+$'}]
+    follow:
+    - node: 'go.var::{variable}'
+    - edge: go_var_literal_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    unless_matched: [[{node: 'go.var::{variable}'}, {edge: go_var_literal_type}, {id_matches: '^go\.value_type::(?!{type}$).+$'}]]
+  emits: [{edge: {kind: go_value_type, from: this_node, to: {template: '{type}', type: go.value_type}}}]
+  confidence: inferred
+- rule: var_literal_not_function
+  reads: map
+  match:
+    node_type: go.var_call
+    where: [{id_matches: '^go\.var_call::[^|]+\|(?<variable>[^|]+\.\w+)\.(?<method>\w+)$'}]
+    follow:
+    - node: 'go.var::{variable}'
+    - edge: go_var_literal_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - node: 'go.method::{type}.{method}'
+    - node: 'go.function::{variable}.{method}'
+    unless_matched: [[{node: 'go.var::{variable}'}, {edge: go_var_literal_type}, {id_matches: '^go\.value_type::(?!{type}$).+$'}]]
+  emits: [{withhold: matched_node}]
+  confidence: inferred
+
+# A call V.M() in the package that declares V, Opts.Port() or client.Do(req). A function that
+# declares a local or a parameter of that name, or a package that imports one, gives none.
+- rule: package_var_call
+  reads: file
+  in: [go_source]
+  match: &package_var_call
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?<callee>[A-Za-z_]\w*)\.[A-Za-z_]\w*'
+    - within: [function_declaration, method_declaration]
+    - not_within:
+      - {type: function_declaration, field: body, with: {field: body, text: &declares_callee '(?s).*(?:(?<![\w.]){callee}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|,\s*{callee}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|(?<!\w)var\s+{callee}(?!\w)).*'}}
+      - {type: method_declaration, field: body, with: {field: body, text: *declares_callee}}
+      - {type: function_declaration, field: body, with: {field: parameters, text: &names_callee '(?s).*(?<![\w.]){callee}(?:\s*,\s*[A-Za-z_]\w*)*\s+[^,)].*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: *names_callee}}
+      - {type: method_declaration, field: body, with: {field: receiver, text: *names_callee}}
+      - {type: func_literal, field: body, with: {field: parameters, text: *names_callee}}
+  id: &package_var_call_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: go.package_var_call}}]
+  confidence: declared
+- rule: package_var_call_in
+  reads: file
+  in: [go_source]
+  match: *package_var_call
+  id: *package_var_call_id
+  emits: [{edge: {kind: go_typed_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: package_var_value_type
+  reads: map
+  match:
+    node_type: go.package_var_call
+    where: [{id_matches: &package_site '^go\.package_var_call::(?<site>[^|]+\|(?<variable>\w+)\.\w+)$'}]
+    follow:
+    - edge: go_typed_call_in
+    - edge: go_in_package
+    - id_matches: '^go\.package::(?<pkg>.+)$'
+    - incoming_edge: go_var_type_in
+    - id_matches: '^go\.var_type::{pkg}\.{variable}\|(?<type>.+)$'
+    unless_matched: [&package_import [{node: 'go.package_var_call::{site}'}, {edge: go_typed_call_in}, {edge: go_in_package}, {incoming_edge: go_import_in}, {id_matches: '^go\.import::[^|]+\|(?:[^|]*/)?{variable}$'}]]
+  emits: [{edge: {kind: go_value_type, from: this_node, to: {template: '{type}', type: go.value_type}}}]
+  confidence: inferred
+- rule: package_var_literal_value_type
+  reads: map
+  match:
+    node_type: go.package_var_call
+    where: [{id_matches: *package_site}]
+    follow:
+    - edge: go_typed_call_in
+    - edge: go_in_package
+    - id_matches: '^go\.package::(?<pkg>.+)$'
+    - node: 'go.var::{pkg}.{variable}'
+    - edge: go_var_literal_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    unless_matched:
+    - *package_import
+    - [{node: 'go.var::{pkg}.{variable}'}, {edge: go_var_literal_type}, {id_matches: '^go\.value_type::(?!{type}$).+$'}]
+  emits: [{edge: {kind: go_value_type, from: this_node, to: {template: '{type}', type: go.value_type}}}]
+  confidence: inferred

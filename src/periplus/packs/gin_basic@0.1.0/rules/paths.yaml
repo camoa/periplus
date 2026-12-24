@@ -1,7 +1,13 @@
 $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 
 # The full path of a route as a client calls it, gin_full_path, and the full prefix of a group,
-# gin_full_prefix: each prefix from the engine down, then the path, joined as written. Built
+# gin_full_prefix: each prefix from the engine down, then the path, joined as written, but for two
+# things Gin's join does: a prefix that ends in / before a part that starts with / gives one /, so
+# "/plugin/" and "/:id" give /plugin/:id; and on the engine itself, whose own path is /, a path or
+# prefix that does not start with / gets one put first, so "version" gives /version and "" gives /.
+# Below the engine a part with no / first is joined as written, as "" and "current/user" give
+# current/user, where Gin serves /current/user; so is a prefix that ends in / before an empty group
+# and a part that starts with /. Built
 # through up to three groups below the engine. A route or group on an engine or group the
 # receiver joins do not reach (receivers.yaml) gets neither. A group or a register function
 # reached two ways gives one value per way, and the attribute lists each.
@@ -14,18 +20,26 @@ rules:
   reads: map
   match:
     node_type: gin.route
-    where: [&route_path {id_matches: '^gin\.route::[^|]+\|[A-Z]+ (?<path>.*)$'}]
+    where: [{id_matches: '^gin\.route::[^|]+\|[A-Z]+ (?<path>/.*)$'}]
     follow: [{edge: gin_route_on}, &engine {id_matches: '^gin\.router::[^|]+$'}]
   emits: [{attribute: {name: gin_full_path, template: '{path}'}}]
+  confidence: inferred
+- rule: full_path_engine_relative
+  reads: map
+  match:
+    node_type: gin.route
+    where: [{id_matches: '^gin\.route::[^|]+\|[A-Z]+ (?<path>(?!/).*)$'}]
+    follow: [{edge: gin_route_on}, *engine]
+  emits: [{attribute: {name: gin_full_path, template: '/{path}'}}]
   confidence: inferred
 - rule: full_path_one_group
   reads: map
   match:
     node_type: gin.route
-    where: [*route_path]
+    where: [&route_path {id_matches: '^gin\.route::[^|]+\|[A-Z]+ (?<path>(?<l0>/?).*)$'}]
     follow:
     - edge: gin_route_on
-    - id_matches: '^gin\.router::[^|]+\|(?<p1>.*)$'
+    - id_matches: '^gin\.router::[^|]+\|(?<p1>.*?)(?:{l0})?$'
     - edge: gin_group_on
     - *engine
   emits: [{attribute: {name: gin_full_path, template: '{p1}{path}'}}]
@@ -37,9 +51,9 @@ rules:
     where: [*route_path]
     follow:
     - edge: gin_route_on
-    - id_matches: '^gin\.router::[^|]+\|(?<p1>.*)$'
+    - id_matches: '^gin\.router::[^|]+\|(?<p1>(?<l1>/?).*?)(?:{l0})?$'
     - edge: gin_group_on
-    - id_matches: '^gin\.router::[^|]+\|(?<p2>.*)$'
+    - id_matches: '^gin\.router::[^|]+\|(?<p2>.*?)(?:{l1})?$'
     - edge: gin_group_on
     - *engine
   emits: [{attribute: {name: gin_full_path, template: '{p2}{p1}{path}'}}]
@@ -51,11 +65,11 @@ rules:
     where: [*route_path]
     follow:
     - edge: gin_route_on
-    - id_matches: '^gin\.router::[^|]+\|(?<p1>.*)$'
+    - id_matches: '^gin\.router::[^|]+\|(?<p1>(?<l1>/?).*?)(?:{l0})?$'
     - edge: gin_group_on
-    - id_matches: '^gin\.router::[^|]+\|(?<p2>.*)$'
+    - id_matches: '^gin\.router::[^|]+\|(?<p2>(?<l2>/?).*?)(?:{l1})?$'
     - edge: gin_group_on
-    - id_matches: '^gin\.router::[^|]+\|(?<p3>.*)$'
+    - id_matches: '^gin\.router::[^|]+\|(?<p3>.*?)(?:{l2})?$'
     - edge: gin_group_on
     - *engine
   emits: [{attribute: {name: gin_full_path, template: '{p3}{p2}{p1}{path}'}}]
@@ -65,18 +79,26 @@ rules:
   reads: map
   match:
     node_type: gin.group
-    where: [&group_prefix {id_matches: '^gin\.router::[^|]+\|(?<p0>.*)$'}]
+    where: [{id_matches: '^gin\.router::[^|]+\|(?<p0>/.*)$'}]
     follow: [{edge: gin_group_on}, *engine]
   emits: [{attribute: {name: gin_full_prefix, template: '{p0}'}}]
+  confidence: inferred
+- rule: full_prefix_engine_relative
+  reads: map
+  match:
+    node_type: gin.group
+    where: [{id_matches: '^gin\.router::[^|]+\|(?<p0>(?!/).*)$'}]
+    follow: [{edge: gin_group_on}, *engine]
+  emits: [{attribute: {name: gin_full_prefix, template: '/{p0}'}}]
   confidence: inferred
 - rule: full_prefix_one_group
   reads: map
   match:
     node_type: gin.group
-    where: [*group_prefix]
+    where: [&group_prefix {id_matches: '^gin\.router::[^|]+\|(?<p0>(?<l0>/?).*)$'}]
     follow:
     - edge: gin_group_on
-    - id_matches: '^gin\.router::[^|]+\|(?<p1>.*)$'
+    - id_matches: '^gin\.router::[^|]+\|(?<p1>.*?)(?:{l0})?$'
     - edge: gin_group_on
     - *engine
   emits: [{attribute: {name: gin_full_prefix, template: '{p1}{p0}'}}]
@@ -88,9 +110,9 @@ rules:
     where: [*group_prefix]
     follow:
     - edge: gin_group_on
-    - id_matches: '^gin\.router::[^|]+\|(?<p1>.*)$'
+    - id_matches: '^gin\.router::[^|]+\|(?<p1>(?<l1>/?).*?)(?:{l0})?$'
     - edge: gin_group_on
-    - id_matches: '^gin\.router::[^|]+\|(?<p2>.*)$'
+    - id_matches: '^gin\.router::[^|]+\|(?<p2>.*?)(?:{l1})?$'
     - edge: gin_group_on
     - *engine
   emits: [{attribute: {name: gin_full_prefix, template: '{p2}{p1}{p0}'}}]

@@ -18,7 +18,7 @@ node_types:
   description: "The global middleware stack bootstrap/app.php adds to with append, prepend or use; one node, global"
   id_namespace: laravel.middleware_stack
 - name: laravel.route_group
-  description: "A route group in a route file, named by the file and the calls of each enclosing group and its own, such as web:middleware('auth')"
+  description: "A route group, named by its file and the calls of each group around it and its own, web:middleware('auth'), or one a provider wraps a route file in, web"
   id_namespace: laravel.route_group
 
 edge_kinds:
@@ -36,6 +36,11 @@ edge_kinds:
   cause: from
   description: "the route group runs that middleware on each route inside it, named in its middleware() call as an alias, a group name or a class"
   from: laravel.route_group
+  to: [laravel.middleware_name, php.class_like]
+- kind: laravel_controller_uses_middleware
+  cause: from
+  description: "the controller method, its constructor as a rule, runs that middleware on the controller's actions, named in $this->middleware() as an alias, a group name or a class"
+  from: [php.method, php.function]
   to: [laravel.middleware_name, php.class_like]
 - kind: laravel_route_in_group
   cause: from
@@ -349,4 +354,98 @@ rules:
       kind: laravel_route_uses_middleware
       from: this_node
       to: {template: '{cls}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class], on_miss: unresolved}
+  confidence: declared
+
+# $this->middleware('auth') in a controller, read from the parse tree, as Laravel's controllers
+# before 11 declare it in the constructor: an edge from the method that calls it to the alias or
+# group name, its parameters cut, 'throttle:exports' as throttle, or to the class X::class names. An
+# options array after it, ['only' => [...]], is not read: the edge holds for every action. A
+# closure, a list, a variable or a call, $this->middleware(Permission::X->middleware()), gives
+# nothing.
+- rule: controller_middleware
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: 'middleware'
+    - name_matches: {child: object, pattern: '\$this'}
+    - name_matches: {child: arguments, pattern: '\(\s*(?<q>[''"])(?<alias>[\w.-]+)(?::(?:(?!(?P=q)).)*)?(?P=q)\s*(?:,[\s\S]*)?\)'}
+  emits:
+  - edge:
+      kind: laravel_controller_uses_middleware
+      from: enclosing_declaration
+      to: {template: '{alias}', types: [laravel.middleware_name], on_miss: unresolved}
+  confidence: declared
+
+- rule: controller_middleware_class
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: 'middleware'
+    - name_matches: {child: object, pattern: '\$this'}
+    - name_matches: {child: arguments, pattern: '\(\s*\\?\w+(?:\\\w+)*::class\s*(?:,[\s\S]*)?\)'}
+  emits:
+  - edge:
+      kind: laravel_controller_uses_middleware
+      from: enclosing_declaration
+      to: {from: {argument: 0, qualified: true}, types: [php.class_like], on_miss: unresolved}
+  confidence: declared
+
+# A route service provider that wraps a whole route file in a group of the array form,
+# Route::group(['middleware' => 'web'], function () { require base_path('routes/web.php'); }), read
+# as text: a route group named by that file alone, web, with an edge to each middleware its
+# 'middleware' entry names. The prefix and the other entries of the array are not read.
+- rule: provider_route_file_group
+  reads: file
+  in: [laravel_providers]
+  match: &file_group
+    file: '*'
+    filetype: php_text
+    text: 'Route::group\(\s*\[[^\[\]]*?[''"]middleware[''"]\s*=>\s*\[?\s*(?<mw>(?:''[^'']*''|"[^"]*"|\s*,\s*)+?)\s*\]?\s*(?:,[^\[\]]*)?\]\s*,\s*(?:static\s+)?function\b[^{]*\{[^{}]*?\brequire(?:_once)?\s*\(?\s*base_path\(\s*[''"]routes/(?<file>[\w./-]+)\.php[''"]'
+  id: {from: {capture: file}}
+  line: {capture: file}
+  emits: [{node: {type: laravel.route_group}}]
+  confidence: declared
+
+- rule: provider_route_file_group_middleware
+  reads: file
+  in: [laravel_providers]
+  match:
+    <<: *file_group
+    split: {group: mw, on: '\s*,\s*', item: '''(?<alias>[^'':]+)(?::[^'']*)?''|"[^"]*"'}
+  id: {from: {capture: file}}
+  emits:
+  - edge:
+      kind: laravel_group_uses_middleware
+      from: this_node
+      to: {template: '{alias}', types: [laravel.middleware_name], on_miss: unresolved}
+  confidence: declared
+
+# Each route of that file outside every group of its own, and each group of it outside every other,
+# sits in the group named by the file, read in the map.
+- rule: route_in_file_group
+  reads: map
+  match:
+    node_type: laravel.route
+    where: [{id_matches: '^laravel\.route::(?<file>[^:]+):'}]
+    follow: [{node: 'laravel.route_group::{file}'}]
+    unless: [[{edge: laravel_route_in_group}]]
+  emits: [{edge: {kind: laravel_route_in_group, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: group_in_file_group
+  reads: map
+  match:
+    node_type: laravel.route_group
+    where: [{id_matches: '^laravel\.route_group::(?<file>[^:]+):'}]
+    follow: [{node: 'laravel.route_group::{file}'}]
+    unless: [[{edge: laravel_group_in_group}]]
+  emits: [{edge: {kind: laravel_group_in_group, from: this_node, to: matched_node}}]
   confidence: declared

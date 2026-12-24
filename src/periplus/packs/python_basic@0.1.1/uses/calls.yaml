@@ -4,19 +4,25 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # around it to a py.call_site, <module>:<callee as written>, which stays in the map. The map rules
 # below join it to what it calls: a function, method or callable variable by py_calls, a class by
 # py_instantiates. A call to a builtin, print() or len(), makes nothing. A callee that is not a name,
-# f()(), a[0]() or (lambda: 0)(), lists a skipped row and makes no call site.
+# f()(), a[0]() or (lambda: 0)(), lists a skipped row and makes no call site. A method called on
+# what a call or a subscript gives, x().m(), x().y.m() or a[0].m(), keeps a call site
+# <module>:().m, which no rule joins.
 #
 # Joins, inferred: the callee joins as a use joins in bases.yaml, through the imports and the
 # module's own definitions, and a bare callee no import binds and no module defines is unresolved
 # under the module. A bare callee that names a class the calling function or method declares in
 # its own body instantiates that class. self.m() and cls.m() in a method join the method or class variable m of the
 # method's class, or of its nearest ancestor that declares m. When none declares it, m is the
-# base's outside the map, unresolved, where an import binds that base by name; else it is
-# unresolved under the class. super().m() joins the m of a mapped base or its nearest ancestor
+# base's outside the map, unresolved, where an import binds that base by name; else the builtin
+# base's, builtins.dict.m, where the class or an ancestor names one; else it is unresolved under
+# the class. super().m() joins the m of a mapped base or its nearest ancestor
 # that declares it, else of a base outside the map bound by name, and else keeps its call site.
 # cls() in a classmethod and self.__class__() are an instantiation of the method's class; cls in
-# any other method is a local. A call on any other value, x.m() on a parameter or a local, keeps
-# only its call site.
+# any other method is a local. x.m() on a parameter annotated with a mapped class joins m of that
+# class or its nearest ancestor that declares it; uses/instances.yaml joins x.m() on a module
+# variable and self.x.m() on an instance attribute. A bare call to a function the caller or its
+# enclosing function declares joins it. A call on any other value, x.m() on an unannotated
+# parameter or a local, keeps only its call site.
 rules:
 - rule: call
   reads: file
@@ -26,7 +32,7 @@ rules:
     name_child: function
     whole_written: true
     filetype: python
-    where: [{name_matches: {child: function, pattern: '(?s)(?!super\(\)\.).*'}}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?!super\(\)\.)(?!.*[)\]](?:\s*\.\s*[A-Za-z_]\w*)+$).*'}}]
     skip_names: [{table: builtins}]
   emits: [{edge: {kind: py_makes_call, from: enclosing_declaration, to: {types: [py.call_site], resolve: [prefix_with: namespace], separator: ':'}}}]
   confidence: declared
@@ -53,7 +59,197 @@ rules:
     - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
     unless_matched:
     - [{node: 'py.class::{target}{rest}'}]
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
+    - [{id_matches: '^py\.class::'}, {node: 'py.call_site::{mod}:{head}{rest}'}, {id_matches: '^py\.call_site::[^:]+:[A-Za-z_]\w*\.[A-Za-z_]\w*$'}]
+    - [{node: 'py.call_site::{mod}:{head}{rest}'}, {id_matches: '^py\.call_site::[^:]+:[A-Za-z_]\w*\.(?<c>[A-Za-z_]\w*)\.[A-Za-z_]\w*$'}, {node: 'py.class::{target}.{c}'}]
   emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function, py.method, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+# C.m() on a class an import binds, which calls_imported leaves to the rules below: m of the class
+# or of its nearest mapped base that declares it, as User.get_by() where User(BaseModel) and
+# BaseModel declares get_by, as self.m() climbs. When no mapped class on the way declares m and
+# a class on the way has one base outside the map, m is that base's, as View.as_view; else m is
+# unresolved under the class, as when two outside bases, or one beside a base no rule joins, as
+# generic.DetailView, could each give it. The class's py_in_class_scope edge makes these wait for every base.
+- rule: calls_imported_class_method
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {edge: py_in_class_scope}
+    - {node: 'py.class::{cls}'}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {try: [{ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {not: [{not: [{node: 'py::{declarer}.{m}'}]}, {not: [{node: 'py.variable::{declarer}.{m}'}]}]}]}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_imported_class_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {edge: py_in_class_scope}
+    - {node: 'py.class::{cls}'}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {try: [{ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {not: [{not: [{node: 'py::{declarer}.{m}'}]}, {not: [{node: 'py.variable::{declarer}.{m}'}]}]}]}
+    - {node: 'py.variable::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_imported_external_base
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::(?<ext>.+)$'}
+    unless_matched:
+    - &class_declares_m [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py::{d}.{m}'}]
+    - &class_holds_m [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.variable::{d}.{m}'}]
+    - &other_outside_base [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {edge: py_inherits}, {id_matches: '^py::(?!{ext}$)'}]
+    - &other_written_base [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<bc>.+)$'}, {edge: py_defined_in}, {id_matches: '^py::(?<bm>.+)$'}, {node: 'py.class::{bc}'}, {edge: py_names_base}, {id_matches: '^py\.ref::(?!object$)(?<bn>[A-Za-z_][\w.]*)$'}, {not: [{node: 'py.binding::{bm}:{bn}'}, {edge: py_binds}, {id_matches: '^(?:py::{ext}|py\.class::.+)$'}]}, {not: [{node: 'py.class::{bm}.{bn}'}]}]
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{ext}.{m}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: calls_imported_class_unresolved
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {edge: py_in_class_scope}
+    unless_matched:
+    - *class_declares_m
+    - *class_holds_m
+    - [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {edge: py_inherits}, {id_matches: '^py::(?<e1>.+)$'}, {not: [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {edge: py_inherits}, {id_matches: '^py::(?!{e1}$)'}]}, {not: [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<bc>.+)$'}, {edge: py_defined_in}, {id_matches: '^py::(?<bm>.+)$'}, {node: 'py.class::{bc}'}, {edge: py_names_base}, {id_matches: '^py\.ref::(?!object$)(?<bn>[A-Za-z_][\w.]*)$'}, {not: [{node: 'py.binding::{bm}:{bn}'}, {edge: py_binds}, {id_matches: '^(?:py::{e1}|py\.class::.+)$'}]}, {not: [{node: 'py.class::{bm}.{bn}'}]}]}]
+    - [{node: 'py.class::{cls}.{m}'}]
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{cls}.{m}', types: [py.external, py.function, py.method, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+# The same three joins for a class reached through an imported module, views.MarkRead.as_view(),
+# and for a class of the module's own, MemberList.as_view(), which joins no unresolved end.
+- rule: calls_module_class_method
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<c>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<pkg>.+)$'}
+    - {node: 'py.class::{pkg}.{c}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {edge: py_in_class_scope}
+    - {node: 'py.class::{cls}'}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {try: [{ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {not: [{not: [{node: 'py::{declarer}.{m}'}]}, {not: [{node: 'py.variable::{declarer}.{m}'}]}]}]}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_module_class_external_base
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<c>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<pkg>.+)$'}
+    - {node: 'py.class::{pkg}.{c}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::(?<ext>.+)$'}
+    unless_matched:
+    - *class_declares_m
+    - *class_holds_m
+    - *other_outside_base
+    - *other_written_base
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{ext}.{m}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: calls_module_class_unresolved
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<c>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<pkg>.+)$'}
+    - {node: 'py.class::{pkg}.{c}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {edge: py_in_class_scope}
+    unless_matched:
+    - *class_declares_m
+    - *class_holds_m
+    - [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {edge: py_inherits}, {id_matches: '^py::(?<e1>.+)$'}, {not: [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {edge: py_inherits}, {id_matches: '^py::(?!{e1}$)'}]}, {not: [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<bc>.+)$'}, {edge: py_defined_in}, {id_matches: '^py::(?<bm>.+)$'}, {node: 'py.class::{bc}'}, {edge: py_names_base}, {id_matches: '^py\.ref::(?!object$)(?<bn>[A-Za-z_][\w.]*)$'}, {not: [{node: 'py.binding::{bm}:{bn}'}, {edge: py_binds}, {id_matches: '^(?:py::{e1}|py\.class::.+)$'}]}, {not: [{node: 'py.class::{bm}.{bn}'}]}]}]
+    - [{node: 'py.class::{cls}.{m}'}]
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{cls}.{m}', types: [py.external, py.function, py.method, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: calls_local_class_method
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<c>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.binding::{mod}:{c}'}]}
+    - {node: 'py.class::{mod}.{c}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {edge: py_in_class_scope}
+    - {node: 'py.class::{cls}'}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {try: [{ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {not: [{not: [{node: 'py::{declarer}.{m}'}]}, {not: [{node: 'py.variable::{declarer}.{m}'}]}]}]}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_local_class_external_base
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<c>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.binding::{mod}:{c}'}]}
+    - {node: 'py.class::{mod}.{c}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::(?<ext>.+)$'}
+    unless_matched:
+    - *class_declares_m
+    - *class_holds_m
+    - *other_outside_base
+    - *other_written_base
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{ext}.{m}', types: [py.external], on_miss: unresolved}}}]
   confidence: inferred
 - rule: instantiates_imported
   reads: map
@@ -157,6 +353,15 @@ rules:
     - {node: 'py.class_scope::{cls}'}
   emits: [{edge: {kind: py_in_class_scope, from: this_node, to: matched_node}}]
   confidence: declared
+- rule: class_own_scope
+  reads: map
+  match:
+    node_type: py.class
+    follow:
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {node: 'py.class_scope::{cls}'}
+  emits: [{edge: {kind: py_in_class_scope, from: this_node, to: matched_node}}]
+  confidence: declared
 - rule: calls_own_method
   reads: map
   match:
@@ -230,7 +435,33 @@ rules:
     unless_matched:
     - [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {node: 'py::{declarer}.{m}'}]
     - [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {node: 'py.variable::{declarer}.{m}'}]
+    - [{node: 'py.class_scope::{cls}'}, {incoming_edge: py_in_class_scope}, {id_matches: '^py::(?<sibling>.+)$'}, {node: 'py.self_attribute::{sibling}.{m}'}]
   emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{ext}.{m}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+# self.m() where a method of the class assigns self.m = name, as an __init__ parameter: the
+# attribute's value is called, decided at run time, so the call site is marked so and the call does
+# not end at an outside base's m.
+- rule: calls_own_attribute_runtime
+  reads: map
+  match:
+    node_type: py.method
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_in_class_scope}
+    - {id_matches: '^py\.class_scope::(?<cls>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<site>[^:]+:self\.(?<m>[A-Za-z_]\w*))$'}
+    - {node: 'py.class_scope::{cls}'}
+    - {incoming_edge: py_in_class_scope}
+    - {id_matches: '^py::(?<sibling>.+)$'}
+    - {node: 'py.self_attribute::{sibling}.{m}'}
+    - {edge: py_names_attribute_value}
+  id: {template: '{site}'}
+  emits:
+  - node: {type: py.call_site}
+  - attribute: {name: resolution, template: runtime}
   confidence: inferred
 - rule: calls_own_unresolved
   reads: map
@@ -249,6 +480,8 @@ rules:
     - [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {node: 'py.variable::{declarer}.{m}'}]
     - [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {edge: py_inherits}, {id_matches: '^py::'}]
     - [{node: 'py.class::{cls}.{m}'}]
+    - [{node: 'py.class_scope::{cls}'}, {incoming_edge: py_in_class_scope}, {id_matches: '^py::(?<sibling>.+)$'}, {node: 'py.self_attribute::{sibling}.{m}'}, {edge: py_names_attribute_value}]
+    - [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<bcls>.+)$'}, {edge: py_names_base}, {id_matches: '^py\.ref::(?<b>[A-Za-z_]\w*)$'}, {in_table: {table: builtins, capture: b}}, {node: 'py.class::{bcls}'}, {not: [{edge: py_defined_in}, {id_matches: '^py::(?<bmod>.+)$'}, {node: 'py.binding::{bmod}:{b}'}]}, {not: [{edge: py_defined_in}, {id_matches: '^py::(?<bmod>.+)$'}, {node: 'py.class::{bmod}.{b}'}]}]
   emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{cls}.{m}', types: [py.method], on_miss: unresolved}}}]
   confidence: inferred
 - rule: calls_super_method
@@ -324,3 +557,177 @@ rules:
     - {node: 'py.class::{cls}'}
   emits: [{edge: {kind: py_instantiates, from: this_node, to: matched_node}}]
   confidence: inferred
+# self.m() and cls.m() where no mapped class on the way declares m, and the class or its nearest
+# ancestor that has one names a builtin base, as class Config(dict): m is the builtin's,
+# builtins.dict.m, unless the base's module binds or defines that name.
+- rule: calls_own_builtin_base
+  reads: map
+  match:
+    node_type: py.method
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_in_class_scope}
+    - {id_matches: '^py\.class_scope::(?<cls>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:(?:self|cls)\.(?!__class__$)(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.class::{cls}'}
+    - {ancestors: [py_inherits]}
+    - {id_matches: '^py\.class::(?<bcls>.+)$'}
+    - {edge: py_names_base}
+    - {id_matches: '^py\.ref::(?<b>[A-Za-z_]\w*)$'}
+    - {in_table: {table: builtins, capture: b}}
+    - {node: 'py.class::{bcls}'}
+    - {not: [{edge: py_defined_in}, {id_matches: '^py::(?<bmod>.+)$'}, {node: 'py.binding::{bmod}:{b}'}]}
+    - {not: [{edge: py_defined_in}, {id_matches: '^py::(?<bmod>.+)$'}, {node: 'py.class::{bmod}.{b}'}]}
+    unless_matched:
+    - [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {node: 'py::{declarer}.{m}'}]
+    - [{node: 'py.class::{cls}'}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {node: 'py.variable::{declarer}.{m}'}]
+    - [{node: 'py.class::{cls}.{m}'}]
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: 'builtins.{b}.{m}', types: [py.external]}}}]
+  confidence: inferred
+# A call on a parameter annotated with a mapped class, def f(env: Environment): env.log_error(),
+# joins the method of that class, or of its nearest ancestor that declares it: through the
+# imports, and for a class of the module's own. The parameter may be bound again in the body; the
+# join reads the annotation only.
+- rule: calls_typed_parameter_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py::.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{rest}'}
+    - {node: '{user}'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:{parameter}\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.class::{target}{rest}'}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {try: [{ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {not: [{not: [{node: 'py::{declarer}.{m}'}]}, {not: [{node: 'py.variable::{declarer}.{m}'}]}]}]}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_typed_parameter_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py::.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    - {node: '{user}'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:{parameter}\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {try: [{ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {not: [{not: [{node: 'py::{declarer}.{m}'}]}, {not: [{node: 'py.variable::{declarer}.{m}'}]}]}]}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+# A bare call to a function the caller declares in its own body, helper() beside def helper(), and
+# one to a function the enclosing function or method declares, when the caller declares none of
+# that name itself.
+- rule: calls_nested_function
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^py::(?<me>.+)$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:(?<f>[A-Za-z_]\w*)$'}
+    - {node: 'py::{me}.{f}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_nested_function_in_method
+  reads: map
+  match:
+    node_type: py.method
+    follow:
+    - {id_matches: '^py::(?<me>.+)$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:(?<f>[A-Za-z_]\w*)$'}
+    - {node: 'py::{me}.{f}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_enclosing_function
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^py::(?<me>.+)$'}
+    - {incoming_edge: py_contains}
+    - {id_matches: '^py::(?<outer>.+)$'}
+    - {node: 'py::{me}'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:(?<f>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py::{me}.{f}'}]}
+    - {node: 'py::{outer}.{f}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+# A bare call to a parameter of the function around it, as callback() in def f(callback), calls
+# what the caller passes in: its call site is marked as decided at run time. cls() and self() are
+# not, as a class method's cls() instantiates its class. The call site is one per module and name,
+# so a module that also calls a function of that name elsewhere shares the mark.
+- rule: call_parameter_runtime
+  reads: file
+  in: [python_source]
+  match:
+    declaration: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: '(?!(?:self|cls)$)(?<callee>[A-Za-z_]\w*)'}
+    - within:
+      - {type: function_definition, field: body, with: {field: parameters, text: '(?s).*[(,*][ \t\n]*{callee}[ \t\n]*[:=,)].*'}}
+    - {not_in_table: builtins}
+  id: {from: qualified_name, normalize: [{replace: '\.(?=[A-Za-z_]\w*$)', with: ':'}]}
+  emits:
+  - node: {type: py.call_site}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+
+# A call on what another call gives, as x.live().first() or f().y.last(): a call site under the
+# method's name after (), as <module>:().first. On what a subscript gives, as items[0].save() or
+# f()[0].save(): one after [], as <module>:[].save. The last ) or ] before the method decides.
+- rule: call_chained
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: [function, attribute]
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?s)(?!super\(\)\s*\.\s*[A-Za-z_]\w*$).*\)(?:\s*\.\s*[A-Za-z_]\w*)*\s*\.\s*(?<m>[A-Za-z_]\w*)'}}
+  emits: [{edge: {kind: py_makes_call, from: enclosing_declaration, to: {template: '().{m}', types: [py.call_site], resolve: [prefix_with: namespace], separator: ':'}}}]
+  confidence: declared
+- rule: call_chained_subscript
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: [function, attribute]
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?s).*\](?:\s*\.\s*[A-Za-z_]\w*)*\s*\.\s*(?<m>[A-Za-z_]\w*)'}}
+  emits: [{edge: {kind: py_makes_call, from: enclosing_declaration, to: {template: '[].{m}', types: [py.call_site], resolve: [prefix_with: namespace], separator: ':'}}}]
+  confidence: declared

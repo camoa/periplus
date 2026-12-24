@@ -1,0 +1,58 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The commands a package installs: each entry of console_scripts under [options.entry_points] in
+# setup.cfg, and of [project.scripts] in pyproject.toml, as name = module:function. Each is a
+# py.console_script node, by its name, with a py_script_runs edge to the function it starts,
+# unresolved when no mapped file defines it. The entries are read up to the first blank or comment
+# line, in the python_packaging folder only; entries in setup.py, and gui_scripts, are not read.
+node_types:
+- name: py.console_script
+  description: "a command a package installs, as setup.cfg's console_scripts or pyproject.toml's [project.scripts] names it"
+  id_namespace: py.console_script
+edge_kinds:
+- kind: py_script_runs
+  cause: from
+  description: "the command starts that function, name = module:function"
+  from: py.console_script
+  to: py.name
+rules:
+- rule: console_script_cfg
+  reads: file
+  in: [python_packaging]
+  match: &cfg {file: '**', filetype: setup_cfg, text: '(?m)^console_scripts[ \t]*=[ \t]*\n(?<entries>(?:[ \t]+[^\n]*\n?)+)', split: {group: entries, on: '\n', item: '[ \t]*(?<item>[\w.-]+[ \t]*=[ \t]*[\w.]+[ \t]*:[ \t]*[\w.]+)[^\n]*'}}
+  values: &cfg_values
+    script: {from: {capture: item}, normalize: [{replace: '[ \t]*=.*$', with: ''}]}
+    target: {from: {capture: item}, normalize: [{replace: '^[^=]*=[ \t]*', with: ''}, {replace: '[ \t]*:[ \t]*', with: '.'}]}
+  id: {template: '{script}'}
+  line: {capture: item}
+  emits: [{node: {type: py.console_script}}]
+  confidence: declared
+- rule: console_script_cfg_runs
+  reads: file
+  in: [python_packaging]
+  match: *cfg
+  values: *cfg_values
+  id: {template: '{script}'}
+  line: {capture: item}
+  emits: [{edge: {kind: py_script_runs, from: this_node, to: {template: '{target}', types: [py.function, py.method, py.external], on_miss: unresolved}}}]
+  confidence: declared
+- rule: project_script
+  reads: file
+  in: [python_packaging]
+  match: &toml {file: '**', filetype: pyproject, text: '(?m)^\[project\.scripts\][ \t]*\n(?<entries>(?:[ \t]*["'']?[\w.-]+["'']?[ \t]*=[^\n]*\n?)+)', split: {group: entries, on: '\n', item: '[ \t]*(?<item>["'']?[\w.-]+["'']?[ \t]*=[ \t]*["''][\w.]+[ \t]*:[ \t]*[\w.]+["''])[^\n]*'}}
+  values: &toml_values
+    script: {from: {capture: item}, normalize: [{replace: '[ \t]*=.*$', with: ''}, {replace: '["'']', with: ''}]}
+    target: {from: {capture: item}, normalize: [{replace: '^[^=]*=[ \t]*', with: ''}, {replace: '["'']', with: ''}, {replace: '[ \t]*:[ \t]*', with: '.'}]}
+  id: {template: '{script}'}
+  line: {capture: item}
+  emits: [{node: {type: py.console_script}}]
+  confidence: declared
+- rule: project_script_runs
+  reads: file
+  in: [python_packaging]
+  match: *toml
+  values: *toml_values
+  id: {template: '{script}'}
+  line: {capture: item}
+  emits: [{edge: {kind: py_script_runs, from: this_node, to: {template: '{target}', types: [py.function, py.method, py.external], on_miss: unresolved}}}]
+  confidence: declared

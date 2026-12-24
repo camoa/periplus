@@ -111,7 +111,7 @@ rules:
     name_child: left
     filetype: go
     where: [{name_matches: '[A-Za-z_]\w*'}, {within: [function_declaration, method_declaration, func_literal]}]
-    each: {child: right, of: [composite_literal, unary_expression], pattern: '(?s)&?\s*(?<type>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\{.*'}
+    each: {child: right, of: [composite_literal, unary_expression], pattern: '(?s)&?\s*(?<type>(?!struct\b)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\{.*'}
   id: &local_composite_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}|{type}'}
   emits: [{node: {type: echo.local_type}}]
   confidence: declared

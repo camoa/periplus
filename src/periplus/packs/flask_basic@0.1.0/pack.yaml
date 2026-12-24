@@ -2,26 +2,32 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 
 # What it maps, and what it does not map yet.
 # The basic Flask pack maps, beside python_basic's modules, classes, functions and calls:
-# - each application, app = Flask(__name__) in a module or in a function, and the factory
-#   create_app() or make_app() that flask run looks for (rules/app.yaml);
+# - each application, app = Flask(__name__) in a module or in a function, or app = MyFlask(...)
+#   in a function for a class an import binds that descends from Flask, a flask.app_class; and
+#   the factory create_app() or make_app() that flask run looks for (rules/app.yaml);
 # - each blueprint, Blueprint('name', ...), named by its name, with its url_prefix, subdomain,
-#   template_folder, static_folder, static_url_path and cli_group, and each register_blueprint()
-#   with the url_prefix the call gives (rules/blueprints.yaml);
+#   template_folder, static_folder, static_url_path and cli_group, held by a module variable or by
+#   a name a function assigns, and each register_blueprint() with the url_prefix the call gives,
+#   none when it computes one (rules/blueprints.yaml);
 # - each route, @x.route(), @x.get(), .post(), .put(), .delete(), .patch() or .query() on a
 #   function, at module level or nested in a factory, and each add_url_rule() call, with its rule,
 #   its methods, the view function or View class it names, and the application or blueprint the
-#   object before the dot holds (rules/routes.yaml, rules/url_rules.yaml);
+#   object before the dot holds; an add_url_rule() whose rule is not a string is a
+#   flask.computed_route marked as decided at run time (rules/routes.yaml, rules/url_rules.yaml);
 # - each endpoint url_for() names, in code or in a template, as 'bp.view', 'view' or '.view',
 #   joined to the route it names: a blueprint's view, an endpoint= keyword, an as_view() name or
 #   @x.endpoint('name'); a '.view' in code is also joined to 'bp.view' for each blueprint its
-#   module's routes are on, when the map holds that endpoint (rules/endpoints.yaml);
+#   module's routes are on, when the map holds that endpoint; 'static' and 'bp.static' are
+#   endpoints Flask adds, marked flask_builtin (rules/endpoints.yaml);
 # - templates below every templates folder, with their {% extends %}, {% include %},
 #   {% import %} and {% from %}, and the templates render_template(), stream_template(),
 #   get_template_attribute() and jinja_env.get_template() name (rules/templates.yaml);
 # - request hooks, error handlers with the code or exception they handle, context processors,
 #   template filters, tests and globals, record() functions, by decorator and by call, as
 #   app.before_request(f) and register_error_handler(404, f), the function a call registers
-#   typed as its decorator form types it (rules/handlers.yaml);
+#   typed as its decorator form types it; filters, globals and tests set on jinja_env, directly or
+#   through a dict passed to jinja_env.filters.update(); a hook written on a parameter annotated
+#   with an application class joins that class (rules/handlers.yaml);
 # - command-line commands and groups, @app.cli.command(), @bp.cli.command(), @click.command(),
 #   @group.command(), with their names, groups and add_command(); a group built by
 #   AppGroup('name') or click.Group('name'); a command whose decorator names none named after
@@ -33,14 +39,17 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   own keys marked (rules/config.yaml);
 # - signals: Flask's, and those a module declares, with the functions connect(),
 #   @signal.connect and @signal.connect_via() join to them (rules/signals.yaml).
-# A name of Flask itself ends at a boundary node; a library's name, as flask_sqlalchemy, ends
-# unresolved.
+# A name of Flask itself, of what its proxies give, as request.args.get, or of click, ends at a
+# boundary node; a library's name, as flask_sqlalchemy, ends unresolved.
 #
 # Not mapped yet:
 # - A route, an endpoint, a template or a blueprint name that is not a string literal, as
 #   render_template(f"{name}.html"), gives no node. A route on a method of a class, an
-#   application held in an attribute or returned from another helper, and a decorator written on
-#   an object neither the module nor its imports hold give no route_on, hooks or command_on edge.
+#   application held in an attribute or returned from another helper, a blueprint a function holds
+#   whose routes a helper function of the application registers for it, and
+#   a decorator written on an object neither the module nor its imports hold give no route_on,
+#   hooks or command_on edge. A hook on an unannotated parameter, or on one annotated Flask
+#   itself, joins no application: which one is the caller's.
 # - Only the first decorator of a function is read for hooks, error handlers, template helpers,
 #   commands and endpoints; routes read every decorator of a module-level function, and the
 #   first only of a function nested in a factory.
@@ -53,7 +62,13 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   with a variable, and keys from from_prefixed_env() or an environment file. A key that only a
 #   class from_object() loads defines is not marked as Flask's own, as a map rule makes its
 #   node and no map rule reads a node a map rule made.
-# - url_for('static') and url_for('bp.static'), the endpoints Flask itself adds, give no endpoint.
+# - url_for('.static') gives no endpoint. A proxy member outside the boundary list, as
+#   request.host.lower, ends unresolved. A click option or argument is not read as data of its
+#   command.
+# - A template name passed through a wrapper, as Flask-Themes2's theme('layout.html'), and a
+#   config loader called on another attribute than config are not read.
+# - A Jinja filter, global or test set on jinja_env to what a call returns, as
+#   filters['x'] = make_filter(app), or to a class, gives no template helper.
 # - A command name click would strip a suffix from, as seed_command, or one with capitals, when
 #   the decorator names none.
 # - Flask-RESTful, Flask-Admin, Flask-SQLAlchemy models and other extensions' own registrations.
@@ -190,12 +205,19 @@ tables:
 # flask.render_template and flask.templating.render_template. Read from the source of Flask
 # 3.2.0.dev: the names flask/__init__.py exports, and the public names of flask.app, flask.blueprints,
 # flask.cli, flask.config, flask.ctx, flask.globals, flask.helpers, flask.json, flask.logging,
-# flask.sessions, flask.signals, flask.templating, flask.testing, flask.views and
+# flask.sessions, flask.signals, flask.templating, flask.testing, flask.typing, flask.views and
 # flask.wrappers; and names earlier releases removed: flask.Markup, flask.escape,
 # flask._app_ctx_stack, flask._request_ctx_stack, flask.json.JSONEncoder and JSONDecoder,
-# flask.helpers.safe_join and flask.ext. An edge that ends on one, as an import, a base or a call,
-# ends at a boundary node of that name. A class of the application that descends from View or
-# MethodView takes that type (rules/views.yaml).
+# flask.helpers.safe_join and flask.ext. The members code calls through the proxies, as
+# request.args.get, g.pop, session.get or current_app.config.get: the methods of g's
+# _AppCtxGlobals, of the session's MutableMapping, of the Flask application and its config, and
+# the get and getlist of the request's args, form, values, files, cookies and headers and its
+# get_json and get_data, as Flask's documentation calls them. The public methods of Flask and of
+# Blueprint, with those of the Scaffold and sansio classes they build on, as Blueprint.route, which
+# a decorator on a blueprint variable reaches; and as_view of View and MethodView. An edge that
+# ends on one, as an import, a base or a call, ends at a boundary node of that name. A class of the application that descends from View or
+# MethodView takes that type (rules/views.yaml), and one that descends from Flask is a
+# flask.app_class (rules/app.yaml).
 boundary:
   flask:
     type: py.external
@@ -203,8 +225,126 @@ boundary:
     names:
       flask: ~
       flask.Blueprint: ~
+      flask.Blueprint.add_app_template_filter: ~
+      flask.Blueprint.add_app_template_global: ~
+      flask.Blueprint.add_app_template_test: ~
+      flask.Blueprint.add_url_rule: ~
+      flask.Blueprint.after_app_request: ~
+      flask.Blueprint.after_request: ~
+      flask.Blueprint.app_context_processor: ~
+      flask.Blueprint.app_errorhandler: ~
+      flask.Blueprint.app_template_filter: ~
+      flask.Blueprint.app_template_global: ~
+      flask.Blueprint.app_template_test: ~
+      flask.Blueprint.app_url_defaults: ~
+      flask.Blueprint.app_url_value_preprocessor: ~
+      flask.Blueprint.before_app_request: ~
+      flask.Blueprint.before_request: ~
+      flask.Blueprint.context_processor: ~
+      flask.Blueprint.delete: ~
+      flask.Blueprint.endpoint: ~
+      flask.Blueprint.errorhandler: ~
+      flask.Blueprint.get: ~
+      flask.Blueprint.get_send_file_max_age: ~
+      flask.Blueprint.has_static_folder: ~
+      flask.Blueprint.jinja_loader: ~
+      flask.Blueprint.make_setup_state: ~
+      flask.Blueprint.open_resource: ~
+      flask.Blueprint.patch: ~
+      flask.Blueprint.post: ~
+      flask.Blueprint.put: ~
+      flask.Blueprint.query: ~
+      flask.Blueprint.record: ~
+      flask.Blueprint.record_once: ~
+      flask.Blueprint.register: ~
+      flask.Blueprint.register_blueprint: ~
+      flask.Blueprint.register_error_handler: ~
+      flask.Blueprint.route: ~
+      flask.Blueprint.send_static_file: ~
+      flask.Blueprint.static_folder: ~
+      flask.Blueprint.static_url_path: ~
+      flask.Blueprint.teardown_app_request: ~
+      flask.Blueprint.teardown_request: ~
+      flask.Blueprint.url_defaults: ~
+      flask.Blueprint.url_value_preprocessor: ~
       flask.Config: ~
-      flask.Flask: ~
+      flask.Flask: flask.app_class
+      flask.Flask.add_template_filter: ~
+      flask.Flask.add_template_global: ~
+      flask.Flask.add_template_test: ~
+      flask.Flask.add_url_rule: ~
+      flask.Flask.after_request: ~
+      flask.Flask.app_context: ~
+      flask.Flask.async_to_sync: ~
+      flask.Flask.auto_find_instance_path: ~
+      flask.Flask.before_request: ~
+      flask.Flask.context_processor: ~
+      flask.Flask.create_global_jinja_loader: ~
+      flask.Flask.create_jinja_environment: ~
+      flask.Flask.create_url_adapter: ~
+      flask.Flask.debug: ~
+      flask.Flask.delete: ~
+      flask.Flask.dispatch_request: ~
+      flask.Flask.do_teardown_appcontext: ~
+      flask.Flask.do_teardown_request: ~
+      flask.Flask.endpoint: ~
+      flask.Flask.ensure_sync: ~
+      flask.Flask.errorhandler: ~
+      flask.Flask.finalize_request: ~
+      flask.Flask.full_dispatch_request: ~
+      flask.Flask.get: ~
+      flask.Flask.get_send_file_max_age: ~
+      flask.Flask.handle_exception: ~
+      flask.Flask.handle_http_exception: ~
+      flask.Flask.handle_url_build_error: ~
+      flask.Flask.handle_user_exception: ~
+      flask.Flask.has_static_folder: ~
+      flask.Flask.inject_url_defaults: ~
+      flask.Flask.iter_blueprints: ~
+      flask.Flask.jinja_env: ~
+      flask.Flask.jinja_loader: ~
+      flask.Flask.log_exception: ~
+      flask.Flask.logger: ~
+      flask.Flask.make_aborter: ~
+      flask.Flask.make_config: ~
+      flask.Flask.make_default_options_response: ~
+      flask.Flask.make_response: ~
+      flask.Flask.make_shell_context: ~
+      flask.Flask.name: ~
+      flask.Flask.open_instance_resource: ~
+      flask.Flask.open_resource: ~
+      flask.Flask.patch: ~
+      flask.Flask.post: ~
+      flask.Flask.preprocess_request: ~
+      flask.Flask.process_response: ~
+      flask.Flask.put: ~
+      flask.Flask.query: ~
+      flask.Flask.raise_routing_exception: ~
+      flask.Flask.redirect: ~
+      flask.Flask.register_blueprint: ~
+      flask.Flask.register_error_handler: ~
+      flask.Flask.request_context: ~
+      flask.Flask.route: ~
+      flask.Flask.run: ~
+      flask.Flask.select_jinja_autoescape: ~
+      flask.Flask.send_static_file: ~
+      flask.Flask.shell_context_processor: ~
+      flask.Flask.static_folder: ~
+      flask.Flask.static_url_path: ~
+      flask.Flask.teardown_appcontext: ~
+      flask.Flask.teardown_request: ~
+      flask.Flask.template_filter: ~
+      flask.Flask.template_global: ~
+      flask.Flask.template_test: ~
+      flask.Flask.test_cli_runner: ~
+      flask.Flask.test_client: ~
+      flask.Flask.test_request_context: ~
+      flask.Flask.trap_http_exception: ~
+      flask.Flask.update_template_context: ~
+      flask.Flask.url_defaults: ~
+      flask.Flask.url_for: ~
+      flask.Flask.url_value_preprocessor: ~
+      flask.Flask.wsgi_app: ~
       flask.Markup: ~
       flask.Request: ~
       flask.Response: ~
@@ -213,7 +353,7 @@ boundary:
       flask.abort: ~
       flask.after_this_request: ~
       flask.app: ~
-      flask.app.Flask: ~
+      flask.app.Flask: flask.app_class
       flask.appcontext_popped: ~
       flask.appcontext_pushed: ~
       flask.appcontext_tearing_down: ~
@@ -243,10 +383,54 @@ boundary:
       flask.ctx.has_app_context: ~
       flask.ctx.has_request_context: ~
       flask.current_app: ~
+      flask.current_app.app_context: ~
+      flask.current_app.async_to_sync: ~
+      flask.current_app.config.from_envvar: ~
+      flask.current_app.config.from_file: ~
+      flask.current_app.config.from_mapping: ~
+      flask.current_app.config.from_object: ~
+      flask.current_app.config.from_prefixed_env: ~
+      flask.current_app.config.from_pyfile: ~
+      flask.current_app.config.get: ~
+      flask.current_app.config.get_namespace: ~
+      flask.current_app.config.setdefault: ~
+      flask.current_app.config.update: ~
+      flask.current_app.ensure_sync: ~
+      flask.current_app.extensions.get: ~
+      flask.current_app.iter_blueprints: ~
+      flask.current_app.jinja_env.from_string: ~
+      flask.current_app.jinja_env.get_or_select_template: ~
+      flask.current_app.jinja_env.get_template: ~
+      flask.current_app.json.dump: ~
+      flask.current_app.json.dumps: ~
+      flask.current_app.json.load: ~
+      flask.current_app.json.loads: ~
+      flask.current_app.json.response: ~
+      flask.current_app.logger.critical: ~
+      flask.current_app.logger.debug: ~
+      flask.current_app.logger.error: ~
+      flask.current_app.logger.exception: ~
+      flask.current_app.logger.info: ~
+      flask.current_app.logger.warning: ~
+      flask.current_app.make_response: ~
+      flask.current_app.make_shell_context: ~
+      flask.current_app.open_instance_resource: ~
+      flask.current_app.open_resource: ~
+      flask.current_app.send_static_file: ~
+      flask.current_app.test_cli_runner: ~
+      flask.current_app.test_client: ~
+      flask.current_app.test_request_context: ~
+      flask.current_app.url_for: ~
+      flask.current_app.url_map.bind: ~
+      flask.current_app.url_map.bind_to_environ: ~
+      flask.current_app.url_map.iter_rules: ~
       flask.escape: ~
       flask.ext: ~
       flask.flash: ~
       flask.g: ~
+      flask.g.get: ~
+      flask.g.pop: ~
+      flask.g.setdefault: ~
       flask.get_flashed_messages: ~
       flask.get_template_attribute: ~
       flask.globals: ~
@@ -292,12 +476,34 @@ boundary:
       flask.render_template: ~
       flask.render_template_string: ~
       flask.request: ~
+      flask.request.args.get: ~
+      flask.request.args.getlist: ~
+      flask.request.cookies.get: ~
+      flask.request.cookies.getlist: ~
+      flask.request.files.get: ~
+      flask.request.files.getlist: ~
+      flask.request.form.get: ~
+      flask.request.form.getlist: ~
+      flask.request.get_data: ~
+      flask.request.get_json: ~
+      flask.request.headers.get: ~
+      flask.request.headers.getlist: ~
+      flask.request.values.get: ~
+      flask.request.values.getlist: ~
       flask.request_finished: ~
       flask.request_started: ~
       flask.request_tearing_down: ~
       flask.send_file: ~
       flask.send_from_directory: ~
       flask.session: ~
+      flask.session.clear: ~
+      flask.session.get: ~
+      flask.session.items: ~
+      flask.session.keys: ~
+      flask.session.pop: ~
+      flask.session.setdefault: ~
+      flask.session.update: ~
+      flask.session.values: ~
       flask.sessions: ~
       flask.sessions.NullSession: ~
       flask.sessions.SecureCookieSession: ~
@@ -329,10 +535,113 @@ boundary:
       flask.testing.EnvironBuilder: ~
       flask.testing.FlaskClient: ~
       flask.testing.FlaskCliRunner: ~
+      flask.typing: ~
+      flask.typing.AfterRequestCallable: ~
+      flask.typing.AppOrBlueprintKey: ~
+      flask.typing.BeforeFirstRequestCallable: ~
+      flask.typing.BeforeRequestCallable: ~
+      flask.typing.ErrorHandlerCallable: ~
+      flask.typing.HeaderValue: ~
+      flask.typing.HeadersValue: ~
+      flask.typing.ResponseClass: ~
+      flask.typing.ResponseReturnValue: ~
+      flask.typing.ResponseValue: ~
+      flask.typing.RouteCallable: ~
+      flask.typing.ShellContextProcessorCallable: ~
+      flask.typing.TeardownCallable: ~
+      flask.typing.TemplateContextProcessorCallable: ~
+      flask.typing.TemplateFilterCallable: ~
+      flask.typing.TemplateGlobalCallable: ~
+      flask.typing.TemplateTestCallable: ~
+      flask.typing.URLDefaultCallable: ~
+      flask.typing.URLValuePreprocessorCallable: ~
       flask.url_for: ~
       flask.views: ~
       flask.views.MethodView: flask.method_view
+      flask.views.MethodView.as_view: ~
       flask.views.View: flask.view_class
+      flask.views.View.as_view: ~
       flask.wrappers: ~
       flask.wrappers.Request: ~
       flask.wrappers.Response: ~
+
+# click, the command-line library Flask's command line is built on and an application's commands
+# use: the names click/__init__.py of click 8.4 exports, the names 8.2 deprecated and still
+# gives, BaseCommand, MultiCommand and OptionParser, and click.testing's CliRunner and Result.
+# An option, an argument or a call that ends on one ends at a boundary node of that name.
+  click:
+    type: py.external
+    ancestry: [py_inherits]
+    names:
+      click: ~
+      click.Abort: ~
+      click.Argument: ~
+      click.BOOL: ~
+      click.BadArgumentUsage: ~
+      click.BadOptionUsage: ~
+      click.BadParameter: ~
+      click.BaseCommand: ~
+      click.Choice: ~
+      click.ClickException: ~
+      click.Command: ~
+      click.CommandCollection: ~
+      click.Context: ~
+      click.DateTime: ~
+      click.FLOAT: ~
+      click.File: ~
+      click.FileError: ~
+      click.FloatRange: ~
+      click.Group: ~
+      click.HelpFormatter: ~
+      click.INT: ~
+      click.IntRange: ~
+      click.MissingParameter: ~
+      click.MultiCommand: ~
+      click.NoSuchCommand: ~
+      click.NoSuchOption: ~
+      click.Option: ~
+      click.OptionParser: ~
+      click.ParamType: ~
+      click.Parameter: ~
+      click.ParameterSource: ~
+      click.Path: ~
+      click.STRING: ~
+      click.Tuple: ~
+      click.UNPROCESSED: ~
+      click.UUID: ~
+      click.UsageError: ~
+      click.argument: ~
+      click.clear: ~
+      click.command: ~
+      click.confirm: ~
+      click.confirmation_option: ~
+      click.echo: ~
+      click.echo_via_pager: ~
+      click.edit: ~
+      click.format_filename: ~
+      click.get_app_dir: ~
+      click.get_binary_stream: ~
+      click.get_current_context: ~
+      click.get_pager_file: ~
+      click.get_text_stream: ~
+      click.getchar: ~
+      click.group: ~
+      click.help_option: ~
+      click.launch: ~
+      click.make_pass_decorator: ~
+      click.open_file: ~
+      click.option: ~
+      click.pass_context: ~
+      click.pass_obj: ~
+      click.password_option: ~
+      click.pause: ~
+      click.progressbar: ~
+      click.prompt: ~
+      click.secho: ~
+      click.style: ~
+      click.testing: ~
+      click.testing.CliRunner: ~
+      click.testing.Result: ~
+      click.unstyle: ~
+      click.version_option: ~
+      click.wrap_text: ~

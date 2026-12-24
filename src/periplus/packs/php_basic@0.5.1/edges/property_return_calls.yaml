@@ -30,21 +30,22 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 rules:
 
 # The property's call with its arguments at most one parenthesis deep, so that
-# $this->p->a()->b()->c is never read as $this->p->a()->c.
+# $this->p->a()->b()->c is never read as $this->p->a()->c. A chain written one call per line is
+# read too, and the id drops the spaces around each ->.
 - rule: find_property_chain_call
   reads: file
   in: [source]
   match: &chain_match
     declaration: member_call_expression
-    name_child: object
+    name_child: name
     filetype: php
     where:
-    - name_matches: {child: object, pattern: '\$this->\w+->\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)'}
+    - name_matches: {child: object, pattern: '\$this\s*->\s*\w+\s*->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)'}
     - name_matches: {child: name, pattern: '\w+'}
   id: &chain_id
-    from: [enclosing_type, enclosing_method, declared_name, name]
-    template: "{enclosing_type}::{enclosing_method}::{declared_name}->{name}"
-    normalize: [{replace: '(?s)\s*\((?!\s*[''"][\w.-]+[''"]\s*\)->\w+$).*\)(?=->\w+$)', with: '()'}]
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+    normalize: [{replace: '(?s)\s*\((?!\s*[''"][\w.-]+[''"]\s*\)->\w+$).*\)(?=->\w+$)', with: '()'}, {replace: '\s+(?=\??->)|(?<=->)\s+', with: ''}]
   emits: [{node: {type: php.call_site}}]
   confidence: declared
 

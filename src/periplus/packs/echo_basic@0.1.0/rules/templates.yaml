@@ -10,7 +10,9 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # echo_renders edge to the template of that name, unresolved when no template holds it.
 # x.Renderer = &T{...} or T{...}, x a local that holds an instance, gives the instance an
 # echo_renderer edge to T, of the same package, or pkg.T under the import path pkg binds, as
-# echo.TemplateRenderer.
+# echo.TemplateRenderer. x.Renderer = f(...), f a function of the same package, gives that edge to
+# the type f's declaration returns. {{template "name"}} in a template gives the template file an
+# echo_includes edge to the template of that name, unresolved when no template holds it.
 node_types:
 - name: echo.template
   description: "an HTML template, named by its file name, by a {{define}} in it, or by template.New(\"name\") where a renderer is set, as c.Render names it"
@@ -30,12 +32,21 @@ node_types:
   description: "internal: an x.Renderer = T{...} assignment, <package>|<file>:<line>|<variable>|<type>"
   id_namespace: echo.renderer_set
   internal: true
+- name: echo.renderer_call
+  description: "internal: an x.Renderer = f(...) assignment, <package>|<file>:<line>|<variable>|<function>"
+  id_namespace: echo.renderer_call
+  internal: true
 
 edge_kinds:
 - kind: echo_renders
   cause: from
   description: "the function, method or function literal renders that template with c.Render"
   from: [go.function, go.method, go.func_literal]
+  to: echo.template
+- kind: echo_includes
+  cause: from
+  description: "the template file includes that template with {{template \"name\"}}"
+  from: echo.template
   to: echo.template
 - kind: echo_loads_templates
   cause: from
@@ -50,7 +61,7 @@ edge_kinds:
 - kind: echo_call_in
   cause: none
   description: "internal step: the call or assignment is written in that function, method or function literal"
-  from: [echo.render, echo.load, echo.response, echo.bind, echo.renderer_set]
+  from: [echo.render, echo.load, echo.response, echo.bind, echo.renderer_set, echo.renderer_call, echo.hook_set]
   to: [go.function, go.method, go.func_literal]
 
 rules:
@@ -67,6 +78,13 @@ rules:
   match: {file: '**', filetype: wp_html, text: '\{\{-?\s*define\s+"(?<name>[^"]+)"'}
   id: {from: {capture: name}}
   emits: [{node: {type: echo.template}}]
+  confidence: declared
+- rule: template_include
+  reads: file
+  in: [echo_templates]
+  match: {file: '**', filetype: wp_html, text: '\{\{-?\s*template\s+"(?<name>[^"]+)"'}
+  id: {template: '{echo_template_file}'}
+  emits: [{edge: {kind: echo_includes, from: this_node, to: {template: '{name}', types: [echo.template], on_miss: unresolved}}}]
   confidence: declared
 
 # Where a renderer is set: a function or method whose body sets x.Renderer, or a
@@ -199,4 +217,40 @@ rules:
     - id_matches: '^echo\.instance_var::(?<vf>[^|]+)\|{x}$'
     - node: 'echo.router::{vf}'
   emits: [{edge: {kind: echo_renderer, from: matched_node, to: {template: '{path}.{t}', type: go.struct, on_miss: unresolved}}}]
+  confidence: inferred
+# x.Renderer = f(): the type f's declaration returns, its one result or the first before error.
+- rule: renderer_call
+  reads: file
+  in: [go_source]
+  match: &renderer_call
+    declaration: assignment_statement
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*\.Renderer'}, {within: [function_declaration, method_declaration]}]
+    each: {child: right, of: [call_expression], pattern: '(?s)(?<fn>[A-Za-z_]\w*)\s*\(.*'}
+  id: &renderer_call_id {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}|{fn}', normalize: [{replace: '\.Renderer\|', with: '|'}]}
+  emits: [{node: {type: echo.renderer_call}}]
+  confidence: declared
+- rule: renderer_call_in
+  reads: file
+  in: [go_source]
+  match: *renderer_call
+  id: *renderer_call_id
+  emits: [{edge: {kind: echo_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: renderer_from_call
+  reads: map
+  match:
+    node_type: echo.renderer_call
+    where: [{id_matches: '^echo\.renderer_call::(?<site>(?<pkg>[^|]+)\|[^|]+\|(?<x>[A-Za-z_]\w*)\|(?<fn>[A-Za-z_]\w*))$'}]
+    follow:
+    - node: 'go.function::{pkg}.{fn}'
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<type>.+)$'
+    - node: 'echo.renderer_call::{site}'
+    - edge: echo_call_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.instance_var::(?<vf>[^|]+)\|{x}$'
+    - node: 'echo.router::{vf}'
+  emits: [{edge: {kind: echo_renderer, from: matched_node, to: {template: '{type}', type: go.struct, on_miss: unresolved}}}]
   confidence: inferred

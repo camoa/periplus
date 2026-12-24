@@ -96,6 +96,27 @@ rules:
   emits: [{edge: {kind: fastapi_includes, from: {template: '{scope}.{owner}', types: [fastapi.scaffold]}, to: matched_node, attributes: {fastapi_prefix: {template: '{prefix}'}}}}, {edge: {kind: fastapi_include_resolves, from: {template: '{ref}', types: [fastapi.include_ref]}, to: matched_node}}]
   confidence: inferred
 
+# A router the module assigns, included from one of its functions: def setup(app):
+# app.include_router(router) beside router = APIRouter() at module level.
+- rule: includes_module_own
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *back
+    - {edge: fastapi_names_include}
+    - {place: edge}
+    - {id_matches: '^fastapi\.include_ref::(?<ref>(?<owner>[A-Za-z_]\w*)\|(?<head>[A-Za-z_]\w*)\|(?<prefix>.+)?)$'}
+    - {node: 'fastapi.scaffold::{mod}.{head}'}
+    unless_matched:
+    - [{node: 'fastapi.scaffold::{scope}.{head}'}]
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_includes, from: {template: '{scope}.{owner}', types: [fastapi.scaffold]}, to: matched_node, attributes: {fastapi_prefix: {template: '{prefix}'}}}}, {edge: {kind: fastapi_include_resolves, from: {template: '{ref}', types: [fastapi.include_ref]}, to: matched_node}}]
+  confidence: inferred
+
 - rule: includes_imported
   reads: map
   match:

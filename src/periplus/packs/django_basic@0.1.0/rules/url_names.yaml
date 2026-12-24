@@ -1,0 +1,177 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# URL names. Each reverse(), reverse_lazy(), redirect() or resolve_url() whose first argument is a
+# string that reads as a URL name, and each {% url %} tag that names one in quotes, is a
+# django.url_name named as written, 'name' or 'namespace:name'. Python gives django_reverses from
+# the function, method, class or module around the call, a template django_template_url.
+# django_url_name_of joins a name to each URL pattern whose name= it is: 'name' to a pattern in a
+# module with no app_name, 'ns:name' to a pattern in a module whose app_name is ns. A name no
+# mapped pattern has is marked no route. A namespace include(namespace=) gives, a name nested in
+# two namespaces, and a name held in a variable are not read.
+node_types:
+
+- name: django.url_name
+  description: "a URL name reverse(), redirect() or {% url %} names, 'name' or 'namespace:name' as written"
+  id_namespace: django.url_name
+
+- name: django.url_name_ref
+  description: "internal: the name= of a URL pattern as written, joined by the map rules below"
+  id_namespace: django.url_name_ref
+  internal: true
+
+- name: django.app_namespace
+  description: "internal: the app_name a URLconf assigns, the namespace of its patterns' names"
+  id_namespace: django.app_namespace
+  internal: true
+
+edge_kinds:
+
+- kind: django_reverses
+  cause: touch
+  description: "the code builds the URL of that name, reverse('name'), reverse_lazy(), redirect() or resolve_url()"
+  from: [py.module, py.class, py.function, py.method]
+  to: django.url_name
+
+- kind: django_template_url
+  cause: touch
+  description: "the template builds the URL of that name, {% url 'name' %}"
+  from: django.template
+  to: django.url_name
+
+- kind: django_url_name_of
+  cause: none
+  description: "the URL name is the name= of that URL pattern"
+  from: django.url_name
+  to: django.url_pattern
+
+- kind: django_names_url_name
+  cause: none
+  description: "internal step: the URL pattern's name= as written"
+  from: django.url_pattern
+  to: django.url_name_ref
+
+- kind: django_has_app_namespace
+  cause: none
+  description: "internal step: the URLconf's app_name"
+  from: py.module
+  to: django.app_namespace
+
+attributes:
+- {name: django_routed, on: [django.url_name], description: "no: no mapped URL pattern has the name", mark: no route}
+
+rules:
+
+- rule: url_name_reversed
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &reverse '(?<![\w.])(?:reverse|reverse_lazy|redirect|resolve_url)\(\s*(?<q>["''])(?<name>[A-Za-z_][\w-]*(?::[A-Za-z_][\w-]*)?)(?P=q)'}
+  id: {template: '{name}'}
+  emits: [{node: {type: django.url_name}}]
+  confidence: declared
+
+- rule: reverses
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?:(?:django\.)?(?:urls|shortcuts)\.)?(?:reverse|reverse_lazy|redirect|resolve_url)'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<q>["''])(?<name>[A-Za-z_][\w-]*(?::[A-Za-z_][\w-]*)?)(?P=q).*'}}
+  emits: [{edge: {kind: django_reverses, from: enclosing_declaration, to: {template: '{name}', types: [django.url_name]}}}]
+  confidence: declared
+
+- rule: url_name_in_template
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: django_template, text: &url_tag '\{%-?\s*url\s+(?<q>["''])(?<name>[A-Za-z_][\w-]*(?::[A-Za-z_][\w-]*)?)(?P=q)'}
+  id: {template: '{name}'}
+  emits: [{node: {type: django.url_name}}]
+  confidence: declared
+
+- rule: url_name_in_template_html
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: wp_html, text: *url_tag}
+  id: {template: '{name}'}
+  emits: [{node: {type: django.url_name}}]
+  confidence: declared
+
+- rule: template_url
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: django_template, text: *url_tag}
+  id: {template: '{template}'}
+  emits: [{edge: {kind: django_template_url, from: this_node, to: {template: '{name}', types: [django.url_name]}}}]
+  confidence: declared
+
+- rule: template_url_html
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: wp_html, text: *url_tag}
+  id: {template: '{template}'}
+  emits: [{edge: {kind: django_template_url, from: this_node, to: {template: '{name}', types: [django.url_name]}}}]
+  confidence: declared
+
+# The name= of a URL pattern, read as url_name in urls.yaml reads it.
+- rule: url_pattern_name_ref
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<![\w.])name\s*=\s*(?<q>["''])(?<name>[^"''\\\n]+)(?P=q)'
+  values:
+    joined: {from: {enclosing: url_call, capture: route}}
+    fn_in: {from: {enclosing: url_call, capture: fn}, join: '|'}
+    inner: {template: '{fn_in}|/{joined}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^[\w|]*\|', with: ''}]}
+  id: {template: '{module}:{inner}'}
+  emits: [{edge: {kind: django_names_url_name, from: this_node, to: {template: '{name}', types: [django.url_name_ref]}}}]
+  confidence: declared
+
+- rule: app_namespace
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^app_name[ \t]*=[ \t]*(?<q>["''])(?<app>[^"''\n]+)(?P=q)'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: django_has_app_namespace, from: this_node, to: {template: '{app}', types: [django.app_namespace]}}}]
+  confidence: declared
+
+# The joins, from each named URL pattern.
+- rule: url_name_of
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_url_name}
+    - {id_matches: '^django\.url_name_ref::(?<name>.+)$'}
+    - {node: 'django.url_name::{name}'}
+    unless:
+    - [{edge: django_pattern_in}, {edge: django_has_app_namespace}]
+  emits: [{edge: {kind: django_url_name_of, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+- rule: url_name_of_namespaced
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {id_matches: '^(?<pat>.+)$'}
+    - {edge: django_pattern_in}
+    - {edge: django_has_app_namespace}
+    - {id_matches: '^django\.app_namespace::(?<ns>.+)$'}
+    - {node: '{pat}'}
+    - {edge: django_names_url_name}
+    - {id_matches: '^django\.url_name_ref::(?<name>.+)$'}
+    - {node: 'django.url_name::{ns}:{name}'}
+  emits: [{edge: {kind: django_url_name_of, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+- rule: url_name_unrouted
+  reads: map
+  match:
+    node_type: django.url_name
+    unless: [[{edge: django_url_name_of}]]
+  emits: [{attribute: {name: django_routed, template: 'no'}}]
+  confidence: inferred

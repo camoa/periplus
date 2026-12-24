@@ -27,6 +27,15 @@ rules:
   id: {from: [pkg, declared_name], template: '{pkg}|{declared_name}'}
   emits: [{node: {type: go.import}}]
   confidence: declared
+# The import's package, as a file edge, so a withhold rule, which reads only what the file rules
+# made, can find the import path a name binds (local_calls.yaml).
+- rule: import_in
+  reads: file
+  in: [go_source]
+  match: {declaration: import_spec, name_child: [path, interpreted_string_literal_content], filetype: go}
+  id: {from: [pkg, declared_name], template: '{pkg}|{declared_name}'}
+  emits: [{edge: {kind: go_import_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
 - rule: import_alias
   reads: file
   in: [go_source]

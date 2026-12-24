@@ -5,7 +5,18 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # variable holds it. A name a function assigns Flask(...) is a flask.app named by the function and
 # the name, <function>.<name>, and the function creates it. A module-level function named
 # create_app or make_app is an application factory, the names flask's command line looks for.
+# A mapped class that descends from Flask is a flask.app_class, through the boundary in pack.yaml;
+# a name a function assigns a call to such a class, bound by an import, is a flask.app as well.
 node_types:
+
+- name: flask.app_class
+  description: "a class of the application that descends from Flask; a hook written on a parameter annotated with it joins it"
+  parent: py.class
+
+- name: flask.instance_ref
+  description: "internal: a name a function assigns a call to a capitalised name, <name>|<class as written>"
+  id_namespace: flask.instance_ref
+  internal: true
 
 - name: flask.scaffold
   description: "a Flask application or blueprint: what routes, request hooks, error handlers and commands are registered on"
@@ -27,6 +38,12 @@ edge_kinds:
   description: "the module or function creates that application object, app = Flask(__name__)"
   from: [py.module, py.function]
   to: flask.app
+
+- kind: flask_assigns_instance
+  cause: from
+  description: "internal step: the function assigns a call to that class to a name of its own"
+  from: [py.function, py.method]
+  to: flask.instance_ref
 
 - kind: flask_holds
   cause: none
@@ -82,4 +99,50 @@ rules:
   match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{not_within: [class_definition, function_definition]}, {name_matches: '(?:create|make)_app'}]}
   id: {from: qualified_name}
   emits: [{node: {type: flask.app_factory}}]
+  confidence: inferred
+
+# app = MyFlask(...) in a function, MyFlask a class an import binds that descends from Flask.
+- rule: instance_in_function
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {within: [function_definition]}
+    - {not_within: [class_definition]}
+    - {name_matches: {child: left, pattern: '(?<var>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: right, pattern: '(?s)(?<cls>[A-Z]\w*)\(.*'}}
+  emits: [{edge: {kind: flask_assigns_instance, from: enclosing_declaration, to: {template: '{var}|{cls}', types: [flask.instance_ref]}}}]
+  confidence: declared
+
+- rule: app_subclass_in_function
+  reads: map
+  match:
+    node_type: py.function
+    follow: &app_subclass_instance
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{fn}'}
+    - {edge: flask_assigns_instance}
+    - {place: edge}
+    - {id_matches: '^flask\.instance_ref::(?<var>[A-Za-z_]\w*)\|(?<cls>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::flask(?:\.app)?\.Flask$'}
+  id: {template: '{fn}.{var}'}
+  emits: [{node: {type: flask.app}}]
+  confidence: inferred
+
+- rule: app_subclass_created
+  reads: map
+  match:
+    node_type: py.function
+    follow: *app_subclass_instance
+  emits: [{edge: {kind: flask_creates_app, from: this_node, to: {template: '{fn}.{var}', types: [flask.app]}}}]
   confidence: inferred

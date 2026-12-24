@@ -1,0 +1,59 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# HTML templates. Each .html file below a templates folder at any depth is a nethttp.template
+# named by its file name, as html/template's ParseGlob, ParseFiles and ParseFS name it, and each
+# {{define "name"}} in one is a nethttp.template of that name. {{template "name"}} gives the file a
+# nethttp_includes edge to the template of that name, unresolved when no template holds it.
+# x.ExecuteTemplate(w, "name", data) in a function or method gives it a nethttp_renders edge to the
+# template of that name, inferred, since the receiver's type is not read; unresolved when no
+# template holds it.
+node_types:
+- name: nethttp.template
+  description: "an HTML template, named by its file name or by a {{define}} in it, as ExecuteTemplate names it"
+  id_namespace: nethttp.template
+
+edge_kinds:
+- kind: nethttp_includes
+  cause: from
+  description: "the template file includes that template with {{template \"name\"}}"
+  from: nethttp.template
+  to: nethttp.template
+- kind: nethttp_renders
+  cause: from
+  description: "the function or method renders that template with ExecuteTemplate"
+  from: [go.function, go.method]
+  to: nethttp.template
+
+rules:
+- rule: template_html
+  reads: file
+  in: [nethttp_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{nethttp_template_file}'}
+  emits: [{node: {type: nethttp.template}}]
+  confidence: declared
+- rule: template_define
+  reads: file
+  in: [nethttp_templates]
+  match: {file: '**', filetype: wp_html, text: '\{\{-?\s*define\s+"(?<name>[^"]+)"'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: nethttp.template}}]
+  confidence: declared
+- rule: template_include
+  reads: file
+  in: [nethttp_templates]
+  match: {file: '**', filetype: wp_html, text: '\{\{-?\s*template\s+"(?<name>[^"]+)"'}
+  id: {template: '{nethttp_template_file}'}
+  emits: [{edge: {kind: nethttp_includes, from: this_node, to: {template: '{name}', types: [nethttp.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: execute_template
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+ExecuteTemplate'}]
+  emits: [{edge: {kind: nethttp_renders, from: enclosing_declaration, to: {from: {argument: 1}, types: [nethttp.template], on_miss: unresolved}}}]
+  confidence: inferred

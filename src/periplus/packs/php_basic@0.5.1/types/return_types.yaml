@@ -106,21 +106,22 @@ rules:
   confidence: declared
 
 # One call of $this->m(...) as the object, its arguments at most one parenthesis deep, so that
-# $this->a()->b()->c is never read as $this->a()->c.
+# $this->a()->b()->c is never read as $this->a()->c. A chain written one call per line, $this
+# then ->m() on the next line, is read too, and the id drops the spaces around each ->.
 - rule: find_this_chain_call
   reads: file
   in: [source]
   match: &chain_match
     declaration: member_call_expression
-    name_child: object
+    name_child: name
     filetype: php
     where:
-    - name_matches: {child: object, pattern: '\$this->\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)'}
+    - name_matches: {child: object, pattern: '\$this\s*->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)'}
     - name_matches: {child: name, pattern: '\w+'}
   id: &chain_id
-    from: [enclosing_type, enclosing_method, declared_name, name]
-    template: "{enclosing_type}::{enclosing_method}::{declared_name}->{name}"
-    normalize: [{replace: '(?s)\s*\(.*\)(?=->\w+$)', with: '()'}]
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+    normalize: [{replace: '(?s)\s*\(.*\)(?=->\w+$)', with: '()'}, {replace: '\s+(?=\??->)|(?<=->)\s+', with: ''}]
   emits: [{node: {type: php.call_site}}]
   confidence: declared
 

@@ -82,13 +82,13 @@ node_types:
 edge_kinds:
 - kind: go_calls
   cause: from
-  description: "the function or method calls that function or method; a call on the receiver variable is inferred from the receiver type, and in Go the end may be a type converted by name"
-  from: [go.function, go.method]
-  to: [go.function, go.struct, go.interface, go.type, go.alias, go.method]
+  description: "the function, method, package-level variable or constant calls that function or method; a call on a value is inferred from its type, and the end may be a type converted by name"
+  from: [go.function, go.method, go.var, go.const]
+  to: [go.function, go.struct, go.interface, go.type, go.alias, go.method, go.interface_method, go.func_literal, go.func_value, go.value_method]
 - kind: go_in_package
   groups: true
   description: "the declaration belongs to that package"
-  from: [go.function, go.method, go.struct, go.interface, go.type, go.alias, go.const, go.var, go.func_literal]
+  from: [go.function, go.method, go.struct, go.interface, go.type, go.alias, go.const, go.var, go.func_literal, go.build_constraint]
   to: go.package
 - kind: go_imports
   cause: from
@@ -132,14 +132,24 @@ edge_kinds:
   to: go.type_parameter
 - kind: go_literal_in
   groups: true
-  description: "the function literal is written inside that function or method"
+  description: "the function literal is written inside that function or method, or in the value of that package-level variable"
   from: go.func_literal
-  to: [go.function, go.method]
+  to: [go.function, go.method, go.var]
 - kind: go_receiver_type
   cause: none
   description: "internal step: the method's receiver type; a map rule makes it, so the receiver calls that read it run once every embedding is joined"
   from: go.method
   to: go.receiver_scope
+- kind: go_import_in
+  cause: none
+  description: "internal step: the import is written in a file of that package"
+  from: go.import
+  to: go.package
+- kind: go_field_line_in
+  cause: none
+  description: "internal step: the field declaration is written in that struct"
+  from: go.field_line
+  to: go.struct
 - kind: go_call_site_in
   cause: none
   description: "internal step: the call on the receiver variable is in that method"

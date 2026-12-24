@@ -1,0 +1,81 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Translation keys. Each text key of the array a translation file lang/<locale>/<group>.php
+# returns, at every depth, named by the group and every enclosing key as config keys are
+# (rules/config.yaml): 'shared' => ['save' => 'Save'] in lang/en/common.php is common.shared.save.
+# One key in several locales is one node with a location in each file. And each literal key a
+# trans(), trans_choice() or __() call names in a PHP function or method, read from the parse tree,
+# and in a template, with @lang and @choice too, as an edge to that key; unresolved from PHP when
+# no translation file declares it, referenced from a template. A key in a variable or built by
+# concatenation gives nothing, and a JSON translation file, lang/en.json, is not read, so __('A
+# whole sentence') ends at a key no file declares.
+
+node_types:
+- name: laravel.translation_key
+  description: "A key of a translation file, named by the file's group and its keys, such as entities.pages; one node for every locale that declares it"
+  id_namespace: laravel.translation_key
+
+edge_kinds:
+- kind: laravel_translates
+  cause: from
+  description: "the view, function or method looks up that translation key, named in trans(), trans_choice(), __(), @lang or @choice"
+  from: [laravel.view, php.function, php.method]
+  to: laravel.translation_key
+
+rules:
+
+# The same guard as config_key_decl, with the file's group in place of the config file's name.
+- rule: translation_key_decl
+  reads: file
+  in: [laravel_lang_files]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '[\[,(\s](?<q>[''"])(?<key>(?:(?!(?P=q))[^\\$])+)(?P=q)(?=\s*=>\s*(?<value>(?:(?!\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\]\s*\[)\[)?))'
+  values:
+    returns: {from: {enclosing: config_return, capture: word}}
+    brackets: {from: {enclosing: config_bracket, capture: at}, normalize: [{replace: '.', with: 'x'}]}
+    own: {from: {capture: value}, normalize: [{replace: '.', with: 'x'}]}
+    keyed: {from: {enclosing: config_key, capture: arrow}, normalize: [{replace: '.', with: 'x'}]}
+    parens: {from: {enclosing: config_paren, capture: at}}
+    braces: {from: {enclosing: config_brace, capture: at}}
+    path: {from: {enclosing: config_key, capture: key}}
+    guard: {template: '{returns}|{brackets}{own}|{keyed}x|{parens}{braces}|{path}{key}', normalize: [{replace: '(?s)^return\|(x*)\|\1\|\|[^.]*$', with: '.'}, {replace: '(?s)^(?!\.$).*', with: ''}]}
+    keys: {from: {enclosing: config_key, capture: key}, join: '.'}
+    head: {template: '{guard}${lang_group}.{keys}${own}', normalize: [{replace: '(?s)^\$.*', with: ''}, {replace: '[^.$]*\$x$', with: ''}, {replace: '(?<!\.)\$$', with: '.'}, {replace: '\$$', with: ''}, {replace: '^\.\$', with: ''}]}
+  id: {template: '{head}{key}'}
+  line: {capture: key}
+  emits: [{node: {type: laravel.translation_key}}]
+  confidence: declared
+
+- rule: translation_call
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '(?i)\\?(?:trans|trans_choice|__)'}]
+  emits:
+  - edge:
+      kind: laravel_translates
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [laravel.translation_key], on_miss: unresolved}
+  confidence: declared
+
+# As config_read_in_view: the key is this rule's own node and the view the end it names.
+- rule: translation_in_view
+  reads: file
+  in: [views]
+  match:
+    file: '*'
+    filetype: blade
+    text: '(?:(?:^|[^\w>$:])(?:trans|trans_choice|__)\(|@(?:lang|choice)\()\s*(?<q>[''"])(?<key>(?:(?!(?P=q))[^\\$\n])+)(?P=q)\s*[,)]'
+  id: {from: {capture: key}}
+  line: {capture: key}
+  emits:
+  - edge:
+      kind: laravel_translates
+      from: {template: '{view}', types: [laravel.view]}
+      to: this_node
+  confidence: declared

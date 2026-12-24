@@ -1,8 +1,29 @@
 $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 
 # Package-level constants and variables, <package>.<name>, one per name, so const A, B = 1, 2
-# gives two; the blank name _ gives none. Those declared inside a function make nothing.
+# gives two; the blank name _ gives none. Those declared inside a function make nothing. A
+# variable holds its value: a function literal in it, var migrations = []func(){func() {...}},
+# has a go_literal_in edge to the variable, and the calls in its value are the variable's calls.
+# So are the calls in a constant's value, a conversion such as Capability("m").
 rules:
+# A variable of one name holds its value, so a function literal in the value and the calls in it
+# belong to the variable.
+- rule: var_holder
+  reads: file
+  in: [go_source]
+  match: {declaration: var_spec, name_child: name, body_child: value, filetype: go, where: [{not_within: [function_declaration, method_declaration, func_literal]}, {name_matches: '(?!_$)\w+'}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: go.var}}]
+  confidence: declared
+# A constant of one name holds its value, so a conversion in it, Messenger = Capability("m"),
+# is the constant's call.
+- rule: const_holder
+  reads: file
+  in: [go_source]
+  match: {declaration: const_spec, name_child: name, body_child: value, filetype: go, where: [{not_within: [function_declaration, method_declaration, func_literal]}, {name_matches: '(?!_$)\w+'}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: go.const}}]
+  confidence: declared
 - rule: const
   reads: file
   in: [go_source]

@@ -36,6 +36,11 @@ edge_kinds:
   from: php.class_like
   to: php.class_like
 
+attributes:
+- {name: doctrine_mapping, on: [php.property], description: "column when a Doctrine Column attribute maps the property to a column"}
+- {name: doctrine_column, on: [php.property], description: "the column name a Doctrine Column attribute writes for the property"}
+- {name: doctrine_type, on: [php.property], description: "the Doctrine type a Column attribute writes for the property, as string or integer"}
+
 edge_attributes:
 - {name: doctrine_relation, on: [symfony_entity_relation], description: "the Doctrine relation attribute: ManyToOne, OneToMany, ManyToMany or OneToOne"}
 - {name: field, on: [symfony_entity_relation], description: "the property the relation attribute sits on"}
@@ -135,3 +140,28 @@ rules:
   - edge: {kind: symfony_entity_relation, from: this_node, to: {template: '{target}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}], separator: '\', types: [php.class], on_miss: unresolved}, attributes: {doctrine_relation: {template: '{rel}'}, field: {template: '{prop}'}}}
   confidence: inferred
 
+# A Column attribute on a property: the property, the node php_basic maps, gets doctrine_mapping:
+# column, and the column name and the Doctrine type the attribute writes, as the attributes
+# doctrine_column and doctrine_type. A name or type left out, which Doctrine derives, is not written; one that is not a quoted text,
+# as Types::STRING, is not read.
+- rule: entity_column
+  reads: file
+  in: [source]
+  line: {capture: prop}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Doctrine\\ORM\\Mapping\\|ORM\\|Mapping\\)?Column\b\s*(?<args>(?:\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:public|protected|private|readonly|static|var)\s+)*(?:\?(?<ptype>\\?[A-Za-z_][\w\\]*)\s+|(?<ptype2>\\?[A-Za-z_][\w\\]*)\s+|[^$;{]*?)?\$(?<prop>\w+))'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    a: {from: {capture: args}, normalize: [{replace: '^\(', with: ''}, {replace: '\)$', with: ''}]}
+    column: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\bname\s*:\s*', with: ''}, {replace: '^(?![''"])[\s\S]*$', with: ''}, {replace: '^[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+    dtype: {template: '{a}', normalize: [{replace: '^(?!(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\btype\s*:)[\s\S]*$', with: ''}, {replace: '^(?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*?\btype\s*:\s*', with: ''}, {replace: '^(?![''"])[\s\S]*$', with: ''}, {replace: '^[''"]', with: ''}, {replace: '[''"][\s\S]*$', with: ''}]}
+  id: {template: '{ns}\{cls}::${prop}', normalize: [{replace: '^\\', with: ''}]}
+  emits:
+  - node: {type: php.property}
+  - attribute: {name: doctrine_mapping, template: column}
+  - attribute: {name: doctrine_column, template: '{column}'}
+  - attribute: {name: doctrine_type, template: '{dtype}'}
+  confidence: declared

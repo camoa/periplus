@@ -1,0 +1,45 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method call on a local declared with := whose type no rule reads, sess.Close() after
+# sess := db.NewSession() or x, err := lib.Open(): the type comes from an expression or a function
+# outside the map. The call is a go_calls edge to a go.value_method, an unknown boundary named by
+# the function or method, the line, the local and the method, so the call site stays in the map
+# with no invented target. err.Error() is left to error_calls.yaml.
+# The value types are map rules' edges, so the marks walk go_value_call_in, which value_call_seen
+# makes in the first pass: they run a pass later, once every value type is joined.
+node_types:
+- name: go.value_method
+  description: "a method called on a local whose type the map does not read, as sess.Close() after sess := db.NewSession(); an unknown boundary named <package>.<function or method>@<line>|<local>.<method>"
+  id_namespace: go.value_method
+
+edge_kinds:
+- kind: go_value_call_in
+  cause: none
+  description: "internal step: the call x.M() is written in that function or method, or in the value of that package-level variable, joined in the first pass"
+  from: go.value_call
+  to: [go.function, go.method, go.var]
+
+rules:
+- rule: value_call_seen
+  reads: map
+  match:
+    node_type: go.value_call
+    follow: [{edge: go_typed_call_in}]
+  emits: [{edge: {kind: go_value_call_in, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: untyped_local_calls
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: '^go\.value_call::(?<site>[^|:]+:(?<line>\d+)\|(?!(?:err|\w*Err)\.Error$)(?<variable>\w+)\.(?<method>\w+))$'}]
+    follow:
+    - edge: go_value_call_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{variable}$'
+    - node: 'go.value_call::{site}'
+    - edge: go_value_call_in
+    - id_matches: '^go\.(?:function|method)::(?<holder>.+)$'
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_value_type}]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{holder}@{line}|{variable}.{method}', types: [go.value_method], on_miss: unknown_boundary}}}]
+  confidence: inferred

@@ -1,0 +1,68 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method called on the repository a call asks for by an entity class, read as text:
+# ->getRepository(Entry::class)->findByUrl(...), on an entity manager or a registry, its parts on
+# one line or several. The class resolves through the file's use statements, else the file's
+# namespace. The call is first kept as an edge from the class method around it to an internal
+# node named <entity class>\<method>; the map rule then follows the
+# entity to the repository class its Entity attribute names (doctrine.yaml) and gives a calls edge,
+# inferred, to that method on the repository or its nearest ancestor in the map that declares it,
+# else unresolved under the nearest ancestor outside the map, as for $this->m() in php_basic, else
+# under the repository class. An entity with no repository class in the map, a
+# class named by a quoted text or a variable, and a repository held in a variable first give
+# nothing here.
+
+node_types:
+- name: symfony.repository_request
+  description: "Internal: a method called on the repository a getRepository() call asks for, named <entity class>\\<method>, which a map rule joins to the repository's method"
+  id_namespace: symfony.repository_request
+  internal: true
+
+edge_kinds:
+- kind: symfony_asks_repository
+  cause: from
+  description: "internal step: the method calls a method on the repository of an entity class, the node named by the class and the method"
+  from: php.method
+  to: symfony.repository_request
+
+rules:
+- rule: asks_repository
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '->\s*getRepository\s*\(\s*(?<entity>\\?[A-Za-z_][\w\\]*)::class\s*\)\s*->\s*(?<call>\w+)\s*\('
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    owner: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    fn: {from: {enclosing: sf_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{ns}\{owner}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+  emits:
+  - edge: {kind: symfony_asks_repository, from: this_node, to: {template: '{entity}\{call}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}], separator: '\'}}
+  confidence: declared
+
+- rule: calls_repository_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - edge: symfony_asks_repository
+    - place: edge
+    - id_matches: '^symfony\.repository_request::(?<entity>.+)\\(?<repository_method>\w+)$'
+    - node: 'symfony.entity::{entity}'
+    - edge: symfony_entity_repository
+    - id_matches: '^php\.type::(?<declarer>.+)$'
+    - try:
+      - ancestors: [inherits]
+      - id_matches: '^php\.type::(?<declarer>.+)$'
+      - node: 'php.method::{declarer}::{repository_method}'
+    - try:
+      - not: [{node: 'php.method::{declarer}::{repository_method}'}]
+      - node: 'php.type::{declarer}'
+      - ancestors: [inherits]
+      - id_matches: '^php\.type::(?<declarer>.+)$'
+      - not: [{edge: contains}]
+      - not: [{edge: inherits}]
+  emits: [{edge: {kind: calls, from: this_node, to: {template: '{declarer}::{repository_method}', types: [php.method], on_miss: unresolved}}}]
+  confidence: inferred

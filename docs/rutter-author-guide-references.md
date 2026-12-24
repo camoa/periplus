@@ -16,9 +16,7 @@ src/periplus/packs.
     filetype: php
     where: [{name_matches: {child: function, pattern: '[^\W\d]\w*'}}]
     skip_names: [isset, empty, unset, list, array, echo, print, exit, die, eval, include, require,
-      include_once, require_once, _, abs, acos,
-      # ...
-      zlib_get_coding_type]
+      include_once, require_once, {table: php_builtin_functions}]
   emits: [{edge: {kind: calls, from: enclosing_declaration, to: {types: [php.function], fallback: [bound_first_segment, as_written], on_miss: unresolved, on_miss_name: fallback, imports_table: function}}}]
   confidence: declared
 
@@ -70,8 +68,9 @@ all, before any `resolve` step runs, so `isset(` is skipped in every namespace w
 comparison comes before the check that the field is a written name, so `skip_names: [self,
 static, parent]` passes over `self::m()`, though the grammar parses `self` as a keyword.
 `php_basic` lists PHP's language constructs; the grammar parses only isset, empty, die and eval as
-calls, and the rest are listed in case a release does too. After them the list holds the functions
-PHP reports as internal, such as `strlen`, so a call to a builtin makes nothing.
+calls, and the rest are listed in case a release does too. After them the list names the table
+`php_builtin_functions`, the functions PHP reports as internal, such as `strlen`, so a call to a
+builtin makes nothing.
 
 An item of `skip_names` may name a table in place of a name. The rule then skips that table's
 keys as well; the values are not read. The table follows the lookup step's rules: the rule's pack

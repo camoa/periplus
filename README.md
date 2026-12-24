@@ -421,7 +421,8 @@ What the map holds depends on the rutters loaded. A rutter is one of three kinds
     modules, each pinned beside `drupal_basic` when the site uses that module.
   - Other PHP frameworks: `laravel_basic`, `symfony_basic` and `wordpress_basic`, plus
     `elementor_basic`, pinned beside `wordpress_basic` when the site extends Elementor.
-  - Python frameworks: `django_basic`, `flask_basic` and `fastapi_basic`.
+  - Python frameworks: `django_basic`, `flask_basic` and `fastapi_basic`, plus `wagtail_basic`,
+    pinned beside `django_basic` when the site uses Wagtail.
   - Go frameworks: `nethttp_basic`, `gin_basic` and `echo_basic`.
 - **An example in the repository:** `python_text`, `typer_text` and `speckitty`, in
   `examples/second-stack/packs`. Copy one into `.periplus/packs`, or name its folder under

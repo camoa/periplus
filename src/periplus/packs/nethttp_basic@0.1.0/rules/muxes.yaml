@@ -102,3 +102,20 @@ rules:
     follow: [{node: 'nethttp.registration::{reg}'}, {incoming_edge: nethttp_registered_at}]
   emits: [{edge: {kind: nethttp_route_on, from: matched_node, to: {template: 'net/http.DefaultServeMux', type: nethttp.mux}}}]
   confidence: declared
+
+# A handler that is a function or method making one mux, as api.NewHandler in
+# mux.Handle("/v1/", api.NewHandler(store)), serves through that mux: the site gets a
+# nethttp_handler edge to it, inferred, so the mount route reaches the routes registered on the
+# sub-mux. A function that makes two muxes gives neither, as which one it returns is not read.
+- rule: handler_mux
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - edge: nethttp_handler
+    - id_matches: '^(?<holder>go\.(?:function|method)::.+)$'
+    - incoming_edge: nethttp_mux_in
+    - id_matches: '^nethttp\.mux::(?<mux>.+)$'
+    unless_matched: [[{node: '{holder}'}, {incoming_edge: nethttp_mux_in}, {id_matches: '^nethttp\.mux::(?!{mux}$).+$'}]]
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred

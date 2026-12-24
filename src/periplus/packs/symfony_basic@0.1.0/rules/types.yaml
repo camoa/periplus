@@ -27,7 +27,43 @@ node_types:
   description: "a project class that descends from Doctrine's ServiceEntityRepository or EntityRepository"
   parent: php.class
   id_namespace: php.type
+- name: symfony.migration_class
+  description: "a project class that descends from Doctrine Migrations' AbstractMigration"
+  parent: php.class
+  id_namespace: php.type
 - name: symfony.twig_extension_class
   description: "a project class that descends from Twig's AbstractExtension or ExtensionInterface"
   parent: php.class
   id_namespace: php.type
+
+rules:
+# A class that carries a Route attribute, on itself or on one of its methods, is a controller,
+# whatever it extends, as one that extends a bundle's base controller or nothing. Inferred: a Route
+# attribute is how a controller is usually told, not a proof of one. The node sits at the class's
+# name, where php_basic places it.
+- rule: routed_class_is_controller
+  reads: file
+  in: [source]
+  line: {capture: cls}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\b\s*(?<args>(?:\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+))'
+  values: &controller_values
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: &controller_id {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  emits: [{node: {type: symfony.controller_class}}]
+  confidence: inferred
+
+- rule: class_with_routed_method_is_controller
+  reads: file
+  in: [source]
+  line: {capture: cls}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?<![\w$>:])class\s+(?<cls>\w+)[^{;]*\{(?=(?:(?!\bclass\s)[\s\S])*?(?:#\[|,)\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\()'
+  values: *controller_values
+  id: *controller_id
+  emits: [{node: {type: symfony.controller_class}}]
+  confidence: inferred

@@ -34,6 +34,11 @@ node_types:
   id_namespace: fastapi.route_method
   internal: true
 
+- name: fastapi.route_pair
+  description: "internal: two path operation decorators stacked one above the other on a module-level function, <path>|<method>|<path>|<method>"
+  id_namespace: fastapi.route_pair
+  internal: true
+
 - name: fastapi.route_methods
   description: "internal: the methods= list of an api_route() decorator, <path>|<methods>"
   id_namespace: fastapi.route_methods
@@ -65,6 +70,12 @@ edge_kinds:
   from: py.name
   to: fastapi.route_method
 
+- kind: fastapi_names_route_pair
+  cause: from
+  description: "internal step: the endpoint's first two decorators are those methods on those paths"
+  from: py.function
+  to: fastapi.route_pair
+
 - kind: fastapi_names_route_methods
   cause: from
   description: "internal step: the endpoint's api_route() decorator lists those methods"
@@ -72,7 +83,7 @@ edge_kinds:
   to: fastapi.route_methods
 
 attributes:
-- {name: fastapi_path, on: [fastapi.route], description: "the path as the decorator or call writes it, without the prefixes of its router and of include_router()"}
+- {name: fastapi_path, on: [fastapi.route, fastapi.mount], description: "the path as the decorator or call writes it, without the prefixes of its router and of include_router()"}
 - {name: fastapi_methods, on: [fastapi.route], description: "the HTTP methods the path operation answers: the decorator's, or those the methods= list of api_route() or add_api_route() names"}
 
 rules:
@@ -147,7 +158,7 @@ rules:
 - rule: route_stacked
   reads: file
   in: [python_source]
-  match: {file: '**', filetype: python_text, text: &stacked '(?m)^@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:get|post|put|delete|patch|options|head|trace|api_route)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''](?=(?:(?!^(?:async[ \t]+)?def\b|^class\b)[^\n]*\n)*?(?:async[ \t]+)?def[ \t]+(?<fn>[A-Za-z_]\w*))'}
+  match: {file: '**', filetype: python_text, text: &stacked '(?m)^@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:get|post|put|delete|patch|options|head|trace|api_route)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]+)["''](?=(?:(?!^(?:async[ \t]+)?def\b|^class\b)[^\n]*\n)*?(?:async[ \t]+)?def[ \t]+(?<fn>[A-Za-z_]\w*))'}
   id: {template: '{module}.{fn}|{path}'}
   emits: [{node: {type: fastapi.route}}, {attribute: {name: fastapi_path, template: '{path}'}}]
   confidence: declared
@@ -156,6 +167,23 @@ rules:
   reads: file
   in: [python_source]
   match: {file: '**', filetype: python_text, text: *stacked}
+  id: {template: '{module}.{fn}|{path}'}
+  emits: [{edge: {kind: fastapi_operation_to, from: this_node, to: {template: '{module}.{fn}', types: [py.function]}}}]
+  confidence: declared
+
+# The same for @x.websocket() and @x.websocket_route(), stacked on one module-level function.
+- rule: websocket_stacked
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &websocket_stacked '(?m)^@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:websocket|websocket_route)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]+)["''](?=(?:(?!^(?:async[ \t]+)?def\b|^class\b)[^\n]*\n)*?(?:async[ \t]+)?def[ \t]+(?<fn>[A-Za-z_]\w*))'}
+  id: {template: '{module}.{fn}|{path}'}
+  emits: [{node: {type: fastapi.websocket_route}}, {attribute: {name: fastapi_path, template: '{path}'}}]
+  confidence: declared
+
+- rule: websocket_stacked_endpoint
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *websocket_stacked}
   id: {template: '{module}.{fn}|{path}'}
   emits: [{edge: {kind: fastapi_operation_to, from: this_node, to: {template: '{module}.{fn}', types: [py.function]}}}]
   confidence: declared
@@ -323,7 +351,19 @@ rules:
   emits: [{edge: {kind: fastapi_route_on, from: {template: '{fn}|{path}', types: [fastapi.route]}, to: matched_node}}]
   confidence: inferred
 
-# The methods each path operation answers, read from the decorators of its endpoint.
+# Two verb decorators stacked on one module-level function, @r.put('/x') above @r.patch('/x'),
+# each on one line.
+- rule: route_verb_pair
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?<a>get|post|put|delete|patch|options|head|trace)\(\s*(?:path\s*=\s*)?[rR]?["''](?<pa>[^"''\\\n]*)["''][^\n]*\n@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?<b>get|post|put|delete|patch|options|head|trace)\(\s*(?:path\s*=\s*)?[rR]?["''](?<pb>[^"''\\\n]*)["''](?=(?:(?!^(?:async[ \t]+)?def\b|^class\b)[^\n]*\n)*?(?:async[ \t]+)?def[ \t]+(?<fn>[A-Za-z_]\w*))'}
+  id: {template: '{module}.{fn}'}
+  emits: [{edge: {kind: fastapi_names_route_pair, from: this_node, to: {template: '{pa}|{a}|{pb}|{b}', types: [fastapi.route_pair]}}}]
+  confidence: declared
+
+# The methods each path operation answers, read from the decorators of its endpoint. Two verbs on
+# one path give one value, both methods in the order written; a third verb on that path is not
+# read.
 - rule: route_methods_verb
   reads: map
   match:
@@ -335,7 +375,24 @@ rules:
     - {place: edge}
     - {id_matches: '^fastapi\.route_method::{path}\|(?<verb>[a-z]+)$'}
     - {in_table: {table: fastapi_verb_methods, capture: verb, value: method}}
+    unless_matched:
+    - [{node: 'py::{fn}'}, {edge: fastapi_names_route_pair}, {id_matches: '^fastapi\.route_pair::{path}\|[a-z]+\|{path}\|[a-z]+$'}]
   emits: [{attribute: {name: fastapi_methods, template: '{method}'}}]
+  confidence: declared
+
+- rule: route_methods_pair
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [*route_id]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: fastapi_names_route_pair}
+    - {place: edge}
+    - {id_matches: '^fastapi\.route_pair::{path}\|(?<a>[a-z]+)\|{path}\|(?<b>[a-z]+)$'}
+    - {in_table: {table: fastapi_verb_methods, capture: a, value: ma}}
+    - {in_table: {table: fastapi_verb_methods, capture: b, value: mb}}
+  emits: [{attribute: {name: fastapi_methods, template: '{ma}, {mb}'}}]
   confidence: declared
 
 - rule: route_methods_listed
@@ -389,4 +446,101 @@ rules:
     - {place: edge}
     - {id_matches: '^fastapi\.route_methods::{path}\|(?!\s*[rR]?["''][A-Za-z]+["'']\s*(?:,\s*[rR]?["''][A-Za-z]+["'']\s*){0,2},?\s*$)(?<methods>.+)$'}
   emits: [{attribute: {name: fastapi_methods, template: '{methods}'}}]
+  confidence: declared
+
+# A path operation on the empty path, @router.get(""), answers at the router's prefix itself. An
+# empty capture is no value, so these rules match the empty literal and write the id without it,
+# <function>|, with the methods of its decorator.
+- rule: route_empty
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: &route_empty '(?s)@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?<verb>get|post|put|delete|patch|options|head|trace|api_route)\(\s*(?:path\s*=\s*)?[rR]?(?:""|'''')\s*[,)].*'}
+  id: {from: [namespace, declared_name], template: '{namespace}.{declared_name}|'}
+  emits: [{node: {type: fastapi.route}}, {attribute: {name: fastapi_path, template: ''}}]
+  confidence: declared
+
+- rule: route_empty_endpoint
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: *route_empty}
+  id: {from: [namespace, declared_name], template: '{namespace}.{declared_name}|'}
+  emits: [{edge: {kind: fastapi_operation_to, from: this_node, to: {declared: py.function}}}]
+  confidence: declared
+
+- rule: endpoint_empty
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: *route_empty}
+  id: {from: qualified_name}
+  emits: [{node: {type: fastapi.endpoint}}]
+  confidence: declared
+
+- rule: route_empty_stacked
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &stacked_empty '(?m)^@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:get|post|put|delete|patch|options|head|trace|api_route)\(\s*(?:path\s*=\s*)?[rR]?(?:""|'''')\s*[,)](?=(?:(?!^(?:async[ \t]+)?def\b|^class\b)[^\n]*\n)*?(?:async[ \t]+)?def[ \t]+(?<fn>[A-Za-z_]\w*))'}
+  id: {template: '{module}.{fn}|'}
+  emits: [{node: {type: fastapi.route}}, {attribute: {name: fastapi_path, template: ''}}]
+  confidence: declared
+
+- rule: route_empty_stacked_endpoint
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *stacked_empty}
+  id: {template: '{module}.{fn}|'}
+  emits: [{edge: {kind: fastapi_operation_to, from: this_node, to: {template: '{module}.{fn}', types: [py.function]}}}]
+  confidence: declared
+
+- rule: route_empty_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *route_empty}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}|'}
+  emits: [{node: {type: fastapi.route}}, {attribute: {name: fastapi_path, template: ''}}]
+  confidence: declared
+
+- rule: route_empty_nested_endpoint
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *route_empty}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}|'}
+  emits: [{edge: {kind: fastapi_operation_to, from: this_node, to: {declared: py.function}}}]
+  confidence: declared
+
+- rule: endpoint_empty_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: [decorator], of: [decorator], pattern: *route_empty}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: fastapi.endpoint}}]
   confidence: declared

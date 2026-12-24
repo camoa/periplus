@@ -15,6 +15,9 @@ node_types:
 - name: nethttp.middleware
   description: "a function that wraps an http.Handler: it takes one and returns one, or returns a function that does"
   parent: go.function
+- name: nethttp.middleware_method
+  description: "a method that wraps an http.Handler: it takes one and returns one, or returns a function that does"
+  parent: go.method
 
 attributes:
 - {name: nethttp_handler, on: [go.struct, go.type], mark: http handler, description: "the type is an http.Handler: it has a ServeHTTP method, or embeds http.Handler"}
@@ -72,4 +75,36 @@ rules:
     - name_matches: {child: result, pattern: '(?s)func\s*\(\s*(?:[A-Za-z_]\w*\s+)?http\.Handler(?:Func)?\s*\)\s*http\.Handler(?:Func)?'}
   id: {from: qualified_name}
   emits: [{node: {type: nethttp.middleware}}]
+  confidence: declared
+- rule: middleware_method
+  reads: file
+  in: [go_source]
+  match:
+    declaration: method_declaration
+    name_child: name
+    body_child: body
+    filetype: go
+    where:
+    - name_matches: {child: parameters, pattern: '(?s)\(\s*(?:[A-Za-z_]\w*\s+)?http\.Handler(?:Func)?\s*\)'}
+    - name_matches: {child: result, pattern: 'http\.Handler(?:Func)?'}
+  id: &method_id
+    from: [pkg, receiver, declared_name]
+    template: '{pkg}.{receiver}.{declared_name}'
+    normalize:
+    - {replace: '\(\s*(?:\w+\s+)?\*?\s*', with: ''}
+    - {replace: '(?:\[[^\]]*\])?\s*\)', with: ''}
+  emits: [{node: {type: nethttp.middleware_method}}]
+  confidence: declared
+- rule: middleware_method_factory
+  reads: file
+  in: [go_source]
+  match:
+    declaration: method_declaration
+    name_child: name
+    body_child: body
+    filetype: go
+    where:
+    - name_matches: {child: result, pattern: '(?s)func\s*\(\s*(?:[A-Za-z_]\w*\s+)?http\.Handler(?:Func)?\s*\)\s*http\.Handler(?:Func)?'}
+  id: *method_id
+  emits: [{node: {type: nethttp.middleware_method}}]
   confidence: declared

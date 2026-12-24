@@ -75,6 +75,8 @@ rules:
     - {node: 'py.binding::{mod}:{head}'}
     - {edge: py_binds}
     - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
   emits: [{edge: {kind: py_raises, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved}}}]
   confidence: inferred
 - rule: raises_imported_variable
@@ -160,6 +162,8 @@ rules:
     - {node: 'py.binding::{mod}:{head}'}
     - {edge: py_binds}
     - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
   emits: [{edge: {kind: py_catches, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved}}}]
   confidence: inferred
 - rule: catches_imported_variable

@@ -1,0 +1,35 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Build constraints. A //go:build line among the // comments and blank lines that open a file is a
+# go.build_constraint, <file>|<expression>, at that line, read from the file as text, with the
+# expression as its go_build attribute and a go_in_package edge to its package. A /* */ comment
+# before it hides it. The declarations of such a file are still
+# mapped as if every file were built, so a function declared in a dev file and a prod file is one
+# node with both locations; the constraint node of each location's file says when it is built. A
+# // +build line alone, the form before Go 1.17, is not read.
+
+node_types:
+- name: go.build_constraint
+  description: "a file's //go:build line, named <file>|<expression>, at that line; the go_build attribute holds the expression"
+  id_namespace: go.build_constraint
+
+attributes:
+- {name: go_build, on: [go.build_constraint], description: "the expression of the file's //go:build line, as !prod or linux && amd64"}
+
+rules:
+- rule: build_constraint
+  reads: file
+  in: [go_source]
+  match: {file: '**', filetype: go_text, text: '(?m)\A(?:[ \t]*(?://[^\n]*)?\r?\n)*?//go:build[ \t]+(?<expr>[^\r\n]*?)[ \t]*\r?$'}
+  id: {template: '{go_file}|{expr}'}
+  line: {capture: expr}
+  emits: [{node: {type: go.build_constraint}}, {attribute: {name: go_build, template: '{expr}'}}]
+  confidence: declared
+- rule: build_constraint_package
+  reads: file
+  in: [go_source]
+  match: {file: '**', filetype: go_text, text: '(?m)\A(?:[ \t]*(?://[^\n]*)?\r?\n)*?//go:build[ \t]+(?<expr>[^\r\n]*?)[ \t]*\r?$'}
+  id: {template: '{go_file}|{expr}'}
+  line: {capture: expr}
+  emits: [{edge: {kind: go_in_package, from: this_node, to: {template: '{pkg}', types: [go.package]}}}]
+  confidence: declared

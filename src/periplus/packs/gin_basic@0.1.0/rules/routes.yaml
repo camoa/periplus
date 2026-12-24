@@ -9,8 +9,9 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # - x.Static, StaticFS, StaticFile and StaticFileFS as STATIC, which serve files and take no
 #   handlers;
 # - x.NoRoute(...) and x.NoMethod(...) on an engine, as NOROUTE and NOMETHOD, with no path.
-# x is any name, so a method of the same name on a value of another type, as another router
-# library's GET, is read as a Gin route too. The method and the path are read from the id into
+# x is any name, or a chain on a Group call, x.Group("/a").Use(m).GET(...) (chains.yaml), so a
+# method of the same name on a value of another type, as another router library's GET, is read as
+# a Gin route too. The method and the path are read from the id into
 # gin_method and gin_path. The handlers of a route are read in handlers.yaml, the engine or group
 # it is registered on in receivers.yaml.
 node_types:
@@ -31,7 +32,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+GET'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?GET'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|GET {declared_name}'
@@ -45,7 +46,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+POST'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?POST'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|POST {declared_name}'
@@ -59,7 +60,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+PUT'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?PUT'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|PUT {declared_name}'
@@ -73,7 +74,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+PATCH'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?PATCH'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|PATCH {declared_name}'
@@ -87,7 +88,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+DELETE'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?DELETE'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|DELETE {declared_name}'
@@ -101,7 +102,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+OPTIONS'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?OPTIONS'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|OPTIONS {declared_name}'
@@ -115,7 +116,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+HEAD'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?HEAD'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|HEAD {declared_name}'
@@ -129,7 +130,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+QUERY'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?QUERY'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|QUERY {declared_name}'
@@ -143,7 +144,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Any'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Any'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|ANY {declared_name}'
@@ -158,7 +159,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*"[A-Z]+"\s*,\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*"[A-Z]+"\s*,\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|{declared_name}'
@@ -172,7 +173,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodGet\s*,\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*http\.MethodGet\s*,\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|GET {declared_name}'
@@ -186,7 +187,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodPost\s*,\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*http\.MethodPost\s*,\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|POST {declared_name}'
@@ -200,7 +201,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodPut\s*,\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*http\.MethodPut\s*,\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|PUT {declared_name}'
@@ -214,7 +215,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodPatch\s*,\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*http\.MethodPatch\s*,\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|PATCH {declared_name}'
@@ -228,7 +229,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodDelete\s*,\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*http\.MethodDelete\s*,\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|DELETE {declared_name}'
@@ -242,7 +243,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodOptions\s*,\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*http\.MethodOptions\s*,\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|OPTIONS {declared_name}'
@@ -256,7 +257,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodHead\s*,\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*http\.MethodHead\s*,\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|HEAD {declared_name}'
@@ -270,7 +271,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodConnect\s*,\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*http\.MethodConnect\s*,\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|CONNECT {declared_name}'
@@ -284,7 +285,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Handle'}}, {name_matches: '(?s)\(\s*http\.MethodTrace\s*,\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*http\.MethodTrace\s*,\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|TRACE {declared_name}'
@@ -298,7 +299,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Match'}}, {name_matches: '(?s)\(\s*\[\]string\s*\{[^}]*\}\s*,\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Match'}}, {name_matches: '(?s)\(\s*\[\]string\s*\{[^}]*\}\s*,\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|MATCH {declared_name}'
@@ -313,7 +314,7 @@ rules:
     declaration: call_expression
     name_child: arguments
     filetype: go
-    where: [{name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?:Static|StaticFS|StaticFile|StaticFileFS)'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?(?:Static|StaticFS|StaticFile|StaticFileFS)'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
   id:
     from: [go_file, declared_name]
     template: '{go_file}:{line}|STATIC {declared_name}'

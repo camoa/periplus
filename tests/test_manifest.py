@@ -128,6 +128,12 @@ def test_the_bundled_laravel_manifest_reads_back_what_the_shipped_file_declares(
         "laravel_mail": "./app/Mail/**",
         "laravel_observers": "./app/Observers/**",
         "laravel_commands": "./app/Console/Commands/**",
+        "laravel_notifications": "./app/Notifications/**",
+        "laravel_http_kernel": "./app/Http",
+        "laravel_lang": "./lang",
+        "laravel_lang_files": "{laravel_lang}/**",
+        "laravel_factories": "./database/factories/**",
+        "laravel_seeders": "./database/seeders/**",
     }
     assert "files" in manifest.document
 

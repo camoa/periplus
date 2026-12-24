@@ -3,18 +3,23 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # Outgoing requests. http.Get, http.Head, http.Post and http.PostForm, and http.NewRequest and
 # http.NewRequestWithContext, whose URL argument is one text literal, give the function or method
 # around the call a nethttp_requests edge to a nethttp.url named by the URL as written, with the
-# call's name in nethttp_call. A URL built at run time, as base + "/items", gives no edge.
+# call's name in nethttp_call. A URL built at run time, as base + "/items" or a variable, gives an
+# edge to a nethttp.runtime_url, <function>@<line>, an unknown boundary decided at run time.
 node_types:
 - name: nethttp.url
   description: "a URL an outgoing request names as one text literal, named as written"
   id_namespace: nethttp.url
+
+- name: nethttp.runtime_url
+  description: "a URL an outgoing request builds at run time, named <function>@<line>; an unknown boundary"
+  id_namespace: nethttp.runtime_url
 
 edge_kinds:
 - kind: nethttp_requests
   cause: from
   description: "the function or method sends a request to that URL, with http.Get, Head, Post or PostForm, or builds one with http.NewRequest"
   from: [go.function, go.method]
-  to: nethttp.url
+  to: [nethttp.url, nethttp.runtime_url]
 
 edge_attributes:
 - {name: nethttp_call, on: [nethttp_requests], description: "the net/http function that sends or builds the request, as Get or NewRequest"}
@@ -49,4 +54,34 @@ rules:
     filetype: go
     where: [{name_matches: 'http\.(?<call>NewRequestWithContext)'}]
   emits: [{edge: {kind: nethttp_requests, from: enclosing_declaration, to: {from: {argument: 2}, type: nethttp.url}, attributes: {nethttp_call: {template: '{call}'}}}}]
+  confidence: declared
+- rule: request_runtime_url
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: 'http\.(?<call>Get|Head|Post|PostForm)'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?!["`][^"`]*["`]\s*[,)]).*'}}]
+  emits: [{edge: {kind: nethttp_requests, from: enclosing_declaration, to: {template: '{enclosing_type}@{line}', types: [nethttp.runtime_url], on_miss: unknown_boundary}, attributes: {nethttp_call: {template: '{call}'}}}}]
+  confidence: declared
+- rule: new_request_runtime_url
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: 'http\.(?<call>NewRequest)'}, {name_matches: {child: arguments, pattern: '(?s)\([^,]*,\s*(?!["`][^"`]*["`]\s*[,)]).*'}}]
+  emits: [{edge: {kind: nethttp_requests, from: enclosing_declaration, to: {template: '{enclosing_type}@{line}', types: [nethttp.runtime_url], on_miss: unknown_boundary}, attributes: {nethttp_call: {template: '{call}'}}}}]
+  confidence: declared
+- rule: new_request_with_context_runtime_url
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: 'http\.(?<call>NewRequestWithContext)'}, {name_matches: {child: arguments, pattern: '(?s)\([^,]*,[^,]*,\s*(?!["`][^"`]*["`]\s*[,)]).*'}}]
+  emits: [{edge: {kind: nethttp_requests, from: enclosing_declaration, to: {template: '{enclosing_type}@{line}', types: [nethttp.runtime_url], on_miss: unknown_boundary}, attributes: {nethttp_call: {template: '{call}'}}}}]
   confidence: declared

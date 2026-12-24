@@ -45,9 +45,9 @@ edge_kinds:
 
 - kind: flask_hooks
   cause: to
-  description: "the application or blueprint runs the function as the hook its decorator names; hook is the decorator"
+  description: "the application or blueprint runs the function as the hook its decorator names, or every application of that class does; hook is the decorator"
   from: py.name
-  to: flask.scaffold
+  to: [flask.scaffold, flask.app_class]
 
 - kind: flask_registers_handler
   cause: from
@@ -319,6 +319,7 @@ rules:
     - {edge: flask_holds}
     unless_matched:
     - [{node: 'flask.app::{outer}.{head}'}]
+    - [{node: 'py::{outer}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{head}\|'}]
   emits: [{edge: {kind: flask_hooks, from: this_node, to: matched_node, attributes: {flask_hook: {template: '{hook}'}}}}]
   confidence: inferred
 
@@ -359,6 +360,7 @@ rules:
     unless_matched:
     - [{node: 'py.binding::{mod}:{head}'}]
     - [{node: 'flask.app::{outer}.{head}'}]
+    - [{node: 'py::{outer}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{head}\|'}]
   emits: [{edge: {kind: flask_hooks, from: this_node, to: matched_node, attributes: {flask_hook: {template: '{hook}'}}}}]
   confidence: inferred
 
@@ -372,6 +374,54 @@ rules:
     - {place: edge}
     - {id_matches: '^flask\.hook_ref::(?<head>[A-Za-z_]\w*)\|(?<hook>\w+)$'}
     - {node: 'flask.app::{outer}.{head}'}
+  emits: [{edge: {kind: flask_hooks, from: this_node, to: matched_node, attributes: {flask_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+# A blueprint the function around the hook holds in a name it assigns.
+- rule: hooks_function_blueprint
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *fn
+    - {edge: flask_names_hook}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_ref::(?<head>[A-Za-z_]\w*)\|(?<hook>\w+)$'}
+    - {node: 'py::{outer}'}
+    - {edge: flask_assigns_blueprint}
+    - {id_matches: '^flask\.local_holder::{head}\|(?<bp>.+)$'}
+    - {node: 'flask.blueprint::{bp}'}
+  emits: [{edge: {kind: flask_hooks, from: this_node, to: matched_node, attributes: {flask_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+# A hook written on a parameter of the function around it, annotated with an application class an
+# import binds, def configure(app: MyFlask): @app.before_request: the class. An unannotated
+# parameter, or one annotated Flask itself, joins nothing: the application is the caller's.
+- rule: hooks_typed_app_parameter
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *fn
+    - {node: 'py::{outer}'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{outer}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?<crest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{crest}'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::flask(?:\.app)?\.Flask$'}
+    - {node: 'py::{fn}'}
+    - {edge: flask_names_hook}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_ref::{parameter}\|(?<hook>\w+)$'}
+    - {node: 'py.class::{target}{crest}'}
   emits: [{edge: {kind: flask_hooks, from: this_node, to: matched_node, attributes: {flask_hook: {template: '{hook}'}}}}]
   confidence: inferred
 
@@ -389,6 +439,65 @@ rules:
     - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?<hook>before_request|after_request|teardown_request|before_app_request|after_app_request|teardown_app_request|teardown_appcontext|before_first_request|url_value_preprocessor|app_url_value_preprocessor|url_defaults|app_url_defaults|context_processor|app_context_processor|shell_context_processor|add_(?:app_)?template_(?:filter|test|global)|record|record_once)'}}
     - {name_matches: {child: arguments, pattern: '\(\s*(?<handler>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:,[^()]*)?\)'}}
   emits: [{edge: {kind: flask_names_handler, from: enclosing_declaration, to: {template: '{hook}|{handler}', types: [flask.handler_ref]}}}]
+  confidence: declared
+
+# A Jinja filter, global or test set on the environment, app.jinja_env.filters['name'] = f, or put
+# in a dict that the function then passes to jinja_env.filters.update(), as filters['name'] = f
+# beside app.jinja_env.filters.update(filters). The hook is jinja_env_filters, jinja_env_globals or
+# jinja_env_tests.
+- rule: jinja_env_helper
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {name_matches: {child: left, pattern: '(?:[A-Za-z_]\w*\.)*jinja_env\.(?<kind>filters|globals|tests)\[\s*[rR]?["''][^"''\\\n]+["'']\s*\]'}}
+    - &helper_value {name_matches: {child: right, pattern: '(?<handler>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'}}
+  emits: [{edge: {kind: flask_names_handler, from: enclosing_declaration, to: {template: 'jinja_env_{kind}|{handler}', types: [flask.handler_ref]}}}]
+  confidence: declared
+
+- rule: jinja_env_filters_dict
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - &helper_dict {name_matches: {child: left, pattern: '(?<dict>[A-Za-z_]\w*)\[\s*[rR]?["''][^"''\\\n]+["'']\s*\]'}}
+    - *helper_value
+    - {within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*\bjinja_env\.filters\.update\(\s*{dict}\s*\).*'}}]}
+  emits: [{edge: {kind: flask_names_handler, from: enclosing_declaration, to: {template: 'jinja_env_filters|{handler}', types: [flask.handler_ref]}}}]
+  confidence: declared
+
+- rule: jinja_env_globals_dict
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - *helper_dict
+    - *helper_value
+    - {within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*\bjinja_env\.globals\.update\(\s*{dict}\s*\).*'}}]}
+  emits: [{edge: {kind: flask_names_handler, from: enclosing_declaration, to: {template: 'jinja_env_globals|{handler}', types: [flask.handler_ref]}}}]
+  confidence: declared
+
+- rule: jinja_env_tests_dict
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - *helper_dict
+    - *helper_value
+    - {within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*\bjinja_env\.tests\.update\(\s*{dict}\s*\).*'}}]}
+  emits: [{edge: {kind: flask_names_handler, from: enclosing_declaration, to: {template: 'jinja_env_tests|{handler}', types: [flask.handler_ref]}}}]
   confidence: declared
 
 # register_error_handler(code_or_exception, f): the function comes second.
@@ -435,6 +544,8 @@ rules:
     - {node: 'py.binding::{mod}:{head}'}
     - {edge: py_binds}
     - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - [{node: 'py.class::{target}{rest}'}]
   emits: [{edge: {kind: flask_registers_handler, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function, py.method, py.variable], on_miss: unresolved}, attributes: {flask_hook: {template: '{hook}'}}}}]
   confidence: inferred
 
@@ -453,6 +564,7 @@ rules:
     unless_matched:
     - [{node: 'py.binding::{mod}:{head}'}]
     - [{node: 'py::{user}.{head}'}]
+    - [{node: 'py.class::{mod}.{head}{rest}'}]
   emits: [{edge: {kind: flask_registers_handler, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.method, py.variable], on_miss: unresolved}, attributes: {flask_hook: {template: '{hook}'}}}}]
   confidence: inferred
 
@@ -492,7 +604,7 @@ rules:
     follow:
     - *registered_by
     - *names
-    - {id_matches: '^flask\.handler_ref::add_(?:app_)?template_(?:filter|test|global)\|(?:[\w.]*\.)?{name}$'}
+    - {id_matches: '^flask\.handler_ref::(?:add_(?:app_)?template_(?:filter|test|global)|jinja_env_(?:filters|globals|tests))\|(?:[\w.]*\.)?{name}$'}
   id: {template: '{fq}'}
   emits: [{node: {type: flask.template_helper}}]
   confidence: inferred

@@ -1,0 +1,70 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Each YAML file of symfony_config is a configuration file, named by its file name less the ending:
+# config.yml and config.yaml are both config; of symfony_packages only twig.yaml is read here, as a
+# file there may hold nothing but comments, which the data reader refuses. An entry of imports
+# whose resource names a file beside it, { resource: security.yml }, is an edge to that file,
+# unresolved when no such file is read; a resource in another folder, a glob or a PHP file is not
+# read. Each template twig.form_themes lists is an edge from the file to that template, an unknown
+# boundary for a bundle's template that starts with @.
+
+node_types:
+- name: symfony.config_file
+  description: "A YAML configuration file of the application's config folder, or twig.yaml of config/packages, named by its file name less the ending"
+  id_namespace: symfony.config_file
+
+edge_kinds:
+- kind: symfony_config_imports
+  cause: from
+  description: "the configuration file imports that file beside it, through its imports list"
+  from: symfony.config_file
+  to: symfony.config_file
+- kind: symfony_config_form_theme
+  cause: from
+  description: "the configuration file makes that template a form theme of every form, through twig.form_themes"
+  from: symfony.config_file
+  to: symfony.template
+
+rules:
+- rule: config_file
+  reads: file
+  in: [symfony_config]
+  match: {file: '*', filetype: yaml}
+  id: &config_id {template: '{file_stem}'}
+  emits: [{node: {type: symfony.config_file}}]
+  confidence: declared
+
+- rule: packages_twig_file
+  reads: file
+  in: [symfony_packages]
+  match: {file: twig, filetype: yaml}
+  id: *config_id
+  emits: [{node: {type: symfony.config_file}}]
+  confidence: declared
+
+- rule: config_imports
+  reads: file
+  in: [symfony_config]
+  match: {file: '*', filetype: yaml}
+  id: *config_id
+  emits:
+  - edge: {kind: symfony_config_imports, from: this_node, to: {from: {key: 'imports.*.resource'}, where: [{matches: '*.y*ml'}, {not_matches: '*/*'}, {not_matches: '*[*]*'}], pattern: '^(?<f>[^/]+)\.ya?ml$', template: '{f}', type: symfony.config_file, on_miss: unresolved}}
+  confidence: declared
+
+- rule: config_form_themes
+  reads: file
+  in: [symfony_config]
+  match: {file: '*', filetype: yaml}
+  id: *config_id
+  emits: &form_theme_ends
+  - edge: {kind: symfony_config_form_theme, from: this_node, to: {from: {key: 'twig.form_themes.*'}, where: [{not_matches: '@*'}], type: symfony.template, on_miss: unresolved}}
+  - edge: {kind: symfony_config_form_theme, from: this_node, to: {from: {key: 'twig.form_themes.*'}, where: [{matches: '@*'}], type: symfony.template, on_miss: unknown_boundary}}
+  confidence: declared
+
+- rule: packages_twig_form_themes
+  reads: file
+  in: [symfony_packages]
+  match: {file: twig, filetype: yaml}
+  id: *config_id
+  emits: *form_theme_ends
+  confidence: declared

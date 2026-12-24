@@ -55,3 +55,49 @@ rules:
   id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
   emits: [{node: {type: py.constant}}]
   confidence: inferred
+# An instance attribute a method assigns, self.x = ..., as an internal node under the method,
+# <method>.<x>. The map rules in uses/instances.yaml read what it is assigned.
+- rule: self_attribute
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{within: [function_definition]}, {name_matches: {child: left, pattern: 'self\.[A-Za-z_]\w*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}', normalize: [{replace: '\.self\.(?=[A-Za-z_]\w*$)', with: '.'}]}
+  emits: [{node: {type: py.self_attribute}}]
+  confidence: declared
+# A variable or instance attribute assigned a call to a name, x = C(...) or self.x = C(...), names
+# C as what it holds; one assigned a call on a call, x = f()(...) or C().m(), names nothing.
+- rule: assigned_instance
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{within: [{type: assignment, field: right, direct: true}]}, {not_within: [class_definition, function_definition]}, {name_matches: {child: function, pattern: '[A-Za-z_][\w.]*'}}]
+  emits: [{edge: {kind: py_names_instance, from: enclosing_declaration, to: {types: [py.ref]}}}]
+  confidence: declared
+- rule: self_attribute_instance
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{within: [{type: assignment, field: right, direct: true, with: {field: left, text: 'self\.[A-Za-z_]\w*'}}]}, {within: [function_definition]}, {name_matches: {child: function, pattern: '[A-Za-z_][\w.]*'}}]
+  emits: [{edge: {kind: py_names_instance, from: enclosing_declaration, to: {types: [py.ref]}}}]
+  confidence: declared
+# An instance attribute assigned a name, self.x = env, names it, as an internal node of the name
+# at that line, for a join through the method's parameter of that name.
+- rule: self_attribute_value
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: right, filetype: python, where: [{within: [function_definition]}, {name_matches: {child: left, pattern: 'self\.[A-Za-z_]\w*'}}, {name_matches: {child: right, pattern: '[A-Za-z_]\w*'}}]}
+  id: {from: declared_name}
+  emits: [{node: {type: py.attribute_value}}]
+  confidence: declared
+- rule: self_attribute_names_value
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{within: [function_definition]}, {name_matches: {child: left, pattern: 'self\.[A-Za-z_]\w*'}}, {name_matches: {child: right, pattern: '[A-Za-z_]\w*'}}]}
+  emits: [{edge: {kind: py_names_attribute_value, from: {declared: py.self_attribute}, to: {declared: py.attribute_value}}}]
+  confidence: declared

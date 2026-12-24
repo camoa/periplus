@@ -1,12 +1,12 @@
 $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 
 # What it maps, and what it does not map yet.
-# The basic JavaScript pack maps each function that has a name of its own, as a
-# node named <script path>:<name>: function name() {}, async function name() {}, a const, let or
-# var whose value is an arrow function or a function expression, and a name with no var, let or
-# const assigned one, name = function () {} or name = () => {}, inferred, unless a function or a
-# for loop around it declares the name. A function assigned to a
-# dotted name, A.b.c = function () {} or A.b.c = () => {}, is a js.member_function node (member/):
+# The basic JavaScript pack reads .js and .mjs scripts. It maps each function that has a name of
+# its own, as a node named <script path>:<name>: function name() {}, async function name() {},
+# a const, let or var whose value is an arrow function or a function expression, and a name with
+# no var, let or const assigned one, name = function () {} or name = () => {}, inferred, unless a
+# function or a for loop around it declares the name. A function assigned to a dotted name,
+# A.b.c = function () {} or A.b.c = () => {}, is a js.member_function node (member/):
 # named by the dotted name alone, A.b.c, when the table shared_objects holds A, such as window,
 # and else named in its script, <script path>:A.b.c. A function written directly in an object
 # literal assigned to a dotted name, A.b = { open() {}, close: function () {} }, is named the same
@@ -96,7 +96,7 @@ files:
   supporting: ['**/__tests__/**', '**/*.test.js', '**/*.spec.js']
   types:
     javascript:
-      endings: [js]
+      endings: [js, mjs]
       reader: tree
       path_values:
         # A script is named by its path from the project folder.

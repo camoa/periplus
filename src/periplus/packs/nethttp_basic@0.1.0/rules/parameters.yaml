@@ -1,0 +1,37 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A handler written as a parameter of the function around the site, h in
+# func routes(mux *http.ServeMux, h http.Handler) { mux.Handle("/", h) }, with the type
+# http.Handler or http.HandlerFunc: the caller decides it at run time. The server, or the route of
+# the registration, is served by a go.func_value, <function>@<line>|<name>, an unknown boundary.
+rules:
+- rule: server_parameter
+  reads: map
+  match:
+    node_type: nethttp.server
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: &parameter_value '^nethttp\.(?:handler|converted)_value::[^|]+\|[^|]+:(?<line>\d+)\|(?<name>[A-Za-z_]\w*)$'
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - id_matches: &parameter_function '^go\.(?:function|method)::(?<function>.+)$'
+    - incoming_edge: go_local_in
+    - id_matches: &parameter_local '^go\.local::[^|]+\|{name}\|net/http\.Handler(?:Func)?$'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+- rule: route_parameter
+  reads: map
+  match:
+    node_type: nethttp.route
+    follow:
+    - edge: nethttp_registered_at
+    - place: edge
+    - incoming_edge: nethttp_value_of
+    - id_matches: *parameter_value
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - id_matches: *parameter_function
+    - incoming_edge: go_local_in
+    - id_matches: *parameter_local
+  emits: [{edge: {kind: nethttp_routes_to, from: this_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred

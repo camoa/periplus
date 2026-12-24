@@ -1,0 +1,19 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# err.Error() on a local or a parameter named err, or ending in Err, whose type no rule reads, as
+# the err of x, err := f(): a go_calls edge to error.Error, the method of Go's predeclared error
+# interface, a boundary node. The type rests on the name, so the edge is mentioned. A value whose
+# type a rule reads, as err := &MyErr{}, keeps the edge typed_calls.yaml gives it. The rule walks
+# go_value_call_in (untyped_calls.yaml), so it runs once every value type is joined.
+rules:
+- rule: error_calls
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: '^go\.value_call::(?<site>[^|]+\|(?:err|\w*Err)\.Error)$'}]
+    follow:
+    - edge: go_value_call_in
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_value_type}]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: 'error.Error', types: [go.interface_method], on_miss: unresolved}}}]
+  confidence: mentioned

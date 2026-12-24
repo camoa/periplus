@@ -2,8 +2,8 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 
 # Annotations: a parameter's, a: Foo or a: Foo = 1, gives a py_names_parameter_type edge from the
 # function or method with the parameter attribute; a return's, -> Foo, a py_names_return_type
-# edge. Only a name or a dotted name counts, alone or in a union such as Foo | None: Optional[Foo],
-# list[Foo] and a string "Foo" make nothing, and nor does a typed *args or **kwargs.
+# edge. A name or a dotted name counts, alone, in a union such as Foo | None, in a string "Foo",
+# and in the rules below, inside brackets; a typed *args or **kwargs makes nothing.
 # The map rules join each use, through its internal py.ref node, to what the name means in the
 # module that writes it, the module found through the user's py_defined_in edge (a module is its
 # own). A name whose first segment an import binds joins the bound target with the rest of the
@@ -124,6 +124,109 @@ rules:
     each: {child: [binary_operator, binary_operator], of: [identifier, attribute], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
   emits: [{edge: {kind: py_names_return_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}}}]
   confidence: declared
+# A subscripted annotation: a parameter's Optional[Foo] or Union[Foo, Bar] names each name or dotted
+# name in its brackets, as the parameter may hold that class; a return's X[Foo, Bar], whatever X
+# is, names each too. A parameter's list[Foo] or Callable[..., Foo] holds no Foo itself, and is
+# not read. A string annotation, a: 'Foo' or -> 'Foo', names what the string holds.
+- rule: parameter_optional_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: identifier, pattern: '(?<parameter>[A-Za-z_]\w*)'}}, {name_matches: {child: type, pattern: '(?s)(?:Optional|Union)\[.*'}}]
+    each: {child: [type, generic_type, type_parameter], of: [type], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: default_parameter_optional_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_default_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: name, pattern: '(?<parameter>[A-Za-z_]\w*)'}}, {name_matches: {child: type, pattern: '(?s)(?:Optional|Union)\[.*'}}]
+    each: {child: [type, generic_type, type_parameter], of: [type], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: parameter_string_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: identifier, pattern: '(?<parameter>[A-Za-z_]\w*)'}}]
+    each: {child: type, of: [string], pattern: '[''"](?<annotation>[A-Za-z_][\w.]*)[''"]'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: default_parameter_string_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_default_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: name, pattern: '(?<parameter>[A-Za-z_]\w*)'}}]
+    each: {child: type, of: [string], pattern: '[''"](?<annotation>[A-Za-z_][\w.]*)[''"]'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: return_subscript_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: type
+    name_child: generic_type
+    filetype: python
+    where: [{within: [{type: function_definition, field: return_type, direct: true}]}]
+    each: {child: [generic_type, type_parameter], of: [type], pattern: '(?<annotation>[A-Za-z_][\w.]*)'}
+  emits: [{edge: {kind: py_names_return_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}}}]
+  confidence: declared
+- rule: return_string_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: type
+    name_child: string
+    filetype: python
+    where: [{within: [{type: function_definition, field: return_type, direct: true}]}, {name_matches: {child: string, pattern: '[''"](?<annotation>[A-Za-z_][\w.]*)[''"]'}}]
+  emits: [{edge: {kind: py_names_return_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}}}]
+  confidence: declared
+# A string inside those brackets, Optional['Foo'] or -> Tuple['Foo', str], names what it holds.
+- rule: parameter_optional_string_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: identifier, pattern: '(?<parameter>[A-Za-z_]\w*)'}}, {name_matches: {child: type, pattern: '(?s)(?:Optional|Union)\[.*'}}]
+    each: {child: [type, generic_type, type_parameter], of: [type], pattern: '[''"](?<annotation>[A-Za-z_][\w.]*)[''"]'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: default_parameter_optional_string_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_default_parameter
+    name_child: type
+    filetype: python
+    where: [{name_matches: {child: name, pattern: '(?<parameter>[A-Za-z_]\w*)'}}, {name_matches: {child: type, pattern: '(?s)(?:Optional|Union)\[.*'}}]
+    each: {child: [type, generic_type, type_parameter], of: [type], pattern: '[''"](?<annotation>[A-Za-z_][\w.]*)[''"]'}
+  emits: [{edge: {kind: py_names_parameter_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}, attributes: {parameter: {template: '{parameter}'}}}}]
+  confidence: declared
+- rule: return_subscript_string_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: type
+    name_child: generic_type
+    filetype: python
+    where: [{within: [{type: function_definition, field: return_type, direct: true}]}]
+    each: {child: [generic_type, type_parameter], of: [type], pattern: '[''"](?<annotation>[A-Za-z_][\w.]*)[''"]'}
+  emits: [{edge: {kind: py_names_return_type, from: enclosing_declaration, to: {template: '{annotation}', type: py.ref}}}]
+  confidence: declared
 - rule: parameter_type_imported
   reads: map
   match:
@@ -140,6 +243,8 @@ rules:
     - {node: 'py.binding::{mod}:{head}'}
     - {edge: py_binds}
     - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
   emits: [{edge: {kind: py_parameter_type, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved}, attributes: {parameter: {template: '{parameter}'}}}}]
   confidence: inferred
 - rule: parameter_type_imported_variable
@@ -252,6 +357,8 @@ rules:
     - {node: 'py.binding::{mod}:{head}'}
     - {edge: py_binds}
     - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
   emits: [{edge: {kind: py_returns, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved}}}]
   confidence: inferred
 - rule: returns_imported_variable

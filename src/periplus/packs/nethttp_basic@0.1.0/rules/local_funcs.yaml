@@ -1,0 +1,91 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A handler written as a call of a local or a parameter by its name, as withAuth(h.list) after
+# withAuth := func(fn http.HandlerFunc) http.Handler {...}, at a registration, a server or a
+# local's value. Each call of a bare name there is an internal nethttp.local_func_value,
+# <package>|<file>:<line>|<name>; it is a local's or a parameter's when go_basic keeps a
+# go.func_call at that line for that name. The site is then served by the function literal the
+# local is assigned in the same function, else by go_basic's go.func_value of that name, an
+# unknown boundary decided at run time, and the withhold rule takes out the function of that name
+# in the package that handler_call (handlers.yaml) gave the site at that line.
+node_types:
+- name: nethttp.local_func_value
+  description: "internal: a handler written as a call of a local or a parameter by its name, <package>|<file>:<line>|<name>"
+  id_namespace: nethttp.local_func_value
+  internal: true
+
+edge_kinds:
+- kind: nethttp_local_func_of
+  cause: none
+  description: "internal step: the call of a local or a parameter is written at that site"
+  from: nethttp.local_func_value
+  to: nethttp.handler_site
+
+rules:
+- rule: local_func_value
+  reads: file
+  in: [go_source]
+  match: &local_func_value
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*'
+    - within:
+      - {type: call_expression, field: arguments, with: {field: function, text: '(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc)|http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS)'}}
+      - {type: keyed_element, field: value, with: {field: key, text: Handler}}
+      - {type: short_var_declaration, field: right, with: {field: left, text: '[A-Za-z_]\w*'}}
+    - not_within:
+      - func_literal
+      - {type: call_expression, field: arguments, with: {field: function, text: '(?!(?:(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc|HandlerFunc)|http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS))$).*'}}
+      - {type: composite_literal, field: body, with: {field: type, text: '(?!http\.Server$).*'}}
+  id: &local_func_value_id {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: nethttp.local_func_value}}]
+  confidence: declared
+- rule: local_func_value_of
+  reads: file
+  in: [go_source]
+  match: *local_func_value
+  id: *local_func_value_id
+  emits: [{edge: {kind: nethttp_local_func_of, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: local_func_literal
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_local_func_of
+    - id_matches: '^nethttp\.local_func_value::[^|]+\|(?<place>[^|]+)\|(?<name>\w+)$'
+    - node: 'go.func_call::{place}|{name}'
+    - edge: go_func_call_in
+    - incoming_edge: go_local_func_in
+    - id_matches: '^go\.local_func::(?<literal>[^|]+)\|{name}$'
+    - node: 'go.func_literal::{literal}'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: local_func_runtime
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_local_func_of
+    - id_matches: '^nethttp\.local_func_value::[^|]+\|(?<place>[^|]+:(?<line>\d+))\|(?<name>\w+)$'
+    - node: 'go.func_call::{place}|{name}'
+    - edge: go_func_call_in
+    - id_matches: '^(?<function>go\.(?:function|method)::.+)$'
+    - edge: go_calls
+    - id_matches: '^go\.func_value::[^|]*@{line}\|{name}$'
+    unless_matched: [[{node: '{function}'}, {incoming_edge: go_local_func_in}, {id_matches: '^go\.local_func::[^|]+\|{name}$'}]]
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: local_func_not_package_function
+  reads: map
+  match:
+    node_type: nethttp.local_func_value
+    where: [{id_matches: '^nethttp\.local_func_value::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<name>\w+)$'}]
+    follow:
+    - node: 'go.func_call::{place}|{name}'
+    - node: 'go.function::{pkg}.{name}'
+  emits: [{withhold: matched_node}]
+  confidence: inferred

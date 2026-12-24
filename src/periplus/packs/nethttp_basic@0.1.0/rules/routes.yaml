@@ -136,7 +136,7 @@ rules:
   reads: map
   match:
     node_type: nethttp.route
-    follow: [{edge: nethttp_registered_at}, {edge: nethttp_site_in}]
+    follow: [{edge: nethttp_registered_at}, {place: edge}, {edge: nethttp_site_in}]
   emits: [{edge: {kind: nethttp_registered_in, from: this_node, to: matched_node}}]
   confidence: declared
 

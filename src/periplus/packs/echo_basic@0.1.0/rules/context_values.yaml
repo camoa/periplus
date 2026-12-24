@@ -1,0 +1,168 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Values a handler or a middleware keeps on the request, and the request parameters it reads, by a
+# key written as one text literal, on an echo.Context parameter c of the function, method or
+# function literal around the call. c.Set("key", v) makes the echo.context_key "key" and gives an
+# echo_sets_key edge to it; c.Get("key") gives an echo_gets_key edge to it, unresolved when no
+# mapped Set writes that key, as a key a library's middleware sets. So the middleware that sets a
+# key and the handlers that read it meet at one node. c.Param("name"), c.QueryParam("name"),
+# c.FormValue("name") and c.FormFile("name") make the echo.request_param path|name, query|name or
+# form|name and give an echo_reads_param edge to it. A key held in a variable or a constant is not
+# read.
+node_types:
+- name: echo.context_key
+  description: "a key a handler or middleware stores a value under on the request with c.Set, named by the key"
+  id_namespace: echo.context_key
+- name: echo.request_param
+  description: "a request parameter a handler reads by name, <path, query or form>|<name>: c.Param, c.QueryParam, c.FormValue or c.FormFile"
+  id_namespace: echo.request_param
+- name: echo.key_use
+  description: "internal: a Set, Get, Param, QueryParam, FormValue or FormFile call and a text literal it writes, <package>|<file>:<line>|<method>#<argument number>|<text>"
+  id_namespace: echo.key_use
+  internal: true
+
+edge_kinds:
+- kind: echo_sets_key
+  cause: from
+  description: "the function, method or function literal stores a value on the request under that key with c.Set"
+  from: [go.function, go.method, go.func_literal]
+  to: echo.context_key
+- kind: echo_gets_key
+  cause: from
+  description: "the function, method or function literal reads the value stored on the request under that key with c.Get"
+  from: [go.function, go.method, go.func_literal]
+  to: echo.context_key
+- kind: echo_reads_param
+  cause: from
+  description: "the function, method or function literal reads that request parameter, a path, query or form value"
+  from: [go.function, go.method, go.func_literal]
+  to: echo.request_param
+- kind: echo_key_in
+  cause: none
+  description: "internal step: the call is written in that function, method or function literal"
+  from: echo.key_use
+  to: [go.function, go.method, go.func_literal]
+
+rules:
+- rule: context_key
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where:
+    - name_matches: {child: function, pattern: '(?<recv>[A-Za-z_]\w*)\.Set'}
+    - name_matches: '(?s)\(\s*"[^"\\]+"\s*,.*'
+    - within: &context_param
+      - {type: function_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+      - {type: func_literal, field: body, with: {field: parameters, text: '(?s).*\b{recv}\s+\*?\s*echo\.Context\b.*'}}
+  id: {from: declared_name, normalize: [{replace: '^\(\s*"', with: ''}, {replace: '"(?s:.*)$', with: ''}]}
+  emits: [{node: {type: echo.context_key}}]
+  confidence: declared
+- rule: path_param
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where:
+    - name_matches: {child: function, pattern: '(?<recv>[A-Za-z_]\w*)\.Param'}
+    - name_matches: &one_text '(?s)\(\s*"[^"\\]+"\s*\)'
+    - within: *context_param
+  id: {from: declared_name, normalize: [{replace: '^\(\s*"', with: 'path|'}, {replace: '"(?s:.*)$', with: ''}]}
+  emits: [{node: {type: echo.request_param}}]
+  confidence: declared
+- rule: query_param
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where:
+    - name_matches: {child: function, pattern: '(?<recv>[A-Za-z_]\w*)\.QueryParam'}
+    - name_matches: *one_text
+    - within: *context_param
+  id: {from: declared_name, normalize: [{replace: '^\(\s*"', with: 'query|'}, {replace: '"(?s:.*)$', with: ''}]}
+  emits: [{node: {type: echo.request_param}}]
+  confidence: declared
+- rule: form_param
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where:
+    - name_matches: {child: function, pattern: '(?<recv>[A-Za-z_]\w*)\.(?:FormValue|FormFile)'}
+    - name_matches: *one_text
+    - within: *context_param
+  id: {from: declared_name, normalize: [{replace: '^\(\s*"', with: 'form|'}, {replace: '"(?s:.*)$', with: ''}]}
+  emits: [{node: {type: echo.request_param}}]
+  confidence: declared
+
+- rule: key_use
+  reads: file
+  in: [go_source]
+  match: &key_use
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?<recv>[A-Za-z_]\w*)\.(?:Set|Get|Param|QueryParam|FormValue|FormFile)'
+    - within: *context_param
+    each: {child: arguments, of: [interpreted_string_literal], pattern: '"(?<key>[^"\\]+)"'}
+  id: &key_use_id {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}#{index}|{key}', normalize: [{replace: '\|[A-Za-z_]\w*\.(?=[A-Za-z]+#)', with: '|'}]}
+  emits: [{node: {type: echo.key_use}}]
+  confidence: declared
+- rule: key_use_in
+  reads: file
+  in: [go_source]
+  match: *key_use
+  id: *key_use_id
+  emits: [{edge: {kind: echo_key_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: sets_key
+  reads: map
+  match:
+    node_type: echo.key_use
+    where: [{id_matches: '^echo\.key_use::[^|]+\|[^|]+\|Set#1\|(?<key>.+)$'}]
+    follow: [{edge: echo_key_in}, {place: edge}]
+  emits: [{edge: {kind: echo_sets_key, from: matched_node, to: {template: '{key}', type: echo.context_key}}}]
+  confidence: declared
+- rule: gets_key
+  reads: map
+  match:
+    node_type: echo.key_use
+    where: [{id_matches: '^echo\.key_use::[^|]+\|[^|]+\|Get#1\|(?<key>.+)$'}]
+    follow: [{edge: echo_key_in}, {place: edge}]
+  emits: [{edge: {kind: echo_gets_key, from: matched_node, to: {template: '{key}', type: echo.context_key, on_miss: unresolved}}}]
+  confidence: declared
+- rule: reads_path_param
+  reads: map
+  match:
+    node_type: echo.key_use
+    where: [{id_matches: '^echo\.key_use::[^|]+\|[^|]+\|Param#1\|(?<key>.+)$'}]
+    follow: [{edge: echo_key_in}, {place: edge}]
+  emits: [{edge: {kind: echo_reads_param, from: matched_node, to: {template: 'path|{key}', type: echo.request_param}}}]
+  confidence: declared
+- rule: reads_query_param
+  reads: map
+  match:
+    node_type: echo.key_use
+    where: [{id_matches: '^echo\.key_use::[^|]+\|[^|]+\|QueryParam#1\|(?<key>.+)$'}]
+    follow: [{edge: echo_key_in}, {place: edge}]
+  emits: [{edge: {kind: echo_reads_param, from: matched_node, to: {template: 'query|{key}', type: echo.request_param}}}]
+  confidence: declared
+- rule: reads_form_param
+  reads: map
+  match:
+    node_type: echo.key_use
+    where: [{id_matches: '^echo\.key_use::[^|]+\|[^|]+\|(?:FormValue|FormFile)#1\|(?<key>.+)$'}]
+    follow: [{edge: echo_key_in}, {place: edge}]
+  emits: [{edge: {kind: echo_reads_param, from: matched_node, to: {template: 'form|{key}', type: echo.request_param}}}]
+  confidence: declared

@@ -81,6 +81,12 @@ edge_kinds:
   from: [py.module, py.class, py.function, py.method]
   to: py.call_site
 
+- kind: py_instance_of
+  cause: touch
+  description: "the module variable holds an instance of that class, x = C(...), as the assignment writes it"
+  from: [py.variable, py.self_attribute]
+  to: py.class
+
 # Internal steps: the use as written, which a map rule joins to the name it means.
 - kind: py_names_base
   cause: from
@@ -124,6 +130,18 @@ edge_kinds:
   from: [py.function, py.method]
   to: py.ref
 
+- kind: py_names_instance
+  cause: none
+  description: "internal step: the variable or instance attribute is assigned a call to the class written so, x = C(...)"
+  from: [py.variable, py.self_attribute]
+  to: py.ref
+
+- kind: py_names_attribute_value
+  cause: none
+  description: "internal step: the instance attribute is assigned the name written so, self.x = name"
+  from: py.self_attribute
+  to: py.attribute_value
+
 - kind: py_binds
   cause: none
   description: "internal step: the import binds the name to that module, class, function or variable"
@@ -132,8 +150,8 @@ edge_kinds:
 
 - kind: py_in_class_scope
   cause: none
-  description: "internal step: the method's class; a map rule makes it, so the joins that read it run once every base is joined"
-  from: py.method
+  description: "internal step: the method's class, or the class's own; a map rule makes it, so the joins that read it run once every base is joined"
+  from: [py.method, py.class]
   to: py.class_scope
 
 edge_attributes:

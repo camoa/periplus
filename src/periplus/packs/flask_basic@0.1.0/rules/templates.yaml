@@ -133,7 +133,7 @@ rules:
 - rule: template_endpoint
   reads: file
   in: [flask_templates]
-  match: {file: '**', filetype: wp_html, text: &template_url_for '(?<![\w.])url_for\(\s*["''](?!(?:[\w.]*\.)?static["''])(?<ep>[A-Za-z_][\w.]*)["'']'}
+  match: {file: '**', filetype: wp_html, text: &template_url_for '(?<![\w.])url_for\(\s*["''](?<ep>[A-Za-z_][\w.]*)["'']'}
   id: {template: '{ep}'}
   emits: [{node: {type: flask.endpoint}}]
   confidence: declared

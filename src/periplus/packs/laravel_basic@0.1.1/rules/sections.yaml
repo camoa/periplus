@@ -1,0 +1,77 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Blade sections and stacks. Each @yield('content') and @stack('scripts') of a view is a node named
+# by the view and the name, layouts.app@yield:content and layouts.app@stack:scripts. Each
+# @section('content') and @push('scripts'), @prepend, @pushOnce or @prependOnce of a view that
+# extends a layout gets an edge from that view to the section or stack of the nearest layout up
+# its @extends chain that yields it, read in the map. A name in a variable gives nothing, a
+# @section that fills no yield up the chain gives no edge, and a @push into a stack of a view that
+# includes it, not one it extends, gives no edge.
+
+node_types:
+- name: laravel.section
+  description: "A @yield or @stack of a Blade view, named by the view and its name, such as layouts.app@yield:content"
+  id_namespace: laravel.section
+- name: laravel.section_fill
+  description: "internal: a @section or @push of a view, named by the view and the name it fills, joined by the map rule below"
+  id_namespace: laravel.section_fill
+  internal: true
+
+edge_kinds:
+- kind: laravel_fills_section
+  cause: from
+  description: "the view fills that section or stack of a layout it extends, with @section or @push"
+  from: laravel.view
+  to: laravel.section
+
+rules:
+
+- rule: section_yield
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '@yield\(\s*[''"](?<name>[\w.-]+)[''"]'}
+  id: {template: '{view}@yield:{name}'}
+  line: {capture: name}
+  emits: [{node: {type: laravel.section}}]
+  confidence: declared
+
+- rule: section_stack
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '@stack\(\s*[''"](?<name>[\w.-]+)[''"]'}
+  id: {template: '{view}@stack:{name}'}
+  line: {capture: name}
+  emits: [{node: {type: laravel.section}}]
+  confidence: declared
+
+- rule: section_fill
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '@section\(\s*[''"](?<name>[\w.-]+)[''"]'}
+  id: {template: '{view}@yield:{name}'}
+  line: {capture: name}
+  emits: [{node: {type: laravel.section_fill}}]
+  confidence: declared
+
+- rule: stack_push
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '@(?:push|prepend)(?:Once)?\(\s*[''"](?<name>[\w.-]+)[''"]'}
+  id: {template: '{view}@stack:{name}'}
+  line: {capture: name}
+  emits: [{node: {type: laravel.section_fill}}]
+  confidence: declared
+
+- rule: fills_layout_section
+  reads: map
+  match:
+    node_type: laravel.section_fill
+    where: [{id_matches: '^laravel\.section_fill::(?<view>[^@]+)@(?<slot>.+)$'}]
+    follow:
+    - node: 'laravel.view::{view}'
+    - edge: extends_view
+    - ancestors: [extends_view]
+    - id_matches: '^laravel\.view::(?<layout>.+)$'
+    - node: 'laravel.section::{layout}@{slot}'
+  emits: [{edge: {kind: laravel_fills_section, from: {template: '{view}', types: [laravel.view]}, to: matched_node}}]
+  confidence: inferred

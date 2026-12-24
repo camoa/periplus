@@ -71,21 +71,55 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # - each facade whose getFacadeAccessor() returns X::class, as an edge from the facade's class to
 #   X (rules/facades.yaml);
 # - each broadcast channel Broadcast::channel('user.{id}', ...) registers in a route file, named
-#   as written (rules/channels.yaml).
+#   as written (rules/channels.yaml);
+# - the aliases, groups and global stack of an HTTP kernel, app/Http/Kernel.php, as the ones
+#   bootstrap/app.php registers (rules/kernel.yaml), and the middleware a controller method names
+#   in $this->middleware('auth') or $this->middleware(X::class), with or without an options array
+#   after it (rules/middleware.yaml);
+# - the route file a route service provider wraps in Route::group(['middleware' => 'web'], ...)
+#   with require base_path('routes/web.php'), as a route group named by the file, web, with an edge
+#   to its middleware, and each route and group of that file outside its own groups inside it;
+# - a controller, model, mailable, notification, factory, seeder, provider or form request by the
+#   Laravel base class its mapped ancestors reach, and a job by the Bus Dispatchable trait, in any
+#   folder (rules/ancestry.yaml); a class in app/Notifications as a notification, in
+#   database/factories as a factory and in database/seeders as a seeder, and each model's factory
+#   by Laravel's name convention (rules/notifications.yaml, rules/factories.yaml);
+# - ->notify(new X), notifyNow and Notification::send(..., new X), as an edge to the class X;
+# - each table a migration creates or renames to, with an edge from each migration to each table it
+#   creates, changes, renames or drops, and from a model to the table its $table names, its parent
+#   names, or its class name gives by Laravel's convention (rules/tables.yaml);
+# - each key of a translation file, lang/en/entities.php's 'x' as entities.x, and each trans(),
+#   trans_choice(), __(), @lang and @choice that names one in PHP or a template
+#   (rules/translations.yaml);
+# - each @yield and @stack of a view, and each @section and @push of a view that extends it, joined
+#   up the @extends chain (rules/sections.yaml);
+# - the providers and the class aliases of config/app.php, an alias as a php.class_alias, as
+#   class_alias() would make it (rules/providers.yaml);
+# - a text name the container binds, bind('activity', ...), the keys of a provider's $bindings and
+#   $singletons arrays, and a facade whose getFacadeAccessor() returns that text name
+#   (rules/providers.yaml, rules/facades.yaml);
+# - response()->view('x') and config()->get('x.y') as view() and config() are read,
+#   View::composer('x', X::class), Event::listen(X::class, ...), a morph map's aliases, and a
+#   $this->morphTo() relation, which ends at a node marked as decided at run time;
+# - each call to one of Laravel's global helper functions, view(), config(), collect() and the
+#   rest of the framework's helpers.php files, as a boundary node where the framework begins.
 #
-# Not mapped yet: app/Http/Kernel.php, its $middlewareAliases, $routeMiddleware and
-# $middlewareGroups; Event::listen(); a listener found only by its handle() parameter's type;
-# a job's dispatchSync(), dispatchIf(), dispatchUnless() and dispatchAfterResponse(); a facade whose
-# accessor returns a text name, return 'cache'; a broadcast channel's callback or channel class;
+# Not mapped yet: a listener found only by its handle() parameter's type, and the listener
+# Event::listen() names; a job's dispatchSync(), dispatchIf(), dispatchUnless() and
+# dispatchAfterResponse(); a broadcast channel's callback or channel class;
 # which model an observer in app/Observers observes, beyond #[ObservedBy]; Gate::define(), Gate::policy()
-# and a $policies array; notifications, ->notify(new X) and app/Notifications; model casts and
+# and a $policies array; a notification's channels; model casts and
 # fillable, beyond php_basic's references_class edge from a casts() method to a cast class;
-# Schedule::command(), call() and exec() targets, and a console kernel's $schedule; a provider
-# listed in config/app.php; the array form Route::group(['middleware' => ...]); what
+# Schedule::command(), call() and exec() targets, and a console kernel's $schedule; the array form
+# Route::group(['middleware' => ...]) inside a route file, and the prefix and other entries of the
+# one a route service provider writes; a JSON translation file, lang/en.json; a column of a table;
+# what
 # ->withoutMiddleware() takes out: a group whose chain holds it is a node named with that call,
 # and the middleware it takes out still reaches its routes through the groups around it.
 #
 # False results:
+# - $this->middleware('guest', ['only' => ['login']]) gives the same edge as $this->middleware('guest'):
+#   the only and except options are not read, so the edge reads as if every action runs it.
 # - A route inside the array form, Route::group(['prefix' => 'admin', 'as' => 'admin.'], ...), or
 #   a group whose chain holds a call other than prefix, name, middleware and withoutMiddleware,
 #   such as ->as('a.') or ->where(...), gets an id and a name without that group's prefix: /stats
@@ -94,15 +128,19 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # - So does a route inside a group whose middleware argument holds parentheses,
 #   Route::middleware(Authorize::using('x'))->prefix('a')->group(...), or whose prefix is not a
 #   text literal, prefix($p) or prefix(self::P). The /api prefix the application adds to routes in
-#   api.php is in no id: GET /books there is api:GET /books.
+#   api.php, which its route service provider sets, is in no id: GET /books there is api:GET /books.
 # - Inside a prefix group a URI keeps a final slash: Route::get('/users/') there is
 #   web:GET admin/users/, where Laravel registers admin/users.
 # - With routes set to a folder not named routes, such as ./routing/**, routing/admin/web.php is
 #   named web: its GET /x is web:GET /x, one node with GET /x in routing/web.php.
 # - A grouped use, use App\Http\Controllers\{PageController}, binds nothing in a route file, so a
 #   route_handled_by edge ends at an unresolved PageController::show that exists.
-# - Controllers, models and the roles of rules/roles.yaml are typed by folder alone: a plain class
-#   in app/Models is a model, and an abstract base class in app/Jobs is a job.
+# - Controllers, models and the roles of rules/roles.yaml are typed by folder as well as by
+#   descent: a plain class in app/Models is a model, and an abstract base class in app/Jobs is a
+#   job. The base controller a project's controllers extend is a controller too.
+# - A model's table by name is Laravel's rule only for regular plurals: a model Person gets the
+#   table persons when a migration makes one, though Laravel's inflector gives people.
+# - A key the same file declares twice, in two locales or two arrays, is one translation key.
 # - Two sibling route groups whose calls are written alike in one file are one route group node
 #   with two locations.
 # - event(new X(new Y)) gives an edge to Y as well as to X: the rule takes each new inside the
@@ -140,8 +178,8 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   route_handled_by edge.
 # - A middleware named in double quotes, middleware("auth"), gets no edge. A route's middleware() call gives no edge when
 #   its handler is a closure whose body holds a statement.
-# - A bind() whose first argument is text, bind('x', ...), and a concrete given as a closure give
-#   no laravel_binds or laravel_binds_concrete edge and go under skipped.
+# - A concrete given as a closure, bind('x', fn () => new X), gives no edge to X and goes under
+#   skipped; a text first argument gives a container key and goes under skipped for the class rule.
 # - A route that starts with a method other than middleware(), Route::prefix('a')->get(...), gives
 #   no node. Route::match gives no node.
 # - Route::resource stands for seven routes and Route::apiResource for five. Each gets one node.
@@ -150,9 +188,11 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # - #[ObservedBy([A::class, B::class])] and #[ScopedBy([...])] with a list give no edge and go under
 #   skipped. An attribute imported under another name, use ...\ObservedBy as Observed, gives its
 #   edge with the name as written, Observed, as its eloquent_attribute.
-# - A model in another folder than app/Models is not typed as a model.
+# - A model in another folder than app/Models whose descent to Eloquent's Model passes a class the
+#   map lacks is not typed as a model. A job typed only by its trait gets no laravel_dispatches edge
+#   from a static X::dispatch(): that map rule reads only nodes a file rule found.
 # - A quote that PHP itself rejects as unpaired hides every later route in its file.
-# - view($name), a concatenated view name, config($key) and config([...]) give no edge and go under
+# - view($name), a concatenated view name, config($key), config('x.' . $key) and config([...]) give no edge and go under
 #   skipped. View::make('x'), $this->view('x') and a view() or config() call outside every
 #   function and method give no edge, nor does a call in an anonymous class other than a
 #   migration's, or a view() in a migration's. Read from an anonymous migration, a key no config
@@ -163,8 +203,8 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   template ends the same way at a referenced key, and gives the key nofile a key_of edge to the
 #   config nofile, which is unresolved. A template's read adds its line to the key_of edge of the
 #   key named by the file, app for config('app.name').
-#   php_basic still shows every view() and config() call inside a function or method as an
-#   unresolved call, such as App\Http\Controllers\view, unless the project declares its own.
+#   php_basic shows every view() and config() call inside a function or method as a calls edge to
+#   the helper's boundary node, such as php.function::view, unless the project declares its own.
 # - Two identical calls on one line, config('app.name') . config('app.name'), are one location of
 #   one reads_config edge, so the map counts one read where the source holds two.
 # - A config key gets no node, nor does any key below it, when it is: in an array assigned to a
@@ -184,8 +224,8 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   with no array, and the keys below it get none.
 # - view('mail::html.button') ends at an unresolved view whose name holds ::, not at the package's
 #   view. view(view: 'a.b') and view()->make('x') give no
-#   edge and go under skipped as argument 0 is missing. response()->view('x') and
-#   Route::view('/', 'x') in a function or method give no renders edge.
+#   edge and go under skipped as argument 0 is missing. Route::view('/', 'x') in a function or
+#   method gives no renders edge.
 #   Inertia::render('Books/Index') gives only an unresolved call to Inertia\Inertia::render.
 # - The routes are still read as text. Reading them from the tree needs three things the engine
 #   lacks: an id that joins the URI argument with a path value, the upper-cased verb and the
@@ -193,7 +233,9 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   node; and an edge end from an array argument, [BookController::class, 'index'], whose class
 #   the file's imports resolve, for the route_handled_by edge.
 # - @include($name), a concatenated view name, @includeWhen, @includeUnless and @includeFirst give
-#   no edge. A Livewire component gives nothing.
+#   no edge. A Livewire component gives nothing. A @push into a stack of a view that includes the
+#   pushing view, not one it extends, and a @section('x') ... @show block's own yield give no
+#   laravel_fills_section edge.
 # - A class component's tag never ends at its class. <x-s>, <x-sl>, <x-slo>, a name that starts
 #   with a capital, and a namespaced <x-pkg::thing> give nothing.
 #
@@ -205,6 +247,9 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   setting reads outside views_root gets no node and no reads_config edge, and the report lists
 #   it neither as a problem nor as skipped. A config('x.y') in it still gives the key x a key_of
 #   edge to the config x, and counts a fire of config_read_in_view and config_key_in_file.
+# - A project that keeps its translations in resources/lang sets laravel_lang to ./resources/lang.
+#   Every locale's files are read, so a key gets one location per locale; to read one locale, set
+#   laravel_lang_files to that locale's folder, such as ./lang/en/**.
 # - The routes and config folders read only their own files: routes/admin/web.php and
 #   config/sub/x.php get no node; routes/admin.php is a route file, admin.
 #   With routes set to ./routes/**, routes/admin/web.php is read and its routes are admin/web:.
@@ -219,8 +264,8 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   and models below api.
 
 # A Laravel application: its routes, controllers, Eloquent models, Blade views, config files,
-# migrations, middleware, providers, events, jobs, policies, commands and mail, on top of
-# php_basic's classes and methods.
+# migrations, tables, translations, middleware, providers, events, jobs, policies, commands, mail
+# and notifications, on top of php_basic's classes and methods.
 pack: laravel_basic
 version: 0.1.1
 depends: [php_basic]
@@ -257,6 +302,17 @@ folders:
   laravel_mail: ./app/Mail/**
   laravel_observers: ./app/Observers/**
   laravel_commands: ./app/Console/Commands/**
+  laravel_notifications: ./app/Notifications/**
+  # The HTTP kernel of an application from before Laravel 11, app/Http/Kernel.php, which declares
+  # the middleware aliases, groups and global stack (rules/kernel.yaml).
+  laravel_http_kernel: ./app/Http
+  # The translation files, lang/<locale>/<group>.php; a project that keeps them in resources/lang
+  # sets laravel_lang alone (rules/translations.yaml).
+  laravel_lang: ./lang
+  laravel_lang_files: '{laravel_lang}/**'
+  # Model factories and seeders (rules/factories.yaml).
+  laravel_factories: ./database/factories/**
+  laravel_seeders: ./database/seeders/**
 
 tables:
   # The Eloquent class attributes of Laravel 13 that take one class as their first argument
@@ -309,6 +365,12 @@ files:
         config_name:
           pattern: '^(?:.*/)?(?<name>[^/]+)\.php$'
           template: '{name}'
+        # lang/en/entities.php is entities, the first segment of trans('entities.x'); a file at
+        # another depth below laravel_lang has no group (rules/translations.yaml).
+        lang_group:
+          pattern: '^[^/]+/(?<name>[^/]+)\.php$'
+          template: '{name}'
+          relative_to: laravel_lang
         # Each PHP file the routes setting reads is a route file, named by its path below the
         # routes folder less .php: routes/web.php is web, routes/api.base.php is api.base and
         # routes/admin/web.php is admin/web; routing/web.php is web.
@@ -359,6 +421,43 @@ files:
       - name: anon_class
         open: '\bnew\s+(?<at>class)\b[^{;]*(?=\{)'
         balance: ['{', '}']
+      # The arrays of an HTTP kernel: $middlewareAliases or $routeMiddleware, $middlewareGroups,
+      # whose 'web' => [...] entries the config_key span below names, and the global $middleware.
+      - name: kernel_aliases
+        open: '\$(?<at>middlewareAliases|routeMiddleware)\s*=\s*(?=\[)'
+        balance: ['[', ']']
+      - name: kernel_groups
+        open: '\$(?<at>middlewareGroups)\s*=\s*(?=\[)'
+        balance: ['[', ']']
+      - name: kernel_global
+        open: '\$(?<at>middleware)\s*=\s*(?=\[)'
+        balance: ['[', ']']
+      # The providers and aliases lists of config/app.php, written [...] or merged into Laravel's
+      # defaults, ServiceProvider::defaultProviders()->merge([...]) (rules/providers.yaml). The open
+      # starts before the key's quote, since a match that starts inside a string is not read.
+      - name: app_providers
+        open: '[\[,\s](?<q>[''"])(?<at>providers)(?P=q)\s*=>\s*(?:\\?[\w\\]+::\w+\(\s*\)\s*->\s*merge\(\s*)?(?=\[)'
+        balance: ['[', ']']
+      - name: app_aliases
+        open: '[\[,\s](?<q>[''"])(?<at>aliases)(?P=q)\s*=>\s*(?:\\?[\w\\]+::\w+\(\s*\)\s*->\s*merge\(\s*)?(?=\[)'
+        balance: ['[', ']']
+      # The file's namespace, to the end of the file, and the body of each named class: a text rule
+      # names the class it is in as {ns}\{cls}. The namespace's balance tokens never match, so it runs
+      # to the end of the file.
+      - name: php_namespace
+        open: '\bnamespace\s+(?<ns>[A-Za-z_][\w\\]*)\s*;'
+        balance: ['(?!x)x', '(?!y)y']
+      - name: php_class
+        open: '\bclass\s+(?!extends\b|implements\b)(?<cls>[A-Za-z_]\w*)[^{;]*(?=\{)'
+        balance: ['{', '}']
+      # A provider's $bindings and $singletons arrays, and the array of Relation::morphMap([...]) or
+      # enforceMorphMap([...]) (rules/providers.yaml, rules/relations.yaml).
+      - name: provider_bindings
+        open: '\$(?<at>bindings|singletons)\s*=\s*(?=\[)'
+        balance: ['[', ']']
+      - name: morph_map
+        open: '\b(?<at>Relation)::(?:enforceMorphMap|morphMap)\(\s*(?=\[)'
+        balance: ['[', ']']
       - name: config_return
         open: '(?<![\w$>])(?<word>return)\s*(?=\[)(?!\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\]\s*\[)'
         balance: ['[', ']']
@@ -392,3 +491,112 @@ files:
       - name: blade_comment
         open: '\{\{--'
         close: '--\}\}'
+
+# Laravel's global helper functions, the functions of the helpers.php files of the framework's
+# Collections, Foundation, Reflection and Support components. php_basic leaves a call to one,
+# view('x') or collect($a), at an unresolved function; listed here, that end is a boundary node,
+# where the framework begins.
+boundary:
+  laravel_helpers:
+    type: php.function
+    ancestry: [calls]
+    names:
+      __: ~
+      abort: ~
+      abort_if: ~
+      abort_unless: ~
+      action: ~
+      app: ~
+      append_config: ~
+      app_path: ~
+      asset: ~
+      auth: ~
+      back: ~
+      base_path: ~
+      bcrypt: ~
+      blank: ~
+      broadcast: ~
+      broadcast_if: ~
+      broadcast_unless: ~
+      cache: ~
+      class_basename: ~
+      class_uses_recursive: ~
+      collect: ~
+      config: ~
+      config_path: ~
+      context: ~
+      cookie: ~
+      csrf_field: ~
+      csrf_token: ~
+      database_path: ~
+      data_fill: ~
+      data_forget: ~
+      data_get: ~
+      data_has: ~
+      data_set: ~
+      decrypt: ~
+      defer: ~
+      dispatch: ~
+      dispatch_sync: ~
+      e: ~
+      encrypt: ~
+      env: ~
+      event: ~
+      fake: ~
+      filled: ~
+      fluent: ~
+      head: ~
+      info: ~
+      lang_path: ~
+      laravel_cloud: ~
+      last: ~
+      lazy: ~
+      literal: ~
+      logger: ~
+      logs: ~
+      method_field: ~
+      mix: ~
+      now: ~
+      object_get: ~
+      old: ~
+      once: ~
+      optional: ~
+      policy: ~
+      precognitive: ~
+      preg_replace_array: ~
+      proxy: ~
+      public_path: ~
+      redirect: ~
+      report: ~
+      report_if: ~
+      report_unless: ~
+      request: ~
+      rescue: ~
+      resolve: ~
+      resource_path: ~
+      response: ~
+      retry: ~
+      route: ~
+      secure_asset: ~
+      secure_url: ~
+      session: ~
+      storage_path: ~
+      str: ~
+      tap: ~
+      throw_if: ~
+      throw_unless: ~
+      to_action: ~
+      today: ~
+      to_route: ~
+      trait_uses_recursive: ~
+      trans: ~
+      trans_choice: ~
+      transform: ~
+      uri: ~
+      url: ~
+      validator: ~
+      value: ~
+      view: ~
+      when: ~
+      windows_os: ~
+      with: ~

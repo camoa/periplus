@@ -1,0 +1,99 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The security configuration, security.yaml or the older security.yml, in symfony_config or in
+# symfony_packages, config/packages by default. Each entry of access_control is an access rule
+# named by its file and line, with its path as an attribute and an edge to each permission its
+# roles, or the older role, names. Each key of role_hierarchy is a role, with an edge to each role
+# it includes. Each key of firewalls is a firewall, with its pattern as an attribute and an edge to
+# the route each of its login_path, check_path, auth_form_path, logout path and target names, when
+# the value is a route name and not a path that starts with /. A firewall's other keys, its
+# providers and password hashers, and the when@ blocks are not read.
+
+node_types:
+- name: symfony.access_control
+  description: "The access_control list of a security configuration file, named by the file"
+  id_namespace: symfony.access_control
+- name: symfony.firewall
+  description: "A firewall of the security configuration, named by its key, with its pattern"
+  id_namespace: symfony.firewall
+
+edge_kinds:
+- kind: symfony_access_requires
+  cause: from
+  description: "an access_control entry requires that permission for the paths it matches, through its roles; access_path holds each path"
+  from: symfony.access_control
+  to: symfony.permission
+- kind: symfony_role_includes
+  cause: from
+  description: "the role includes that role, through role_hierarchy, so a user who holds it holds the other too"
+  from: symfony.permission
+  to: symfony.permission
+- kind: symfony_firewall_route
+  cause: touch
+  description: "the firewall names that route as its login, check or logout path, or as where logout leads"
+  from: symfony.firewall
+  to: symfony.route
+
+edge_attributes:
+- {name: access_path, on: [symfony_access_requires], description: "the path pattern of the access_control entry that names the permission"}
+
+rules:
+- rule: access_control
+  reads: file
+  in: [symfony_config, symfony_packages]
+  match: {file: security, filetype: yaml, where: [{key: {name: security.access_control, not_equals: null}}]}
+  id: &access_id {template: '{file_stem}'}
+  emits: [{node: {type: symfony.access_control}}]
+  confidence: declared
+
+- rule: access_control_roles
+  reads: file
+  in: [symfony_config, symfony_packages]
+  match: {file: security, filetype: yaml}
+  id: *access_id
+  emits:
+  - edge: {kind: symfony_access_requires, from: this_node, to: {from: {key: 'security.access_control.*.roles'}, type: symfony.permission}, attributes: {access_path: {from: {key: 'security.access_control.*.path'}}}}
+  - edge: {kind: symfony_access_requires, from: this_node, to: {from: {key: 'security.access_control.*.role'}, type: symfony.permission}, attributes: {access_path: {from: {key: 'security.access_control.*.path'}}}}
+  - edge: {kind: symfony_access_requires, from: this_node, to: {from: {key: 'security.access_control.*.roles.*'}, type: symfony.permission}}
+  confidence: declared
+
+- rule: hierarchy_role
+  reads: file
+  in: [symfony_config, symfony_packages]
+  match: {file: security, filetype: yaml, each: 'security.role_hierarchy.*'}
+  id: {from: key}
+  emits: [{node: {type: symfony.permission}}]
+  confidence: declared
+
+- rule: hierarchy_role_includes
+  reads: file
+  in: [symfony_config, symfony_packages]
+  match: {file: security, filetype: yaml, each: 'security.role_hierarchy.*'}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_role_includes, from: this_node, to: {from: text, type: symfony.permission}}
+  confidence: declared
+
+- rule: firewall
+  reads: file
+  in: [symfony_config, symfony_packages]
+  match: {file: security, filetype: yaml, each: 'security.firewalls.*'}
+  id: {from: key}
+  emits:
+  - node: {type: symfony.firewall}
+  - attribute: {name: pattern, from: {key: pattern}}
+  confidence: declared
+
+- rule: firewall_routes
+  reads: file
+  in: [symfony_config, symfony_packages]
+  match: {file: security, filetype: yaml, each: 'security.firewalls.*'}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_firewall_route, from: this_node, to: {from: {key: form_login.login_path}, where: [{not_matches: '/*'}], type: symfony.route, on_miss: unresolved}}
+  - edge: {kind: symfony_firewall_route, from: this_node, to: {from: {key: form_login.check_path}, where: [{not_matches: '/*'}], type: symfony.route, on_miss: unresolved}}
+  - edge: {kind: symfony_firewall_route, from: this_node, to: {from: {key: two_factor.auth_form_path}, where: [{not_matches: '/*'}], type: symfony.route, on_miss: unresolved}}
+  - edge: {kind: symfony_firewall_route, from: this_node, to: {from: {key: two_factor.check_path}, where: [{not_matches: '/*'}], type: symfony.route, on_miss: unresolved}}
+  - edge: {kind: symfony_firewall_route, from: this_node, to: {from: {key: logout.path}, where: [{not_matches: '/*'}], type: symfony.route, on_miss: unresolved}}
+  - edge: {kind: symfony_firewall_route, from: this_node, to: {from: {key: logout.target}, where: [{not_matches: '/*'}], type: symfony.route, on_miss: unresolved}}
+  confidence: declared

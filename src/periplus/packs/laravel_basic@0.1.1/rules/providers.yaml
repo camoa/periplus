@@ -7,6 +7,11 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # the class given for it are read from the parse tree; a text name, bind('x', ...), a closure or a
 # variable gives no edge and goes under skipped.
 
+node_types:
+- name: laravel.container_key
+  description: "A text name the service container binds, such as activity, named as written"
+  id_namespace: laravel.container_key
+
 edge_kinds:
 - kind: laravel_binds
   cause: from
@@ -17,6 +22,32 @@ edge_kinds:
   cause: from
   description: "the function or method gives that class for a binding, the second argument of bind, singleton or scoped, written Name::class"
   from: [php.function, php.method]
+  to: php.class_like
+
+- kind: laravel_provider_binds
+  cause: from
+  description: "the provider class binds that class or interface in the container, as a key of its $bindings or $singletons array"
+  from: php.class_like
+  to: php.class_like
+- kind: laravel_provider_binds_concrete
+  cause: from
+  description: "the provider class gives that class for a binding, as a value of its $bindings or $singletons array"
+  from: php.class_like
+  to: php.class_like
+- kind: laravel_binds_key
+  cause: from
+  description: "the function or method binds that text name in the service container, the first argument of bind, singleton, scoped or instance"
+  from: [php.function, php.method]
+  to: laravel.container_key
+- kind: laravel_key_bound_to
+  cause: none
+  description: "the container key is bound to that class, as a provider's $bindings or $singletons array pairs them"
+  from: laravel.container_key
+  to: php.class_like
+- kind: laravel_lists_provider
+  cause: none
+  description: "the providers list of config/app.php registers that service provider class"
+  from: laravel.config_key
   to: php.class_like
 
 rules:
@@ -61,4 +92,145 @@ rules:
       kind: laravel_binds_concrete
       from: enclosing_declaration
       to: {from: {argument: 1, qualified: true}, types: [php.class_like], on_miss: unresolved}
+  confidence: declared
+
+# Each X::class in the providers list of config/app.php, the form of an application from before
+# Laravel 11, read as text: a provider, with an edge from the config key app.providers to its
+# class. guard is the class inside the list and empty elsewhere, so the id makes nothing outside.
+- rule: app_config_provider
+  reads: file
+  in: [config_files]
+  match: &app_provider {file: app, filetype: php_text, text: '(?<class>\\?\w+(?:\\\w+)*)::class'}
+  values: &provider_guard
+    in_list: {from: {enclosing: app_providers, capture: at}}
+    guard: {template: '{in_list}|{class}', normalize: [{replace: '^\|.*', with: ''}, {replace: '^providers\|', with: ''}]}
+  id: {template: '{guard}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\'}
+  emits: [{node: {type: laravel.provider}}]
+  confidence: declared
+
+- rule: app_config_provider_listed
+  reads: file
+  in: [config_files]
+  match: *app_provider
+  values: *provider_guard
+  id: {template: '{config_name}.{in_list}'}
+  emits: [{edge: {kind: laravel_lists_provider, from: this_node, to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+
+# Each 'Name' => X::class in the aliases list of config/app.php: Laravel gives the class X the
+# global name Name with class_alias() when Name is first used, so Name is a php.class_alias with an
+# inherits edge to X, as php_basic maps a class_alias() call.
+- rule: app_config_alias
+  reads: file
+  in: [config_files]
+  match: &app_alias {file: app, filetype: php_text, text: '[\[,\s](?<q>[''"])(?<alias>\w+)(?P=q)\s*=>\s*(?<class>\\?\w+(?:\\\w+)*)::class'}
+  values: &alias_guard
+    in_list: {from: {enclosing: app_aliases, capture: at}, normalize: [{replace: '(?s).+', with: 'x'}]}
+    name: {template: '{in_list}|{alias}', normalize: [{replace: '^\|.*', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{name}'}
+  line: {capture: alias}
+  emits: [{node: {type: php.class_alias}}]
+  confidence: declared
+
+- rule: app_config_alias_of
+  reads: file
+  in: [config_files]
+  match: *app_alias
+  values: *alias_guard
+  id: {template: '{name}'}
+  emits:
+  - edge:
+      kind: inherits
+      from: this_node
+      to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class_like], on_miss: unresolved}
+  confidence: declared
+
+# A text name the container binds, $this->app->singleton('activity', ...) or bind, scoped and
+# instance and their If forms, read as text, is a container key node, named as written; and from
+# the parse tree, an edge from the function or method that binds it. A facade whose accessor
+# returns that name reaches it (rules/facades.yaml).
+- rule: container_key_bound
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '(?:\$this->app|\bapp\(\s*\))\s*->\s*(?:bind|singleton|scoped|instance)(?:If)?\(\s*(?<q>[''"])(?<key>[\w.:-]+)(?P=q)\s*,'}
+  id: {from: {capture: key}}
+  line: {capture: key}
+  emits: [{node: {type: laravel.container_key}}]
+  confidence: declared
+
+- rule: container_binds_key
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?:bind|singleton|scoped|instance)(?:If)?'
+    - name_matches: {child: object, pattern: '\$this->app|app\(\)'}
+    - name_matches: {child: arguments, pattern: '\(\s*(?<q>[''"])(?<key>[\w.:-]+)(?P=q)\s*,[\s\S]*'}
+  emits:
+  - edge:
+      kind: laravel_binds_key
+      from: enclosing_declaration
+      to: {template: '{key}', types: [laravel.container_key], on_miss: unresolved}
+  confidence: declared
+
+# A provider's $bindings and $singletons arrays, read as text with the class they sit in: a text
+# key, 'activity' => X::class, is a container key with an edge to the class X; a class key,
+# A::class => B::class, gives edges from the provider's class to A and to B, as bind(A::class,
+# B::class) does from a method. guard holds the provider's class inside the array, else nothing.
+- rule: provider_array_key
+  reads: file
+  in: [laravel_providers]
+  match: &array_text_key {file: '*', filetype: php_text, text: '[\[,\s](?<q>[''"])(?<key>[\w.:-]+)(?P=q)\s*=>\s*(?<class>\\?\w+(?:\\\w+)*)::class'}
+  values: &array_key_guard
+    in_array: {from: {enclosing: provider_bindings, capture: at}, normalize: [{replace: '(?s).+', with: 'x'}]}
+    name: {template: '{in_array}|{key}', normalize: [{replace: '^\|.*', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{name}'}
+  line: {capture: key}
+  emits: [{node: {type: laravel.container_key}}]
+  confidence: declared
+
+- rule: provider_array_key_concrete
+  reads: file
+  in: [laravel_providers]
+  match: *array_text_key
+  values: *array_key_guard
+  id: {template: '{name}'}
+  emits:
+  - edge:
+      kind: laravel_key_bound_to
+      from: this_node
+      to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class_like], on_miss: unresolved}
+  confidence: declared
+
+- rule: provider_array_binds
+  reads: file
+  in: [laravel_providers]
+  match: &array_class_key {file: '*', filetype: php_text, text: '(?<bound>\\?\w+(?:\\\w+)*)::class\s*=>\s*(?<class>\\?\w+(?:\\\w+)*)::class'}
+  values: &array_class_guard
+    in_array: {from: {enclosing: provider_bindings, capture: at}, normalize: [{replace: '(?s).+', with: 'x'}]}
+    ns: {from: {enclosing: php_namespace, capture: ns}}
+    cls: {from: {enclosing: php_class, capture: cls}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    provider: {template: '{in_array}|{ns}\{cls}', normalize: [{replace: '^\|.*', with: ''}, {replace: '^x\|', with: ''}, {replace: '^\\', with: ''}]}
+  id: {template: '{provider}'}
+  emits:
+  - edge:
+      kind: laravel_provider_binds
+      from: this_node
+      to: {from: {capture: bound}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class_like], on_miss: unresolved}
+  confidence: declared
+
+- rule: provider_array_binds_concrete
+  reads: file
+  in: [laravel_providers]
+  match: *array_class_key
+  values: *array_class_guard
+  id: {template: '{provider}'}
+  emits:
+  - edge:
+      kind: laravel_provider_binds_concrete
+      from: this_node
+      to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class_like], on_miss: unresolved}
   confidence: declared

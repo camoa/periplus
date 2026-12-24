@@ -1,0 +1,53 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Embedded files. Each pattern a //go:embed directive names, below the folder of the file that
+# writes it, is a go.embed, as api/page.html or ui/build/*, and the package-level variable the
+# directive sits above holds it, go_embedded_in. The directive is read from the comment run above
+# a var declaration, var x T, and names its first variable; a directive inside var ( ... ) is not
+# read. A pattern in quotes, which may hold a space, is read cut at each space; which files a
+# pattern reaches is not read.
+node_types:
+- name: go.embed
+  description: "the files one //go:embed pattern names, below the folder of the file that writes it, as api/page.html or ui/build/*"
+  id_namespace: go.embed
+- name: go.embed_var
+  description: "internal: a variable a //go:embed directive sits above and one pattern it names, <variable>|<path>"
+  id_namespace: go.embed_var
+  internal: true
+
+edge_kinds:
+- kind: go_embedded_in
+  cause: to
+  description: "the files that //go:embed pattern names are held by that package-level variable, read into the program when it is built"
+  from: go.embed
+  to: go.var
+
+rules:
+- rule: embed
+  reads: file
+  in: [go_source]
+  match: &embed {declaration: var_declaration, name_child: [var_spec, name], filetype: go, where: [{not_within: [function_declaration, method_declaration, func_literal]}]}
+  id: &embed_id
+    from: [go_file, {docblock: '(?m)^//go:embed[ \t]+(?<patterns>[^\n]*?)[ \t]*$', split: {group: patterns, on: '[ \t]+'}}]
+    template: '{go_file}|{patterns}'
+    normalize: [{replace: '[^/|]*\|', with: ''}]
+  emits: [{node: {type: go.embed}}]
+  confidence: declared
+- rule: embed_var
+  reads: file
+  in: [go_source]
+  match: *embed
+  id:
+    from: [pkg, declared_name, go_file, {docblock: '(?m)^//go:embed[ \t]+(?<patterns>[^\n]*?)[ \t]*$', split: {group: patterns, on: '[ \t]+'}}]
+    template: '{pkg}.{declared_name}|{go_file}|{patterns}'
+    normalize: [{replace: '[^/|]*\|(?=[^|]*$)', with: ''}]
+  emits: [{node: {type: go.embed_var}}]
+  confidence: declared
+- rule: embedded_in
+  reads: map
+  match:
+    node_type: go.embed_var
+    where: [{id_matches: '^go\.embed_var::(?<var>[^|]+)\|(?<path>.+)$'}]
+    follow: [{node: 'go.var::{var}'}]
+  emits: [{edge: {kind: go_embedded_in, from: {template: '{path}', type: go.embed}, to: matched_node}}]
+  confidence: declared

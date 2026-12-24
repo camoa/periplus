@@ -1,0 +1,99 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# pkg.F written as a handler or a middleware, through the import pkg names, for a package the map
+# holds or not, under an alias too, as cors.New(...) or gerror.Handler(). go_basic keeps each
+# import of a package as an internal go.import, <package>|<path>, and each import under an alias
+# as a go.import_alias, <package>|<path>|<alias>. An import binds its alias, else the last segment
+# of its path less a trailing .vN or /vN, N 2 or more. Each gin.value (handlers.yaml) of a
+# function or method of that package whose written name starts with that binding gets a gin_bound
+# edge to the go.import. The route, group or engine then gets its gin_handled_by, gin_middleware
+# or gin_uses edge to F under that import path, mapped or unresolved, as
+# github.com/gin-contrib/cors.New. An import under an alias in one file of a package binds no
+# plain name in the package's other files.
+node_types:
+- name: gin.import_aliased
+  description: "internal: a path a package imports under an alias, <package>|<path>"
+  id_namespace: gin.import_aliased
+  internal: true
+
+edge_kinds:
+- kind: gin_bound
+  cause: none
+  description: "internal step: the written pkg. of the handler names that import"
+  from: gin.value
+  to: go.import
+
+rules:
+- rule: import_aliased
+  reads: file
+  in: [go_source]
+  match: {declaration: import_spec, name_child: [path, interpreted_string_literal_content], filetype: go, where: [{name_matches: {child: name, pattern: '.+'}}]}
+  id: {from: [pkg, declared_name], template: '{pkg}|{declared_name}'}
+  emits: [{node: {type: gin.import_aliased}}]
+  confidence: declared
+
+- rule: bound_value
+  reads: map
+  match:
+    node_type: go.import
+    where: [{id_matches: '^go\.import::(?<owner>[^|]+)\|(?<path>(?:[^|]*?/)?(?<x>[A-Za-z_]\w*)(?:\.v\d+)?(?:/v(?:[2-9]|[1-9]\d+))?)$'}]
+    unless: [[{node: 'gin.import_aliased::{owner}|{path}'}]]
+    follow:
+    - node: 'go.package::{owner}'
+    - incoming_edge: go_in_package
+    - incoming_edge: gin_value_in
+    - id_matches: '^gin\.value::{owner}\|[^|]+\|{x}\.[A-Za-z_]\w*$'
+  emits: [{edge: {kind: gin_bound, from: matched_node, to: this_node}}]
+  confidence: inferred
+- rule: bound_value_aliased
+  reads: map
+  match:
+    node_type: go.import_alias
+    where: [{id_matches: '^go\.import_alias::(?<owner>[^|]+)\|(?<path>[^|]+)\|(?<x>[A-Za-z_]\w*)$'}]
+    follow:
+    - node: 'go.package::{owner}'
+    - incoming_edge: go_in_package
+    - incoming_edge: gin_value_in
+    - id_matches: '^gin\.value::{owner}\|[^|]+\|{x}\.[A-Za-z_]\w*$'
+  emits: [{edge: {kind: gin_bound, from: matched_node, to: {template: '{owner}|{path}', type: go.import}}}]
+  confidence: inferred
+
+- rule: handled_by_imported
+  reads: map
+  match:
+    node_type: gin.route
+    follow:
+    - incoming_edge: gin_last_at
+    - id_matches: '^gin\.last::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<x>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)$'
+    - node: 'gin.value::{pkg}|{place}|{x}.{f}'
+    - edge: gin_bound
+    - id_matches: &bound '^go\.import::[^|]+\|(?<path>[^|]+)$'
+  emits: [{edge: {kind: gin_handled_by, from: this_node, to: {template: '{path}.{f}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: middleware_imported
+  reads: map
+  match:
+    node_type: gin.chain
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<x>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)$'
+    - edge: gin_bound
+    - id_matches: *bound
+    unless_matched: [[{node: 'gin.last::{pkg}|{place}|{x}.{f}'}]]
+  emits: [{edge: {kind: gin_middleware, from: this_node, to: {template: '{path}.{f}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: uses_imported
+  reads: map
+  match:
+    node_type: gin.use
+    where: [{id_matches: '^gin\.use::(?<use>.+)$'}]
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::[^|]+\|[^|]+\|[A-Za-z_]\w*\.(?<f>[A-Za-z_]\w*)$'
+    - edge: gin_bound
+    - id_matches: *bound
+    - node: 'gin.use::{use}'
+    - incoming_edge: gin_receiver_of
+    - edge: gin_receiver_holder
+  emits: [{edge: {kind: gin_uses, from: matched_node, to: {template: '{path}.{f}', type: go.function, on_miss: unresolved}}}]
+  confidence: inferred

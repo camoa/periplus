@@ -1,13 +1,15 @@
 $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 
-# Templates. Each .html, .jinja, .jinja2 or .j2 file below a templates folder is a
+# Templates. Each .html, .jinja, .jinja2, .j2, .vue or .js file below a templates folder is a
 # fastapi.template, named as Jinja's loader finds it: its path below the first templates folder of
-# its path, as orders/list.html. {% extends %} and {% include %} that name a template in quotes give
-# fastapi_extends and fastapi_includes_template, unresolved when no templates folder holds it. The
-# Python that renders a template, templates.TemplateResponse(request, 'x.html'), its older form
+# its path, as orders/list.html. {% extends %} and {% include %}, and {% include('x') %}, that name
+# a template in quotes give fastapi_extends and fastapi_includes_template, unresolved when no
+# templates folder holds it. The Python that renders a template,
+# templates.TemplateResponse(request, 'x.html'), its older form
 # TemplateResponse('x.html', {'request': request}), name='x.html', and templates.get_template('x'),
-# gives fastapi_renders from the function, method or module around the call. A name that is not a
-# string literal gives nothing.
+# on a name or on what a call gives, as renderer().TemplateResponse(...), gives fastapi_renders
+# from the function, method or module around the call. A name that is not a string literal gives
+# nothing.
 node_types:
 
 - name: fastapi.template
@@ -44,6 +46,22 @@ rules:
   emits: [{node: {type: fastapi.template}}]
   confidence: declared
 
+- rule: template_vue
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: vue}
+  id: {template: '{fastapi_template}'}
+  emits: [{node: {type: fastapi.template}}]
+  confidence: declared
+
+- rule: template_js
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: fastapi_js_template}
+  id: {template: '{fastapi_template}'}
+  emits: [{node: {type: fastapi.template}}]
+  confidence: declared
+
 - rule: template_jinja
   reads: file
   in: [fastapi_templates]
@@ -71,7 +89,7 @@ rules:
 - rule: template_include
   reads: file
   in: [fastapi_templates]
-  match: {file: '**', filetype: wp_html, text: &include '\{%-?\s*include\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  match: {file: '**', filetype: wp_html, text: &include '\{%-?\s*include(?:\s+|\s*\(\s*)(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
   id: {template: '{fastapi_template}'}
   emits: [{edge: {kind: fastapi_includes_template, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
   confidence: declared
@@ -93,8 +111,8 @@ rules:
     name_child: function
     filetype: python
     where:
-    - &template_response {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+TemplateResponse'}}
-    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:request\s*=\s*)?[A-Za-z_]\w*\s*,\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
+    - &template_response {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*(?:\([^()]*\))?\s*\.\s*)+TemplateResponse'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:request\s*=\s*)?[A-Za-z_][\w.]*(?:\([^()]*\))?\s*,\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
   emits: [{edge: {kind: fastapi_renders, from: enclosing_declaration, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
   confidence: declared
 
@@ -107,7 +125,7 @@ rules:
     name_child: function
     filetype: python
     where:
-    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?:TemplateResponse|get_template)'}}
+    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*(?:\([^()]*\))?\s*\.\s*)+(?:TemplateResponse|get_template)'}}
     - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
   emits: [{edge: {kind: fastapi_renders, from: enclosing_declaration, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
   confidence: declared
@@ -123,4 +141,20 @@ rules:
     - *template_response
     - {name_matches: {child: arguments, pattern: '(?s)\(.*\bname\s*=\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
   emits: [{edge: {kind: fastapi_renders, from: enclosing_declaration, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_extends_vue
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: vue, text: *extends}
+  id: {template: '{fastapi_template}'}
+  emits: [{edge: {kind: fastapi_extends, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_include_vue
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: vue, text: *include}
+  id: {template: '{fastapi_template}'}
+  emits: [{edge: {kind: fastapi_includes_template, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
   confidence: declared

@@ -1,0 +1,75 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Method values. A handler or middleware written x.M, or a call x.M(...) that returns one, where x
+# is a parameter or a local of the function the call is written in, as h.GetUsers after
+# h := api.UserAPI{...}, or h.LoginHandler() after h := api.NewOIDC(...). The gin.value
+# (handlers.yaml) is joined, gin_resolves_method, to the method M of the type go_basic finds for x: the
+# type a parameter or a var is written with, the composite literal a := local is assigned, or the
+# type the function a := local is assigned from returns; else to M of the nearest struct that type
+# embeds that declares M. As for a call, the method a call x.M(...) calls is the value. A name the
+# function gives two types, a local named like an import of the package, and a type on which no
+# method M is found give no edge.
+rules:
+- rule: resolves_method_typed
+  reads: map
+  match:
+    node_type: gin.value
+    where: [&method_value {id_matches: '^gin\.value::(?<v>[^|]+\|[^|]+\|(?<x>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*))$'}]
+    follow:
+    - edge: gin_value_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.local::[^|]+\|{x}\|(?<declarer>(?<type>.+))$'
+    - try: &method_on_type
+      - node: 'go.struct::{type}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<declarer>.+)$'
+      - node: 'go.method::{declarer}.{m}'
+    - node: 'go.method::{declarer}.{m}'
+    unless_matched:
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{x}\|(?!{type}$).+$'}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}]
+    - &import_named [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {edge: go_in_package}, {incoming_edge: go_import_in}, {id_matches: '^go\.import::[^|]+\|(?:[^|]*/)?{x}$'}]
+  emits: [{edge: {kind: gin_resolves_method, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: resolves_method_composite
+  reads: map
+  match:
+    node_type: gin.value
+    where: [*method_value]
+    follow:
+    - edge: gin_value_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{x}$'
+    - edge: go_short_local_type
+    - id_matches: '^go\.value_type::(?<declarer>(?<type>.+))$'
+    - try: *method_on_type
+    - node: 'go.method::{declarer}.{m}'
+    unless_matched:
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_type}, {id_matches: '^go\.value_type::(?!{type}$).+$'}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_call}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{x}\|.+$'}]
+    - *import_named
+  emits: [{edge: {kind: gin_resolves_method, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: resolves_method_result
+  reads: map
+  match:
+    node_type: gin.value
+    where: [*method_value]
+    follow:
+    - edge: gin_value_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{x}$'
+    - edge: go_short_local_call
+    - id_matches: '^go\.function::(?<function>.+)$'
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<declarer>(?<type>.+))$'
+    - try: *method_on_type
+    - node: 'go.method::{declarer}.{m}'
+    unless_matched:
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_call}, {id_matches: '^go\.\w+::(?!{function}$).+$'}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_type}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{x}\|.+$'}]
+    - *import_named
+  emits: [{edge: {kind: gin_resolves_method, from: this_node, to: matched_node}}]
+  confidence: inferred

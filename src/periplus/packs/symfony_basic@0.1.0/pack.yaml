@@ -6,28 +6,40 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   none, by Symfony's default name, the class and method in lower case joined by _; its path is
 #   the class Route's path joined with the method's, with the methods as an attribute and an edge
 #   to the method. A class Route on an invokable class with no method Route is a route to
-#   __invoke. Each route in config/routes.yaml, config/routes/*.yaml and their when@dev,
-#   when@test and when@prod blocks, with its path, its methods, and an edge to the controller
+#   __invoke. Each route in config/routes.yaml, config/routes/*.yaml, the older routing.yml and
+#   routing_<env>.yml, and their when@dev, when@test and when@prod blocks, with its path, its methods, and an edge to the controller
 #   method or to the template it renders; a route import with its resource, type and prefix;
 # - each service in services.yaml with its class, the @services its arguments name, its alias and
-#   its decorates; a resource block; a parameter;
+#   its decorates, and the event a kernel.event_listener-style tag names, with the tag's name and
+#   method; a resource block; a parameter. A service id the framework itself provides, as logger
+#   or event_dispatcher, is a boundary end from the table under boundary;
+# - each configuration file of the config folder, the file beside it its imports name, and the
+#   templates twig.form_themes lists, also in config/packages/twig.yaml;
 # - each event a subscriber's getSubscribedEvents keys, or an AsEventListener attribute names,
-#   with an edge to the listening method and its priority;
+#   with an edge to the listening method and its priority; each event a method dispatches through
+#   an event dispatcher, ->dispatch(new Event(), Event::NAME) or with the event object alone;
 # - each console command an AsCommand attribute, an older static $defaultName or a setName call
 #   names, with an edge to its class or method;
 # - each Doctrine entity an Entity attribute marks, its repositoryClass, and its ManyToOne,
-#   OneToMany, ManyToMany and OneToOne relations to their target entity;
+#   OneToMany, ManyToMany and OneToOne relations to their target entity; a Column attribute's
+#   column name and type on its property; a method called on getRepository(Entity::class),
+#   joined to that method on the entity's repository class;
 # - a form type's data_class; the template a controller renders, the route it links to, the
 #   form type it creates, the controller it forwards to;
-# - each permission an IsGranted attribute or an isGranted, denyAccessUnlessGranted or
-#   getAccessDecision call checks, and the voter whose class constants name it;
+# - each permission an IsGranted attribute, Symfony's or Sensio's, or an isGranted,
+#   denyAccessUnlessGranted or getAccessDecision call checks, and the voter whose class constants
+#   or whose supports() in_array list of quoted names names it;
+# - security.yaml's access_control roles, with each entry's path, its role_hierarchy, and each
+#   firewall with its pattern and the routes its login, two-factor and logout paths name;
 # - each message a handler's AsMessageHandler attribute handles, and each Twig function, filter
-#   and test an extension provides, with an edge to its method;
+#   and test an extension provides, with an edge to its method, and each template that calls one of
+#   those functions or filters;
 # - each template, the templates it extends, includes, embeds, imports or uses as a form theme,
 #   the routes its path() and url() name, the controllers its render(controller()) calls, and
 #   the permissions its is_granted() checks;
 # - the classes it marks by their parent: controllers, form types, voters, commands,
-#   subscribers, repositories and Twig extensions.
+#   subscribers, repositories, Twig extensions and Doctrine migrations; and, inferred, a class
+#   with a Route attribute on itself or a method as a controller, whatever it extends.
 #
 # Not mapped yet:
 # - when@ blocks of an environment other than dev, test and prod, and services.php, routes.php or
@@ -36,13 +48,22 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   a localized path written as a map of locales; a second unnamed Route on one method, which
 #   Symfony names with a _1 suffix; a Route that is not the first attribute in its group; the
 #   class Route's methods, host and condition, which are not merged into each method's route;
-# - a service's tags, calls, factory and configurator, and a %parameter% an argument names;
-# - an event a class dispatches, a message dispatched on a bus, a handler registered by a tag, and
-#   a class AsEventListener with neither method: nor __invoke, for which Symfony derives
-#   on<Event> from the event name;
+# - a service's other tags, calls, factory and configurator, and a %parameter% an argument names;
+#   a framework service id the boundary table does not list stays an unknown boundary;
+# - a message dispatched on a bus, an event dispatched from a variable whose name does not end in
+#   dispatcher, an event class named without a use statement in another namespace, and a class
+#   AsEventListener with neither method: nor __invoke, for which Symfony derives on<Event> from
+#   the event name;
+# - a Column attribute's name or type written as a constant, as Types::STRING; a repository held
+#   in a variable before its method is called; ParamConverter, which only resolves arguments;
 # - Doctrine mapping in XML or YAML files, and the older annotations in docblocks;
-# - security.yaml's access_control and firewalls, Twig calls of the functions and filters an
-#   extension provides, and Twig and Live components;
+# - a role_hierarchy entry written as a list, and the path of an access_control entry whose roles
+#   are a list, which the data rules cannot pair with each item; an access_control entry's host,
+#   methods and ips; a configuration file of config/packages other than security and twig, as
+#   one may hold only comments, which the data reader refuses;
+# - a template call of a function or filter no extension in the map provides, and Twig and Live
+#   components; translation files and the keys templates and code translate, which nest at any
+#   depth; the routes a functional test requests by path;
 # - the Route, Entity, AsCommand, AsEventListener, AsMessageHandler and AsTwig attributes are
 #   known by their name and namespace as written, not through the file's use statements, so
 #   another attribute of the same short name counts too. An IsGranted or Template attribute's argument
@@ -68,10 +89,19 @@ folders:
   # framework loads beside them.
   symfony_config: ./config
   symfony_routes: ./config/routes/**
+  # config/packages holds each bundle's configuration; security.yaml and twig.yaml are read there.
+  # An older layout keeps them in its symfony_config folder, which the same rules read too.
+  symfony_packages: ./config/packages
   # A project that moves its templates sets templates_root alone; templates reads every folder
   # below it.
   templates_root: ./templates
   templates: '{templates_root}/**'
+
+# The older layout of Symfony 2 to 4 keeps its configuration in app/config and its templates in
+# app/Resources/views; init writes the one it finds when the default is absent.
+folder_candidates:
+  symfony_config: [app/config]
+  templates_root: [app/Resources/views]
 
 # php_basic's grammar, pinned again so that this pack may add a key: a Name::class argument, read
 # with {argument: N, qualified: true}, stands for the full name of Name, and self::class and
@@ -170,8 +200,40 @@ boundary:
       Doctrine\ORM\EntityRepository: symfony.repository_class
       Twig\Extension\AbstractExtension: symfony.twig_extension_class
       Twig\Extension\ExtensionInterface: symfony.twig_extension_class
+      Doctrine\Migrations\AbstractMigration: symfony.migration_class
       Symfony\Component\HttpKernel\Kernel: ~
       Symfony\Contracts\EventDispatcher\Event: ~
       Symfony\Component\Security\Core\User\UserInterface: ~
       Symfony\Component\Security\Core\User\PasswordAuthenticatedUserInterface: ~
       Symfony\Component\Form\DataTransformerInterface: ~
+  # The service ids the framework and the Doctrine bundles register, as a services file's
+  # arguments, alias and decorates name them: '@event_dispatcher'. Each such end is a boundary
+  # node, where it was an unknown boundary. A bundle's other ids stay unknown boundaries.
+  symfony_services:
+    type: symfony.service
+    ancestry: [symfony_service_argument, symfony_service_alias, symfony_service_decorates]
+    names:
+      cache.app: ~
+      doctrine: ~
+      doctrine.dbal.default_connection: ~
+      doctrine.migrations.migrations_factory: ~
+      doctrine.migrations.storage.table_storage: ~
+      doctrine.orm.default_entity_manager: ~
+      doctrine.orm.entity_manager: ~
+      event_dispatcher: ~
+      filesystem: ~
+      form.factory: ~
+      http_client: ~
+      logger: ~
+      mailer: ~
+      parameter_bag: ~
+      request_stack: ~
+      router: ~
+      security.authorization_checker: ~
+      security.helper: ~
+      security.token_storage: ~
+      serializer: ~
+      service_container: ~
+      translator: ~
+      twig: ~
+      validator: ~

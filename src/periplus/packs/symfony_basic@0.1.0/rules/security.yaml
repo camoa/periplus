@@ -2,9 +2,10 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 
 # The permissions the code checks: a role such as ROLE_ADMIN, an attribute a voter decides such as
 # edit, or IS_AUTHENTICATED, each a node named as written. An IsGranted attribute on a method or a
-# class requires its first argument; $this->isGranted() and $this->denyAccessUnlessGranted() in a
-# controller check theirs, declared; isGranted() on another object, as an authorization checker or
-# Security, is inferred from the method's name alone. A permission written as a class constant,
+# class, Symfony's or the older SensioFrameworkExtraBundle one, requires its first argument;
+# $this->isGranted() and $this->denyAccessUnlessGranted() in a controller check theirs, declared;
+# isGranted() on another object, as an authorization checker or Security, is inferred from the
+# method's name alone. A permission written as a class constant,
 # User::ROLE_ADMIN, stands for the text the constant is declared with when a mapped file declares
 # it. An expression, new Expression('...'), gives nothing.
 #
@@ -53,6 +54,30 @@ rules:
   emits:
   - edge: {kind: symfony_requires_permission, from: enclosing_class, to: {from: {attribute_argument: '0'}}}
   - edge: {kind: symfony_requires_permission, from: enclosing_class, to: {from: {attribute_argument: attribute}}}
+  confidence: declared
+
+# The older SensioFrameworkExtraBundle IsGranted attribute, the same shape, its first argument the
+# permission.
+- rule: sensio_is_granted_attribute_on_method
+  reads: file
+  in: [source]
+  match:
+    attribute: Sensio\Bundle\FrameworkExtraBundle\Configuration\IsGranted
+    filetype: php
+    where: [{applies_to: method_declaration}]
+  emits:
+  - edge: {kind: symfony_requires_permission, from: enclosing_method, to: {from: {attribute_argument: '0'}}}
+  confidence: declared
+
+- rule: sensio_is_granted_attribute_on_class
+  reads: file
+  in: [source]
+  match:
+    attribute: Sensio\Bundle\FrameworkExtraBundle\Configuration\IsGranted
+    filetype: php
+    where: [{applies_to: class_declaration}]
+  emits:
+  - edge: {kind: symfony_requires_permission, from: enclosing_class, to: {from: {attribute_argument: '0'}}}
   confidence: declared
 
 - rule: is_granted_on_this
@@ -110,6 +135,37 @@ rules:
   match: *voter_constant
   values: *voter_values
   id: *voter_id
+  emits:
+  - edge:
+      kind: symfony_decided_by
+      from: this_node
+      to: {template: '{voter_class}', types: [php.class], on_miss: unresolved}
+  confidence: inferred
+
+# A voter's supports() that tests the attribute against a list of text literals,
+# in_array($attribute, ['EDIT', 'DELETE']): each text is a permission the voter decides. Inferred,
+# as the constants are; a class constant in the list, self::EDIT, is voter_permission's.
+- rule: voter_supports_permission
+  reads: file
+  in: [source]
+  line: {capture: list}
+  match: &voter_supports
+    file: '**'
+    filetype: php_text
+    text: '\bfunction\s+supports\s*\([^{;]*\{(?:[^{}]|\{[^{}]*\})*?\bin_array\(\s*\$\w+\s*,\s*\[(?<list>[^\]]*)\]'
+    split: {group: list, on: '\s*,\s*', item: '\s*[''"](?<perm>[^''"]+)[''"]\s*|[^,]+'}
+  values: *voter_values
+  id: &voter_supports_id {template: '{voter}§{perm}', normalize: [{replace: '^[^§]*§', with: ''}]}
+  emits: [{node: {type: symfony.permission}}]
+  confidence: inferred
+
+- rule: voter_supports_decided_by
+  reads: file
+  in: [source]
+  line: {capture: list}
+  match: *voter_supports
+  values: *voter_values
+  id: *voter_supports_id
   emits:
   - edge:
       kind: symfony_decided_by

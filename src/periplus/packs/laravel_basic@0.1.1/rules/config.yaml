@@ -173,3 +173,22 @@ rules:
   id: {from: file_stem}
   emits: [{node: {type: laravel.migration}}]
   confidence: declared
+
+# config()->get('app.name') in a PHP function or method: a reads_config edge to the key, as
+# config_call gives for config('app.name').
+- rule: config_get_call
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: 'get'
+    - name_matches: {child: object, pattern: '(?i)\\?config\(\s*\)'}
+  emits:
+  - edge:
+      kind: reads_config
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [laravel.config_key], on_miss: unresolved}
+  confidence: declared

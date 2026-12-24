@@ -1,0 +1,109 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Pages and their templates. Each module-level class of an app's models module, or of a module of
+# its models package, has an internal wagtail.page_template_ref, <class>|<template>, the template
+# Wagtail derives for it: the app label, the package's last segment above models, a slash, the
+# class name in snake case as Wagtail's camelcase_to_underscore writes it, and .html. A class that
+# descends from a page base of the table wagtail_page_bases gets django_renders to that template,
+# inferred, when the class does not set template itself and a templates folder holds it; a form
+# page also its landing template, <template stem>_landing.html. A
+# class-level template = 'x' gives an internal wagtail.template_attr, <class>|'x', joined from a
+# page class, declared, and from the class that holds a Meta that sets it, as a block does.
+node_types:
+
+- name: wagtail.page
+  description: "a Wagtail page: a model class that descends from Wagtail's Page, AbstractForm, AbstractEmailForm or RoutablePage"
+  parent: django.model
+
+- name: wagtail.page_template_ref
+  description: "internal: the template Wagtail derives for a class of a models module, <class>|<app_label>/<snake_name>.html"
+  id_namespace: wagtail.page_template_ref
+  internal: true
+
+- name: wagtail.template_attr
+  description: "internal: a class's template attribute, <class>|<value as written>"
+  id_namespace: wagtail.template_attr
+  internal: true
+
+rules:
+
+- rule: page_template_ref
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^class[ \t]+(?<name>[A-Za-z_]\w*)[ \t]*[(:]'}
+  values:
+    app: {template: '{module}', normalize: [{replace: '^(?!(?:.*\.)?models(?:\..*)?$).*$', with: ''}, {replace: '(?:^|\.)models(?:\..*)?$', with: ''}, {replace: '^.*\.', with: ''}]}
+    snake: {from: {capture: name}, normalize: [{replace: '(?<=[a-z])(?=[A-Z])|(?<!^)(?=[A-Z](?![A-Z]|$))', with: '_'}, {replace: '^_+|_+$', with: ''}], case: lower}
+  id: {template: '{module}.{name}|{app}/{snake}.html'}
+  emits: [{node: {type: wagtail.page_template_ref}}]
+  confidence: inferred
+
+- rule: page_renders_derived
+  reads: map
+  match:
+    node_type: wagtail.page_template_ref
+    where: [{id_matches: '^wagtail\.page_template_ref::(?<cls>[^|]+)\|(?<tpl>.+)$'}]
+    follow:
+    - {node: 'py.class::{cls}'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::(?<base>.+)$'}
+    - {in_table: {table: wagtail_page_bases, capture: base}}
+    - {node: 'django.template::{tpl}'}
+    unless_matched:
+    - [{node: 'py.variable::{cls}.template'}]
+  emits: [{edge: {kind: django_renders, from: {template: '{cls}', types: [py.class]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: class_template
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{within: [class_definition]}, {not_within: [function_definition]}, {name_matches: {child: left, pattern: 'template'}}]}
+  id: {from: [enclosing_type, right], template: '{enclosing_type}|{right}'}
+  emits: [{node: {type: wagtail.template_attr}}]
+  confidence: declared
+
+- rule: page_renders_declared
+  reads: map
+  match:
+    node_type: wagtail.template_attr
+    where: [{id_matches: '^wagtail\.template_attr::(?<cls>[^|]+)\|[rR]?(?<q>["''])(?<tpl>[^"''\\]+)(?P=q)$'}]
+    follow:
+    - {node: 'py.class::{cls}'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::(?<base>.+)$'}
+    - {in_table: {table: wagtail_page_bases, capture: base}}
+    - {node: 'py.class::{cls}'}
+  emits: [{edge: {kind: django_renders, from: matched_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: meta_renders_declared
+  reads: map
+  match:
+    node_type: wagtail.template_attr
+    where: [{id_matches: '^wagtail\.template_attr::(?<cls>[^|]+)\.Meta\|[rR]?(?<q>["''])(?<tpl>[^"''\\]+)(?P=q)$'}]
+    follow:
+    - {node: 'py.class::{cls}'}
+  emits: [{edge: {kind: django_renders, from: matched_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+# A form page, one that descends from AbstractForm or AbstractEmailForm, also renders its landing
+# page template, the derived template with _landing before .html, as base/form_page_landing.html,
+# when the class sets neither template nor landing_page_template and a templates folder holds it.
+- rule: form_page_renders_landing
+  reads: map
+  match:
+    node_type: wagtail.page_template_ref
+    where: [{id_matches: '^wagtail\.page_template_ref::(?<cls>[^|]+)\|(?<stem>.+)\.html$'}]
+    follow:
+    - {node: 'py.class::{cls}'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::wagtail\.contrib\.forms\.models\.Abstract(?:Email)?Form$'}
+    - {node: 'django.template::{stem}_landing.html'}
+    unless_matched:
+    - [{node: 'py.variable::{cls}.template'}]
+    - [{node: 'py.variable::{cls}.landing_page_template'}]
+  emits: [{edge: {kind: django_renders, from: {template: '{cls}', types: [py.class]}, to: matched_node}}]
+  confidence: inferred

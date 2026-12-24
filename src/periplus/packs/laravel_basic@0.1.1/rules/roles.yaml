@@ -11,7 +11,7 @@ node_types:
   description: "A class in the middleware folder, taken as an HTTP middleware by its folder alone"
   id_namespace: laravel.middleware
 - name: laravel.provider
-  description: "A service provider: a class in the providers folder, or a class bootstrap/providers.php lists"
+  description: "A service provider: a class in the providers folder, one that descends from ServiceProvider, or a class bootstrap/providers.php or the providers of config/app.php lists"
   id_namespace: laravel.provider
 - name: laravel.event
   description: "A class in the events folder, taken as an event by its folder alone"
@@ -20,16 +20,16 @@ node_types:
   description: "A class in the listeners folder, taken as an event listener by its folder alone"
   id_namespace: laravel.listener
 - name: laravel.job
-  description: "A class in the jobs folder, taken as a queued job by its folder alone"
+  description: "A class in the jobs folder, or one that uses the Bus Dispatchable trait, taken as a queued job"
   id_namespace: laravel.job
 - name: laravel.policy
   description: "A class in the policies folder, taken as an authorization policy by its folder alone"
   id_namespace: laravel.policy
 - name: laravel.form_request
-  description: "A class in the requests folder, taken as a form request by its folder alone"
+  description: "A class in the requests folder, or one that descends from FormRequest, taken as a form request"
   id_namespace: laravel.form_request
 - name: laravel.mailable
-  description: "A class in the mail folder, taken as a mailable by its folder alone"
+  description: "A class in the mail folder, or one that descends from Mailable, taken as a mailable"
   id_namespace: laravel.mailable
 - name: laravel.observer
   description: "A class in the observers folder, taken as an Eloquent model observer by its folder alone"

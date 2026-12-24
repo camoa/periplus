@@ -18,6 +18,12 @@ edge_kinds:
   from: [php.function, php.method]
   to: php.class_like
 
+- kind: laravel_listens_for
+  cause: from
+  description: "the function or method registers a listener for that event class, with Event::listen(X::class, ...)"
+  from: [php.function, php.method]
+  to: php.class_like
+
 rules:
 
 # A listener X::class not followed by =>, inside one Event::class => [...] entry inside $listen.
@@ -80,3 +86,22 @@ rules:
     follow: [{node: 'php.method::{cls}::dispatch'}, {incoming_edge: calls}, {place: edge}]
   emits: [{edge: {kind: laravel_dispatches, from: matched_node, to: {template: '{cls}', types: [php.class]}}}]
   confidence: inferred
+
+# Event::listen(X::class, ...) in a function or method: an edge to the event class X. The listener,
+# a class, a closure or a variable, is not read.
+- rule: event_listen_call
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: 'listen'
+    - name_matches: {child: scope, pattern: '\\?(?:Illuminate\\Support\\Facades\\)?Event'}
+  emits:
+  - edge:
+      kind: laravel_listens_for
+      from: enclosing_declaration
+      to: {from: {argument: 0, qualified: true}, types: [php.class_like], on_miss: unresolved}
+  confidence: declared

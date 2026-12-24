@@ -1,0 +1,111 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Model factories and seeders. Each class in database/factories, and each class that descends from
+# Eloquent's Factory, is a factory; each class in database/seeders, and each that descends from
+# Seeder, a seeder (rules/ancestry.yaml gives the walk). A model gets an edge to its factory by
+# Laravel's name convention, read in the map from its class: App\Models\Book's factory is
+# Database\Factories\BookFactory, and any other model's, such as Shop\Orders\Order, is
+# Database\Factories\ followed by its name less the first segment and Factory,
+# Database\Factories\Orders\OrderFactory. The edge is made only when the map holds that class, so
+# inferred. A factory a model names with #[UseFactory] or a static $factory gives no edge here.
+
+node_types:
+- name: laravel.factory
+  description: "A class in the factories folder, or one that descends from Eloquent's Factory, taken as a model factory"
+  id_namespace: laravel.factory
+- name: laravel.seeder
+  description: "A class in the seeders folder, or one that descends from Laravel's Seeder, taken as a database seeder"
+  id_namespace: laravel.seeder
+
+edge_kinds:
+- kind: laravel_model_factory
+  cause: none
+  description: "the model class's factory is that class, by Laravel's factory name convention"
+  from: php.class_like
+  to: php.class_like
+
+rules:
+
+- rule: factory_class
+  reads: file
+  in: [laravel_factories]
+  match: &decl {declaration: class_declaration, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.factory}}]
+  confidence: inferred
+
+- rule: factory_is_class
+  reads: file
+  in: [laravel_factories]
+  match: *decl
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred
+
+- rule: seeder_class
+  reads: file
+  in: [laravel_seeders]
+  match: *decl
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.seeder}}]
+  confidence: inferred
+
+- rule: seeder_is_class
+  reads: file
+  in: [laravel_seeders]
+  match: *decl
+  id: {from: qualified_name}
+  emits: [{edge: {kind: implemented_by, from: this_node, to: {from: qualified_name}}}]
+  confidence: inferred
+
+- rule: factory_by_ancestry
+  reads: map
+  match: &factory
+    node_type: php.class
+    where: [&class {id_matches: '^php\.type::(?<cls>.+)$'}]
+    follow: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\Database\\Eloquent\\Factories\\Factory$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.factory}}]
+  confidence: inferred
+
+- rule: factory_by_ancestry_is_class
+  reads: map
+  match: *factory
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.factory]}, to: this_node}}]
+  confidence: inferred
+
+- rule: seeder_by_ancestry
+  reads: map
+  match: &seeder
+    node_type: php.class
+    where: [*class]
+    follow: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\Database\\Seeder$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.seeder}}]
+  confidence: inferred
+
+- rule: seeder_by_ancestry_is_class
+  reads: map
+  match: *seeder
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.seeder]}, to: this_node}}]
+  confidence: inferred
+
+# App\Models\Book: Database\Factories\BookFactory.
+- rule: model_factory_in_models
+  reads: map
+  match:
+    node_type: php.class
+    where: [{id_matches: '^php\.type::[^\\]+\\Models\\(?<rest>.+)$'}]
+    follow: [{node: 'php.type::Database\Factories\{rest}Factory'}]
+  emits: [{edge: {kind: laravel_model_factory, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# Shop\Orders\Order: Database\Factories\Orders\OrderFactory.
+- rule: model_factory
+  reads: map
+  match:
+    node_type: php.class
+    where: [{id_matches: '^php\.type::[^\\]+\\(?<rest>.+)$'}]
+    follow: [{node: 'php.type::Database\Factories\{rest}Factory'}]
+  emits: [{edge: {kind: laravel_model_factory, from: this_node, to: matched_node}}]
+  confidence: inferred

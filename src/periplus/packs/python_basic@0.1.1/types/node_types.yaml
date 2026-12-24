@@ -68,3 +68,13 @@ node_types:
   description: "internal: a method decorated @classmethod, under the method's own name, so its cls() joins its class"
   id_namespace: py.classmethod
   internal: true
+
+- name: py.self_attribute
+  description: "internal: an instance attribute a method assigns, self.x = ..., under the method's own name, <method>.<x>"
+  id_namespace: py.self_attribute
+  internal: true
+
+- name: py.attribute_value
+  description: "internal: a name an instance attribute is assigned, self.x = name, by that name"
+  id_namespace: py.attribute_value
+  internal: true

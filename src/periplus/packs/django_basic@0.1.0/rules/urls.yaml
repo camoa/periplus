@@ -5,7 +5,8 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # shop.urls:/<int:pk>/. Inside include([...]) of another call in the same module, the route joins
 # the routes of every call around it, outermost first, as Django joins them. The name= keyword of
 # the call is its name attribute. The view the call names, a function, Class.as_view() or a
-# dotted name through an imported module, is an internal django.view_ref, joined in the map by
+# dotted name through an imported module, bare or wrapped in a decorator call, login_required(view)
+# or cache_page(60)(view), is an internal django.view_ref, joined in the map by
 # views.yaml. include('app.urls') ends at that module; include(name) at what the name means.
 # A module that assigns urlpatterns at the start of a line is a django.urlconf.
 node_types:
@@ -127,6 +128,25 @@ rules:
     file: '**'
     filetype: python_text
     text: '(?<![\w.])(?<fn>re_path|path|url)\(\s*[rR]?(?<q>["''])(?<route>(?:(?!(?P=q))[^\\\n]|\\.)*)(?P=q)\s*,(?:\s|#[^\n]*+)*(?<view>(?!lambda\b)[A-Za-z_]\w*(?:\s*\.\s*(?!as_view\b)[A-Za-z_]\w*)*)(?:\s*\.\s*as_view\s*\(|(?![\w.]|\s*[.(]))'
+  values:
+    joined: {from: {enclosing: url_call, capture: route}}
+    full: {template: '/{joined}'}
+    written: {from: {capture: view}, normalize: [{replace: '\s+', with: ''}]}
+  id: {template: '{module}:{full}'}
+  emits: [{edge: {kind: django_names_view, from: this_node, to: {template: '{module}:{written}', types: [django.view_ref]}}}]
+  confidence: declared
+
+# A view wrapped in a decorator, as the call's second argument: cache_page(60)(view), any call
+# applied to the view, or login_required(view), csrf_exempt(view) and Django's other one-call
+# decorators by name, as any *_required, so a factory call such as make_view(Model) gives no view;
+# a dotted name or Class.as_view() inside. include(...) is no view.
+- rule: url_view_wrapped
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<![\w.])(?<fn>re_path|path|url)\(\s*[rR]?(?<q>["''])(?<route>(?:(?!(?P=q))[^\\\n]|\\.)*)(?P=q)\s*,(?:\s|#[^\n]*+)*(?:(?!include\b)[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*\s*\((?:[^()]|\([^()]*\))*\)|(?:[A-Za-z_]\w*\s*\.\s*)*(?:\w*_required|csrf_exempt|csrf_protect|ensure_csrf_cookie|never_cache|xframe_options_\w+|require_\w+|gzip_page|vary_on_\w+))\s*\(\s*(?<view>(?!lambda\b)[A-Za-z_]\w*(?:\s*\.\s*(?!as_view\b)[A-Za-z_]\w*)*)(?:\s*\.\s*as_view\s*\([^()]*\))?\s*\)'
   values:
     joined: {from: {enclosing: url_call, capture: route}}
     full: {template: '/{joined}'}

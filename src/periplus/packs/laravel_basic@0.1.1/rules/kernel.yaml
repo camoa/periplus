@@ -1,0 +1,89 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The HTTP kernel of an application from before Laravel 11, app/Http/Kernel.php, read as text: each
+# alias of its $middlewareAliases or $routeMiddleware array, 'auth' => Authenticate::class, each
+# group of its $middlewareGroups array, 'web' => [...], and its global $middleware stack, each with
+# an edge to each middleware class, as rules/middleware.yaml reads bootstrap/app.php. A name
+# written in a class constant or built at run time gives nothing.
+
+rules:
+
+# in_alias is x inside the alias array and empty elsewhere, so the id makes nothing outside it.
+- rule: kernel_middleware_alias
+  reads: file
+  in: [laravel_http_kernel]
+  match: &kernel_alias
+    file: Kernel
+    filetype: php_text
+    text: '[\[,\s](?<q>[''"])(?<alias>[\w.-]+)(?P=q)\s*=>\s*(?<class>\\?\w+(?:\\\w+)*)::class'
+  values: &kernel_alias_name
+    in_alias: {from: {enclosing: kernel_aliases, capture: at}, normalize: [{replace: '(?s).+', with: 'x'}]}
+    name: {template: '{in_alias}|{alias}', normalize: [{replace: '^\|.*', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{name}'}
+  line: {capture: alias}
+  emits: [{node: {type: laravel.middleware_name}}]
+  confidence: declared
+
+- rule: kernel_middleware_alias_class
+  reads: file
+  in: [laravel_http_kernel]
+  match: *kernel_alias
+  values: *kernel_alias_name
+  id: {template: '{name}'}
+  emits:
+  - edge:
+      kind: laravel_middleware_runs
+      from: this_node
+      to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class], on_miss: unresolved}
+  confidence: declared
+
+# Each X::class inside one 'web' => [...] entry of $middlewareGroups: the group web, the key of the
+# entry around it.
+- rule: kernel_middleware_group
+  reads: file
+  in: [laravel_http_kernel]
+  match: &kernel_class {file: Kernel, filetype: php_text, text: '(?<class>\\?\w+(?:\\\w+)*)::class'}
+  values: &kernel_group_name
+    in_groups: {from: {enclosing: kernel_groups, capture: at}, normalize: [{replace: '(?s).+', with: 'x'}]}
+    group: {from: {enclosing: config_key, capture: key}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    name: {template: '{in_groups}|{group}', normalize: [{replace: '^\|.*', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{name}'}
+  emits: [{node: {type: laravel.middleware_name}}]
+  confidence: declared
+
+- rule: kernel_middleware_group_class
+  reads: file
+  in: [laravel_http_kernel]
+  match: *kernel_class
+  values: *kernel_group_name
+  id: {template: '{name}'}
+  emits:
+  - edge:
+      kind: laravel_middleware_runs
+      from: this_node
+      to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class], on_miss: unresolved}
+  confidence: declared
+
+# Each X::class inside $middleware = [...]: the global stack.
+- rule: kernel_middleware_global
+  reads: file
+  in: [laravel_http_kernel]
+  match: *kernel_class
+  values: &kernel_stack
+    stack: {from: {enclosing: kernel_global, capture: at}, join: '|', normalize: [{replace: '(?s).+', with: 'global'}]}
+  id: {template: '{stack}'}
+  emits: [{node: {type: laravel.middleware_stack}}]
+  confidence: declared
+
+- rule: kernel_middleware_global_class
+  reads: file
+  in: [laravel_http_kernel]
+  match: *kernel_class
+  values: *kernel_stack
+  id: {template: '{stack}'}
+  emits:
+  - edge:
+      kind: laravel_middleware_runs
+      from: this_node
+      to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class], on_miss: unresolved}
+  confidence: declared

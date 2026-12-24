@@ -9,10 +9,10 @@ node_types:
   description: "A Blade template file, named by its dotted path below the views folder: books/show.blade.php is books.show"
   id_namespace: laravel.view
 - name: laravel.controller
-  description: "A class in the controllers folder, taken as a controller by its folder alone"
+  description: "A class in the controllers folder, or one that descends from Laravel's base controller, taken as a controller"
   id_namespace: laravel.controller
 - name: laravel.model
-  description: "A class in the models folder, taken as an Eloquent model by its folder alone"
+  description: "A class in the models folder, or one that descends from Eloquent's Model, taken as an Eloquent model"
   id_namespace: laravel.model
 - name: laravel.config
   description: "A config file, named by its file name: config/app.php is app"
@@ -54,8 +54,8 @@ edge_kinds:
   to: laravel.view
 - kind: implemented_by
   cause: none
-  description: "the controller, model, middleware, provider, event, listener, job, policy, form request, mailable or observer is that PHP class"
-  from: [laravel.controller, laravel.model, laravel.middleware, laravel.provider, laravel.event, laravel.listener, laravel.job, laravel.policy, laravel.form_request, laravel.mailable, laravel.observer]
+  description: "the controller, model, middleware, provider, event, listener, job, policy, form request, mailable, observer, notification, factory or seeder is that PHP class"
+  from: [laravel.controller, laravel.model, laravel.middleware, laravel.provider, laravel.event, laravel.listener, laravel.job, laravel.policy, laravel.form_request, laravel.mailable, laravel.observer, laravel.notification, laravel.factory, laravel.seeder]
   to: [php.class, php.interface, php.trait, php.enum]
 - kind: renders
   cause: from
@@ -77,3 +77,13 @@ edge_kinds:
   description: "the view uses that anonymous Blade component, written as an <x-name> tag, which is the view components.name"
   from: laravel.view
   to: laravel.view
+- kind: laravel_composes_view
+  cause: from
+  description: "the function or method registers a view composer or creator for that view, with View::composer or View::creator"
+  from: [php.function, php.method]
+  to: laravel.view
+- kind: laravel_registers_composer
+  cause: from
+  description: "the function or method registers that class as a view composer or creator, the second argument of View::composer or View::creator"
+  from: [php.function, php.method]
+  to: php.class_like

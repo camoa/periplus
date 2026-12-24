@@ -81,7 +81,7 @@ edge_kinds:
   to: flask.parameter_ref
 
 attributes:
-- {name: flask_builtin, on: [flask.config_key], description: "flask: Flask itself defines the key"}
+- {name: flask_builtin, on: [flask.config_key, flask.endpoint], description: "flask: Flask itself defines the key, or adds the endpoint, as static"}
 
 rules:
 
@@ -161,7 +161,7 @@ rules:
     where:
     - {name_matches: {child: value, pattern: '(?:[A-Za-z_]\w*\.)*config'}}
     - &subscript_key {name_matches: {child: subscript, pattern: '[rR]?["''](?<key>[A-Z][A-Z0-9_]*)["'']'}}
-    - {not_within: [{type: assignment, field: left, direct: true}]}
+    - {not_within: [{type: assignment, field: left, direct: true}, delete_statement]}
   emits: [{edge: {kind: flask_reads_config, from: enclosing_declaration, to: {template: '{key}', types: [flask.config_key]}}}]
   confidence: declared
 

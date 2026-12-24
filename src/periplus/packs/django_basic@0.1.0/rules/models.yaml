@@ -10,7 +10,8 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # as its first argument or its to= keyword: a class name, joined through the module's imports or
 # its own classes; 'self', the class itself; 'Model', a class of the same module; or 'app.Model',
 # the class Model of the module app.models, or the class that module's imports bind as Model, and
-# for a contrib app label such as auth, the boundary class django.contrib.auth.models.Model. The
+# for a contrib app label such as auth, the boundary class django.contrib.auth.models.Model, and
+# for an app nested in a package, the class Model of <prefix>.app.models nearest the field. The
 # join gives django_relates_to from the field, unresolved when no class is found.
 # A relation field inside a list or a tuple, as a migration's CreateModel(fields=[...]) writes
 # one, gives nothing.
@@ -33,6 +34,11 @@ node_types:
   id_namespace: django.meta_ref
   internal: true
 
+- name: django.user_model_ref
+  description: "internal: AUTH_USER_MODEL, one node whichever settings module assigns it"
+  id_namespace: django.user_model_ref
+  internal: true
+
 edge_kinds:
 
 - kind: django_relates_to
@@ -46,6 +52,12 @@ edge_kinds:
   description: "the class's Meta names that model, as a ModelForm's Meta.model does"
   from: py.class
   to: py.name
+
+- kind: django_user_model_is
+  cause: none
+  description: "internal step: a settings module sets AUTH_USER_MODEL to that model, <module>|<app>.<Model>"
+  from: django.user_model_ref
+  to: django.model_ref
 
 - kind: django_names_related
   cause: from
@@ -139,11 +151,30 @@ rules:
     - {node: '{user}'}
     - {edge: django_names_related}
     - {place: edge}
-    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$(?<!\.AUTH_USER_MODEL)'}
     - {node: 'py.binding::{mod}:{head}'}
     - {edge: py_binds}
     - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
   emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+
+# x.AUTH_USER_MODEL through any import but django.conf.settings, whose model the rules below give.
+- rule: relates_imported_user_model
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^(?!py::django\.conf\.settings$)py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{target}.AUTH_USER_MODEL', types: [py.external, py.class, py.variable], on_miss: unresolved}}}]
   confidence: inferred
 
 # A bare name: the module's own class, unresolved under the module when it has none; or 'self'. A dotted name
@@ -240,6 +271,29 @@ rules:
   emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{package}.models.{model}', types: [py.external], on_miss: unresolved}}}]
   confidence: inferred
 
+# 'app.Model' as a string, for an app nested in a package, as 'base.Person' for the app
+# shop.base: the class Model of <prefix>.app.models for the nearest prefix of the field's module
+# that gives a mapped class, since an app's label is its package's last segment.
+- rule: relates_label_nested
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    - {prefixes: {of: '{mod}', on: '.', as: pkg, node: 'py.class::{pkg}.{app}.models.{model}'}}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{app}'}]
+    - [{node: 'py.class::{app}.models.{model}'}]
+    - [{node: 'py.binding::{app}.models:{model}'}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: matched_node}}]
+  confidence: inferred
+
 - rule: relates_label_unresolved
   reads: map
   match:
@@ -257,6 +311,7 @@ rules:
     - [{node: 'py.class::{app}.models.{model}'}]
     - [{node: 'py.binding::{app}.models:{model}'}]
     - [{in_table: {table: contrib_app_labels, capture: app}}]
+    - [{prefixes: {of: '{mod}', on: '.', as: pkg, node: 'py.class::{pkg}.{app}.models.{model}'}}]
   emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{app}.models.{model}', types: [py.class], on_miss: unresolved}}}]
   confidence: inferred
 
@@ -290,4 +345,141 @@ rules:
     unless_matched:
     - [{node: 'py.binding::{mod}:{head}'}]
   emits: [{edge: {kind: django_meta_model, from: matched_node, to: {template: '{mod}.{head}{rest}', types: [py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+# settings.AUTH_USER_MODEL, through an import of django.conf.settings: the model a settings module
+# of the project assigns it, as 'accounts.User', resolved as 'app.Model' is above, at the project
+# root, in a package nearest the settings module, at a contrib app, else unresolved; with no
+# settings module that assigns it, Django's default, django.contrib.auth.models.User. No edge
+# goes to the setting itself.
+- rule: user_model_setting
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &user_model '(?m)^AUTH_USER_MODEL[ \t]*=[ \t]*(?<q>["''])(?<label>[A-Za-z_]\w*\.[A-Za-z_]\w*)(?P=q)'}
+  id: {template: 'AUTH_USER_MODEL'}
+  emits: [{node: {type: django.user_model_ref}}]
+  confidence: declared
+
+- rule: user_model_setting_value
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *user_model}
+  id: {template: 'AUTH_USER_MODEL'}
+  emits: [{edge: {kind: django_user_model_is, from: this_node, to: {template: '{module}|{label}', types: [django.model_ref]}}}]
+  confidence: declared
+
+- rule: relates_user_model_default
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.conf\.settings$'}
+    unless_matched:
+    - [{node: 'django.user_model_ref::AUTH_USER_MODEL'}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: 'django.contrib.auth.models.User', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: relates_user_model_root
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.conf\.settings$'}
+    - {node: 'django.user_model_ref::AUTH_USER_MODEL'}
+    - {edge: django_user_model_is}
+    - {id_matches: '^django\.model_ref::(?<smod>[^|]+)\|(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    - {node: 'py.class::{app}.models.{model}'}
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: relates_user_model_nested
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.conf\.settings$'}
+    - {node: 'django.user_model_ref::AUTH_USER_MODEL'}
+    - {edge: django_user_model_is}
+    - {id_matches: '^django\.model_ref::(?<smod>[^|]+)\|(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    - {prefixes: {of: '{smod}', on: '.', as: pkg, node: 'py.class::{pkg}.{app}.models.{model}'}}
+    unless_matched:
+    - [{node: 'py.class::{app}.models.{model}'}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: relates_user_model_contrib
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.conf\.settings$'}
+    - {node: 'django.user_model_ref::AUTH_USER_MODEL'}
+    - {edge: django_user_model_is}
+    - {id_matches: '^django\.model_ref::(?<smod>[^|]+)\|(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    - {in_table: {table: contrib_app_labels, capture: app, value: package}}
+    unless_matched:
+    - [{node: 'py.class::{app}.models.{model}'}]
+    - [{prefixes: {of: '{smod}', on: '.', as: pkg, node: 'py.class::{pkg}.{app}.models.{model}'}}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{package}.models.{model}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: relates_user_model_unresolved
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.conf\.settings$'}
+    - {node: 'django.user_model_ref::AUTH_USER_MODEL'}
+    - {edge: django_user_model_is}
+    - {id_matches: '^django\.model_ref::(?<smod>[^|]+)\|(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    unless_matched:
+    - [{node: 'py.class::{app}.models.{model}'}]
+    - [{prefixes: {of: '{smod}', on: '.', as: pkg, node: 'py.class::{pkg}.{app}.models.{model}'}}]
+    - [{in_table: {table: contrib_app_labels, capture: app}}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{app}.models.{model}', types: [py.class], on_miss: unresolved}}}]
   confidence: inferred

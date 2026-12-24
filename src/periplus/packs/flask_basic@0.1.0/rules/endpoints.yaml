@@ -4,8 +4,9 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # a flask.endpoint named as written, 'blueprint.view' or 'view'; a relative one, url_for('.view'),
 # is named by its module, <module>:.view, and its call is also joined to 'b.view' where the map
 # holds it, for each blueprint b the module's routes are on. Python gives flask_url_for from the function, method or
-# module around the call, a template flask_template_url_for. 'static' and 'x.static', the routes Flask
-# itself adds, give nothing. flask_endpoint_of joins an endpoint to each route that answers it:
+# module around the call, a template flask_template_url_for. 'static' and 'x.static', the
+# endpoints Flask itself adds for a static folder, are endpoints too, marked flask_builtin: flask
+# and never marked no route; '.static' gives nothing. flask_endpoint_of joins an endpoint to each route that answers it:
 # a route on blueprint b whose view is named v answers b.v, a route on an application answers v,
 # and endpoint= or the as_view() name replaces the view's name; a relative endpoint of a module
 # is answered by the routes of each blueprint the module's own routes are on. An endpoint no route
@@ -66,7 +67,7 @@ rules:
 - rule: endpoint
   reads: file
   in: [python_source]
-  match: {file: '**', filetype: python_text, text: '(?<![\w.])url_for\(\s*[rR]?["''](?!(?:[\w.]*\.)?static["''])(?<ep>[A-Za-z_][\w.]*)["'']'}
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])url_for\(\s*[rR]?["''](?<ep>[A-Za-z_][\w.]*)["'']'}
   id: {template: '{ep}'}
   emits: [{node: {type: flask.endpoint}}]
   confidence: declared
@@ -88,7 +89,7 @@ rules:
     filetype: python
     where:
     - &url_for {name_matches: {child: function, pattern: '(?:flask\.)?(?:helpers\.)?url_for'}}
-    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?!(?:[\w.]*\.)?static["''])(?<ep>[A-Za-z_][\w.]*)["''].*'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<ep>[A-Za-z_][\w.]*)["''].*'}}
   emits: [{edge: {kind: flask_url_for, from: enclosing_declaration, to: {template: '{ep}', types: [flask.endpoint]}}}]
   confidence: declared
 
@@ -309,10 +310,19 @@ rules:
   emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: this_node}}]
   confidence: inferred
 
+# 'static' and 'b.static': Flask adds the route for an application's or blueprint's static folder.
+- rule: builtin_static_endpoint
+  reads: map
+  match:
+    node_type: flask.endpoint
+    where: [{id_matches: '^flask\.endpoint::(?:[A-Za-z_][\w.]*\.)?static$'}]
+  emits: [{attribute: {name: flask_builtin, template: flask}}]
+  confidence: declared
+
 - rule: endpoint_without_route
   reads: map
   match:
     node_type: flask.endpoint
-    unless: [[{edge: flask_endpoint_of}]]
+    unless: [[{edge: flask_endpoint_of}], [{id_matches: '^flask\.endpoint::(?:[A-Za-z_][\w.]*\.)?static$'}]]
   emits: [{attribute: {name: flask_routed, template: 'no'}}]
   confidence: inferred

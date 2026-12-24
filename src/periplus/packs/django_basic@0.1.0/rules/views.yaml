@@ -6,7 +6,8 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # method or variable of that name, unresolved when no file defines it; else the module's own
 # function, class, method or variable of that name, unresolved under the module when it has none. An error handler named so joins the same way, by
 # django_error_handler, and include(name) by django_includes to the module or variable the name
-# means. Inferred: the join reads names, not run-time values.
+# means; a view written <name>.urls, as a router's, by django_includes to the variable that holds
+# the router. Inferred: the join reads names, not run-time values.
 rules:
 
 - rule: routes_to_imported
@@ -88,4 +89,35 @@ rules:
     unless_matched:
     - [{node: 'py.binding::{mod}:{head}'}]
   emits: [{edge: {kind: django_includes, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.variable], on_miss: unresolved}}}]
+  confidence: inferred
+
+# A route whose view is <name>.urls, as path('api/', api_router.urls) for a router: the URL
+# pattern includes the patterns the router a module variable holds gives, joined to that
+# variable through the URL module's imports, else to the module's own variable.
+- rule: includes_router_imported
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_view}
+    - {place: edge}
+    - {id_matches: '^django\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.urls$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::.+$'}
+  emits: [{edge: {kind: django_includes, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: includes_router_local
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_view}
+    - {place: edge}
+    - {id_matches: '^django\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.urls$'}
+    - {node: 'py.variable::{mod}.{head}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_includes, from: this_node, to: matched_node}}]
   confidence: inferred

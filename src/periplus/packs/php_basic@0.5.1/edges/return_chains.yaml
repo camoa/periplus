@@ -11,8 +11,9 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # the call before it had.
 #
 # The file rules keep a php.call_site at its line for $this->m(...)?->n, $this->a(...)->b(...)->c
-# and $this->a(...)->b(...)?->c, with either join of the last two also written ?->. The id drops
-# the arguments and the spaces, and the site is joined to and from the method around it. An
+# and $this->a(...)->b(...)?->c, with either join of the last two also written ?->, each call on
+# its own line or not. The id drops the arguments and the spaces, and the site is joined to and
+# from the method around it. An
 # argument list may hold one level of parentheses, f(x), as find_this_chain_call reads it.
 #
 # The map rules give a calls edge, inferred, to those call sites, to find_this_chain_call's
@@ -68,15 +69,15 @@ rules:
   in: [source]
   match: &nullsafe_chain_match
     declaration: nullsafe_member_call_expression
-    name_child: object
+    name_child: name
     filetype: php
     where:
-    - name_matches: {child: object, pattern: &one_call '\$this->\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)'}
+    - name_matches: {child: object, pattern: &one_call '\$this\s*->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)'}
     - name_matches: {child: name, pattern: '\w+'}
   id: &nullsafe_chain_id
-    from: [enclosing_type, enclosing_method, declared_name, name]
-    template: "{enclosing_type}::{enclosing_method}::{declared_name}?->{name}"
-    normalize: [{replace: '(?s)\s*\(.*\)(?=\?->\w+$)', with: '()'}]
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}?->{name}"
+    normalize: [{replace: '(?s)\s*\(.*\)(?=\?->\w+$)', with: '()'}, {replace: '\s+(?=\??->)|(?<=->)\s+', with: ''}]
   emits: [{node: {type: php.call_site}}]
   confidence: declared
 
@@ -97,14 +98,14 @@ rules:
   in: [source]
   match: &chain3_match
     declaration: member_call_expression
-    name_child: object
+    name_child: name
     filetype: php
     where:
-    - name_matches: {child: object, pattern: &two_calls '\$this->\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)\s*\??->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)'}
+    - name_matches: {child: object, pattern: &two_calls '\$this\s*->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)\s*\??->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)'}
     - name_matches: {child: name, pattern: '\w+'}
   id: &chain3_id
-    from: [enclosing_type, enclosing_method, declared_name, name]
-    template: "{enclosing_type}::{enclosing_method}::{declared_name}->{name}"
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
     normalize: &chain3_normalize
     - {replace: '\([^()]*\)', with: '()'}
     - {replace: '\((?:[^()]|\(\))*\)', with: '()'}
@@ -125,14 +126,14 @@ rules:
   in: [source]
   match: &nullsafe_chain3_match
     declaration: nullsafe_member_call_expression
-    name_child: object
+    name_child: name
     filetype: php
     where:
     - name_matches: {child: object, pattern: *two_calls}
     - name_matches: {child: name, pattern: '\w+'}
   id: &nullsafe_chain3_id
-    from: [enclosing_type, enclosing_method, declared_name, name]
-    template: "{enclosing_type}::{enclosing_method}::{declared_name}?->{name}"
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}?->{name}"
     normalize: *chain3_normalize
   emits: [{node: {type: php.call_site}}]
   confidence: declared

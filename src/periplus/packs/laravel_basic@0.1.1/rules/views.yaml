@@ -98,3 +98,53 @@ rules:
       from: this_node
       to: {template: 'components.{name}', types: [laravel.view], on_miss: unresolved}
   confidence: inferred
+
+# response()->view('books.show', ...) in a PHP function or method: a renders edge to that view, as
+# view_call gives. A name in a variable goes under skipped.
+- rule: response_view_call
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?i)view'
+    - name_matches: {child: object, pattern: '(?i)\\?response\(\s*\)'}
+  emits:
+  - edge:
+      kind: renders
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [laravel.view], on_miss: unresolved}
+  confidence: declared
+
+# View::composer('entities.breadcrumbs', X::class) and View::creator: an edge from the function or
+# method to the view, and one to the class that composes it. A list of views, a wildcard view name
+# or a closure composer gives no edge for that argument and goes under skipped.
+- rule: view_composer_view
+  reads: file
+  in: [source]
+  match: &composer
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: 'composer|creator'
+    - name_matches: {child: scope, pattern: '\\?(?:Illuminate\\Support\\Facades\\)?View'}
+  emits:
+  - edge:
+      kind: laravel_composes_view
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [laravel.view], on_miss: unresolved}
+  confidence: declared
+
+- rule: view_composer_class
+  reads: file
+  in: [source]
+  match: *composer
+  emits:
+  - edge:
+      kind: laravel_registers_composer
+      from: enclosing_declaration
+      to: {from: {argument: 1, qualified: true}, types: [php.class_like], on_miss: unresolved}
+  confidence: declared

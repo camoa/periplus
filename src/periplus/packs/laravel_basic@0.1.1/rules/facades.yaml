@@ -12,6 +12,12 @@ edge_kinds:
   from: php.class_like
   to: php.class_like
 
+- kind: laravel_facade_for_key
+  cause: from
+  description: "the facade class stands for what the container binds under that text name, which its getFacadeAccessor() method returns"
+  from: php.class_like
+  to: laravel.container_key
+
 rules:
 
 - rule: facade_accessor_class
@@ -21,4 +27,20 @@ rules:
     where: [{id_matches: '^php\.method::(?<facade>.+)::getFacadeAccessor$'}]
     follow: [{edge: references_class}, {place: edge}]
   emits: [{edge: {kind: laravel_facade_for, from: {template: '{facade}', types: [php.class]}, to: matched_node}}]
+  confidence: inferred
+
+# A facade whose getFacadeAccessor() returns a text name, return 'activity', read as text with the
+# class it sits in: an edge from the facade's class to the container key, unresolved when no rule
+# found that key bound.
+- rule: facade_accessor_key
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bfunction\s+getFacadeAccessor\s*\(\s*\)[^{;]*\{\s*return\s+(?<q>[''"])(?<key>[\w.:-]+)(?P=q)\s*;'}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}}
+    cls: {from: {enclosing: php_class, capture: cls}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    facade: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{facade}'}
+  line: {capture: key}
+  emits: [{edge: {kind: laravel_facade_for_key, from: this_node, to: {template: '{key}', types: [laravel.container_key], on_miss: unresolved}}}]
   confidence: inferred

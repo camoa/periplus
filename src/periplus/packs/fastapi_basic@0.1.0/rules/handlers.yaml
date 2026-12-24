@@ -43,6 +43,11 @@ node_types:
   id_namespace: fastapi.handler_ref
   internal: true
 
+- name: fastapi.app_handler_ref
+  description: "internal: a lifespan=, on_startup= or on_shutdown= keyword of a FastAPI() call a function assigns, <name>|<hook>|<function as written>"
+  id_namespace: fastapi.app_handler_ref
+  internal: true
+
 edge_kinds:
 
 - kind: fastapi_handler_on
@@ -86,6 +91,12 @@ edge_kinds:
   description: "internal step: the code registers the function written so"
   from: py.name
   to: fastapi.handler_ref
+
+- kind: fastapi_names_app_handler
+  cause: from
+  description: "internal step: the function assigns an application whose FastAPI() call names the function written so"
+  from: py.name
+  to: fastapi.app_handler_ref
 
 - kind: fastapi_scaffold_names_handler
   cause: from
@@ -299,7 +310,29 @@ rules:
     - *exc
     unless_matched:
     - [{node: 'py.binding::{mod}:{head}'}]
+    - [{id_matches: '^fastapi\.exception_ref::[A-Za-z_]\w*$'}, {in_table: {table: builtins, capture: head}}, {not: [{node: 'py.class::{mod}.{head}'}]}]
   emits: [{edge: {kind: fastapi_handles_exception, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+# A builtin exception, exception_handler(ValueError), that the module does not bind or define
+# again: its builtins name, as python_basic ends a raise of it.
+- rule: handles_exception_builtin
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *user_back
+    - {edge: fastapi_names_exception}
+    - {place: edge}
+    - {id_matches: '^fastapi\.exception_ref::(?<head>[A-Za-z_]\w*)$'}
+    - {in_table: {table: builtins, capture: head}}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py.class::{mod}.{head}'}]
+  emits: [{edge: {kind: fastapi_handles_exception, from: this_node, to: {template: 'builtins.{head}', types: [py.external]}}}]
   confidence: inferred
 
 # By keyword, inside the module-level FastAPI(...) or APIRouter(...) call around it.
@@ -345,6 +378,104 @@ rules:
   emits: [{edge: {kind: fastapi_scaffold_names_handler, from: this_node, to: {template: '{hook}|{fn}', types: [fastapi.handler_ref]}}}]
   confidence: declared
 
+# lifespan= of a FastAPI(...) call a function assigns, app = FastAPI(lifespan=f), from the
+# application <function>.<name>, joined as the keyword of a module-level call is. The application
+# is passed to the lifespan function's first parameter when it is annotated.
+- rule: app_lifespan_in_function
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {within: [function_definition]}
+    - {not_within: [class_definition]}
+    - {name_matches: {child: left, pattern: '(?<var>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: right, pattern: '(?s)(?:fastapi\.)?(?:applications\.)?FastAPI\(.*(?<![\w.])(?<hook>lifespan)\s*=\s*(?<fn>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\b.*'}}
+  emits: [{edge: {kind: fastapi_names_app_handler, from: enclosing_declaration, to: {template: '{var}|{hook}|{fn}', types: [fastapi.app_handler_ref]}}}]
+  confidence: declared
+
+- rule: runs_handler_in_function_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &in_function_scope {id_matches: '^py::(?<scope>.+)$'}
+    - {edge: py_defined_in}
+    - *module
+    - &scope_back {node: 'py::{scope}'}
+    - {edge: fastapi_names_app_handler}
+    - {place: edge}
+    - &app_handler {id_matches: '^fastapi\.app_handler_ref::(?<var>[A-Za-z_]\w*)\|(?<hook>\w+)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - &in_function_app_node {node: 'fastapi.scaffold::{scope}.{var}'}
+  emits: [{edge: {kind: fastapi_runs_handler, from: matched_node, to: {template: '{target}{rest}', types: [py.external, py.function], on_miss: unresolved}, attributes: {fastapi_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: runs_handler_in_function_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *in_function_scope
+    - {edge: py_defined_in}
+    - *module
+    - *scope_back
+    - {edge: fastapi_names_app_handler}
+    - {place: edge}
+    - *app_handler
+    - *in_function_app_node
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_runs_handler, from: matched_node, to: {template: '{mod}.{head}{rest}', types: [py.function], on_miss: unresolved}, attributes: {fastapi_hook: {template: '{hook}'}}}}]
+  confidence: inferred
+
+- rule: passed_to_lifespan_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *in_function_scope
+    - {edge: py_defined_in}
+    - *module
+    - *scope_back
+    - {edge: fastapi_names_app_handler}
+    - {place: edge}
+    - {id_matches: '^fastapi\.app_handler_ref::(?<var>[A-Za-z_]\w*)\|lifespan\|(?<head>[A-Za-z_]\w*)$'}
+    - *in_function_app_node
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {edge: fastapi_first_param}
+    - {id_matches: '^fastapi\.param_ref::(?<p>[A-Za-z_]\w*)$'}
+    - {node: 'fastapi.scaffold::{target}.{p}'}
+  emits: [{edge: {kind: fastapi_passed_as, from: {template: '{scope}.{var}', types: [fastapi.scaffold]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: passed_to_lifespan_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *in_function_scope
+    - {edge: py_defined_in}
+    - *module
+    - *scope_back
+    - {edge: fastapi_names_app_handler}
+    - {place: edge}
+    - {id_matches: '^fastapi\.app_handler_ref::(?<var>[A-Za-z_]\w*)\|lifespan\|(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - *in_function_app_node
+    - {node: 'py::{mod}.{head}'}
+    - {edge: fastapi_first_param}
+    - {id_matches: '^fastapi\.param_ref::(?<p>[A-Za-z_]\w*)$'}
+    - {node: 'fastapi.scaffold::{mod}.{head}.{p}'}
+  emits: [{edge: {kind: fastapi_passed_as, from: {template: '{scope}.{var}', types: [fastapi.scaffold]}, to: matched_node}}]
+  confidence: inferred
+
 # By call: add_exception_handler(E, f) and add_event_handler('startup', f).
 - rule: exception_handler_call
   reads: file
@@ -383,6 +514,7 @@ rules:
     follow:
     - *user
     - {edge: fastapi_created_in}
+    - {try: [{edge: py_defined_in}]}
     - *module
     - *user_back
     - {edge: fastapi_scaffold_names_handler}
@@ -401,6 +533,7 @@ rules:
     follow:
     - *user
     - {edge: fastapi_created_in}
+    - {try: [{edge: py_defined_in}]}
     - *module
     - *user_back
     - {edge: fastapi_scaffold_names_handler}
@@ -495,6 +628,21 @@ rules:
     - {incoming_edge: fastapi_runs_handler}
     - {edge: fastapi_scaffold_names_handler}
     - {id_matches: '^fastapi\.handler_ref::lifespan\|(?:[\w.]*\.)?{name}$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: fastapi.lifespan}}]
+  confidence: inferred
+
+- rule: run_lifespan_in_function
+  reads: map
+  match:
+    node_type: py.function
+    where: [*registered]
+    follow:
+    - {incoming_edge: fastapi_runs_handler}
+    - {id_matches: '^fastapi\.scaffold::(?<scope>.+)\.(?<var>[A-Za-z_]\w*)$'}
+    - {node: 'py::{scope}'}
+    - {edge: fastapi_names_app_handler}
+    - {id_matches: '^fastapi\.app_handler_ref::{var}\|lifespan\|(?:[\w.]*\.)?{name}$'}
   id: {template: '{fq}'}
   emits: [{node: {type: fastapi.lifespan}}]
   confidence: inferred

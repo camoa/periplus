@@ -1,0 +1,60 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A route or a Use call chained on a Group call, x.Group("/a").Use(m).POST("", h), is made on the
+# group that Group call makes. The chain is an internal gin.receiver, <file>:<line>|Group <prefix>,
+# joined to the route or Use call of its line, to the function around it, and to the group of
+# that line and prefix, so the joins of receivers.yaml and middleware.yaml read it as they read a
+# variable that holds the group.
+rules:
+- rule: chained_receiver
+  reads: file
+  in: [go_source]
+  match: &chained
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?s)(?:[A-Za-z_]\w*\.)+Group\(\s*"[^"\\]*".*\)\.(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|Static|StaticFS|StaticFile|StaticFileFS|Use)'}]
+  id: &chained_id
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|{declared_name}'
+    normalize: [{replace: '\|[\s\S]*?\.Group\(\s*"', with: '|Group '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.receiver}}]
+  confidence: declared
+- rule: chained_receiver_in
+  reads: file
+  in: [go_source]
+  match: *chained
+  id: *chained_id
+  emits: [{edge: {kind: gin_receiver_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: chained_receiver_of_route
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?s)(?:[A-Za-z_]\w*\.)+Group\(\s*"[^"\\]*".*\)\.(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|Static|StaticFS|StaticFile|StaticFileFS)'}]
+  id: *chained_id
+  emits: [{edge: {kind: gin_receiver_of, from: this_node, to: {declared: gin.route}}}]
+  confidence: declared
+- rule: chained_receiver_of_use
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?s)(?:[A-Za-z_]\w*\.)+Group\(\s*"[^"\\]*".*\)\.Use'}]
+  id: *chained_id
+  emits: [{edge: {kind: gin_receiver_of, from: this_node, to: {declared: gin.use}}}]
+  confidence: declared
+
+- rule: holder_chained_group
+  reads: map
+  match:
+    node_type: gin.receiver
+    where: [{id_matches: '^gin\.receiver::(?<place>[^|]+)\|Group (?<p>[^|]*)$'}]
+    follow: [{node: 'gin.router::{place}|{p}'}]
+  emits: [{edge: {kind: gin_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred

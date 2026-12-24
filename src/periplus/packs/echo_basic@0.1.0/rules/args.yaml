@@ -35,7 +35,7 @@ rules:
     declaration: call_expression
     name_child: function
     filetype: go
-    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Add|Match|Static|StaticFS|File|FileFS|Group|Host|Use|Pre)'}]
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Match|Static|StaticFS|File|FileFS|Group|Host|Use|Pre)'}]
     each: &value {child: arguments, of: [identifier, selector_expression, call_expression], pattern: '(?s)(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\s*\(.*\))?'}
   id: &arg_id
     from: [pkg, go_file, declared_name]
@@ -57,7 +57,7 @@ rules:
     declaration: call_expression
     name_child: function
     filetype: go
-    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Add|Match|Static|StaticFS|File|FileFS)'}]
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Match|Static|StaticFS|File|FileFS)'}]
     each: *value
   id: *arg_id
   emits: [{edge: {kind: echo_arg_at, from: this_node, to: {declared: echo.route}}}]
@@ -87,6 +87,34 @@ rules:
   emits: [{edge: {kind: echo_arg_at, from: this_node, to: {declared: echo.use}}}]
   confidence: declared
 
+# x.Add(method, path, handler, ...) with three arguments or more, so time.Time.Add(d) is no route.
+- rule: arg_add
+  reads: file
+  in: [go_source]
+  match: &arg_add
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: &add [{name_matches: '(?:[A-Za-z_]\w*\.)+Add'}, {name_matches: {child: arguments, pattern: '(?s)\([^,]*,[^,]*,.*'}}]
+    each: *value
+  id: *arg_id
+  emits: [{node: {type: echo.arg}}]
+  confidence: declared
+- rule: arg_add_in
+  reads: file
+  in: [go_source]
+  match: *arg_add
+  id: *arg_id
+  emits: [{edge: {kind: echo_arg_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: arg_add_at_route
+  reads: file
+  in: [go_source]
+  match: *arg_add
+  id: *arg_id
+  emits: [{edge: {kind: echo_arg_at, from: this_node, to: {declared: echo.route}}}]
+  confidence: declared
+
 # Function literals, by the literal's line.
 - rule: literal_arg
   reads: file
@@ -95,7 +123,7 @@ rules:
     declaration: call_expression
     name_child: function
     filetype: go
-    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Add|Match|Static|StaticFS|File|FileFS|Group|Host|Use|Pre)'}]
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Match|Static|StaticFS|File|FileFS|Group|Host|Use|Pre)'}]
     each: &literal_each {child: arguments, of: [func_literal], pattern: '(?s)(?<literal>func\b.*)'}
   id: &literal_id
     from: [go_file, declared_name]
@@ -106,7 +134,7 @@ rules:
 - rule: literal_arg_at_route
   reads: file
   in: [go_source]
-  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Add|Match|Static|StaticFS|File|FileFS)'}], each: *literal_each}
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Match|Static|StaticFS|File|FileFS)'}], each: *literal_each}
   id: *literal_id
   emits: [{edge: {kind: echo_arg_at, from: this_node, to: {declared: echo.route}}}]
   confidence: declared
@@ -123,4 +151,18 @@ rules:
   match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:Use|Pre)'}], each: *literal_each}
   id: *literal_id
   emits: [{edge: {kind: echo_arg_at, from: this_node, to: {declared: echo.use}}}]
+  confidence: declared
+- rule: literal_arg_add
+  reads: file
+  in: [go_source]
+  match: &literal_add {declaration: call_expression, name_child: function, filetype: go, where: *add, each: *literal_each}
+  id: *literal_id
+  emits: [{node: {type: echo.arg}}]
+  confidence: declared
+- rule: literal_arg_add_at_route
+  reads: file
+  in: [go_source]
+  match: *literal_add
+  id: *literal_id
+  emits: [{edge: {kind: echo_arg_at, from: this_node, to: {declared: echo.route}}}]
   confidence: declared

@@ -12,7 +12,7 @@ says in full what each maps.
 |---|---|---|---|
 | `php_basic` | deep | PHP classes, functions, methods, inheritance, properties, parameters and calls | none |
 | `php_bad_code` | add-on | Opt-in marks on a PHP project's own code: deprecated PHP functions, constants and methods, and bad practice such as `eval()` and `@` | `php_basic` |
-| `js_basic` | start | JavaScript scripts, named functions and their calls, in `.js` files | none |
+| `js_basic` | start | JavaScript scripts, named functions and their calls, in `.js` and `.mjs` files | none |
 | `go_basic` | start | Go packages and imports, functions, methods, types, fields, embedding, method sets, constants, variables and calls; needs the value `go_module` | none |
 | `go_bad_code` | add-on | Opt-in marks on a Go project's own code: deprecated standard-library packages, functions and types, the `sort` functions `slices` replaces, and bad practice such as `http.ListenAndServe()` with no timeouts, a discarded error and `panic()` in a library | `go_basic` |
 | `python_basic` | start | Python modules, packages, classes, functions, methods, variables, imports, bases, decorators and calls | none |
@@ -58,11 +58,12 @@ Pin one of these beside `drupal_basic` when the site uses the contributed module
 
 | Rutter | Depth | Maps | Depends on |
 |---|---|---|---|
-| `laravel_basic` | start | Laravel routes, controllers, models, migrations, Blade views and configuration | `php_basic` |
+| `laravel_basic` | start | Laravel routes, controllers, models, middleware, migrations and tables, Blade views, configuration and translations | `php_basic` |
 | `symfony_basic` | start | Symfony routes, controllers, services, event subscribers, console commands, Doctrine entities, permissions and Twig templates | `php_basic`, `yaml_basic`, `twig_basic` |
 | `wordpress_basic` | start | A site's own plugins and themes: hooks and their callbacks, post types, taxonomies, shortcodes, REST routes and more; needs `wp_own_plugins` or `wp_own_themes` under `folders` | `php_basic` |
 | `elementor_basic` | add-on | Elementor widgets, dynamic tags, controls, form actions and categories in a site's own plugins and themes, and the widgets saved templates use; pin beside `wordpress_basic` | `wordpress_basic`, `php_basic` |
 | `django_basic` | start | Django URL patterns and their views, models and fields, admin, forms, signals, commands, settings and templates | `python_basic` |
+| `wagtail_basic` | start | Wagtail page classes and the templates pages and blocks render | `django_basic` |
 | `flask_basic` | start | Flask applications, blueprints, routes and their view functions, hooks, error handlers and templates | `python_basic` |
 | `fastapi_basic` | start | FastAPI applications, routers, path operations, dependencies, models and templates | `python_basic` |
 | `nethttp_basic` | start | Go `net/http` routes and their handlers, servers and middleware | `go_basic` |

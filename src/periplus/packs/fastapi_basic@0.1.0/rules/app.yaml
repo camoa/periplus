@@ -14,12 +14,22 @@ node_types:
   id_namespace: fastapi.scaffold
 
 - name: fastapi.app
-  description: "a FastAPI application object, name = FastAPI(...), named by the module or function that assigns it and the name"
+  description: "a FastAPI application object, name = FastAPI(...), or a parameter annotated FastAPI, def f(app: FastAPI), named by the module or function that assigns it or takes it and the name"
   parent: fastapi.scaffold
 
 - name: fastapi.router
-  description: "an APIRouter object, name = APIRouter(...), named by the module or function that assigns it and the name"
+  description: "an APIRouter object, name = APIRouter(...), or a parameter annotated APIRouter, named by the module or function that assigns it or takes it and the name"
   parent: fastapi.scaffold
+
+- name: fastapi.param_ref
+  description: "internal: the first parameter of a module-level function when it is annotated FastAPI or APIRouter, so a map rule can join the object a call passes in"
+  id_namespace: fastapi.param_ref
+  internal: true
+
+- name: fastapi.pass_ref
+  description: "internal: a call whose first argument is a bare name, <function as written>|<name>"
+  id_namespace: fastapi.pass_ref
+  internal: true
 
 - name: fastapi.app_mark
   description: "internal: the name a module or function assigns FastAPI(...) to, so a map rule can tell an application from a router"
@@ -39,6 +49,12 @@ edge_kinds:
   from: py.name
   to: fastapi.app_mark
 
+- kind: fastapi_names_router_prefix
+  cause: none
+  description: "internal step: the function assigns a router whose APIRouter() call gives that prefix"
+  from: py.name
+  to: fastapi.prefix_ref
+
 - kind: fastapi_has_prefix
   cause: none
   description: "internal step: the router's APIRouter() call gives that prefix"
@@ -51,6 +67,24 @@ edge_kinds:
   from: fastapi.scaffold
   to: [py.module, py.function]
 
+- kind: fastapi_first_param
+  cause: none
+  description: "internal step: the function's first parameter is annotated FastAPI or APIRouter"
+  from: py.function
+  to: fastapi.param_ref
+
+- kind: fastapi_names_pass
+  cause: from
+  description: "internal step: the code calls a function with that name as its first argument"
+  from: py.name
+  to: fastapi.pass_ref
+
+- kind: fastapi_passed_as
+  cause: none
+  description: "the application or router is passed to that function as its first argument, f(app), and the function's parameter holds it"
+  from: fastapi.scaffold
+  to: fastapi.scaffold
+
 - kind: fastapi_holds
   cause: none
   description: "the module variable holds that application or router object"
@@ -60,6 +94,9 @@ edge_kinds:
 attributes:
 - {name: fastapi_prefix, on: [fastapi.router], description: "the prefix= the APIRouter() call gives, the path every path operation of the router starts with"}
 - {name: fastapi_tags, on: [fastapi.router], description: "the tags= list the APIRouter() call gives, as written inside the brackets with the quotes removed"}
+
+edge_attributes:
+- {name: fastapi_router, on: [fastapi_names_router_prefix], description: "the name of the router the function assigns"}
 
 rules:
 
@@ -188,3 +225,136 @@ rules:
   id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
   emits: [{edge: {kind: fastapi_created_in, from: this_node, to: enclosing_class}}]
   confidence: declared
+
+# prefix= of an APIRouter(...) call a function assigns, router = APIRouter(prefix='/x'), so the
+# full paths of its routes start with it: the router <function>.<name> gets fastapi_has_prefix.
+- rule: router_in_function_prefix
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {within: [function_definition]}
+    - {not_within: [class_definition]}
+    - {name_matches: {child: left, pattern: '(?<var>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: right, pattern: '(?s)(?:fastapi\.)?(?:routing\.)?APIRouter\(.*?(?<![\w.])prefix\s*=\s*[rR]?["''](?<value>/[^"''\\\n]*)["''].*'}}
+  emits: [{edge: {kind: fastapi_names_router_prefix, from: enclosing_declaration, to: {template: '{value}', types: [fastapi.prefix_ref]}, attributes: {fastapi_router: {template: '{var}'}}}}]
+  confidence: declared
+
+- rule: router_in_function_has_prefix
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<scope>.+)$'}
+    - {edge: fastapi_names_router_prefix}
+    - {edge_attribute: fastapi_router}
+    - {id_matches: '^fastapi\.prefix_ref::(?<value>.*)$'}
+    - {node: 'fastapi.scaffold::{scope}.{fastapi_router}'}
+  emits: [{edge: {kind: fastapi_has_prefix, from: matched_node, to: {template: '{value}', types: [fastapi.prefix_ref]}}}]
+  confidence: inferred
+
+# A parameter annotated FastAPI or APIRouter, def setup(app: FastAPI), holds the application or
+# router the caller passes in: it is one too, named <function>.<parameter>, so the path
+# operations, handlers, middleware and include_router() calls written on it in the function join
+# it. A call that passes a scaffold as the first argument to a module-level function whose first
+# parameter is so annotated, setup(app), joins the caller's object to that parameter by
+# fastapi_passed_as.
+- rule: app_parameter
+  reads: file
+  in: [python_source]
+  match: &app_parameter {declaration: typed_parameter, name_child: [identifier], filetype: python, where: [{within: [function_definition]}, {name_matches: {child: type, pattern: '(?:fastapi\.)?(?:applications\.)?FastAPI'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: fastapi.app}}]
+  confidence: declared
+
+- rule: app_parameter_mark
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_parameter
+    name_child: identifier
+    filetype: python
+    where:
+    - {within: [function_definition]}
+    - {name_matches: {child: identifier, pattern: '(?<var>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: type, pattern: '(?:fastapi\.)?(?:applications\.)?FastAPI'}}
+  emits: [{edge: {kind: fastapi_assigns_app, from: enclosing_declaration, to: {template: '{var}', types: [fastapi.app_mark]}}}]
+  confidence: declared
+
+- rule: router_parameter
+  reads: file
+  in: [python_source]
+  match: {declaration: typed_parameter, name_child: [identifier], filetype: python, where: [{within: [function_definition]}, {name_matches: {child: type, pattern: '(?:fastapi\.)?(?:routing\.)?APIRouter'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: fastapi.router}}]
+  confidence: declared
+
+- rule: first_parameter
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^(?:async[ \t]+)?def[ \t]+(?<fn>[A-Za-z_]\w*)[ \t]*\(\s*(?<p>[A-Za-z_]\w*)[ \t]*:[ \t]*(?:fastapi\.)?(?:applications\.|routing\.)?(?:FastAPI|APIRouter)[ \t]*[,)]'}
+  id: {template: '{module}.{fn}'}
+  emits: [{edge: {kind: fastapi_first_param, from: this_node, to: {template: '{p}', types: [fastapi.param_ref]}}}]
+  confidence: declared
+
+- rule: passes_name
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {not_within: [decorator]}
+    - {name_matches: {child: function, pattern: '(?<callee>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<arg>[A-Za-z_]\w*)\s*[,)].*'}}
+  emits: [{edge: {kind: fastapi_names_pass, from: enclosing_declaration, to: {template: '{callee}|{arg}', types: [fastapi.pass_ref]}}}]
+  confidence: declared
+
+# The joins: scope is the calling module or function, whose own application or router the name
+# is; the function called is one an import binds or one of the module's own.
+- rule: passed_as_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &caller {id_matches: '^py::(?<scope>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{scope}'}
+    - {edge: fastapi_names_pass}
+    - {place: edge}
+    - {id_matches: '^fastapi\.pass_ref::(?<callee>[A-Za-z_]\w*)\|(?<arg>[A-Za-z_]\w*)$'}
+    - {node: 'fastapi.scaffold::{scope}.{arg}'}
+    - {node: 'py.binding::{mod}:{callee}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {edge: fastapi_first_param}
+    - {id_matches: '^fastapi\.param_ref::(?<p>[A-Za-z_]\w*)$'}
+    - {node: 'fastapi.scaffold::{target}.{p}'}
+  emits: [{edge: {kind: fastapi_passed_as, from: {template: '{scope}.{arg}', types: [fastapi.scaffold]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: passed_as_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *caller
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{scope}'}
+    - {edge: fastapi_names_pass}
+    - {place: edge}
+    - {id_matches: '^fastapi\.pass_ref::(?<callee>[A-Za-z_]\w*)\|(?<arg>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.binding::{mod}:{callee}'}]}
+    - {node: 'fastapi.scaffold::{scope}.{arg}'}
+    - {node: 'py::{mod}.{callee}'}
+    - {edge: fastapi_first_param}
+    - {id_matches: '^fastapi\.param_ref::(?<p>[A-Za-z_]\w*)$'}
+    - {node: 'fastapi.scaffold::{mod}.{callee}.{p}'}
+  emits: [{edge: {kind: fastapi_passed_as, from: {template: '{scope}.{arg}', types: [fastapi.scaffold]}, to: matched_node}}]
+  confidence: inferred

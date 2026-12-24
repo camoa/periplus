@@ -3,14 +3,27 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # An Eloquent relationship, $this->belongsTo(Artist::class) and the other relation methods with a
 # related class first, read from the parse tree: an edge from the method that declares it to that
 # class, with the relation's name. The class is read as Name::class, self::class, static::class or
-# __CLASS__; a text name or a variable gives no edge and goes under skipped. morphTo names no class and is not
-# read.
+# __CLASS__; a text name or a variable gives no edge and goes under skipped. morphTo names no class:
+# it ends at a node marked as decided at run time.
+
+node_types:
+- name: laravel.morph_target
+  description: "The model a $this->morphTo() relation reaches, which the row decides at run time, named by the class and the line"
+  id_namespace: laravel.morph_target
+- name: laravel.morph_alias
+  description: "A name a morph map gives a model class, as Relation::morphMap(['book' => Book::class]) writes it"
+  id_namespace: laravel.morph_alias
 
 edge_kinds:
 - kind: laravel_relates_to
   cause: from
-  description: "the model's relation method relates the model to that class, as $this->hasMany(X::class) or another Eloquent relation names it"
+  description: "the model's relation method relates the model to that class, as $this->hasMany(X::class) or another Eloquent relation names it, or to the run-time target of morphTo"
   from: [php.function, php.method]
+  to: [php.class_like, laravel.morph_target]
+- kind: laravel_morph_alias_for
+  cause: none
+  description: "the morph alias stands for that model class in the morph columns, as the morph map pairs them"
+  from: laravel.morph_alias
   to: php.class_like
 
 edge_attributes:
@@ -56,4 +69,52 @@ rules:
       from: enclosing_declaration
       to: {template: '{enclosing_type}', types: [php.class_like], on_miss: unresolved}
       attributes: {relation: {template: '{relation}'}}
+  confidence: declared
+
+# $this->morphTo() names no class: the related model is the one whose type a row holds. A node at
+# the call, named by the class and the line, marked resolution runtime, with an edge to it from the
+# relation's method.
+- rule: morph_to_relation
+  reads: file
+  in: [source]
+  match: &morph_to
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: 'morphTo'
+    - name_matches: {child: object, pattern: '\$this'}
+  emits:
+  - edge:
+      kind: laravel_relates_to
+      from: enclosing_declaration
+      to: {template: '{enclosing_type}::morphTo@{line}', types: [laravel.morph_target], on_miss: unknown_boundary}
+      attributes: {relation: {template: 'morphTo'}}
+  confidence: declared
+
+# Each 'book' => Book::class of Relation::morphMap([...]) or enforceMorphMap([...]), read as text:
+# the alias the morph columns store, with an edge to the model's class.
+- rule: morph_alias
+  reads: file
+  in: [source]
+  match: &morph_entry {file: '*', filetype: php_text, text: '[\[,\s](?<q>[''"])(?<alias>[\w.-]+)(?P=q)\s*=>\s*(?<class>\\?\w+(?:\\\w+)*)::class'}
+  values: &morph_guard
+    in_map: {from: {enclosing: morph_map, capture: at}, normalize: [{replace: '(?s).+', with: 'x'}]}
+    name: {template: '{in_map}|{alias}', normalize: [{replace: '^\|.*', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{name}'}
+  line: {capture: alias}
+  emits: [{node: {type: laravel.morph_alias}}]
+  confidence: declared
+
+- rule: morph_alias_model
+  reads: file
+  in: [source]
+  match: *morph_entry
+  values: *morph_guard
+  id: {template: '{name}'}
+  emits:
+  - edge:
+      kind: laravel_morph_alias_for
+      from: this_node
+      to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '\', types: [php.class_like], on_miss: unresolved}
   confidence: declared

@@ -1,0 +1,84 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Manager calls. A call Model.objects.<method>(), as FooterText.objects.filter(...), on a class
+# the module imports or defines, or module.Model.objects.<method>() through a module it imports,
+# gives django_queries from the function, method, class or module around the call to that class,
+# at the call's line: the mapped class, a boundary node for Django's own, as auth's User, and an
+# unresolved end for a library's. Inferred: the name objects, Django's default manager, says it
+# is a query, and an imported name outside the map is taken for a class only when it starts with
+# a capital. python_basic's py_calls edge to <class>.objects.<method> stays beside it. A manager
+# reached another way, as self.model.objects or a custom manager name, gives nothing, and so does
+# module.Model.objects where that module imports Model from outside the map.
+edge_kinds:
+
+- kind: django_queries
+  cause: from
+  description: "the code calls a manager method of that model class, Model.objects.<method>()"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.name
+
+rules:
+
+- rule: queries_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.objects\.[A-Za-z_]\w*$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>(?:[A-Za-z_]\w*\.)*[A-Z]\w*)$'}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
+  emits: [{edge: {kind: django_queries, from: this_node, to: {template: '{target}', types: [py.external, py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: queries_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<cls>[A-Z]\w*)\.objects\.[A-Za-z_]\w*$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    unless_matched:
+    - [{node: 'py.binding::{target}:{cls}'}]
+  emits: [{edge: {kind: django_queries, from: this_node, to: {template: '{target}.{cls}', types: [py.external, py.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+# module.Model, where that module imports Model from another: the class its import binds.
+- rule: queries_module_reexported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<cls>[A-Z]\w*)\.objects\.[A-Za-z_]\w*$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {node: 'py.binding::{target}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::'}
+  emits: [{edge: {kind: django_queries, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: queries_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.objects\.[A-Za-z_]\w*$'}
+    - {node: 'py.class::{mod}.{head}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_queries, from: this_node, to: matched_node}}]
+  confidence: inferred

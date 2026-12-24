@@ -1,0 +1,439 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method call on a parameter or a local variable whose type is written or returned, st.Load()
+# after func run(st *store.Storage), var other store.Storage, local := &store.Storage{}, or
+# v := view.New(r).
+# - Each parameter of a function or a method, not its receiver, and each variable declared with
+#   var inside one, whose type is written as a name, *T or pkg.T, is an internal go.local,
+#   <file>:<line>|<name>|<type>, with an edge to the function, the type resolved through the file's imports. A predeclared type,
+#   such as string or error, and a type parameter of the function give none.
+# - A local declared with := as one name, or as the first of two, x, err := F(), is an internal
+#   go.short_local, <file>:<line>|<name>, with an edge to the function, an edge to the type of a composite literal &T{} or T{}
+#   it is assigned, or to the function whose call it is assigned.
+# Each written type is also an internal go.value_type of that full name, which the joins reach. A function whose one result, or
+#   whose first of two results before error, is written as T, *T or pkg.T is an internal
+#   go.result, <function>|<type>. A call chained on, F().G(), and an index, a deref or an
+#   operator on the value give the local no type.
+# - Each call x.M() in a function or a method is a go.value_call, <file>:<line>|x.M, unless it is
+#   on the right of x := or x, y := itself, where x still names what was there before.
+# Its value type is the type of x (typed_calls.yaml joins the call). A name the function gives two
+# types, a parameter it also assigns with :=, and a name that is also an import of the package
+# give no value type.
+# A local named like an imported package, view := view.New(r), makes go_basic's calls rule read
+# view.Set() as a call of the function Set in that package. Where the local's own type declares
+# the method, the withhold rules take that false end out at the call's line, and the *_on_local
+# rules give the call its edge to the method. A call of that name the function makes before the
+# local is declared still reaches the package, so it gets no such edge.
+node_types:
+- name: go.local
+  description: "internal: a parameter or a var-declared local of a function or method with a written type, <file>:<line>|<name>|<type>"
+  id_namespace: go.local
+  internal: true
+- name: go.short_local
+  description: "internal: a local declared with := as one name or the first of two, <file>:<line>|<name>"
+  id_namespace: go.short_local
+  internal: true
+- name: go.result
+  description: "internal: the type a function returns, its one result or the first of two before error, <function>|<type>"
+  id_namespace: go.result
+  internal: true
+- name: go.value_call
+  description: "internal: a call x.M() written in a function or method, <file>:<line>|<x>.<M>"
+  id_namespace: go.value_call
+  parent: go.typed_call
+  internal: true
+
+edge_kinds:
+- kind: go_local_in
+  cause: none
+  description: "internal step: the parameter or local belongs to that function or method, or to the package-level variable whose function literal names it"
+  from: [go.local, go.short_local]
+  to: [go.function, go.method, go.var]
+- kind: go_short_local_type
+  cause: none
+  description: "internal step: the := local is assigned a composite literal of that type"
+  from: go.short_local
+  to: go.value_type
+- kind: go_short_local_call
+  cause: none
+  description: "internal step: the := local is assigned what a call of that function returns"
+  from: go.short_local
+  to: [go.function, go.struct, go.interface, go.type, go.alias]
+- kind: go_result_of
+  cause: none
+  description: "internal step: the function returns that type"
+  from: go.result
+  to: go.function
+
+rules:
+- rule: short_local
+  reads: file
+  in: [go_source]
+  match: &short_local
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)?'}, {within: [function_declaration, method_declaration]}]
+  id: &short_local_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}', normalize: [{replace: '\s*,.*$', with: ''}]}
+  emits: [{node: {type: go.short_local}}]
+  confidence: declared
+- rule: short_local_in
+  reads: file
+  in: [go_source]
+  match: *short_local
+  id: *short_local_id
+  emits: [{edge: {kind: go_local_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: short_local_composite
+  reads: file
+  in: [go_source]
+  match:
+    reference: composite_literal
+    name_child: type
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'
+    - within: [{type: short_var_declaration, field: right, with: {field: left, text: '[A-Za-z_]\w*'}}]
+    - not_within: [func_literal, {type: call_expression, field: arguments}, {type: composite_literal, field: body}, selector_expression, index_expression, slice_expression, type_assertion_expression, binary_expression]
+  emits: [{edge: {kind: go_short_local_type, from: enclosing_declaration, to: {types: [go.value_type], on_miss: unresolved}}}]
+  confidence: declared
+- rule: short_local_call
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    whole_written: true
+    skip_names: [append, cap, clear, close, complex, copy, delete, imag, len, make, max, min, new,
+      panic, print, println, real, recover, any, bool, byte, comparable, complex64, complex128,
+      error, float32, float64, int, int8, int16, int32, int64, rune, string, uint, uint8, uint16,
+      uint32, uint64, uintptr]
+    where:
+    - name_matches: '(?<callee>[A-Za-z_]\w*)|[A-Za-z_]\w*\.[A-Za-z_]\w*'
+    - within: [{type: short_var_declaration, field: right, with: {field: left, text: '[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)?'}}]
+    # A local or a parameter called by its name, as calls.yaml leaves to local_func_calls.
+    - not_within:
+      - {type: function_declaration, field: body, with: {field: body, text: &declares_callee '(?s).*(?:(?<![\w.]){callee}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|,\s*{callee}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|(?<!\w)var\s+{callee}(?!\w)).*'}}
+      - {type: method_declaration, field: body, with: {field: body, text: *declares_callee}}
+      - {type: function_declaration, field: body, with: {field: parameters, text: &names_callee '(?s).*(?<![\w.]){callee}(?:\s*,\s*[A-Za-z_]\w*)*\s+[^,)].*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: *names_callee}}
+      - {type: func_literal, field: body, with: {field: parameters, text: *names_callee}}
+    - not_within: [unary_expression, func_literal, {type: call_expression, field: arguments}, {type: composite_literal, field: body}, selector_expression, index_expression, slice_expression, type_assertion_expression, binary_expression]
+  emits: [{edge: {kind: go_short_local_call, from: enclosing_declaration, to: {types: [go.function, go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared
+- rule: result
+  reads: file
+  in: [go_source]
+  match: &result
+    declaration: function_declaration
+    name_child: name
+    filetype: go
+    where:
+    - name_matches: {child: result, pattern: '(?s)\(?\s*\*?(?!(?:bool|byte|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|any|comparable)(?:\[|\s|,|\)|$))(?<tname>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)?(?:\[[^\]]*\])?\s*(?:,\s*error\s*\))?'}
+    - name_matches: {child: result, pattern: '(?s)(?!\().*|\(.*,\s*error\s*\)'}
+  id: &result_id {from: [pkg, declared_name, {qualified: result}], template: '{pkg}.{declared_name}|{result}'}
+  emits: [{node: {type: go.result}}]
+  confidence: declared
+- rule: result_type
+  reads: file
+  in: [go_source]
+  match: *result
+  id: {from: [pkg, {qualified: result}], template: '{pkg}|{result}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: go.value_type}}]
+  confidence: declared
+- rule: result_of
+  reads: file
+  in: [go_source]
+  match: *result
+  id: *result_id
+  emits: [{edge: {kind: go_result_of, from: this_node, to: {declared: go.function}}}]
+  confidence: declared
+
+- rule: parameter
+  reads: file
+  in: [go_source]
+  match: &parameter
+    declaration: parameter_declaration
+    name_child: name
+    filetype: go
+    where:
+    - within: [{type: function_declaration, field: parameters}, {type: method_declaration, field: parameters}]
+    - name_matches: {child: type, pattern: &written_type '\*?(?!(?:bool|byte|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|any|comparable)(?:\[|$))(?<tname>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)?(?:\[[^\]]*\])?'}
+    - not_within: [{type: function_declaration, field: parameters, with: {field: type_parameters, text: '(?s).*(?<!\w){tname}(?!\w).*'}}]
+    each: &local_names {child: name, of: [identifier], pattern: '(?!_$)(?<local>\w+)'}
+  id: &local_id {from: [go_file, {qualified: type}], template: '{go_file}:{line}|{local}|{type}'}
+  emits: [{node: {type: go.local}}]
+  confidence: declared
+- rule: parameter_type
+  reads: file
+  in: [go_source]
+  match: *parameter
+  id: &value_type_id {from: [pkg, {qualified: type}], template: '{pkg}|{type}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: go.value_type}}]
+  confidence: declared
+- rule: parameter_in
+  reads: file
+  in: [go_source]
+  match: *parameter
+  id: *local_id
+  emits: [{edge: {kind: go_local_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: var_local
+  reads: file
+  in: [go_source]
+  match: &var_local
+    declaration: var_spec
+    name_child: name
+    filetype: go
+    where:
+    - within: [{type: function_declaration, field: body}, {type: method_declaration, field: body}]
+    - name_matches: {child: type, pattern: *written_type}
+    - not_within: [{type: function_declaration, field: body, with: {field: type_parameters, text: '(?s).*(?<!\w){tname}(?!\w).*'}}]
+    each: *local_names
+  id: *local_id
+  emits: [{node: {type: go.local}}]
+  confidence: declared
+- rule: var_local_type
+  reads: file
+  in: [go_source]
+  match: *var_local
+  id: *value_type_id
+  emits: [{node: {type: go.value_type}}]
+  confidence: declared
+- rule: var_local_in
+  reads: file
+  in: [go_source]
+  match: *var_local
+  id: *local_id
+  emits: [{edge: {kind: go_local_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: value_call
+  reads: file
+  in: [go_source]
+  match: &value_call
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '(?<variable>[A-Za-z_]\w*)\.[A-Za-z_]\w*'
+    - within: [function_declaration, method_declaration]
+    - not_within:
+      - {type: func_literal, field: body, with: {field: parameters, text: '(?s)\((?:.*,)?\s*{variable}[\s,].*'}}
+      - {type: short_var_declaration, field: right, with: {field: left, text: '(?s)(?:.*,)?\s*{variable}\s*(?:,.*)?'}}
+  id: &value_call_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: go.value_call}}]
+  confidence: declared
+- rule: value_call_in
+  reads: file
+  in: [go_source]
+  match: *value_call
+  id: *value_call_id
+  emits: [{edge: {kind: go_typed_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# The value types. Each is passed over for a name the function gives a second type, a parameter it
+# also assigns with :=, and a name an import of the package binds.
+- rule: local_value_type
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: &site '^go\.value_call::(?<site>[^|]+\|(?<variable>\w+)\.(?<method>\w+))$'}]
+    follow:
+    - edge: go_typed_call_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.local::[^|]+\|{variable}\|(?<type>.+)$'
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{variable}\|(?!{type}$).+$'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}]
+    - &import_named [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {edge: go_in_package}, {incoming_edge: go_import_in}, {id_matches: '^go\.import::[^|]+\|(?:[^|]*/)?{variable}$'}]
+  emits: [{edge: {kind: go_value_type, from: this_node, to: {template: '{type}', type: go.value_type}}}]
+  confidence: inferred
+- rule: short_local_value_type
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: *site}]
+    follow:
+    - edge: go_typed_call_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{variable}$'
+    - edge: go_short_local_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_type}, {id_matches: '^go\.value_type::(?!{type}$).+$'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_call}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{variable}\|.+$'}]
+    - *import_named
+  emits: [{edge: {kind: go_value_type, from: this_node, to: {template: '{type}', type: go.value_type}}}]
+  confidence: inferred
+- rule: result_value_type
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: *site}]
+    follow:
+    - edge: go_typed_call_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{variable}$'
+    - edge: go_short_local_call
+    - id_matches: '^go\.function::(?<function>.+)$'
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<type>.+)$'
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_call}, {id_matches: '^go\.\w+::(?!{function}$).+$'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_type}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{variable}\|.+$'}]
+    - *import_named
+  emits: [{edge: {kind: go_value_type, from: this_node, to: {template: '{type}', type: go.value_type}}}]
+  confidence: inferred
+
+# A local named like an import: the method on the local's own type, when that type declares it,
+# and the false end calls made there taken out. Withhold rules read only what the file rules made,
+# so these walk to a method the type itself declares.
+- rule: result_on_local
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: *site}]
+    follow:
+    - edge: go_typed_call_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{variable}$'
+    - edge: go_short_local_call
+    - id_matches: '^go\.function::(?<function>.+)$'
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<type>.+)$'
+    - node: 'go.method::{type}.{method}'
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+    - edge: go_in_package
+    - incoming_edge: go_import_in
+    - id_matches: '^go\.import::[^|]+\|(?<path>(?:[^|]*/)?{variable})$'
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_call}, {id_matches: '^go\.\w+::(?!{function}$).+$'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_type}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{variable}\|.+$'}]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{type}.{method}', types: [go.method]}}}]
+  confidence: inferred
+- rule: result_not_package
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: *site}]
+    follow:
+    - edge: go_typed_call_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{variable}$'
+    - edge: go_short_local_call
+    - id_matches: '^go\.function::(?<function>.+)$'
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<type>.+)$'
+    - node: 'go.method::{type}.{method}'
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+    - edge: go_in_package
+    - incoming_edge: go_import_in
+    - id_matches: '^go\.import::[^|]+\|(?<path>(?:[^|]*/)?{variable})$'
+    - node: 'go.function::{path}.{method}'
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_call}, {id_matches: '^go\.\w+::(?!{function}$).+$'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_type}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{variable}\|.+$'}]
+  emits: [{withhold: matched_node}]
+  confidence: inferred
+- rule: short_local_on_local
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: *site}]
+    follow:
+    - edge: go_typed_call_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{variable}$'
+    - edge: go_short_local_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - node: 'go.method::{type}.{method}'
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+    - edge: go_in_package
+    - incoming_edge: go_import_in
+    - id_matches: '^go\.import::[^|]+\|(?<path>(?:[^|]*/)?{variable})$'
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_type}, {id_matches: '^go\.value_type::(?!{type}$).+$'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_call}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{variable}\|.+$'}]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{type}.{method}', types: [go.method]}}}]
+  confidence: inferred
+- rule: short_local_not_package
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: *site}]
+    follow:
+    - edge: go_typed_call_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{variable}$'
+    - edge: go_short_local_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - node: 'go.method::{type}.{method}'
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+    - edge: go_in_package
+    - incoming_edge: go_import_in
+    - id_matches: '^go\.import::[^|]+\|(?<path>(?:[^|]*/)?{variable})$'
+    - node: 'go.function::{path}.{method}'
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_type}, {id_matches: '^go\.value_type::(?!{type}$).+$'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {edge: go_short_local_call}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{variable}\|.+$'}]
+  emits: [{withhold: matched_node}]
+  confidence: inferred
+- rule: local_on_local
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: *site}]
+    follow:
+    - edge: go_typed_call_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.local::[^|]+\|{variable}\|(?<type>.+)$'
+    - node: 'go.method::{type}.{method}'
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+    - edge: go_in_package
+    - incoming_edge: go_import_in
+    - id_matches: '^go\.import::[^|]+\|(?<path>(?:[^|]*/)?{variable})$'
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{variable}\|(?!{type}$).+$'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{type}.{method}', types: [go.method]}}}]
+  confidence: inferred
+- rule: local_not_package
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: *site}]
+    follow:
+    - edge: go_typed_call_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.local::[^|]+\|{variable}\|(?<type>.+)$'
+    - node: 'go.method::{type}.{method}'
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+    - edge: go_in_package
+    - incoming_edge: go_import_in
+    - id_matches: '^go\.import::[^|]+\|(?<path>(?:[^|]*/)?{variable})$'
+    - node: 'go.function::{path}.{method}'
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{variable}\|(?!{type}$).+$'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}]
+  emits: [{withhold: matched_node}]
+  confidence: inferred

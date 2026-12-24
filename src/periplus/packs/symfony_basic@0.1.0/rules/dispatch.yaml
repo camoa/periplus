@@ -1,0 +1,37 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An event a class method dispatches through the event dispatcher, read as text:
+# $this->eventDispatcher->dispatch(new X(...), X::NAME), $dispatcher->dispatch($event, 'name') or
+# $this->dispatcher->dispatch(new X(...)). The event is the second argument, a class constant X::NAME
+# read through the file's use statements or a quoted name, and with none the class the first
+# argument creates, as events.yaml names an event a listener takes. An edge runs from the method
+# around the call to that event, unresolved when no listener or subscriber in the map names it.
+# Inferred: the call is known by the method's name, dispatch, on a variable or property whose name
+# ends in dispatcher, so a message bus's dispatch() is not read. A framework constant is not
+# turned into its text here, so KernelEvents::REQUEST stays as written; a first argument held in a
+# variable with no second argument, or a name built at run time, gives nothing.
+
+edge_kinds:
+- kind: symfony_dispatches
+  cause: from
+  description: "the method dispatches that event through the event dispatcher, which runs the event's listeners"
+  from: php.method
+  to: symfony.event
+
+rules:
+- rule: dispatches_event
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '\$(?:this\s*->\s*)?(?i:\w*dispatcher)\s*->\s*dispatch\s*\(\s*(?:new\s+(?<evcls>\\?[A-Za-z_][\w\\]*)\s*(?:\((?:[^()]|\([^()]*\))*\))?|\$\w+)\s*(?:,\s*(?<key>\\?[A-Za-z_][\w\\]*::[A-Za-z_]\w*|''[^''\\]+''|"[^"\\]+"))?\s*\)'
+  values:
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    owner: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    fn: {from: {enclosing: sf_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    ev: {template: '{key}§{evcls}', normalize: [{replace: '^§', with: ''}, {replace: '§[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+  id: {template: '{ns}\{owner}::{fn}', normalize: [{replace: '^\\', with: ''}]}
+  emits:
+  - edge: {kind: symfony_dispatches, from: this_node, to: {template: '{ev}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', types: [symfony.event], on_miss: unresolved}}
+  confidence: inferred

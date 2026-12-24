@@ -6,8 +6,14 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # unresolved where no file defines it. A path operation that gives no response_model= takes the
 # model its endpoint's return annotation names, -> X, when X is a model. A parameter of the
 # endpoint annotated by a model, item: ItemCreate, gives fastapi_request_body: FastAPI reads a
-# model parameter from the request body.
+# model parameter from the request body. A parameter whose default is Depends(...) or
+# Security(...) is a resolved dependency, not a body, and gives no request body edge.
 node_types:
+
+- name: fastapi.dependency_type
+  description: "internal: the annotation of a parameter whose default is Depends() or Security(), as written"
+  id_namespace: fastapi.dependency_type
+  internal: true
 
 - name: fastapi.model_ref
   description: "internal: the response_model= of a path operation decorator as written, <path>|<model>"
@@ -28,6 +34,12 @@ edge_kinds:
   from: fastapi.route
   to: py.class
 
+- kind: fastapi_names_dependency_type
+  cause: from
+  description: "internal step: the function takes a parameter of that annotation whose default is Depends() or Security()"
+  from: py.name
+  to: fastapi.dependency_type
+
 - kind: fastapi_names_response_model
   cause: from
   description: "internal step: the endpoint's decorator names the response model written so"
@@ -44,10 +56,74 @@ rules:
     name_child: function
     filetype: python
     where:
-    - {within: [decorator]}
-    - {not_within: [argument_list]}
-    - {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?:get|post|put|delete|patch|options|head|trace|api_route)'}}
+    - &in_decorator {within: [decorator]}
+    - &outermost {not_within: [argument_list]}
+    - &operation {name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?:get|post|put|delete|patch|options|head|trace|api_route)'}}
     - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''].*\bresponse_model\s*=\s*(?:(?:typing\.)?(?:list|List|Sequence|set|Set|Optional)\[\s*)?(?!None\b)(?<model>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*).*'}}
+  emits: [{edge: {kind: fastapi_names_response_model, from: enclosing_declaration, to: {template: '{path}|{model}', types: [fastapi.model_ref]}}}]
+  confidence: declared
+
+# response_model=Page[X], a generic model of a model: X too.
+- rule: response_model_generic_argument
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - *in_decorator
+    - *outermost
+    - *operation
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''].*\bresponse_model\s*=\s*(?!(?:typing\.)?(?:list|List|Sequence|set|Set|Optional|dict|Dict|tuple|Tuple|Union)\[)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\[\s*(?!(?:None|str|int|float|bool|bytes|Any)\b)(?<model>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*).*'}}
+  emits: [{edge: {kind: fastapi_names_response_model, from: enclosing_declaration, to: {template: '{path}|{model}', types: [fastapi.model_ref]}}}]
+  confidence: declared
+
+# response_model=A | B | ...: member 2 of the union too.
+- rule: response_model_union_2
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - *in_decorator
+    - *outermost
+    - *operation
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''].*\bresponse_model\s*=\s*(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*\|\s*){1}(?!None\b)(?<model>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*).*'}}
+  emits: [{edge: {kind: fastapi_names_response_model, from: enclosing_declaration, to: {template: '{path}|{model}', types: [fastapi.model_ref]}}}]
+  confidence: declared
+
+# response_model=A | B | ...: member 3 of the union too.
+- rule: response_model_union_3
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - *in_decorator
+    - *outermost
+    - *operation
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''].*\bresponse_model\s*=\s*(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*\|\s*){2}(?!None\b)(?<model>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*).*'}}
+  emits: [{edge: {kind: fastapi_names_response_model, from: enclosing_declaration, to: {template: '{path}|{model}', types: [fastapi.model_ref]}}}]
+  confidence: declared
+
+# response_model=A | B | ...: member 4 of the union too.
+- rule: response_model_union_4
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - *in_decorator
+    - *outermost
+    - *operation
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''].*\bresponse_model\s*=\s*(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*\|\s*){3}(?!None\b)(?<model>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*).*'}}
   emits: [{edge: {kind: fastapi_names_response_model, from: enclosing_declaration, to: {template: '{path}|{model}', types: [fastapi.model_ref]}}}]
   confidence: declared
 
@@ -68,6 +144,8 @@ rules:
     - {node: 'py.binding::{mod}:{head}'}
     - {edge: py_binds}
     - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
   emits: [{edge: {kind: fastapi_response_model, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class], on_miss: unresolved}}}]
   confidence: inferred
 
@@ -112,11 +190,24 @@ rules:
   emits: [{edge: {kind: fastapi_response_model, from: matched_node, to: this_node}}]
   confidence: inferred
 
+- rule: dependency_parameter_type
+  reads: file
+  in: [python_source]
+  match:
+    reference: typed_default_parameter
+    name_child: type
+    filetype: python
+    where:
+    - {name_matches: {child: type, pattern: '(?s)(?:(?:typing\.)?Optional\[\s*)?(?<tname>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:\]|\|\s*None)?'}}
+    - {name_matches: {child: value, pattern: '(?s)(?:fastapi\.)?(?:params\.|param_functions\.)?(?:Depends|Security)\(.*'}}
+  emits: [{edge: {kind: fastapi_names_dependency_type, from: enclosing_declaration, to: {template: '{tname}', types: [fastapi.dependency_type]}}}]
+  confidence: declared
+
 - rule: request_body
   reads: map
   match:
     node_type: py.class
-    where: [*class]
+    where: [*class, {id_matches: '^py\.class::(?:.+\.)?(?<cname>[A-Za-z_]\w*)$'}]
     follow:
     - *climb
     - *base_edge
@@ -124,6 +215,9 @@ rules:
     - *model_class
     - {incoming_edge: py_parameter_type}
     - {place: edge}
+    - {id_matches: '^py::(?<fn>.+)$'}
     - {incoming_edge: fastapi_operation_to}
+    unless_matched:
+    - [{node: 'py::{fn}'}, {edge: fastapi_names_dependency_type}, {id_matches: '^fastapi\.dependency_type::(?:.+\.)?{cname}$'}]
   emits: [{edge: {kind: fastapi_request_body, from: matched_node, to: this_node}}]
   confidence: inferred

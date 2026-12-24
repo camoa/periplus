@@ -1,0 +1,70 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# What it maps, and what it does not map yet.
+# The basic Wagtail pack maps, beside django_basic's models, URL patterns and templates:
+# - each page class, one that descends from Wagtail's Page, AbstractForm, AbstractEmailForm or
+#   RoutablePage, as a wagtail.page, through the boundary block below;
+# - the template a page class renders: the one its template attribute names, declared, else the
+#   one Wagtail derives from the app label and the class name, <app_label>/<class_name>.html with
+#   the name in snake case, as blog/blog_page.html for BlogPage in blog/models.py, inferred, when
+#   a templates folder holds it, and for a form page its landing template, the same name with
+#   _landing before .html (rules/pages.yaml);
+# - the template a block's Meta names, template = 'blocks/x.html', from the block class
+#   (rules/pages.yaml).
+#
+# Not mapped yet:
+# - A page class whose module is not an app's models module or a module of its models package
+#   gets no derived template, and a page whose app sets an app label other than its package's
+#   last segment gets the wrong one; a derived template no templates folder holds gives no edge.
+# - ajax_template, get_template() and get_preview_template() overrides, a template held in a
+#   variable, and the templates of a page's routes on RoutablePageMixin.
+# - Wagtail's own modules, classes and functions other than the page bases below end unresolved:
+#   the pack lists no further boundary. StreamField blocks, snippets, hooks, settings, the API
+#   router and the admin views it registers are not read.
+#
+# Settings to know:
+# - The pack reads every folder django_basic reads, and finds a page's template below any
+#   templates folder.
+
+# A Wagtail site: its page classes and the templates they render, on top of django_basic.
+pack: wagtail_basic
+version: 0.1.0
+depends: [django_basic]
+
+# Detected by a requirements file or pyproject.toml that names wagtail, or a settings module that
+# installs it.
+detect:
+  any_of:
+    - path: requirements.txt
+      contains: wagtail
+    - path: pyproject.toml
+      contains: wagtail
+    - path: "*/settings.py"
+      contains: '"wagtail'
+    - path: "*/settings/*.py"
+      contains: '"wagtail'
+
+tables:
+  # The page bases of Wagtail 8.2, by the dotted names an import reaches them under; a page class
+  # descends from one, directly or through mapped classes.
+  wagtail_page_bases:
+    wagtail.models.Page: Page
+    wagtail.models.pages.Page: Page
+    wagtail.core.models.Page: Page
+    wagtail.contrib.forms.models.AbstractForm: AbstractForm
+    wagtail.contrib.forms.models.AbstractEmailForm: AbstractEmailForm
+    wagtail.contrib.routable_page.models.RoutablePage: RoutablePage
+
+# Wagtail's page bases, the map never reads. A class of the project that descends from one is a
+# wagtail.page; wagtail.core.models is the name before Wagtail 3.
+boundary:
+  wagtail_pages:
+    type: py.external
+    ancestry: [py_inherits]
+    names:
+      wagtail.contrib.forms.models.AbstractEmailForm: wagtail.page
+      wagtail.contrib.forms.models.AbstractForm: wagtail.page
+      wagtail.contrib.routable_page.models.RoutablePage: wagtail.page
+      wagtail.core.models.Page: wagtail.page
+      wagtail.models.Page: wagtail.page
+      wagtail.models.pages.Page: wagtail.page

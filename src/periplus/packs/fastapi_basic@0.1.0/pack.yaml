@@ -3,34 +3,47 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # What it maps, and what it does not map yet.
 # The basic FastAPI pack maps, beside python_basic's modules, classes, functions and calls:
 # - each application, app = FastAPI(...), and router, router = APIRouter(...), in a module or in a
-#   function, with a router's prefix= and tags= (rules/app.yaml);
+#   function, with a router's prefix= and tags=, and a parameter annotated FastAPI or APIRouter,
+#   joined by fastapi_passed_as to the object a call passes as the first argument, f(app), and
+#   from an application to its lifespan function's parameter (rules/app.yaml);
+# - a method called on such an object in a function, app.add_middleware(), as a py_calls edge to
+#   FastAPI's or APIRouter's method (rules/scaffold_calls.yaml); a path operation decorator on a
+#   nested endpoint counts as the endpoint's call, as python_basic counts every decorator's call;
 # - each path operation, @x.get(), .post(), .put(), .delete(), .patch(), .options(), .head(),
 #   .trace() or .api_route() on a function, at module level or nested in a factory, and
 #   @x.websocket() and @x.websocket_route(), with its path and methods, joined to the endpoint
-#   function and to the application or router the object before the dot holds (rules/routes.yaml);
+#   function and to the application or router the object before the dot holds, on the empty path
+#   @router.get("") too, two verbs stacked on one path giving one methods value (rules/routes.yaml);
 #   and x.add_api_route(), add_route(), add_api_websocket_route() and add_websocket_route() calls
 #   (rules/route_calls.yaml);
 # - each include_router(), from the application or router to the router it includes, with its
 #   prefix= (rules/includes.yaml), and the full path a client calls, where every prefix on the way
-#   is a string (rules/paths.yaml);
+#   is a string, from an application outside test modules (rules/paths.yaml);
+# - each x.mount('/path', ...) as a fastapi.mount joined to its application, and a mount,
+#   add_api_route() or include_router() whose path or router is computed, marked as decided at
+#   run time (rules/mounts.yaml); security scheme variables, as api_key = APIKeyHeader(...)
+#   (rules/security.yaml);
 # - dependencies: Depends() and Security() in parameters, as a default or in Annotated[], in a
 #   decorator's dependencies=[...], in a module-level FastAPI() or APIRouter() call, Depends() with
-#   no argument naming the annotated class, and a module-level Annotated alias, each joined to the
-#   function, class or variable it names, and through an alias to each function that uses it
-#   (rules/dependencies.yaml);
-# - response_model=, and a return annotation that names a model, and request bodies, an endpoint
-#   parameter annotated by a model (rules/models.yaml); models, settings classes, middleware
+#   no argument naming the annotated class, Depends(factory(x)) naming the factory, and a
+#   module-level Annotated alias, each joined to the function, class or variable it names, and
+#   through an alias to each function that uses it (rules/dependencies.yaml);
+# - response_model=, its generic argument and up to four members of a union, and a return
+#   annotation that names a model, and request bodies, an endpoint parameter annotated by a model
+#   whose default is not Depends() or Security() (rules/models.yaml); models, settings classes, middleware
 #   classes and custom route classes typed by the base they descend from (rules/classes.yaml);
 # - exception handlers, middleware functions and startup and shutdown handlers by decorator, by
 #   keyword (lifespan=, on_startup=, on_shutdown=) and by call (add_exception_handler(),
 #   add_event_handler()), each joined to its application or router or to the code that registers
-#   it, an exception handler to the exception class it handles (rules/handlers.yaml);
+#   it, an exception handler to the exception class it handles, a builtin one at builtins.<name>,
+#   and lifespan= of a FastAPI() call a function assigns (rules/handlers.yaml);
 # - add_middleware() and FastAPI(middleware=[Middleware(...)]) to the middleware class
 #   (rules/middleware.yaml); background_tasks.add_task(f) to f (rules/background.yaml);
-# - templates below every templates folder, with their {% extends %} and {% include %}, and the
-#   templates TemplateResponse() and get_template() name (rules/templates.yaml).
-# A name of FastAPI or Starlette ends at a boundary node; a library's name, as sqlmodel.select,
-# ends unresolved.
+# - templates below every templates folder, .vue and .js files there too, with their {% extends %} and
+#   {% include %}, and the templates TemplateResponse() and get_template() name, on a name or on
+#   what a call gives (rules/templates.yaml).
+# A name of FastAPI, Starlette or Pydantic ends at a boundary node, with the methods of FastAPI,
+# APIRouter and BaseModel; a library's name, as sqlmodel.select, ends unresolved.
 #
 # Not mapped yet:
 # - A path, a template or a prefix that is not a string literal gives no node or no full path; a
@@ -40,8 +53,15 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   path operation decorators are all read.
 # - An application or router held in a class attribute, or created by a helper that returns it,
 #   gives no route_on or includes edge. include_router() and add_middleware() join only an object
-#   the calling module or function assigns. dependencies=[...] of include_router(), and keywords
-#   of a FastAPI() or APIRouter() call written inside a function, are not read.
+#   the calling module or function assigns or takes as an annotated parameter. A parameter is
+#   joined to the caller's object only as the first positional argument of a module-level
+#   function, and not through a closure. dependencies=[...] of include_router(), and keywords of a
+#   FastAPI() or APIRouter() call written inside a function but lifespan= and a string prefix=,
+#   are not read: a reference rule takes no split, so on_startup=[...] there is not read.
+# - An application in a test module, by its dotted name (tests, test, test_*, *_test, conftest),
+#   gives a full path only to routes a test module declares. A third verb decorator stacked on
+#   one path is not read into the methods. Path operations of one endpoint and one path on two
+#   routers are one route node, whose full path lists each value.
 # - An Annotated alias written over several lines, a dependency inside a subscript other than
 #   Annotated, and a parameter annotation python_basic does not read, as list[Item] or a string,
 #   give no dependency or request body edge. A request body named only by Body(), Form() or File()
@@ -49,9 +69,12 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # - add_api_route() and its kin join only an endpoint the module itself defines; methods= is read
 #   only on the call's first line. exception_handlers={...} of FastAPI() is not read, and a handler
 #   add_exception_handler() registers gets no fastapi_handles mark.
-# - app.mount(), app.frontend(), generate_unique_id_function=, response_class= and
-#   dependency_overrides give no edge; a template rendered with Jinja directly, outside a
-#   templates folder, gives no template node.
+# - A mount's application, app.frontend(), generate_unique_id_function=, response_class= and
+#   dependency_overrides give no edge; the endpoint of an add_api_route() with a computed path is
+#   not joined; a template rendered with Jinja directly, outside a templates folder, gives no
+#   template node. A .vue file below a templates folder is read as a Jinja template.
+# - A security scheme is typed only when held by a module variable assigned the class itself, not
+#   a subclass of it.
 # - add_task() is read by its method name, on any object.
 #
 # Settings to know:
@@ -144,6 +167,17 @@ files:
       reader: text
       path_values: *template_path
       sections: *template_sections
+    # A .vue file below a templates folder, which a Jinja template includes and Jinja renders.
+    vue:
+      endings: [vue]
+      reader: text
+      path_values: *template_path
+      sections: *template_sections
+    # A .js file below a templates folder, which TemplateResponse() renders as any other template.
+    fastapi_js_template:
+      endings: [js]
+      reader: text
+      path_values: *template_path
 
 tables:
   # The HTTP method each path operation decorator of FastAPI and APIRouter answers.
@@ -154,8 +188,10 @@ tables:
 # at the package that re-exports each and at the module that defines it, as fastapi.Depends and
 # fastapi.param_functions.Depends. Read from the source of FastAPI 0.168: the names
 # fastapi/__init__.py exports, and the public names of its public modules, the internal helpers of
-# fastapi.dependencies.utils, fastapi.routing and fastapi.openapi.utils left out. A class of the
-# application that descends from APIRoute is a custom route class.
+# fastapi.dependencies.utils, fastapi.routing and fastapi.openapi.utils left out, and the public
+# methods of FastAPI and APIRouter with those of Starlette and Router they inherit, as
+# fastapi.APIRouter.get and fastapi.FastAPI.add_middleware. A class of the application that
+# descends from APIRoute is a custom route class.
 boundary:
   fastapi:
     type: py.external
@@ -163,11 +199,74 @@ boundary:
     names:
       fastapi: ~
       fastapi.APIRouter: ~
+      fastapi.APIRouter.__init__: ~
+      fastapi.APIRouter.add_api_route: ~
+      fastapi.APIRouter.add_api_websocket_route: ~
+      fastapi.APIRouter.add_event_handler: ~
+      fastapi.APIRouter.add_route: ~
+      fastapi.APIRouter.add_websocket_route: ~
+      fastapi.APIRouter.api_route: ~
+      fastapi.APIRouter.app: ~
+      fastapi.APIRouter.delete: ~
+      fastapi.APIRouter.frontend: ~
+      fastapi.APIRouter.get: ~
+      fastapi.APIRouter.handle: ~
+      fastapi.APIRouter.head: ~
+      fastapi.APIRouter.host: ~
+      fastapi.APIRouter.include_router: ~
+      fastapi.APIRouter.lifespan: ~
+      fastapi.APIRouter.matches: ~
+      fastapi.APIRouter.mount: ~
+      fastapi.APIRouter.not_found: ~
+      fastapi.APIRouter.on_event: ~
+      fastapi.APIRouter.options: ~
+      fastapi.APIRouter.patch: ~
+      fastapi.APIRouter.post: ~
+      fastapi.APIRouter.put: ~
+      fastapi.APIRouter.route: ~
+      fastapi.APIRouter.shutdown: ~
+      fastapi.APIRouter.startup: ~
+      fastapi.APIRouter.trace: ~
+      fastapi.APIRouter.url_path_for: ~
+      fastapi.APIRouter.websocket: ~
+      fastapi.APIRouter.websocket_route: ~
       fastapi.BackgroundTasks: ~
       fastapi.Body: ~
       fastapi.Cookie: ~
       fastapi.Depends: ~
       fastapi.FastAPI: ~
+      fastapi.FastAPI.__init__: ~
+      fastapi.FastAPI.add_api_route: ~
+      fastapi.FastAPI.add_api_websocket_route: ~
+      fastapi.FastAPI.add_event_handler: ~
+      fastapi.FastAPI.add_exception_handler: ~
+      fastapi.FastAPI.add_middleware: ~
+      fastapi.FastAPI.add_route: ~
+      fastapi.FastAPI.add_websocket_route: ~
+      fastapi.FastAPI.api_route: ~
+      fastapi.FastAPI.build_middleware_stack: ~
+      fastapi.FastAPI.delete: ~
+      fastapi.FastAPI.exception_handler: ~
+      fastapi.FastAPI.frontend: ~
+      fastapi.FastAPI.get: ~
+      fastapi.FastAPI.head: ~
+      fastapi.FastAPI.host: ~
+      fastapi.FastAPI.include_router: ~
+      fastapi.FastAPI.middleware: ~
+      fastapi.FastAPI.mount: ~
+      fastapi.FastAPI.on_event: ~
+      fastapi.FastAPI.openapi: ~
+      fastapi.FastAPI.options: ~
+      fastapi.FastAPI.patch: ~
+      fastapi.FastAPI.post: ~
+      fastapi.FastAPI.put: ~
+      fastapi.FastAPI.route: ~
+      fastapi.FastAPI.routes: ~
+      fastapi.FastAPI.setup: ~
+      fastapi.FastAPI.trace: ~
+      fastapi.FastAPI.url_path_for: ~
+      fastapi.FastAPI.websocket: ~
+      fastapi.FastAPI.websocket_route: ~
       fastapi.File: ~
       fastapi.Form: ~
       fastapi.HTTPException: ~
@@ -183,6 +282,38 @@ boundary:
       fastapi.WebSocketException: ~
       fastapi.applications: ~
       fastapi.applications.FastAPI: ~
+      fastapi.applications.FastAPI.__init__: ~
+      fastapi.applications.FastAPI.add_api_route: ~
+      fastapi.applications.FastAPI.add_api_websocket_route: ~
+      fastapi.applications.FastAPI.add_event_handler: ~
+      fastapi.applications.FastAPI.add_exception_handler: ~
+      fastapi.applications.FastAPI.add_middleware: ~
+      fastapi.applications.FastAPI.add_route: ~
+      fastapi.applications.FastAPI.add_websocket_route: ~
+      fastapi.applications.FastAPI.api_route: ~
+      fastapi.applications.FastAPI.build_middleware_stack: ~
+      fastapi.applications.FastAPI.delete: ~
+      fastapi.applications.FastAPI.exception_handler: ~
+      fastapi.applications.FastAPI.frontend: ~
+      fastapi.applications.FastAPI.get: ~
+      fastapi.applications.FastAPI.head: ~
+      fastapi.applications.FastAPI.host: ~
+      fastapi.applications.FastAPI.include_router: ~
+      fastapi.applications.FastAPI.middleware: ~
+      fastapi.applications.FastAPI.mount: ~
+      fastapi.applications.FastAPI.on_event: ~
+      fastapi.applications.FastAPI.openapi: ~
+      fastapi.applications.FastAPI.options: ~
+      fastapi.applications.FastAPI.patch: ~
+      fastapi.applications.FastAPI.post: ~
+      fastapi.applications.FastAPI.put: ~
+      fastapi.applications.FastAPI.route: ~
+      fastapi.applications.FastAPI.routes: ~
+      fastapi.applications.FastAPI.setup: ~
+      fastapi.applications.FastAPI.trace: ~
+      fastapi.applications.FastAPI.url_path_for: ~
+      fastapi.applications.FastAPI.websocket: ~
+      fastapi.applications.FastAPI.websocket_route: ~
       fastapi.background: ~
       fastapi.background.BackgroundTasks: ~
       fastapi.cli: ~
@@ -328,6 +459,37 @@ boundary:
       fastapi.routing: ~
       fastapi.routing.APIRoute: fastapi.route_class
       fastapi.routing.APIRouter: ~
+      fastapi.routing.APIRouter.__init__: ~
+      fastapi.routing.APIRouter.add_api_route: ~
+      fastapi.routing.APIRouter.add_api_websocket_route: ~
+      fastapi.routing.APIRouter.add_event_handler: ~
+      fastapi.routing.APIRouter.add_route: ~
+      fastapi.routing.APIRouter.add_websocket_route: ~
+      fastapi.routing.APIRouter.api_route: ~
+      fastapi.routing.APIRouter.app: ~
+      fastapi.routing.APIRouter.delete: ~
+      fastapi.routing.APIRouter.frontend: ~
+      fastapi.routing.APIRouter.get: ~
+      fastapi.routing.APIRouter.handle: ~
+      fastapi.routing.APIRouter.head: ~
+      fastapi.routing.APIRouter.host: ~
+      fastapi.routing.APIRouter.include_router: ~
+      fastapi.routing.APIRouter.lifespan: ~
+      fastapi.routing.APIRouter.matches: ~
+      fastapi.routing.APIRouter.mount: ~
+      fastapi.routing.APIRouter.not_found: ~
+      fastapi.routing.APIRouter.on_event: ~
+      fastapi.routing.APIRouter.options: ~
+      fastapi.routing.APIRouter.patch: ~
+      fastapi.routing.APIRouter.post: ~
+      fastapi.routing.APIRouter.put: ~
+      fastapi.routing.APIRouter.route: ~
+      fastapi.routing.APIRouter.shutdown: ~
+      fastapi.routing.APIRouter.startup: ~
+      fastapi.routing.APIRouter.trace: ~
+      fastapi.routing.APIRouter.url_path_for: ~
+      fastapi.routing.APIRouter.websocket: ~
+      fastapi.routing.APIRouter.websocket_route: ~
       fastapi.routing.APIWebSocketRoute: ~
       fastapi.routing.Mount: ~
       fastapi.routing.RouteContext: ~
@@ -378,9 +540,20 @@ boundary:
       fastapi.sse.format_sse_event: ~
       fastapi.staticfiles: ~
       fastapi.staticfiles.StaticFiles: ~
+      fastapi.staticfiles.StaticFiles.__init__: ~
+      fastapi.staticfiles.StaticFiles.check_config: ~
+      fastapi.staticfiles.StaticFiles.file_response: ~
+      fastapi.staticfiles.StaticFiles.get_directories: ~
+      fastapi.staticfiles.StaticFiles.get_path: ~
+      fastapi.staticfiles.StaticFiles.get_response: ~
+      fastapi.staticfiles.StaticFiles.is_not_modified: ~
+      fastapi.staticfiles.StaticFiles.lookup_path: ~
       fastapi.status: ~
       fastapi.templating: ~
       fastapi.templating.Jinja2Templates: ~
+      fastapi.templating.Jinja2Templates.TemplateResponse: ~
+      fastapi.templating.Jinja2Templates.__init__: ~
+      fastapi.templating.Jinja2Templates.get_template: ~
       fastapi.testclient: ~
       fastapi.testclient.TestClient: ~
       fastapi.types: ~
@@ -390,7 +563,9 @@ boundary:
       fastapi.websockets.WebSocketDisconnect: ~
       fastapi.websockets.WebSocketState: ~
   # Starlette, which FastAPI is built on and re-exports: the names FastAPI's own source imports
-  # from it, which an application imports from starlette directly too. A class that descends from
+  # from it, which an application imports from starlette directly too, with starlette.types, the
+  # session middleware, the routing helpers and the methods of BaseHTTPMiddleware, StaticFiles and
+  # Jinja2Templates, read from the source of Starlette 0.46. A class that descends from
   # BaseHTTPMiddleware is a middleware class.
   starlette:
     type: py.external
@@ -421,6 +596,8 @@ boundary:
       starlette.middleware.Middleware: ~
       starlette.middleware.base: ~
       starlette.middleware.base.BaseHTTPMiddleware: fastapi.middleware_class
+      starlette.middleware.base.BaseHTTPMiddleware.__init__: ~
+      starlette.middleware.base.BaseHTTPMiddleware.dispatch: ~
       starlette.middleware.cors: ~
       starlette.middleware.cors.CORSMiddleware: ~
       starlette.middleware.errors: ~
@@ -431,6 +608,8 @@ boundary:
       starlette.middleware.gzip.GZipMiddleware: ~
       starlette.middleware.httpsredirect: ~
       starlette.middleware.httpsredirect.HTTPSRedirectMiddleware: ~
+      starlette.middleware.sessions: ~
+      starlette.middleware.sessions.SessionMiddleware: ~
       starlette.middleware.trustedhost: ~
       starlette.middleware.trustedhost.TrustedHostMiddleware: ~
       starlette.middleware.wsgi: ~
@@ -448,15 +627,46 @@ boundary:
       starlette.responses.StreamingResponse: ~
       starlette.routing: ~
       starlette.routing.BaseRoute: ~
+      starlette.routing.Host: ~
+      starlette.routing.Match: ~
       starlette.routing.Mount: ~
+      starlette.routing.NoMatchFound: ~
+      starlette.routing.Route: ~
+      starlette.routing.Router: ~
+      starlette.routing.WebSocketRoute: ~
+      starlette.routing.compile_path: ~
       starlette.staticfiles: ~
+      starlette.staticfiles.PathLike: ~
       starlette.staticfiles.StaticFiles: ~
+      starlette.staticfiles.StaticFiles.__init__: ~
+      starlette.staticfiles.StaticFiles.check_config: ~
+      starlette.staticfiles.StaticFiles.file_response: ~
+      starlette.staticfiles.StaticFiles.get_directories: ~
+      starlette.staticfiles.StaticFiles.get_path: ~
+      starlette.staticfiles.StaticFiles.get_response: ~
+      starlette.staticfiles.StaticFiles.is_not_modified: ~
+      starlette.staticfiles.StaticFiles.lookup_path: ~
       starlette.status: ~
       starlette.templating: ~
       starlette.templating.Jinja2Templates: ~
+      starlette.templating.Jinja2Templates.TemplateResponse: ~
+      starlette.templating.Jinja2Templates.__init__: ~
+      starlette.templating.Jinja2Templates.get_template: ~
       starlette.testclient: ~
       starlette.testclient.TestClient: ~
       starlette.types: ~
+      starlette.types.ASGIApp: ~
+      starlette.types.AppType: ~
+      starlette.types.ExceptionHandler: ~
+      starlette.types.HTTPExceptionHandler: ~
+      starlette.types.Lifespan: ~
+      starlette.types.Message: ~
+      starlette.types.Receive: ~
+      starlette.types.Scope: ~
+      starlette.types.Send: ~
+      starlette.types.StatefulLifespan: ~
+      starlette.types.StatelessLifespan: ~
+      starlette.types.WebSocketExceptionHandler: ~
       starlette.websockets: ~
       starlette.websockets.WebSocket: ~
       starlette.websockets.WebSocketDisconnect: ~
@@ -474,3 +684,318 @@ boundary:
       pydantic.main.BaseModel: fastapi.model
       sqlmodel.SQLModel: fastapi.model
       pydantic_settings.BaseSettings: fastapi.settings
+  # Pydantic and pydantic-settings, which request bodies, responses and settings are written with:
+  # the names pydantic, pydantic.types and pydantic_settings export, read from the source of
+  # Pydantic 2.11 and pydantic-settings 2.9, and the public methods of BaseModel, BaseSettings and
+  # TypeAdapter, as pydantic.Field and pydantic.BaseModel.model_dump.
+  pydantic:
+    type: py.external
+    ancestry: [py_inherits]
+    names:
+      pydantic: ~
+      pydantic.AfterValidator: ~
+      pydantic.AliasChoices: ~
+      pydantic.AliasGenerator: ~
+      pydantic.AliasPath: ~
+      pydantic.AllowInfNan: ~
+      pydantic.AmqpDsn: ~
+      pydantic.AnyHttpUrl: ~
+      pydantic.AnyUrl: ~
+      pydantic.AnyWebsocketUrl: ~
+      pydantic.AwareDatetime: ~
+      pydantic.Base64Bytes: ~
+      pydantic.Base64Encoder: ~
+      pydantic.Base64Str: ~
+      pydantic.Base64UrlBytes: ~
+      pydantic.Base64UrlStr: ~
+      pydantic.BaseConfig: ~
+      pydantic.BaseModel.__init__: ~
+      pydantic.BaseModel.construct: ~
+      pydantic.BaseModel.copy: ~
+      pydantic.BaseModel.dict: ~
+      pydantic.BaseModel.from_orm: ~
+      pydantic.BaseModel.json: ~
+      pydantic.BaseModel.model_computed_fields: ~
+      pydantic.BaseModel.model_construct: ~
+      pydantic.BaseModel.model_copy: ~
+      pydantic.BaseModel.model_dump: ~
+      pydantic.BaseModel.model_dump_json: ~
+      pydantic.BaseModel.model_extra: ~
+      pydantic.BaseModel.model_fields: ~
+      pydantic.BaseModel.model_fields_set: ~
+      pydantic.BaseModel.model_json_schema: ~
+      pydantic.BaseModel.model_parametrized_name: ~
+      pydantic.BaseModel.model_post_init: ~
+      pydantic.BaseModel.model_rebuild: ~
+      pydantic.BaseModel.model_validate: ~
+      pydantic.BaseModel.model_validate_json: ~
+      pydantic.BaseModel.model_validate_strings: ~
+      pydantic.BaseModel.parse_file: ~
+      pydantic.BaseModel.parse_obj: ~
+      pydantic.BaseModel.parse_raw: ~
+      pydantic.BaseModel.schema: ~
+      pydantic.BaseModel.schema_json: ~
+      pydantic.BaseModel.update_forward_refs: ~
+      pydantic.BaseModel.validate: ~
+      pydantic.BeforeValidator: ~
+      pydantic.ByteSize: ~
+      pydantic.ClickHouseDsn: ~
+      pydantic.CockroachDsn: ~
+      pydantic.ConfigDict: ~
+      pydantic.DirectoryPath: ~
+      pydantic.Discriminator: ~
+      pydantic.EmailStr: ~
+      pydantic.EncodedBytes: ~
+      pydantic.EncodedStr: ~
+      pydantic.EncoderProtocol: ~
+      pydantic.Extra: ~
+      pydantic.FailFast: ~
+      pydantic.Field: ~
+      pydantic.FieldSerializationInfo: ~
+      pydantic.FilePath: ~
+      pydantic.FileUrl: ~
+      pydantic.FiniteFloat: ~
+      pydantic.FtpUrl: ~
+      pydantic.FutureDate: ~
+      pydantic.FutureDatetime: ~
+      pydantic.GetCoreSchemaHandler: ~
+      pydantic.GetJsonSchemaHandler: ~
+      pydantic.GetPydanticSchema: ~
+      pydantic.HttpUrl: ~
+      pydantic.IPvAnyAddress: ~
+      pydantic.IPvAnyInterface: ~
+      pydantic.IPvAnyNetwork: ~
+      pydantic.ImportString: ~
+      pydantic.InstanceOf: ~
+      pydantic.Json: ~
+      pydantic.JsonValue: ~
+      pydantic.KafkaDsn: ~
+      pydantic.MariaDBDsn: ~
+      pydantic.ModelWrapValidatorHandler: ~
+      pydantic.MongoDsn: ~
+      pydantic.MySQLDsn: ~
+      pydantic.NaiveDatetime: ~
+      pydantic.NameEmail: ~
+      pydantic.NatsDsn: ~
+      pydantic.NegativeFloat: ~
+      pydantic.NegativeInt: ~
+      pydantic.NewPath: ~
+      pydantic.NonNegativeFloat: ~
+      pydantic.NonNegativeInt: ~
+      pydantic.NonPositiveFloat: ~
+      pydantic.NonPositiveInt: ~
+      pydantic.OnErrorOmit: ~
+      pydantic.PastDate: ~
+      pydantic.PastDatetime: ~
+      pydantic.PaymentCardNumber: ~
+      pydantic.PlainSerializer: ~
+      pydantic.PlainValidator: ~
+      pydantic.PositiveFloat: ~
+      pydantic.PositiveInt: ~
+      pydantic.PostgresDsn: ~
+      pydantic.PrivateAttr: ~
+      pydantic.PydanticDeprecatedSince20: ~
+      pydantic.PydanticDeprecatedSince210: ~
+      pydantic.PydanticDeprecatedSince211: ~
+      pydantic.PydanticDeprecatedSince26: ~
+      pydantic.PydanticDeprecatedSince29: ~
+      pydantic.PydanticDeprecationWarning: ~
+      pydantic.PydanticErrorCodes: ~
+      pydantic.PydanticExperimentalWarning: ~
+      pydantic.PydanticForbiddenQualifier: ~
+      pydantic.PydanticImportError: ~
+      pydantic.PydanticInvalidForJsonSchema: ~
+      pydantic.PydanticSchemaGenerationError: ~
+      pydantic.PydanticUndefinedAnnotation: ~
+      pydantic.PydanticUserError: ~
+      pydantic.RedisDsn: ~
+      pydantic.Secret: ~
+      pydantic.SecretBytes: ~
+      pydantic.SecretStr: ~
+      pydantic.SerializationInfo: ~
+      pydantic.SerializeAsAny: ~
+      pydantic.SerializerFunctionWrapHandler: ~
+      pydantic.SkipValidation: ~
+      pydantic.SnowflakeDsn: ~
+      pydantic.SocketPath: ~
+      pydantic.Strict: ~
+      pydantic.StrictBool: ~
+      pydantic.StrictBytes: ~
+      pydantic.StrictFloat: ~
+      pydantic.StrictInt: ~
+      pydantic.StrictStr: ~
+      pydantic.StringConstraints: ~
+      pydantic.Tag: ~
+      pydantic.TypeAdapter: ~
+      pydantic.TypeAdapter.__init__: ~
+      pydantic.TypeAdapter.dump_json: ~
+      pydantic.TypeAdapter.dump_python: ~
+      pydantic.TypeAdapter.get_default_value: ~
+      pydantic.TypeAdapter.json_schema: ~
+      pydantic.TypeAdapter.json_schemas: ~
+      pydantic.TypeAdapter.rebuild: ~
+      pydantic.TypeAdapter.validate_json: ~
+      pydantic.TypeAdapter.validate_python: ~
+      pydantic.TypeAdapter.validate_strings: ~
+      pydantic.UUID1: ~
+      pydantic.UUID3: ~
+      pydantic.UUID4: ~
+      pydantic.UUID5: ~
+      pydantic.UUID6: ~
+      pydantic.UUID7: ~
+      pydantic.UUID8: ~
+      pydantic.UrlConstraints: ~
+      pydantic.VERSION: ~
+      pydantic.ValidationError: ~
+      pydantic.ValidationInfo: ~
+      pydantic.ValidatorFunctionWrapHandler: ~
+      pydantic.WebsocketUrl: ~
+      pydantic.WithJsonSchema: ~
+      pydantic.WrapSerializer: ~
+      pydantic.WrapValidator: ~
+      pydantic.computed_field: ~
+      pydantic.conbytes: ~
+      pydantic.condate: ~
+      pydantic.condecimal: ~
+      pydantic.confloat: ~
+      pydantic.confrozenset: ~
+      pydantic.conint: ~
+      pydantic.conlist: ~
+      pydantic.conset: ~
+      pydantic.constr: ~
+      pydantic.create_model: ~
+      pydantic.dataclasses: ~
+      pydantic.field_serializer: ~
+      pydantic.field_validator: ~
+      pydantic.model_serializer: ~
+      pydantic.model_validator: ~
+      pydantic.parse_obj_as: ~
+      pydantic.root_validator: ~
+      pydantic.schema_json_of: ~
+      pydantic.schema_of: ~
+      pydantic.types: ~
+      pydantic.types.AllowInfNan: ~
+      pydantic.types.AwareDatetime: ~
+      pydantic.types.Base64Bytes: ~
+      pydantic.types.Base64Encoder: ~
+      pydantic.types.Base64Str: ~
+      pydantic.types.Base64UrlBytes: ~
+      pydantic.types.Base64UrlStr: ~
+      pydantic.types.ByteSize: ~
+      pydantic.types.DirectoryPath: ~
+      pydantic.types.Discriminator: ~
+      pydantic.types.EncodedBytes: ~
+      pydantic.types.EncodedStr: ~
+      pydantic.types.EncoderProtocol: ~
+      pydantic.types.FailFast: ~
+      pydantic.types.FilePath: ~
+      pydantic.types.FiniteFloat: ~
+      pydantic.types.FutureDate: ~
+      pydantic.types.FutureDatetime: ~
+      pydantic.types.GetPydanticSchema: ~
+      pydantic.types.ImportString: ~
+      pydantic.types.Json: ~
+      pydantic.types.JsonValue: ~
+      pydantic.types.NaiveDatetime: ~
+      pydantic.types.NegativeFloat: ~
+      pydantic.types.NegativeInt: ~
+      pydantic.types.NewPath: ~
+      pydantic.types.NonNegativeFloat: ~
+      pydantic.types.NonNegativeInt: ~
+      pydantic.types.NonPositiveFloat: ~
+      pydantic.types.NonPositiveInt: ~
+      pydantic.types.OnErrorOmit: ~
+      pydantic.types.PastDate: ~
+      pydantic.types.PastDatetime: ~
+      pydantic.types.PaymentCardNumber: ~
+      pydantic.types.PositiveFloat: ~
+      pydantic.types.PositiveInt: ~
+      pydantic.types.Secret: ~
+      pydantic.types.SecretBytes: ~
+      pydantic.types.SecretStr: ~
+      pydantic.types.SocketPath: ~
+      pydantic.types.Strict: ~
+      pydantic.types.StrictBool: ~
+      pydantic.types.StrictBytes: ~
+      pydantic.types.StrictFloat: ~
+      pydantic.types.StrictInt: ~
+      pydantic.types.StrictStr: ~
+      pydantic.types.StringConstraints: ~
+      pydantic.types.Tag: ~
+      pydantic.types.UUID1: ~
+      pydantic.types.UUID3: ~
+      pydantic.types.UUID4: ~
+      pydantic.types.UUID5: ~
+      pydantic.types.UUID6: ~
+      pydantic.types.UUID7: ~
+      pydantic.types.UUID8: ~
+      pydantic.types.conbytes: ~
+      pydantic.types.condate: ~
+      pydantic.types.condecimal: ~
+      pydantic.types.confloat: ~
+      pydantic.types.confrozenset: ~
+      pydantic.types.conint: ~
+      pydantic.types.conlist: ~
+      pydantic.types.conset: ~
+      pydantic.types.constr: ~
+      pydantic.validate_call: ~
+      pydantic.validate_email: ~
+      pydantic.validator: ~
+      pydantic.with_config: ~
+      pydantic_settings: ~
+      pydantic_settings.AWSSecretsManagerSettingsSource: ~
+      pydantic_settings.AzureKeyVaultSettingsSource: ~
+      pydantic_settings.BaseSettings.__init__: ~
+      pydantic_settings.BaseSettings.construct: ~
+      pydantic_settings.BaseSettings.copy: ~
+      pydantic_settings.BaseSettings.dict: ~
+      pydantic_settings.BaseSettings.from_orm: ~
+      pydantic_settings.BaseSettings.json: ~
+      pydantic_settings.BaseSettings.model_computed_fields: ~
+      pydantic_settings.BaseSettings.model_construct: ~
+      pydantic_settings.BaseSettings.model_copy: ~
+      pydantic_settings.BaseSettings.model_dump: ~
+      pydantic_settings.BaseSettings.model_dump_json: ~
+      pydantic_settings.BaseSettings.model_extra: ~
+      pydantic_settings.BaseSettings.model_fields: ~
+      pydantic_settings.BaseSettings.model_fields_set: ~
+      pydantic_settings.BaseSettings.model_json_schema: ~
+      pydantic_settings.BaseSettings.model_parametrized_name: ~
+      pydantic_settings.BaseSettings.model_post_init: ~
+      pydantic_settings.BaseSettings.model_rebuild: ~
+      pydantic_settings.BaseSettings.model_validate: ~
+      pydantic_settings.BaseSettings.model_validate_json: ~
+      pydantic_settings.BaseSettings.model_validate_strings: ~
+      pydantic_settings.BaseSettings.parse_file: ~
+      pydantic_settings.BaseSettings.parse_obj: ~
+      pydantic_settings.BaseSettings.parse_raw: ~
+      pydantic_settings.BaseSettings.schema: ~
+      pydantic_settings.BaseSettings.schema_json: ~
+      pydantic_settings.BaseSettings.settings_customise_sources: ~
+      pydantic_settings.BaseSettings.update_forward_refs: ~
+      pydantic_settings.BaseSettings.validate: ~
+      pydantic_settings.CLI_SUPPRESS: ~
+      pydantic_settings.CliApp: ~
+      pydantic_settings.CliExplicitFlag: ~
+      pydantic_settings.CliImplicitFlag: ~
+      pydantic_settings.CliMutuallyExclusiveGroup: ~
+      pydantic_settings.CliPositionalArg: ~
+      pydantic_settings.CliSettingsSource: ~
+      pydantic_settings.CliSubCommand: ~
+      pydantic_settings.CliSuppress: ~
+      pydantic_settings.CliUnknownArgs: ~
+      pydantic_settings.DotEnvSettingsSource: ~
+      pydantic_settings.EnvSettingsSource: ~
+      pydantic_settings.ForceDecode: ~
+      pydantic_settings.GoogleSecretManagerSettingsSource: ~
+      pydantic_settings.InitSettingsSource: ~
+      pydantic_settings.JsonConfigSettingsSource: ~
+      pydantic_settings.NoDecode: ~
+      pydantic_settings.PydanticBaseSettingsSource: ~
+      pydantic_settings.PyprojectTomlConfigSettingsSource: ~
+      pydantic_settings.SecretsSettingsSource: ~
+      pydantic_settings.SettingsConfigDict: ~
+      pydantic_settings.SettingsError: ~
+      pydantic_settings.TomlConfigSettingsSource: ~
+      pydantic_settings.YamlConfigSettingsSource: ~
+      pydantic_settings.get_subcommand: ~

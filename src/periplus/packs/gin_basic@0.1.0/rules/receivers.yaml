@@ -10,7 +10,9 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 #   F(v1.Group("/users")), or as a local variable or such a parameter, F(r), where F is a function
 #   of the same package or pkg.F of a mapped package, by the import path's last segment.
 # A route is on that engine or group, gin_route_on; a group is made on it, gin_group_on; each is
-# registered in the function around the call, gin_registered_in.
+# registered in the function around the call, gin_registered_in. A call on such a parameter that
+# no mapped caller hands an engine or a group, as in a method called through an interface, is
+# marked at its line with a gin.runtime_router, decided at run time.
 node_types:
 - name: gin.receiver
   description: "internal: the variable a route, Group or Use call is written on, <file>:<line>|<variable>"
@@ -24,6 +26,9 @@ node_types:
   description: "internal: a Group call written as an argument of a call, <package>|<file>:<line>|<called name>|<prefix>"
   id_namespace: gin.pass
   internal: true
+- name: gin.runtime_router
+  description: "a router parameter that no mapped caller hands an engine or group, as in a method called through an interface; decided at run time, named <function>|<parameter>"
+  id_namespace: gin.runtime_router
 - name: gin.pass_var
   description: "internal: a name passed to a call in a function that makes an engine or a group, <package>|<file>:<line>|<called name>|<name>"
   id_namespace: gin.pass_var
@@ -219,6 +224,23 @@ rules:
     - node: '{ft}::{fn}'
     - incoming_edge: gin_passed_to
   emits: [{edge: {kind: gin_receiver_holder, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# A parameter that holds no engine or group the joins found, at the call made on it.
+- rule: runtime_param
+  reads: map
+  match:
+    node_type: gin.receiver
+    where: [*receiver_name]
+    follow:
+    - edge: gin_receiver_in
+    - id_matches: '^go\.(?:function|method)::(?<fn>.+)$'
+    - node: 'gin.param::{fn}|{x}'
+    unless: [[{edge: gin_receiver_holder}]]
+  id: {template: '{fn}|{x}'}
+  emits:
+  - node: {type: gin.runtime_router}
+  - attribute: {name: resolution, template: runtime}
   confidence: inferred
 
 - rule: route_on

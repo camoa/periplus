@@ -6,9 +6,18 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # MIDDLEWARE, or the old MIDDLEWARE_CLASSES, gives django_uses_middleware to that class or factory
 # function; ROOT_URLCONF gives django_root_urlconf to its module. Each ends where a mapped file
 # defines it, at a boundary node for Django's own, and unresolved for a library's. A list built
-# another way, as INSTALLED_APPS += [...] in a second module or a list held in a variable, is read
-# only where it is written as a list after the name; an entry inserted at run time, as
-# INSTALLED_APPS.insert(0, 'x'), is not read.
+# another way, as a list held in a variable, is read only where it is written as a list after the
+# name, indented too, as INSTALLED_APPS += [...] in an if block, but not as a keyword argument
+# such as override_settings(MIDDLEWARE=[...]); INSTALLED_APPS.append('x') and .insert(i, 'x'),
+# i a number or an expression such as MIDDLEWARE.index('y') + 1, and the same on MIDDLEWARE,
+# with a string, give the same edge.
+# A module of a folder named settings that star-imports a sibling, from .base import *, or any
+# module that star-imports a module named settings, is a django.settings too, by that convention.
+# A string DJANGO_SETTINGS_MODULE is set to, by os.environ.setdefault() or os.environ[...] = ,
+# gives django_settings_module to that module. WSGI_APPLICATION, ASGI_APPLICATION and
+# EMAIL_BACKEND assigned a string, each BACKEND string in the value TEMPLATES, CACHES or STORAGES
+# is assigned or in STORAGES[...]['BACKEND'] = , and each string of a context_processors list give
+# django_setting_path to that dotted path, its django_setting the setting's name.
 # Each app's management/commands folder holds one django.command per module, named by the file,
 # with django_command_class to the module's Command class.
 node_types:
@@ -35,11 +44,26 @@ edge_kinds:
   from: py.module
   to: py.name
 
+- kind: django_settings_module
+  cause: from
+  description: "the module sets DJANGO_SETTINGS_MODULE to that settings module"
+  from: py.module
+  to: py.name
+
+- kind: django_setting_path
+  cause: from
+  description: "the settings name that class, function or variable by its dotted path in a setting, as WSGI_APPLICATION, a BACKEND or a context processor; django_setting is the setting"
+  from: py.module
+  to: py.name
+
 - kind: django_command_class
   cause: none
   description: "the management command runs that Command class"
   from: django.command
   to: py.class
+
+edge_attributes:
+- {name: django_setting, on: [django_setting_path], description: "the setting that names the path: WSGI_APPLICATION, ASGI_APPLICATION, EMAIL_BACKEND, TEMPLATES, CACHES, STORAGES or context_processors"}
 
 rules:
 
@@ -105,4 +129,97 @@ rules:
   match: {file: '[!_]*', filetype: python_text, text: '(?m)^class[ \t]+Command\b'}
   id: {template: '{file_stem}'}
   emits: [{edge: {kind: django_command_class, from: this_node, to: {template: '{module}.Command', types: [py.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: settings_star_in_folder
+  reads: file
+  in: [django_settings]
+  match: {file: '**', filetype: python_text, text: '(?m)^from[ \t]+\.[A-Za-z_]\w*[ \t]+import[ \t]+\*'}
+  id: {template: '{module}'}
+  emits: [{node: {type: django.settings}}]
+  confidence: inferred
+
+- rule: settings_star_named
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^from[ \t]+(?:\.|[A-Za-z_][\w.]*\.)?settings(?:\.[A-Za-z_]\w*)*[ \t]+import[ \t]+\*'}
+  id: {template: '{module}'}
+  emits: [{node: {type: django.settings}}]
+  confidence: inferred
+
+- rule: settings_module_env
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<q>["''])DJANGO_SETTINGS_MODULE(?P=q)\s*(?:,|\]\s*=)\s*(?<q2>["''])(?<conf>[A-Za-z_][\w.]*)(?P=q2)'
+    reads_sections: [string]
+  id: {template: '{module}'}
+  emits: [{edge: {kind: django_settings_module, from: this_node, to: {template: '{conf}', types: [py.module, py.external], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: installed_app_added
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])INSTALLED_APPS\.(?:append|insert)\(\s*(?:(?:[^,()"'']|\([^()]*\))+,\s*)?(?<q>["''])(?<entry>[A-Za-z_][\w.]*)(?P=q)'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: django_installs_app, from: this_node, to: {template: '{entry}', types: [py.module, py.class, py.external], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: middleware_added
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])MIDDLEWARE(?:_CLASSES)?\.(?:append|insert)\(\s*(?:(?:[^,()"'']|\([^()]*\))+,\s*)?(?<q>["''])(?<entry>[A-Za-z_][\w.]*)(?P=q)'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: django_uses_middleware, from: this_node, to: {template: '{entry}', types: [py.external, py.class, py.function], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: setting_path
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^(?:(?=[A-Z])|[ \t]+(?=[A-Z_]+[ \t]+=))(?<setting>WSGI_APPLICATION|ASGI_APPLICATION|EMAIL_BACKEND)[ \t]*=[ \t]*(?<q>["''])(?<path>[A-Za-z_][\w.]*)(?P=q)'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: django_setting_path, from: this_node, to: {template: '{path}', types: [py.external, py.class, py.function, py.variable], on_miss: unresolved}, attributes: {django_setting: {template: '{setting}'}}}}]
+  confidence: declared
+
+# A BACKEND key inside a setting_block span; outside one the id is empty and the match makes
+# nothing.
+- rule: setting_backend
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<q>["''])BACKEND(?P=q)\s*:\s*(?<q2>["''])(?<path>[A-Za-z_][\w.]*)(?P=q2)'
+    reads_sections: [string]
+  values:
+    which: {from: {enclosing: setting_block, capture: setting}, join: '|'}
+    settings_module: {template: '{which}#{module}', normalize: [{replace: '^#.*$', with: ''}, {replace: '^[^#]*#', with: ''}]}
+  id: {template: '{settings_module}'}
+  emits: [{edge: {kind: django_setting_path, from: this_node, to: {template: '{path}', types: [py.external, py.class, py.function, py.variable], on_miss: unresolved}, attributes: {django_setting: {template: '{which}'}}}}]
+  confidence: declared
+
+- rule: setting_backend_item
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*(?<setting>TEMPLATES|CACHES|STORAGES)\[[^\n=]*\]\[(?<q>["''])BACKEND(?P=q)\][ \t]*=[ \t]*\(?\s*(?<q2>["''])(?<path>[A-Za-z_][\w.]*)(?P=q2)'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: django_setting_path, from: this_node, to: {template: '{path}', types: [py.external, py.class, py.function, py.variable], on_miss: unresolved}, attributes: {django_setting: {template: '{setting}'}}}}]
+  confidence: declared
+
+# A string inside a context_processors span.
+- rule: context_processor
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<q>["''])(?<path>[A-Za-z_][\w.]*)(?P=q)'
+    reads_sections: [string]
+  values:
+    cp: {from: {enclosing: context_processors, capture: cp}, join: '|'}
+    settings_module: {template: '{cp}#{module}', normalize: [{replace: '^#.*$', with: ''}, {replace: '^[^#]*#', with: ''}]}
+  id: {template: '{settings_module}'}
+  emits: [{edge: {kind: django_setting_path, from: this_node, to: {template: '{path}', types: [py.external, py.class, py.function, py.variable], on_miss: unresolved}, attributes: {django_setting: {template: 'context_processors'}}}}]
   confidence: declared

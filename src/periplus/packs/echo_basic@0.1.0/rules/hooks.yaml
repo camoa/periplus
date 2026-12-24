@@ -1,0 +1,121 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Hooks set on an instance, x a local that holds it. x.HTTPErrorHandler = F, F a function of the
+# same package, gives the instance an echo_error_handler edge to F. x.Validator = &T{...} or T{...}
+# gives an echo_validator edge to T of the same package, mapped or unresolved, and
+# x.Validator = f(...) to the type f's declaration returns.
+node_types:
+- name: echo.hook_set
+  description: "internal: an x.HTTPErrorHandler or x.Validator assignment and the name it writes, <package>|<file>:<line>|<variable>.<hook>|<name>"
+  id_namespace: echo.hook_set
+  internal: true
+
+edge_kinds:
+- kind: echo_error_handler
+  cause: from
+  description: "the instance hands each error a handler returns to that function, set as its HTTPErrorHandler"
+  from: echo.instance
+  to: go.function
+- kind: echo_validator
+  cause: from
+  description: "the instance validates c.Validate calls with a value of that type, set as its Validator"
+  from: echo.instance
+  to: go.struct
+
+rules:
+- rule: error_handler_set
+  reads: file
+  in: [go_source]
+  match: &error_handler_set
+    declaration: assignment_statement
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*\.HTTPErrorHandler'}, {within: [function_declaration, method_declaration]}]
+    each: {child: right, of: [identifier], pattern: '(?<name>[A-Za-z_]\w*)'}
+  id: &hook_id {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}|{name}'}
+  emits: [{node: {type: echo.hook_set}}]
+  confidence: declared
+- rule: error_handler_set_in
+  reads: file
+  in: [go_source]
+  match: *error_handler_set
+  id: *hook_id
+  emits: [{edge: {kind: echo_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: validator_type_set
+  reads: file
+  in: [go_source]
+  match: &validator_type_set
+    declaration: assignment_statement
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*\.Validator'}, {within: [function_declaration, method_declaration]}]
+    each: {child: right, of: [unary_expression, composite_literal], pattern: '(?s)&?\s*(?<name>[A-Za-z_]\w*)\s*\{.*'}
+  id: *hook_id
+  emits: [{node: {type: echo.hook_set}}]
+  confidence: declared
+- rule: validator_type_set_in
+  reads: file
+  in: [go_source]
+  match: *validator_type_set
+  id: *hook_id
+  emits: [{edge: {kind: echo_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: validator_call_set
+  reads: file
+  in: [go_source]
+  match: &validator_call_set
+    declaration: assignment_statement
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*\.Validator'}, {within: [function_declaration, method_declaration]}]
+    each: {child: right, of: [call_expression], pattern: '(?s)(?<name>[A-Za-z_]\w*)\s*\(.*'}
+  id: {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}|{name}()'}
+  emits: [{node: {type: echo.hook_set}}]
+  confidence: declared
+- rule: validator_call_set_in
+  reads: file
+  in: [go_source]
+  match: *validator_call_set
+  id: {from: [pkg, go_file, declared_name], template: '{pkg}|{go_file}:{line}|{declared_name}|{name}()'}
+  emits: [{edge: {kind: echo_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: error_handler
+  reads: map
+  match:
+    node_type: echo.hook_set
+    where: [{id_matches: '^echo\.hook_set::(?<site>(?<pkg>[^|]+)\|[^|]+\|(?<x>[A-Za-z_]\w*)\.HTTPErrorHandler\|(?<fn>[A-Za-z_]\w*))$'}]
+    follow:
+    - node: 'go.function::{pkg}.{fn}'
+    - node: 'echo.hook_set::{site}'
+    - edge: echo_call_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.instance_var::(?<vf>[^|]+)\|{x}$'
+    - node: 'echo.router::{vf}'
+  emits: [{edge: {kind: echo_error_handler, from: matched_node, to: {template: '{pkg}.{fn}', types: [go.function]}}}]
+  confidence: inferred
+- rule: validator
+  reads: map
+  match:
+    node_type: echo.hook_set
+    where: [{id_matches: '^echo\.hook_set::(?<pkg>[^|]+)\|[^|]+\|(?<x>[A-Za-z_]\w*)\.Validator\|(?<t>[A-Za-z_]\w*)$'}]
+    follow: [{edge: echo_call_in}, {incoming_edge: echo_var_in}, {id_matches: '^echo\.instance_var::(?<vf>[^|]+)\|{x}$'}, {node: 'echo.router::{vf}'}]
+  emits: [{edge: {kind: echo_validator, from: matched_node, to: {template: '{pkg}.{t}', type: go.struct, on_miss: unresolved}}}]
+  confidence: inferred
+- rule: validator_from_call
+  reads: map
+  match:
+    node_type: echo.hook_set
+    where: [{id_matches: '^echo\.hook_set::(?<site>(?<pkg>[^|]+)\|[^|]+\|(?<x>[A-Za-z_]\w*)\.Validator\|(?<fn>[A-Za-z_]\w*)\(\))$'}]
+    follow:
+    - node: 'go.function::{pkg}.{fn}'
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<type>.+)$'
+    - node: 'echo.hook_set::{site}'
+    - edge: echo_call_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.instance_var::(?<vf>[^|]+)\|{x}$'
+    - node: 'echo.router::{vf}'
+  emits: [{edge: {kind: echo_validator, from: matched_node, to: {template: '{type}', type: go.struct, on_miss: unresolved}}}]
+  confidence: inferred

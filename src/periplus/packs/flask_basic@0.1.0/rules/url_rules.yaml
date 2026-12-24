@@ -6,8 +6,14 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # joined by flask_routes_to to the function or class it names in the module, through its imports,
 # unresolved under the module when no file defines it. The endpoint is endpoint=, the second
 # positional string, or the as_view() name. The object the call is written on joins by
-# flask_route_on as a route decorator's does. methods= is read as written.
+# flask_route_on as a route decorator's does. methods= is read as written. A call whose rule is
+# not a string, add_url_rule(route, ...), is a flask.computed_route at its line, <module>:<line>,
+# marked as decided at run time.
 node_types:
+
+- name: flask.computed_route
+  description: "an add_url_rule() call whose rule the code computes, <module>:<line>: the URL is decided at run time"
+  id_namespace: flask.computed_route
 
 - name: flask.view_ref
   description: "internal: the view an add_url_rule() call names, <module>:<name as written>"
@@ -52,6 +58,14 @@ rules:
   match: {file: '**', filetype: python_text, text: &url_rule '(?<![\w.])(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_url_rule\(\s*[rR]?["''](?<rule>[^"''\\\n]*)["'']'}
   id: {template: '{module}:{rule}'}
   emits: [{node: {type: flask.route}}, {attribute: {name: flask_rule, template: '{rule}'}}]
+  confidence: declared
+
+- rule: url_rule_computed
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.add_url_rule\(\s*(?![rR]?["''\s])'}
+  id: {template: '{module}:{line}'}
+  emits: [{node: {type: flask.computed_route}}, {attribute: {name: resolution, template: runtime}}]
   confidence: declared
 
 # The positional forms, add_url_rule('rule', 'endpoint', view).
@@ -184,6 +198,7 @@ rules:
     - {edge: flask_holds}
     unless_matched:
     - [{node: 'flask.app::{user}.{head}'}]
+    - [{node: 'py::{user}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{head}\|'}]
   emits: [{edge: {kind: flask_route_on, from: {template: '{mod}:{rule}', types: [flask.route]}, to: matched_node}}]
   confidence: inferred
 
@@ -224,6 +239,7 @@ rules:
     unless_matched:
     - [{node: 'py.binding::{mod}:{head}'}]
     - [{node: 'flask.app::{user}.{head}'}]
+    - [{node: 'py::{user}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{head}\|'}]
   emits: [{edge: {kind: flask_route_on, from: {template: '{mod}:{rule}', types: [flask.route]}, to: matched_node}}]
   confidence: inferred
 
@@ -240,5 +256,24 @@ rules:
     - {place: edge}
     - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>.*)$'}
     - {node: 'flask.app::{user}.{head}'}
+  emits: [{edge: {kind: flask_route_on, from: {template: '{mod}:{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: url_rule_on_function_blueprint
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *user_back
+    - {edge: flask_names_url_rule}
+    - {place: edge}
+    - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>.*)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_assigns_blueprint}
+    - {id_matches: '^flask\.local_holder::{head}\|(?<bp>.+)$'}
+    - {node: 'flask.blueprint::{bp}'}
   emits: [{edge: {kind: flask_route_on, from: {template: '{mod}:{rule}', types: [flask.route]}, to: matched_node}}]
   confidence: inferred

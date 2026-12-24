@@ -1,0 +1,126 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Mounts and places the code decides at run time. x.mount('/static', app, ...) with a string path
+# is a fastapi.mount named by the module and the path, <module>:<path>, joined by fastapi_mounts
+# from the application or router x holds: one the calling function or module assigns or takes as
+# a parameter, or a module variable. A mount, an add_api_route() and its kin whose path is not a
+# string, x.mount(path, ...), are a fastapi.computed_route at their line, <module>:<line>, marked
+# as decided at run time; so is an include_router() of a name that holds no router the map knows,
+# as a router got with getattr(), named <function>|<name>.
+node_types:
+
+- name: fastapi.mount
+  description: "a mount, x.mount('/static', StaticFiles(...)): a whole application or static folder served below that path, <module>:<path>"
+  id_namespace: fastapi.mount
+
+- name: fastapi.computed_route
+  description: "a mount() or add_api_route() and its kin whose path the code computes, <module>:<line>, or an include_router() of a router got at run time, <function>|<name>: decided at run time"
+  id_namespace: fastapi.computed_route
+
+- name: fastapi.mount_ref
+  description: "internal: a mount() call as written, <object>|<path>"
+  id_namespace: fastapi.mount_ref
+  internal: true
+
+edge_kinds:
+
+- kind: fastapi_mounts
+  cause: from
+  description: "the application or router serves that mount below its path"
+  from: fastapi.scaffold
+  to: fastapi.mount
+
+- kind: fastapi_names_mount
+  cause: from
+  description: "internal step: the code mounts below the path written so on that object"
+  from: py.name
+  to: fastapi.mount_ref
+
+rules:
+
+- rule: mount
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])[A-Za-z_]\w*\.mount\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]+)["'']'}
+  id: {template: '{module}:{path}'}
+  emits: [{node: {type: fastapi.mount}}, {attribute: {name: fastapi_path, template: '{path}'}}]
+  confidence: declared
+
+- rule: mount_ref
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*)\.mount'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]+)["''].*'}}
+  emits: [{edge: {kind: fastapi_names_mount, from: enclosing_declaration, to: {template: '{owner}|{path}', types: [fastapi.mount_ref]}}}]
+  confidence: declared
+
+- rule: computed_place
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])[A-Za-z_]\w*\.(?:mount|add_api_route|add_route|add_api_websocket_route|add_websocket_route)\(\s*(?:path\s*=\s*)?(?![rR]?["''\s])(?=[A-Za-z_(f])'}
+  id: {template: '{module}:{line}'}
+  emits: [{node: {type: fastapi.computed_route}}, {attribute: {name: resolution, template: runtime}}]
+  confidence: declared
+
+# The joins: scope is the calling module or function, mod the module.
+- rule: mounts_own
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &scope {id_matches: '^py::(?<scope>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: 'py::{scope}'}
+    - {edge: fastapi_names_mount}
+    - {place: edge}
+    - &mount {id_matches: '^fastapi\.mount_ref::(?<owner>[A-Za-z_]\w*)\|(?<path>.+)$'}
+    - {node: 'fastapi.scaffold::{scope}.{owner}'}
+  emits: [{edge: {kind: fastapi_mounts, from: matched_node, to: {template: '{mod}:{path}', types: [fastapi.mount]}}}]
+  confidence: inferred
+
+- rule: mounts_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *scope
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *back
+    - {edge: fastapi_names_mount}
+    - {place: edge}
+    - *mount
+    - {not: [{node: 'fastapi.scaffold::{scope}.{owner}'}]}
+    - {node: 'fastapi.scaffold::{mod}.{owner}'}
+  emits: [{edge: {kind: fastapi_mounts, from: matched_node, to: {template: '{mod}:{path}', types: [fastapi.mount]}}}]
+  confidence: inferred
+
+# include_router(r) where r is no router the calling function or module holds, takes as a
+# parameter or binds by an import: the router is got at run time.
+- rule: include_computed
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *scope
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *back
+    - {edge: fastapi_names_include}
+    - {place: edge}
+    - {id_matches: '^fastapi\.include_ref::(?<owner>[A-Za-z_]\w*)\|(?<head>[A-Za-z_]\w*)\|.*$'}
+    - {node: 'fastapi.scaffold::{scope}.{owner}'}
+    unless_matched:
+    - [{node: 'fastapi.scaffold::{scope}.{head}'}]
+    - [{node: 'fastapi.scaffold::{mod}.{head}'}]
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py.variable::{mod}.{head}'}]
+  id: {template: '{scope}|{head}'}
+  emits: [{node: {type: fastapi.computed_route}}, {attribute: {name: resolution, template: runtime}}]
+  confidence: inferred

@@ -9,6 +9,8 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # function F of a mapped package the file imports, by the import path's last segment; gin.F to
 # the boundary node of Gin's function F. A function literal written on the call's line is joined
 # as go.func_literal: the handler when the call's arguments end with it, else a middleware.
+# The route may be chained on a Group call (chains.yaml). pkg.F through the import pkg names is
+# joined in imports.yaml, and a method value x.M in method_values.yaml, as the _method kinds.
 node_types:
 - name: gin.value
   description: "internal: a handler written as a name, pkg.F, or a call of one, at a route, group or Use call, <package>|<file>:<line>|<name>"
@@ -43,11 +45,26 @@ edge_kinds:
   description: "internal step: the handler names that mapped function"
   from: gin.value
   to: go.function
+- kind: gin_resolves_method
+  cause: none
+  description: "internal step: the handler names that method (method_values.yaml)"
+  from: gin.value
+  to: go.method
+- kind: gin_value_in
+  cause: none
+  description: "internal step: the handler is written in that function or method"
+  from: gin.value
+  to: [go.function, go.method]
 - kind: gin_handled_by
   cause: from
   description: "the route is served by that handler, the last of its chain; for a call, as gin.WrapF(h), the function called"
   from: gin.route
   to: go.function
+- kind: gin_handled_by_method
+  cause: from
+  description: "as gin_handled_by, to that method: a method value, h.List, or a call of one that returns the handler, h.List()"
+  from: gin.route
+  to: go.method
 - kind: gin_handled_by_literal
   cause: from
   description: "the route is served by that function literal, the last argument of its registration"
@@ -58,6 +75,11 @@ edge_kinds:
   description: "the route or group runs that middleware before its handler: a handler of its chain before the last, or any handler of a group's"
   from: gin.chain
   to: go.function
+- kind: gin_middleware_method
+  cause: from
+  description: "as gin_middleware, to that method: a method value, or a call of one that returns the middleware"
+  from: gin.chain
+  to: go.method
 - kind: gin_middleware_literal
   cause: from
   description: "the route or group runs that function literal as a middleware before its handler"
@@ -72,10 +94,17 @@ rules:
     declaration: call_expression
     name_child: function
     filetype: go
-    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod|Group|Use)'}]
+    where: [{name_matches: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod|Group|Use)'}]
     each: {child: arguments, of: [identifier, selector_expression, call_expression], pattern: '(?s)^(?!http\.Method)(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\s*\(.*\))?$'}
   id: &value_id {from: [pkg, go_file], template: '{pkg}|{go_file}:{line}|{value}'}
   emits: [{node: {type: gin.value}}]
+  confidence: declared
+- rule: value_in
+  reads: file
+  in: [go_source]
+  match: *value
+  id: *value_id
+  emits: [{edge: {kind: gin_value_in, from: this_node, to: enclosing_class}}]
   confidence: declared
 - rule: value_at_route
   reads: file
@@ -84,7 +113,7 @@ rules:
     declaration: call_expression
     name_child: function
     filetype: go
-    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod)'}]
+    where: [{name_matches: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod)'}]
     each: &value_each {child: arguments, of: [identifier, selector_expression, call_expression], pattern: '(?s)^(?!http\.Method)(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\s*\(.*\))?$'}
   id: *value_id
   emits: [{edge: {kind: gin_value_at, from: this_node, to: {declared: gin.route}}}]
@@ -99,7 +128,7 @@ rules:
 - rule: value_at_use
   reads: file
   in: [go_source]
-  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+Use'}], each: *value_each}
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Use'}], each: *value_each}
   id: *value_id
   emits: [{edge: {kind: gin_value_at, from: this_node, to: {declared: gin.use}}}]
   confidence: declared
@@ -114,7 +143,7 @@ rules:
     name_child: arguments
     filetype: go
     where:
-    - name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod)'}
+    - name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod)'}
     - name_matches: '(?s)\((?:.*,)?\s*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?\s*(?:\(.*\))?\s*,?\s*\)'
   id: &last_id
     from: [pkg, go_file, declared_name]
@@ -186,6 +215,17 @@ rules:
     - edge: gin_resolves
   emits: [{edge: {kind: gin_handled_by, from: this_node, to: matched_node}}]
   confidence: inferred
+- rule: handled_by_method
+  reads: map
+  match:
+    node_type: gin.route
+    follow:
+    - incoming_edge: gin_last_at
+    - id_matches: *last_parts
+    - node: 'gin.value::{pkg}|{place}|{name}'
+    - edge: gin_resolves_method
+  emits: [{edge: {kind: gin_handled_by_method, from: this_node, to: matched_node}}]
+  confidence: inferred
 - rule: handled_by_name
   reads: map
   match:
@@ -224,6 +264,17 @@ rules:
     - edge: gin_resolves
     unless_matched: [[{node: 'gin.last::{pkg}|{place}|{name}'}]]
   emits: [{edge: {kind: gin_middleware, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: middleware_method
+  reads: map
+  match:
+    node_type: gin.chain
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<pkg>[^|]+)\|(?<place>[^|]+)\|(?<name>[^|]+)$'
+    - edge: gin_resolves_method
+    unless_matched: [[{node: 'gin.last::{pkg}|{place}|{name}'}]]
+  emits: [{edge: {kind: gin_middleware_method, from: this_node, to: matched_node}}]
   confidence: inferred
 - rule: middleware_name
   reads: map

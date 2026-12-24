@@ -37,11 +37,12 @@ rules:
   confidence: declared
 
 # from a.b import c, d as e binds c to a.b.c and e to a.b.d, on one line, in parentheses over
-# several, or over lines a backslash continues. from a.b import * binds nothing.
+# several, or over lines a backslash continues; a comment after a name is passed over to the end
+# of its line, commas in it too. from a.b import * binds nothing.
 - rule: from_import_binding
   reads: file
   in: [python_source]
-  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<src>[A-Za-z_][\w.]*)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<src>[A-Za-z_][\w.]*)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\n[\s\\]*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\n[\s\\]*)*'}}
   values:
     bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
     orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
@@ -52,7 +53,7 @@ rules:
 - rule: from_import_binds
   reads: file
   in: [python_source]
-  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<src>[A-Za-z_][\w.]*)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<src>[A-Za-z_][\w.]*)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\n[\s\\]*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\n[\s\\]*)*'}}
   values:
     bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
     orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
@@ -74,7 +75,7 @@ rules:
 - rule: from_here_binding
   reads: file
   in: [python_source]
-  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\n[\s\\]*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\n[\s\\]*)*'}}
   values:
     bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
     orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
@@ -85,7 +86,7 @@ rules:
 - rule: from_here_binds
   reads: file
   in: [python_source]
-  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\n[\s\\]*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\n[\s\\]*)*'}}
   values:
     bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
     orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
@@ -117,7 +118,7 @@ rules:
 - rule: from_parent_binding
   reads: file
   in: [python_source]
-  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\n[\s\\]*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\n[\s\\]*)*'}}
   values:
     bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
     orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
@@ -128,7 +129,7 @@ rules:
 - rule: from_parent_binds
   reads: file
   in: [python_source]
-  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\n[\s\\]*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\n[\s\\]*)*'}}
   values:
     bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
     orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
@@ -149,7 +150,7 @@ rules:
 - rule: from_grandparent_binding
   reads: file
   in: [python_source]
-  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\n[\s\\]*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\n[\s\\]*)*'}}
   values:
     bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
     orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
@@ -160,7 +161,7 @@ rules:
 - rule: from_grandparent_binds
   reads: file
   in: [python_source]
-  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\s*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\s*)*'}}
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\n[\s\\]*)*(?<item>[A-Za-z_]\w*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\n[\s\\]*)*'}}
   values:
     bound: {from: {capture: item}, normalize: [{replace: '^\w+\s+as\s+', with: ''}]}
     orig: {from: {capture: item}, normalize: [{replace: '\s+as\s+\w+$', with: ''}]}
@@ -190,4 +191,32 @@ rules:
     - {id_matches: '^py\.binding::(?<importer>[^:]+):'}
     - {node: 'py::{importer}'}
   emits: [{edge: {kind: py_imports, from: matched_node, to: this_node}}]
+  confidence: inferred
+
+# A name a package re-exports: from pkg import X, where pkg/__init__.py binds X by its own import,
+# as from .base import X, binds X to what that import binds, so a use reaches pkg.base.X. The uses
+# in uses/ then take the name no further under pkg.
+- rule: binds_reexported
+  reads: map
+  match:
+    node_type: py.binding
+    follow:
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<pkg>.+)\.(?<name>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{pkg}:{name}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.(?:class|variable)::'}
+  emits: [{edge: {kind: py_binds, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: binds_reexported_name
+  reads: map
+  match:
+    node_type: py.binding
+    follow:
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<pkg>.+)\.(?<name>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{pkg}:{name}'}
+    - {edge: py_binds}
+    - {id_matches: '^(?!py::{pkg}\.{name}$)py::(?<again>.+)$'}
+  emits: [{edge: {kind: py_binds, from: this_node, to: {template: '{again}', types: [py.external, py.module, py.function, py.method], on_miss: unresolved}}}]
   confidence: inferred

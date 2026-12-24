@@ -3,7 +3,8 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # Dependencies. Depends(x) and Security(x, ...) in a function's parameters, as a default or inside
 # Annotated[T, Depends(x)], and in a decorator's dependencies=[...], give fastapi_depends_on from
 # the function to what x names; Depends() with no argument, in Annotated[C, Depends()] or as the
-# default of c: C = Depends(), names the class C. A module-level alias written on one line,
+# default of c: C = Depends(), names the class C; Depends(factory(x)) names the factory, and the
+# edge has fastapi_factory: yes. A module-level alias written on one line,
 # SessionDep = Annotated[Session, Depends(get_db)], gives the edge from its variable, and each
 # function with a parameter annotated by the alias gets the edge too. dependencies=[...] of a
 # module-level FastAPI(...) or APIRouter(...) call gives the edge from the application or router.
@@ -31,6 +32,12 @@ edge_kinds:
   from: py.name
   to: fastapi.dependency_ref
 
+- kind: fastapi_names_dependency_factory
+  cause: from
+  description: "internal step: the function names a dependency that a call to the factory written so returns"
+  from: py.name
+  to: fastapi.dependency_ref
+
 - kind: fastapi_alias_names_dependency
   cause: from
   description: "internal step: the alias names the dependency written so"
@@ -42,6 +49,9 @@ edge_kinds:
   description: "internal step: the application or router names the dependency written so"
   from: fastapi.scaffold
   to: fastapi.dependency_ref
+
+edge_attributes:
+- {name: fastapi_factory, on: [fastapi_depends_on], description: "yes when the dependency is what a call to the function returns, Depends(factory(x)), not the function itself"}
 
 rules:
 
@@ -57,6 +67,21 @@ rules:
     - &depends {name_matches: {child: function, pattern: '(?:fastapi\.)?(?:params\.|param_functions\.)?(?:Depends|Security)'}}
     - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:dependency\s*=\s*)?(?<dep>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:,.*)?\)'}}
   emits: [{edge: {kind: fastapi_names_dependency, from: enclosing_declaration, to: {template: '{dep}', types: [fastapi.dependency_ref]}}}]
+  confidence: declared
+
+# Depends(factory(x)): the dependency is what factory(x) returns; the edge runs to the factory.
+- rule: dependency_factory
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [function_definition, decorator]}
+    - *depends
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:dependency\s*=\s*)?(?<dep>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(.*'}}
+  emits: [{edge: {kind: fastapi_names_dependency_factory, from: enclosing_declaration, to: {template: '{dep}', types: [fastapi.dependency_ref]}}}]
   confidence: declared
 
 - rule: dependency_annotated_class
@@ -238,6 +263,41 @@ rules:
     unless_matched:
     - [{node: 'py.binding::{mod}:{head}'}]
   emits: [{edge: {kind: fastapi_depends_on, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.class, py.variable, py.method], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: depends_factory_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *back
+    - {edge: fastapi_names_dependency_factory}
+    - {place: edge}
+    - *dep
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+  emits: [{edge: {kind: fastapi_depends_on, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.function, py.class, py.variable, py.method], on_miss: unresolved}, attributes: {fastapi_factory: {template: 'yes'}}}}]
+  confidence: inferred
+
+- rule: depends_factory_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {try: [{edge: py_defined_in}]}
+    - *module
+    - *back
+    - {edge: fastapi_names_dependency_factory}
+    - {place: edge}
+    - *dep
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: fastapi_depends_on, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.class, py.variable, py.method], on_miss: unresolved}, attributes: {fastapi_factory: {template: 'yes'}}}}]
   confidence: inferred
 
 # A parameter annotated by an alias: the function depends on what the alias depends on.

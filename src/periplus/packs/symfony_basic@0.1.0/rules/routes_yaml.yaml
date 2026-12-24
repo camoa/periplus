@@ -1,7 +1,8 @@
 $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 
 # A route a routes file declares: config/routes.yaml and each YAML file below config/routes, at
-# the top level or inside a when@<env> block. An entry with a path is a route named by its key, with
+# the top level or inside a when@<env> block. In the config folder, the older routing.yml and
+# routing_<env>.yml are read as routes.yaml is. An entry with a path is a route named by its key, with
 # its path and methods as attributes; its controller, or defaults._controller, names the method
 # that handles it, Class::method, or an invokable class, whose __invoke handles it; its template,
 # or defaults.template, names the template it renders. An entry with a resource is an import of
@@ -29,7 +30,7 @@ rules:
 - rule: yaml_route
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - node: {type: symfony.route}
@@ -40,7 +41,7 @@ rules:
 - rule: yaml_route_controller
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
@@ -56,7 +57,7 @@ rules:
 - rule: yaml_route_template
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: '*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
@@ -66,7 +67,7 @@ rules:
 - rule: yaml_route_import
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: '*', where: [{key: {name: resource, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: '*', where: [{key: {name: resource, not_equals: null}}]}
   id: {template: '{file_stem}:{key}'}
   emits:
   - node: {type: symfony.route_import}
@@ -127,7 +128,7 @@ rules:
 - rule: yaml_route_dev
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - node: {type: symfony.route}
@@ -138,7 +139,7 @@ rules:
 - rule: yaml_route_controller_dev
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
@@ -154,7 +155,7 @@ rules:
 - rule: yaml_route_template_dev
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@dev.*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
@@ -164,7 +165,7 @@ rules:
 - rule: yaml_route_import_dev
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@dev.*', where: [{key: {name: resource, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@dev.*', where: [{key: {name: resource, not_equals: null}}]}
   id: {template: '{file_stem}:{key}'}
   emits:
   - node: {type: symfony.route_import}
@@ -225,7 +226,7 @@ rules:
 - rule: yaml_route_test
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - node: {type: symfony.route}
@@ -236,7 +237,7 @@ rules:
 - rule: yaml_route_controller_test
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
@@ -252,7 +253,7 @@ rules:
 - rule: yaml_route_template_test
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@test.*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
@@ -262,7 +263,7 @@ rules:
 - rule: yaml_route_import_test
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@test.*', where: [{key: {name: resource, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@test.*', where: [{key: {name: resource, not_equals: null}}]}
   id: {template: '{file_stem}:{key}'}
   emits:
   - node: {type: symfony.route_import}
@@ -323,7 +324,7 @@ rules:
 - rule: yaml_route_prod
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - node: {type: symfony.route}
@@ -334,7 +335,7 @@ rules:
 - rule: yaml_route_controller_prod
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - edge: {kind: symfony_handled_by, from: this_node, to: {from: {key: controller}, pattern: '^\\?(?!Symfony\\)(?<c>.+::.+)$', template: '{c}', type: php.method, on_miss: unresolved}}
@@ -350,7 +351,7 @@ rules:
 - rule: yaml_route_template_prod
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@prod.*', where: [{key: {name: path, not_equals: null}}]}
   id: {from: key}
   emits:
   - edge: {kind: symfony_route_renders, from: this_node, to: {from: {key: template}, type: symfony.template, on_miss: unresolved}}
@@ -360,7 +361,7 @@ rules:
 - rule: yaml_route_import_prod
   reads: file
   in: [symfony_config]
-  match: {file: routes, filetype: yaml, each: 'when@prod.*', where: [{key: {name: resource, not_equals: null}}]}
+  match: {file: 'rout[ei][sn]*', filetype: yaml, each: 'when@prod.*', where: [{key: {name: resource, not_equals: null}}]}
   id: {template: '{file_stem}:{key}'}
   emits:
   - node: {type: symfony.route_import}

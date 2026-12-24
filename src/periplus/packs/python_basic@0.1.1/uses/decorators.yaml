@@ -52,6 +52,8 @@ rules:
     - {node: 'py.binding::{mod}:{head}'}
     - {edge: py_binds}
     - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
   emits: [{edge: {kind: py_decorated_by, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved}}}]
   confidence: inferred
 - rule: decorated_by_imported_variable
@@ -123,7 +125,10 @@ rules:
   emits: [{edge: {kind: py_decorated_by, from: this_node, to: matched_node}}]
   confidence: inferred
 # An attribute of a variable, @bp.route or @register.filter, names no node: it ends unresolved
-# under the variable's own name, the module's variable or the one an import binds.
+# under the variable's own name, the module's variable or the one an import binds. An attribute of
+# the module's own function, @group.command on a function a click decorator turns into a group,
+# ends unresolved under the function's name too. A module variable assigned a call to a class
+# outside the map, written with a capital, is left to decorated_by_local_instance below.
 - rule: decorated_by_variable_attribute
   reads: map
   match:
@@ -139,6 +144,56 @@ rules:
     - {node: 'py.variable::{mod}.{head}'}
     unless_matched:
     - [{node: 'py.binding::{mod}:{head}'}]
+    - [{edge: py_names_instance}, {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)*$'}, {id_matches: '^py\.ref::(?:[\w.]*\.)?(?![A-Za-z]*Proxy$)[A-Z]\w*$'}, {node: 'py.binding::{mod}:{chead}'}, {edge: py_binds}, {id_matches: '^py::'}, {not: [{edge: py_defined_in}]}, {not: [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]}]
+  emits: [{edge: {kind: py_decorated_by, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+# @router.get on the module's own variable assigned a call to a class an import binds and the map
+# does not hold, router = APIRouter(...): that attribute of the class, <class>.<attribute>,
+# unresolved when no rutter lists it. A name in capitals is taken as a class, so one assigned a
+# function's result, as log = getLogger(), is not read, nor one assigned a proxy, a class whose
+# name ends in Proxy, whose attributes are another object's.
+- rule: decorated_by_local_instance
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_decorator}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)+)$'}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - {node: 'py.variable::{mod}.{head}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?<crest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {id_matches: '^py\.ref::(?:[\w.]*\.)?(?![A-Za-z]*Proxy$)[A-Z]\w*$'}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<cls>.+)$'}
+    - {not: [{edge: py_defined_in}]}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
+  emits: [{edge: {kind: py_decorated_by, from: this_node, to: {template: '{cls}{crest}{rest}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: decorated_by_function_attribute
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_decorator}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)+)$'}
+    - {node: 'py::{mod}.{head}'}
+    - {edge: py_defined_in}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py::{mod}.{head}{rest}'}]
   emits: [{edge: {kind: py_decorated_by, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.external], on_miss: unresolved}}}]
   confidence: inferred
 - rule: decorated_by_imported_variable_attribute
@@ -156,7 +211,61 @@ rules:
     - {node: 'py.binding::{mod}:{head}'}
     - {edge: py_binds}
     - {id_matches: '^py\.variable::(?<target>.+)$'}
+    unless_matched:
+    - [{edge: py_defined_in}, {id_matches: '^py::(?<vmod>.+)$'}, {node: 'py.variable::{target}'}, {edge: py_names_instance}, {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)*$'}, {node: 'py.binding::{vmod}:{chead}'}, {edge: py_binds}, {id_matches: '^py::'}, {not: [{edge: py_defined_in}]}]
+    - [{edge: py_instance_of}, {ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py::{d}{rest}'}]
   emits: [{edge: {kind: py_decorated_by, from: this_node, to: {template: '{target}{rest}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+# @cache.cached on a variable an import binds, assigned a call to a class, cache = Cache(): the
+# attribute of that class. A class outside the map, bound by an import where the variable is
+# assigned, gives <class>.<attribute>, unresolved when no rutter lists it; a mapped class gives
+# the method of that class or of its nearest ancestor that declares it.
+- rule: decorated_by_imported_instance
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_decorator}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::(?<target>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<vmod>.+)$'}
+    - {node: 'py.variable::{target}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?<crest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{vmod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<cls>.+)$'}
+    - {not: [{edge: py_defined_in}]}
+  emits: [{edge: {kind: py_decorated_by, from: this_node, to: {template: '{cls}{crest}{rest}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: decorated_by_imported_instance_mapped
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_decorator}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+    - {edge: py_instance_of}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {try: [{ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {not: [{not: [{node: 'py::{declarer}.{m}'}]}]}]}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_decorated_by, from: this_node, to: matched_node}}]
   confidence: inferred
 - rule: decorated_by_unresolved
   reads: map

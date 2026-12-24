@@ -1,0 +1,65 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method called on what another call gives, inside a class method, where no other rule of this
+# pack keeps a call site: a chain longer than the chain rules read, as $this->a()->b()->c()->d()
+# or $this->p->a()->b()->c(), a call on what a function, a static call or a variable's call gives,
+# as Foo::make()->run() or $x->a()->b(), or a call whose arguments hold parentheses two deep. The
+# call keeps a php.call_site <class>::<method>::()->m, or ()?->m for the nullsafe form, at its
+# line, joined to and from the method around it, so the call is not dropped. No rule joins it to a
+# method: the type of what the call before it gives is not known here.
+#
+# The chain rules keep their own call sites for $this->m(...)->n, $this->a(...)->b(...)->c and
+# $this->p->m(...)->n, so those shapes are left out here. A call site another rutter keeps for the
+# same call, as one on a service it names, stands beside this one. A call in a plain function or
+# at file level makes nothing here.
+rules:
+
+- rule: find_call_result_call
+  reads: file
+  in: [source]
+  match: &result_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '(?s)(?!(?:\$this\s*->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)(?:\s*\??->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?|\$this\s*->\s*\w+\s*->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\))$).*\)'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &result_id
+    from: [enclosing_type, enclosing_method, name]
+    template: "{enclosing_type}::{enclosing_method}::()->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+
+- rule: call_result_call_method
+  reads: file
+  in: [source]
+  match: *result_match
+  id: *result_id
+  emits: &site_edges
+  - edge: {kind: has_call_site, from: enclosing_method, to: this_node}
+  - edge: {kind: call_site_in, from: this_node, to: enclosing_method}
+  confidence: declared
+
+- rule: find_call_result_nullsafe_call
+  reads: file
+  in: [source]
+  match: &result_nullsafe_match
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '(?s)(?!\$this\s*->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)(?:\s*\??->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?$).*\)'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &result_nullsafe_id
+    from: [enclosing_type, enclosing_method, name]
+    template: "{enclosing_type}::{enclosing_method}::()?->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+
+- rule: call_result_nullsafe_call_method
+  reads: file
+  in: [source]
+  match: *result_nullsafe_match
+  id: *result_nullsafe_id
+  emits: *site_edges
+  confidence: declared

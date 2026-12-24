@@ -9,9 +9,11 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # second edge is inferred. A service's arguments, by place or by name, and its alias and decorates
 # keys, name other services, '@id' and '@?id' in arguments: an edge to each. A service no mapped
 # file declares ends unresolved when its id holds a backslash, as a class autowired from a resource
-# block does, and at an unknown boundary otherwise, as a bundle's service such as logger does. Each
-# key under parameters is a parameter. A short alias, shop.formatter: '@app.formatter', is an alias
-# too.
+# block does, and at an unknown boundary otherwise; a framework service the pack's boundary table
+# lists, such as logger, is a boundary end. Each key under parameters is a parameter. A short
+# alias, shop.formatter: '@app.formatter', is an alias too. Each tag of a service that names an
+# event, {name: kernel.event_listener, event: kernel.request, method: onRequest}, is an edge to
+# that event, with the tag's name and method as attributes; a tag with no event key gives nothing.
 
 node_types:
 - name: symfony.service
@@ -40,11 +42,20 @@ edge_kinds:
   description: "the service is an alias of that service, through its alias key"
   from: symfony.service
   to: symfony.service
+- kind: symfony_service_listens
+  cause: to
+  description: "the service listens to that event through a tag of its own, kernel.event_listener or doctrine.event_listener, with the tag and the method as edge attributes"
+  from: symfony.service
+  to: symfony.event
 - kind: symfony_service_decorates
   cause: from
   description: "the service decorates that service, which it replaces and wraps, through its decorates key"
   from: symfony.service
   to: symfony.service
+
+edge_attributes:
+- {name: listener_tag, on: [symfony_service_listens], description: "the name of the tag that registers the listener, as kernel.event_listener"}
+- {name: listener_method, on: [symfony_service_listens], description: "the method the tag names, as written; Symfony takes on<Event> when none is written"}
 
 rules:
 - rule: service
@@ -70,6 +81,17 @@ rules:
   - edge: {kind: symfony_service_decorates, from: this_node, to: {from: {key: decorates}, pattern: '^@?(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unknown_boundary}}
   - edge: {kind: symfony_service_alias, from: this_node, to: {from: text, pattern: '^@?(?=[^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
   - edge: {kind: symfony_service_alias, from: this_node, to: {from: text, pattern: '^@?(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unknown_boundary}}
+  confidence: declared
+
+# A tag that registers the service as a listener, { name: kernel.event_listener, event: x, method: y }:
+# an edge from the service to the event, with the tag's name and method.
+- rule: service_tag_listener
+  reads: file
+  in: [symfony_config]
+  match: {file: services, filetype: yaml, each: 'services.*', where: [{id_matches: '^(?!_defaults$|_instanceof$)(?!.*\\$)'}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_service_listens, from: this_node, to: {from: {key: 'tags.*.event'}, type: symfony.event}, attributes: {listener_tag: {from: {key: 'tags.*.name'}}, listener_method: {from: {key: 'tags.*.method'}}}}
   confidence: declared
 
 - rule: service_class_from_id
@@ -125,6 +147,17 @@ rules:
   - edge: {kind: symfony_service_decorates, from: this_node, to: {from: {key: decorates}, pattern: '^@?(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unknown_boundary}}
   - edge: {kind: symfony_service_alias, from: this_node, to: {from: text, pattern: '^@?(?=[^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
   - edge: {kind: symfony_service_alias, from: this_node, to: {from: text, pattern: '^@?(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unknown_boundary}}
+  confidence: declared
+
+# A tag that registers the service as a listener, { name: kernel.event_listener, event: x, method: y }:
+# an edge from the service to the event, with the tag's name and method.
+- rule: service_tag_listener_env
+  reads: file
+  in: [symfony_config]
+  match: {file: 'services_*', filetype: yaml, each: 'services.*', where: [{id_matches: '^(?!_defaults$|_instanceof$)(?!.*\\$)'}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_service_listens, from: this_node, to: {from: {key: 'tags.*.event'}, type: symfony.event}, attributes: {listener_tag: {from: {key: 'tags.*.name'}}, listener_method: {from: {key: 'tags.*.method'}}}}
   confidence: declared
 
 - rule: service_class_from_id_env

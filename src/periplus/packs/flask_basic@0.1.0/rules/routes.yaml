@@ -235,6 +235,7 @@ rules:
     - {edge: flask_holds}
     unless_matched:
     - [{node: 'flask.app::{outer}.{head}'}]
+    - [{node: 'py::{outer}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{head}\|'}]
   emits: [{edge: {kind: flask_route_on, from: {template: '{fn}|{rule}', types: [flask.route]}, to: matched_node}}]
   confidence: inferred
 
@@ -275,6 +276,7 @@ rules:
     unless_matched:
     - [{node: 'py.binding::{mod}:{head}'}]
     - [{node: 'flask.app::{outer}.{head}'}]
+    - [{node: 'py::{outer}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{head}\|'}]
   emits: [{edge: {kind: flask_route_on, from: {template: '{fn}|{rule}', types: [flask.route]}, to: matched_node}}]
   confidence: inferred
 
@@ -288,6 +290,22 @@ rules:
     - {place: edge}
     - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>.*)$'}
     - {node: 'flask.app::{outer}.{head}'}
+  emits: [{edge: {kind: flask_route_on, from: {template: '{fn}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: route_on_function_blueprint
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *view
+    - {edge: flask_names_route}
+    - {place: edge}
+    - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>.*)$'}
+    - {node: 'py::{outer}'}
+    - {edge: flask_assigns_blueprint}
+    - {id_matches: '^flask\.local_holder::{head}\|(?<bp>.+)$'}
+    - {node: 'flask.blueprint::{bp}'}
   emits: [{edge: {kind: flask_route_on, from: {template: '{fn}|{rule}', types: [flask.route]}, to: matched_node}}]
   confidence: inferred
 

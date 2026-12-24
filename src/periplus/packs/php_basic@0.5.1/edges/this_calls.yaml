@@ -4,8 +4,11 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # php.call_site at its line, <class>::<method>::$this->m, joined to and from the method around it.
 # The map rule then gives the call its calls edge, from the method around it, inferred: it looks
 # the method up on the enclosing class and then its ancestors, through extends and used traits. A
-# method no class in the map declares, such as one inherited from a class outside the map, lands
-# unresolved under the class the walk started from.
+# method no class in the map declares lands unresolved under the nearest ancestor outside the map,
+# through extends, as $this->render() in a controller lands under the framework's base controller,
+# which the method is inherited from; with no ancestor outside the map, under the class the walk
+# started from. An ancestor counts as outside when it holds no member and extends nothing in the
+# map, so a mapped class at the top of the line that declares no member counts as outside too.
 #
 # Limits: a call in a parent class to a method a child overrides lands on the parent's method, as
 # with static::. Inside a trait, $this names the trait, not the class that uses it. A variable
@@ -54,6 +57,13 @@ rules:
       - not: [{node: 'php.trait_abstract_method::{declarer}::{method}'}]
       - not: [{node: 'php.private_method::{declarer}::{method}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]
       - node: 'php.method::{declarer}::{method}'
+    - try:
+      - not: [{node: 'php.method::{declarer}::{method}'}]
+      - node: 'php.type::{declarer}'
+      - ancestors: [inherits]
+      - id_matches: '^php\.type::(?<declarer>.+)$'
+      - not: [{edge: contains}]
+      - not: [{edge: inherits}]
     - node: 'php.call_site::{site}'
     - edge: call_site_in
   emits: [{edge: {kind: calls, from: matched_node, to: {template: '{declarer}::{method}', types: [php.method], on_miss: unresolved}}}]

@@ -1,0 +1,106 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# x.m(...) written as a handler at a site, as authMW.handle(h) after authMW := newAuthMW(store):
+# an internal nethttp.method_call_value, <file>:<line>|x.m, the same name go_basic gives its
+# go.value_call. The site is served by the method m of the type go_basic found for x, a parameter,
+# a local or what a function returns, or of the nearest struct it embeds that declares m.
+# x.m written as a method value, as h.ServeHTTP after h := NewHandler(store): the method m of the
+# type NewHandler returns, else, when it returns an interface or a type outside the map, as
+# http.Handler, NewHandler itself.
+node_types:
+- name: nethttp.method_call_value
+  description: "internal: a handler written as a call x.m(...) at a site, <file>:<line>|<x>.<m>"
+  id_namespace: nethttp.method_call_value
+  internal: true
+
+edge_kinds:
+- kind: nethttp_method_call_of
+  cause: none
+  description: "internal step: the call x.m(...) is written at that site"
+  from: nethttp.method_call_value
+  to: nethttp.handler_site
+
+rules:
+- rule: method_call_value
+  reads: file
+  in: [go_source]
+  match: &method_call_value
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*\.[A-Za-z_]\w*'
+    - within:
+      - {type: call_expression, field: arguments, with: {field: function, text: '(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc)|http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS)'}}
+      - {type: keyed_element, field: value, with: {field: key, text: Handler}}
+      - {type: short_var_declaration, field: right, with: {field: left, text: '[A-Za-z_]\w*'}}
+    - not_within:
+      - func_literal
+      - {type: call_expression, field: arguments, with: {field: function, text: '(?!(?:(?:[A-Za-z_]\w*\.)*(?:Handle|HandleFunc|HandlerFunc)|http\.(?:ListenAndServe|ListenAndServeTLS|Serve|ServeTLS))$).*'}}
+      - {type: composite_literal, field: body, with: {field: type, text: '(?!http\.Server$).*'}}
+  id: &method_call_value_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: nethttp.method_call_value}}]
+  confidence: declared
+- rule: method_call_value_of
+  reads: file
+  in: [go_source]
+  match: *method_call_value
+  id: *method_call_value_id
+  emits: [{edge: {kind: nethttp_method_call_of, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: site_method_call
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_method_call_of
+    - id_matches: '^nethttp\.method_call_value::(?<call>[^|]+\|\w+\.(?<method>\w+))$'
+    - node: 'go.value_call::{call}'
+    - edge: go_value_type
+    - id_matches: '^go\.value_type::(?<declarer>(?<type>.+))$'
+    - try: &method_on_type
+      - node: 'go.struct::{type}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<declarer>.+)$'
+      - node: 'go.method::{declarer}.{method}'
+    - node: 'go.method::{declarer}.{method}'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: method_value_result
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^nethttp\.(?:handler|converted|wrapped)_value::[^|]+\|[^|]+\|(?<name>\w+)\.(?<method>\w+)$'
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{name}$'
+    - edge: go_short_local_call
+    - id_matches: '^go\.function::(?<function>.+)$'
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<declarer>(?<type>.+))$'
+    - try: *method_on_type
+    - node: 'go.method::{declarer}.{method}'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: method_value_constructor
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^nethttp\.(?:handler|converted|wrapped)_value::[^|]+\|[^|]+\|(?<name>\w+)\.(?<method>\w+)$'
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{name}$'
+    - edge: go_short_local_call
+    - id_matches: '^go\.function::(?<function>.+)$'
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<type>.+)$'
+    - node: 'go.function::{function}'
+    unless_matched: [[{node: 'go.struct::{type}'}], [{node: 'go.type::{type}'}]]
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred

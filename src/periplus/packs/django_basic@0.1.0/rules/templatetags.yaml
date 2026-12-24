@@ -1,0 +1,103 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Template tag libraries. Each module of an app's templatetags folder is a django.tag_library
+# named by its file, the name {% load %} takes, with django_library_in to its module; two apps
+# with one library name give one node with both edges. A module-level function decorated
+# @register.simple_tag, inclusion_tag, tag or filter, register being the module's Library by
+# Django's convention, is a django.template_tag, and an inclusion_tag's first argument, a string,
+# gives django_renders from the function to that template. Each library a {% load a b %} tag
+# names gives django_loads from the template, to Django's own libraries at a boundary node and
+# unresolved for a library no mapped templatetags folder holds. {% load x from lib %}, a tag
+# registered by register.tag('name', f), and a library named in the TEMPLATES setting's
+# libraries or builtins are not read.
+node_types:
+
+- name: django.tag_library
+  description: "a template tag library, one module of an app's templatetags folder, named as {% load %} names it"
+  id_namespace: django.tag_library
+
+- name: django.template_tag
+  description: "a function a tag library registers as a tag or filter, @register.simple_tag, inclusion_tag, tag or filter"
+  parent: py.function
+
+edge_kinds:
+
+- kind: django_library_in
+  groups: true
+  description: "the tag library is that templatetags module"
+  from: django.tag_library
+  to: py.module
+
+- kind: django_loads
+  cause: from
+  description: "the template loads that tag library, {% load name %}"
+  from: django.template
+  to: django.tag_library
+
+rules:
+
+- rule: tag_library
+  reads: file
+  in: [django_templatetags]
+  match: {file: '[!_]*', filetype: python}
+  id: {template: '{file_stem}'}
+  emits: [{node: {type: django.tag_library}}]
+  confidence: declared
+
+- rule: tag_library_module
+  reads: file
+  in: [django_templatetags]
+  match: {file: '[!_]*', filetype: python_text, text: '\A'}
+  id: {template: '{file_stem}'}
+  emits: [{edge: {kind: django_library_in, from: this_node, to: {template: '{module}', types: [py.module]}}}]
+  confidence: declared
+
+- rule: template_tag
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where:
+    - {has_child: function_definition}
+    - {not_within: [class_definition, function_definition]}
+    - {name_matches: {child: decorator, pattern: '(?s)@\s*register\s*\.\s*(?:simple_tag|inclusion_tag|tag|filter)\b.*'}}
+  id: {from: qualified_name}
+  emits: [{node: {type: django.template_tag}}]
+  confidence: inferred
+
+- rule: inclusion_tag_template
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {name_matches: {child: function, pattern: 'register\.inclusion_tag'}}
+  emits: [{edge: {kind: django_renders, from: enclosing_declaration, to: {from: {argument: 0}, types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_load
+  reads: file
+  in: [django_templates]
+  match: &load
+    file: '**'
+    filetype: django_template
+    text: '\{%-?[ \t]*load[ \t]+(?![^%]*\bfrom\b)(?<libs>[\w.]+(?:[ \t]+[\w.]+)*)[ \t]*-?%\}'
+    split: {group: libs, on: ' ', item: '[ \t]*(?<item>[\w.]+)'}
+  id: {template: '{template}'}
+  emits: [{edge: {kind: django_loads, from: this_node, to: {template: '{item}', types: [django.tag_library], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_load_html
+  reads: file
+  in: [django_templates]
+  match:
+    <<: *load
+    filetype: wp_html
+  id: {template: '{template}'}
+  emits: [{edge: {kind: django_loads, from: this_node, to: {template: '{item}', types: [django.tag_library], on_miss: unresolved}}}]
+  confidence: declared

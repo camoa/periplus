@@ -9,6 +9,17 @@ $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 # resolved through the file's imports, mapped or unresolved. A predeclared type, such as string or
 # error, a type parameter of the struct, and any other composite type, such as a map, a func or a
 # chan, give none. The pair is an internal go.field_type, <field>|<type>, that field_type joins.
+# A field's tag, written in backquotes, is its go_tag attribute, as written; a tag in double quotes
+# is not read.
+node_types:
+- name: go.field_tag
+  description: "internal: a named field and the tag its declaration writes, <field>|<tag>"
+  id_namespace: go.field_tag
+  internal: true
+
+attributes:
+- {name: go_tag, on: [go.field], description: "the field's tag as written between its backquotes, as json:\"name\" db:\"id\""}
+
 rules:
 - rule: field
   reads: file
@@ -16,6 +27,29 @@ rules:
   match: &field {declaration: field_declaration, name_child: name, filetype: go, where: &in_struct [{within: [{type: type_spec, field: type}]}, {not_within: [field_declaration]}], each: {child: name, of: [field_identifier], pattern: '(?<field>\w+)'}}
   id: &field_id {from: enclosing_type, template: '{enclosing_type}.{field}'}
   emits: [{node: {type: go.field}}]
+  confidence: declared
+# A field's tag, `json:"name" db:"col"`: an internal go.field_tag, <field>|<tag>, one per name the
+# declaration gives, and field_tag_of writes the tag as written between the backquotes as the
+# field's go_tag attribute.
+- rule: field_tag
+  reads: file
+  in: [go_source]
+  match:
+    declaration: field_declaration
+    name_child: tag
+    filetype: go
+    where: [{within: [{type: type_spec, field: type}]}, {not_within: [field_declaration]}, {name_matches: '(?s)`[^`]*`'}]
+    each: {child: name, of: [field_identifier], pattern: '(?<field>\w+)'}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{field}|{declared_name}'}
+  emits: [{node: {type: go.field_tag}}]
+  confidence: declared
+- rule: field_tag_of
+  reads: map
+  match:
+    node_type: go.field_tag
+    where: [{id_matches: '^go\.field_tag::(?<field>[^|]+)\|`(?<tag>.*)`$'}]
+    follow: [{node: 'go.field::{field}'}]
+  emits: [{attribute: {name: go_tag, template: '{tag}', target: matched_node}}]
   confidence: declared
 - rule: field_in
   reads: file
@@ -56,9 +90,18 @@ rules:
 - rule: field_line
   reads: file
   in: [go_source]
-  match: {declaration: field_declaration, name_child: type, filetype: go, where: *in_struct}
-  id: {from: [enclosing_type, go_file, {qualified: type}], template: '{enclosing_type}|{go_file}:{line}|{type}'}
+  match: &field_line {declaration: field_declaration, name_child: type, filetype: go, where: *in_struct}
+  id: &field_line_id {from: [enclosing_type, go_file, {qualified: type}], template: '{enclosing_type}|{go_file}:{line}|{type}'}
   emits: [{node: {type: go.field_line}}]
+  confidence: declared
+# The struct each declaration is written in, which a receiver call walks to reach a type it embeds
+# from outside the map (methods.yaml).
+- rule: field_line_in
+  reads: file
+  in: [go_source]
+  match: *field_line
+  id: *field_line_id
+  emits: [{edge: {kind: go_field_line_in, from: this_node, to: enclosing_class}}]
   confidence: declared
 - rule: named_field_line
   reads: file

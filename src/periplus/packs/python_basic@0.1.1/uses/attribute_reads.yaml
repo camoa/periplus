@@ -1,0 +1,84 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Attribute reads. x.a read, not called and not assigned, where x is a module variable assigned a
+# call to a mapped class, settings = Settings(), in the module or where an import binds it, gives
+# py_reads_attribute from the code around the read to the class variable a of that class or of
+# its nearest ancestor that declares it, as a field of a settings or model class. x.a on any other
+# x, and an a no class on the way declares, keep an internal read only. Inferred: the join reads
+# the assignment as written, not the value at run time.
+node_types:
+
+- name: py.attribute_read
+  description: "internal: a name whose attribute one module reads, <module>:<name>; each read edge holds the attribute"
+  id_namespace: py.attribute_read
+  internal: true
+
+edge_kinds:
+
+- kind: py_reads_attribute
+  cause: touch
+  description: "the module, class, function, method or variable reads that class variable through the instance a module variable holds, as settings.debug"
+  from: [py.module, py.class, py.function, py.method, py.variable]
+  to: py.variable
+
+- kind: py_names_attribute_read
+  cause: touch
+  description: "internal step: the code reads the attribute written so"
+  from: py.name
+  to: py.attribute_read
+
+edge_attributes:
+- {name: attribute, on: [py_names_attribute_read], description: "the attribute the code reads, a in x.a"}
+
+rules:
+
+- rule: attribute_read
+  reads: file
+  in: [python_source]
+  match:
+    reference: attribute
+    name_child: object
+    filetype: python
+    where:
+    - {name_matches: {child: object, pattern: '(?!(?:self|cls)$)(?<obj>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: attribute, pattern: '(?<attr>[A-Za-z_]\w*)'}}
+    - {not_within: [{type: call, field: function, direct: true}, {type: assignment, field: left, direct: true}, {type: augmented_assignment, field: left, direct: true}, decorator]}
+  emits: [{edge: {kind: py_names_attribute_read, from: enclosing_declaration, to: {types: [py.attribute_read], resolve: [prefix_with: namespace], separator: ':'}, attributes: {attribute: {template: '{attr}'}}}}]
+  confidence: declared
+
+- rule: reads_variable_instance_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_names_attribute_read}
+    - {edge_attribute: attribute}
+    - {place: edge}
+    - {id_matches: '^py\.attribute_read::(?<mod>[^:]+):(?<v>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.binding::{mod}:{v}'}]}
+    - {node: 'py.variable::{mod}.{v}'}
+    - {edge: py_instance_of}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {try: [{ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {not: [{not: [{node: 'py.variable::{declarer}.{attribute}'}]}]}]}
+    - {node: 'py.variable::{declarer}.{attribute}'}
+  emits: [{edge: {kind: py_reads_attribute, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: reads_variable_instance_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_names_attribute_read}
+    - {edge_attribute: attribute}
+    - {place: edge}
+    - {id_matches: '^py\.attribute_read::(?<mod>[^:]+):(?<v>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{v}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+    - {edge: py_instance_of}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {try: [{ancestors: [py_inherits]}, {id_matches: '^py\.class::(?<declarer>.+)$'}, {not: [{not: [{node: 'py.variable::{declarer}.{attribute}'}]}]}]}
+    - {node: 'py.variable::{declarer}.{attribute}'}
+  emits: [{edge: {kind: py_reads_attribute, from: this_node, to: matched_node}}]
+  confidence: inferred

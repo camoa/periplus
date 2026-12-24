@@ -1,10 +1,36 @@
 $schema: "https://periplus.dev/schema/0/pack-file.schema.json"
 
+node_types:
+- name: go.func_value
+  description: "a function value a parameter or a local variable holds, called by its name, as cancel(); decided at run time, an unknown boundary named <package>.<function or method>@<line>|<name>"
+  id_namespace: go.func_value
+- name: go.func_call
+  description: "internal: a call of a parameter or a local by its name, <file>:<line>|<name>"
+  id_namespace: go.func_call
+  internal: true
+- name: go.local_func
+  description: "internal: a local assigned a function literal with :=, <file>:<line>|<name>, at the literal's line"
+  id_namespace: go.local_func
+  internal: true
+
+edge_kinds:
+- kind: go_func_call_in
+  cause: none
+  description: "internal step: the call of a local or a parameter by its name is written in that function or method"
+  from: go.func_call
+  to: [go.function, go.method]
+- kind: go_local_func_in
+  cause: none
+  description: "internal step: the local assigned a function literal is declared in that function or method"
+  from: go.local_func
+  to: [go.function, go.method]
+
 rules:
 # f(x) in a function or method: an edge to <package>.f; pkg.F(x): to <import path>.F, through the
 # grammar's resolve. The end gives no resolve of its own, since its steps would run again on the
 # resolved name. whole_written skips a chained call, a.B().C(). Builtins and predeclared
-# conversions make nothing.
+# conversions make nothing. A bare name the function declares as a parameter or a local is left to
+# local_func_calls.
 - rule: calls
   reads: file
   in: [go_source]
@@ -17,9 +43,124 @@ rules:
       panic, print, println, real, recover, any, bool, byte, comparable, complex64, complex128,
       error, float32, float64, int, int8, int16, int32, int64, rune, string, uint, uint8, uint16,
       uint32, uint64, uintptr]
+    where:
+    - &callee {name_matches: '(?<callee>[A-Za-z_]\w*)|[A-Za-z_]\w*\..*'}
+    - not_within: &local_func
+      - {type: function_declaration, field: body, with: {field: body, text: &declares_callee '(?s).*(?:(?<![\w.]){callee}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|,\s*{callee}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|(?<!\w)var\s+{callee}(?!\w)).*'}}
+      - {type: method_declaration, field: body, with: {field: body, text: *declares_callee}}
+      - {type: function_declaration, field: body, with: {field: parameters, text: &names_callee '(?s).*(?<![\w.]){callee}(?:\s*,\s*[A-Za-z_]\w*)*\s+[^,)].*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: *names_callee}}
+      - {type: func_literal, field: body, with: {field: parameters, text: *names_callee}}
   emits:
   - edge:
       kind: go_calls
       from: enclosing_declaration
       to: {types: [go.function, go.struct, go.interface, go.type, go.alias], on_miss: unresolved}
   confidence: declared
+
+# f() where f is a parameter of the function, of a function literal around the call, or a local
+# the function declares with := or var, as cancel() after ctx, cancel := context.WithCancel(ctx):
+# the function value is decided at run time. The call is a go_calls edge to a go.func_value,
+# <package>.<function or method>@<line>|<name>, an unknown boundary. local_func_literal_calls adds an edge to the
+# function literal a local is assigned, fn := func() {...}, and literal_func_value then takes the
+# go.func_value of that call back, since the literal is its target. A predeclared type, as
+# string(b), is a conversion, not a call of a local, and makes nothing here; a builtin's name, as
+# close after db, close := open(), may name a local.
+- rule: local_func_calls
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    whole_written: true
+    where:
+    - &local_callee {name_matches: '(?!(?:any|bool|byte|comparable|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr)$)(?<callee>[A-Za-z_]\w*)'}
+    - within: *local_func
+  emits:
+  - edge:
+      kind: go_calls
+      from: enclosing_declaration
+      to: {template: '{enclosing_type}@{line}|{callee}', types: [go.func_value], on_miss: unknown_boundary}
+  confidence: inferred
+
+- rule: local_func_call
+  reads: file
+  in: [go_source]
+  match: &local_func_call
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - *local_callee
+    - within: *local_func
+  id: &local_func_call_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: go.func_call}}]
+  confidence: declared
+- rule: local_func_call_in
+  reads: file
+  in: [go_source]
+  match: *local_func_call
+  id: *local_func_call_id
+  emits: [{edge: {kind: go_func_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+# fn := func() {...}: the local, <file>:<line>|fn, at the literal's line, so the join reaches the
+# go.func_literal of that line.
+- rule: local_func
+  reads: file
+  in: [go_source]
+  match: &local_func_decl
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where:
+    - {name_matches: '[A-Za-z_]\w*'}
+    - {name_matches: {child: right, pattern: '(?s)func\s*\(.*'}}
+    - {within: [function_declaration, method_declaration]}
+  id: &local_func_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: go.local_func}}]
+  confidence: declared
+- rule: local_func_in
+  reads: file
+  in: [go_source]
+  match: *local_func_decl
+  id: *local_func_id
+  emits: [{edge: {kind: go_local_func_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: local_func_literal_calls
+  reads: map
+  match:
+    node_type: go.func_call
+    where: [{id_matches: '^go\.func_call::(?<site>[^|]+\|(?<callee>\w+))$'}]
+    follow:
+    - edge: go_func_call_in
+    - incoming_edge: go_local_func_in
+    - id_matches: '^go\.local_func::(?<literal>[^|]+)\|{callee}$'
+    - node: 'go.func_literal::{literal}'
+    - node: 'go.func_call::{site}'
+    - edge: go_func_call_in
+    unless_matched:
+    - [{node: 'go.func_call::{site}'}, {edge: go_func_call_in}, {incoming_edge: go_local_func_in}, {id_matches: '^go\.local_func::(?!{literal}\|)[^|]+\|{callee}$'}]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{literal}', types: [go.func_literal]}}}]
+  confidence: inferred
+# The go.func_value of a call of a local assigned one function literal in the function, taken
+# back at the call's line: the call's edge to that literal, from local_func_literal_calls, is its
+# target. A local assigned two literals keeps its go.func_value.
+- rule: literal_func_value
+  reads: map
+  match:
+    node_type: go.func_call
+    where: [{id_matches: '^go\.func_call::(?<site>[^|:]+:(?<line>\d+)\|(?<callee>\w+))$'}]
+    follow:
+    - edge: go_func_call_in
+    - incoming_edge: go_local_func_in
+    - id_matches: '^go\.local_func::(?<literal>[^|]+)\|{callee}$'
+    - node: 'go.func_literal::{literal}'
+    - node: 'go.func_call::{site}'
+    - edge: go_func_call_in
+    - id_matches: '^go\.(?:function|method)::(?<holder>.+)$'
+    - node: 'go.func_value::{holder}@{line}|{callee}'
+    unless_matched:
+    - [{node: 'go.func_call::{site}'}, {edge: go_func_call_in}, {incoming_edge: go_local_func_in}, {id_matches: '^go\.local_func::(?!{literal}\|)[^|]+\|{callee}$'}]
+  emits: [{withhold: matched_node}]
+  confidence: inferred

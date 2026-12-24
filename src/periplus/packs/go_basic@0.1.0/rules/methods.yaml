@@ -78,6 +78,38 @@ rules:
       - node: 'go.method::{declarer}.{method}'
     - node: 'go.call_site::{site}'
     - edge: go_call_site_in
-    unless_matched: [[{node: 'go.field::{owner}.{method}'}]]
+    unless_matched:
+    - [{node: 'go.field::{owner}.{method}'}]
+    # The type embeds a type from outside the map: receiver_promoted_calls gives the edge.
+    - [{not: [{node: 'go.method::{declarer}.{method}'}]}, {node: 'go.struct::{owner}'}, {incoming_edge: go_field_line_in}, {id_matches: '^go\.field_line::[^|]+\|(?<place>[^|]+)\|(?<etype>.+)$'}, {not: [{node: 'go.named_field_line::{owner}|{place}'}]}, {not: [{node: 'go.struct::{etype}'}]}, {not: [{node: 'go.interface::{etype}'}]}, {not: [{node: 'go.type::{etype}'}]}, {not: [{node: 'go.alias::{etype}'}]}]
   emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{declarer}.{method}', types: [go.method], on_miss: unresolved}}}]
+  confidence: inferred
+# A receiver call of a method that neither the receiver type nor a mapped struct it embeds
+# declares, when the type embeds a type outside the map, m.Bounds() in a method of
+# struct { *image.Paletted }: an edge to the unresolved method of that embedded type,
+# image.Paletted.Bounds, in place of the receiver type's. A type that embeds two types from outside
+# the map gives an edge to each.
+- rule: receiver_promoted_calls
+  reads: map
+  match:
+    node_type: go.call_site
+    where: [{id_matches: '^go\.call_site::(?<site>[^|]+\|\w+\.(?<method>\w+))$'}]
+    follow:
+    - edge: go_call_site_in
+    - edge: go_receiver_type
+    - id_matches: '^go\.receiver_scope::(?<owner>.+)$'
+    - not: [{node: 'go.method::{owner}.{method}'}]
+    - not: [{node: 'go.field::{owner}.{method}'}]
+    - not: [{node: 'go.struct::{owner}'}, {ancestors: [go_embeds]}, {id_matches: '^go\.struct::(?<d>.+)$'}, {node: 'go.method::{d}.{method}'}]
+    - node: 'go.struct::{owner}'
+    - incoming_edge: go_field_line_in
+    - id_matches: '^go\.field_line::[^|]+\|(?<place>[^|]+)\|(?<etype>.+)$'
+    - not: [{node: 'go.named_field_line::{owner}|{place}'}]
+    - not: [{node: 'go.struct::{etype}'}]
+    - not: [{node: 'go.interface::{etype}'}]
+    - not: [{node: 'go.type::{etype}'}]
+    - not: [{node: 'go.alias::{etype}'}]
+    - node: 'go.call_site::{site}'
+    - edge: go_call_site_in
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{etype}.{method}', types: [go.method], on_miss: unresolved}}}]
   confidence: inferred
