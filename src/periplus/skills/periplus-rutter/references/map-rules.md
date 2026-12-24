@@ -33,9 +33,11 @@ rule makes.
 
 ## What a map rule emits
 
-- Edges whose ends are `this_node`, `matched_node`, or one template end filled from the captures,
-  with `type` or `types` and `on_miss` as on any end. A template end of one type mints its id in
-  that type's namespace.
+- Edges. One end is `this_node` or `matched_node`, and `matched_node` needs `match.follow`. The
+  other is either of them, or one template end filled from the captures, with `type` or `types`
+  and `on_miss` as on any end. A template end of one type mints its id in that type's namespace.
+  Two template ends are refused with exit 26: end the walk with a `node` step on the node a
+  template would name, and use `matched_node`.
 - Attributes: `{attribute: {name, template, target}}`, with `target: this_node` (the default) or
   `matched_node`. A map rule writes only a declared attribute, as
   [Declare node types, edge kinds and attributes](declare-types-and-kinds.md#node-attributes)

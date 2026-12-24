@@ -81,6 +81,11 @@ Realized by (1):
   php.type::Drupal\\shop\\Service\\OrderRepository  php.class  by service_class
 ```
 
+A PHP class, interface or trait has the id `php.type::NAME`, whatever its type column says. Copy
+ids as printed; never build one from the type column. A framework node such as
+`laravel.model::NAME` points by `implemented_by` to that class node, and the class node holds the
+class's links, its table among them. Run `periplus show` on the `php.type::` id.
+
 ## What a container holds: `periplus members`
 
 When: you want what a module, theme or other container holds. It follows the kinds a rutter

@@ -76,6 +76,13 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # - A Context key or parameter held in a variable or a constant is not read; c.Cookie,
 #   c.Request().Header and the other ways to read a request give no edge. A path parameter is not
 #   joined to the route whose path declares it.
+# - A call on a local assigned from echo.New(), echo.NewWithConfig() or x.Group(), as
+#   auth.GET(...), stays a go_basic go.value_method unknown boundary, though the route is mapped:
+#   nothing types the local for go_basic.
+# - An href, src or action value that starts with / in a template is joined to no echo.route of
+#   that path, nor to the file a Static() route serves.
+# - The rutter lists no folder_candidates, so init writes no folder when templates sit in views/
+#   and not below a templates folder.
 # Every node type starts with echo. and every edge kind with echo_, the folder is echo_templates
 # and the path value echo_template_file, so the names clash with no other bundled rutter's.
 pack: echo_basic

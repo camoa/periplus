@@ -89,6 +89,9 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # - A generic named type's type parameters are read one per declaration in the list, by its first
 #   name: type Set[K, V any] map[K]V gives Set[K] only.
 # - A function literal is named by its file and line, so two literals on one line are one node.
+# - No rutter covers xorm.io/xorm, a struct with TableName() or xorm tags as a table and a
+#   Session's Insert, Get, Find and Delete as its reads and writes, nor github.com/robfig/cron,
+#   each AddFunc(spec, fn) as a job with its schedule and handler.
 # - A //go:embed directive inside var ( ... ) is not read, nor which files a pattern reaches; a
 #   pattern in quotes is cut at each space.
 # - A constant or a variable declared inside a function makes no node. The blank name _ makes none.

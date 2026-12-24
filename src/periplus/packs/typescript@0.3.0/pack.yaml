@@ -4,6 +4,13 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # pattern sees and claims no more than that. Modules, imports, packages and functions, and a file
 # that is not TypeScript, such as a stylesheet, when a module imports it and it is on disk
 # (module/asset.yaml).
+#
+# Not mapped yet:
+# - A .vue single-file component, its script block, imports, components and vue-router routes.
+#   extensions: {.vue: typescript} makes no module, since the module path value needs a .ts or
+#   .tsx ending.
+# - A request through an axios-style call, x.request({url: '/api/x', method: 'get'}) or
+#   axios.get('/api/x'), makes no URL node, so no joining rutter can link it to a back-end route.
 
 pack: typescript
 version: 0.3.0

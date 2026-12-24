@@ -90,6 +90,14 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # module, except on a function or class nested in a function or method, where it may be a local
 # of the outer one and makes nothing. Entry points in setup.py, gui_scripts and other entry-point
 # groups are not read, nor is a setup.cfg or pyproject.toml outside the python_packaging folder.
+# A local assigned from a method of the same class, form = self.form(), where that method only
+# returns C() or is annotated -> C, keeps form.save() as a call site only. An attribute read,
+# x.a, joins the class variable a only when x is a module variable assigned C(): on an annotated
+# parameter, wallet: Wallet, on self or cls, or on a local or a call result it gives no
+# py_reads_attribute edge. A mapped function or class named without a call, as an argument or a
+# list item, Guard(can_post, forum), gives no edge from the scope around it.
+# pluggy is not read: pm.hook.NAME(...) joins no function decorated with a HookspecMarker
+# instance, and no function decorated with the HookimplMarker instance, @impl, implements it.
 #
 # False results:
 # - A decorator's call is given to the function it decorates, as if that function made the call.

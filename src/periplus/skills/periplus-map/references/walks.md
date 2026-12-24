@@ -29,6 +29,8 @@ Without `--depth`, a reply that holds more hops starts with a line such as
 
 When: the question is about one kind of link, such as only calls, or only the route that
 handles a method. Repeat `--kind` for several kinds. `neighbors`, `affected` and `slice` take it.
+A kind whose cause is `none` or `touch`, such as `py_inherits` or `py_returns`, walks nothing:
+`periplus show ID` lists those links, and `--raw` follows them from one id.
 
 ```
 $ periplus affected OrderController::list --depth all --kind handled_by

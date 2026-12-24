@@ -81,6 +81,9 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   Gin declares RouterGroup.Group.
 # - A gin.runtime_router mark is a node of its own at the call's line: no edge joins the route,
 #   group or Use call made on the parameter to it, so a walk from the route does not reach it.
+# - A route has no edge to the middleware of the groups above it. Use() and Group(prefix, mw...)
+#   join middleware to the group, and gin_route_on and gin_group_on have cause to, so no walk from
+#   a route reaches the middleware its groups add.
 # Every node type starts with gin. and every edge kind with gin_, the folder is gin_templates and
 # the path value gin_template_file, so the names clash with no other bundled rutter's.
 pack: gin_basic

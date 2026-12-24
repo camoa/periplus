@@ -69,6 +69,12 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   another attribute of the same short name counts too. An IsGranted or Template attribute's argument
 #   that no template or permission matches stays a referenced end, not an unresolved one, because
 #   an attribute rule's end takes no on_miss.
+# - a template's read of an entity field, entry.publishedBy, is not joined to the entity's
+#   getPublishedBy(), isPublishedBy() or property, though the controller passes the entity;
+# - no bad-code rutter marks Symfony and Doctrine: the Sensio IsGranted, ParamConverter and Cache
+#   attributes, the removed Security, Session and Doctrine classes, anonymous firewalls and
+#   IS_AUTHENTICATED_ANONYMOUSLY in security.yaml, array and object column types, docblock
+#   routes and the Twig raw filter, each with the version that removes it.
 pack: symfony_basic
 version: 0.1.0
 depends: [php_basic, yaml_basic, twig_basic]

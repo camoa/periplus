@@ -116,6 +116,15 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # what
 # ->withoutMiddleware() takes out: a group whose chain holds it is a node named with that call,
 # and the middleware it takes out still reaches its routes through the groups around it.
+# A write to a model's table: $x->save(), create(), update(), delete(), insert() and
+# forceDelete() on a receiver whose class or an ancestor has a laravel_model_table edge,
+# Model::query()->delete(), and parent::save() inside such a class give no edge from the calling
+# method to the table. A receiver typed only by a union docblock, @var PageData|BookData,
+# joins no class, so its call stays unresolved. A static call on a facade, Activity::add(), ends
+# at an unresolved Activity::add, though the facade's laravel_facade_for, or laravel_facade_for_key
+# and laravel_key_bound_to, edges reach the class that declares add. The rutter lists no
+# folder_candidates, so init prints no folder line for config_files, laravel_providers or the
+# other app folders when the project keeps them elsewhere, as app/Config and app/App/Providers.
 #
 # False results:
 # - $this->middleware('guest', ['only' => ['login']]) gives the same edge as $this->middleware('guest'):
@@ -139,7 +148,9 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   descent: a plain class in app/Models is a model, and an abstract base class in app/Jobs is a
 #   job. The base controller a project's controllers extend is a controller too.
 # - A model's table by name is Laravel's rule only for regular plurals: a model Person gets the
-#   table persons when a migration makes one, though Laravel's inflector gives people.
+#   table persons when a migration makes one, though Laravel's inflector gives people. A name that
+#   ends in a word the inflector leaves uncountable gets an s too: PageData gives
+#   page_datas, where Laravel gives page_data, so the model gets no table.
 # - A key the same file declares twice, in two locales or two arrays, is one translation key.
 # - Two sibling route groups whose calls are written alike in one file are one route group node
 #   with two locations.

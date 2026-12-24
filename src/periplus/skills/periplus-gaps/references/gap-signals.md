@@ -15,6 +15,7 @@ explains every part.
 | `unread`, Files no rule read | A file in the rules' folders that no rule read. The map knows nothing of it. | A whole family of code files: a rule, or a rutter when no rutter covers the language. A manifest or a single stray file: nothing, or `exclude` in the settings. |
 | `parse_errors`, Files that did not parse cleanly | The parser met text it does not know, so rules may miss part of the file. | The code, when it holds a syntax error. Otherwise report it; a form the grammar does not know is not a rule gap. |
 | `unlisted`, Folders that could not be listed | A folder the walk could not open. | Its permissions, or `exclude`. |
+| `excluded`, the excluded count under Files | Files an exclude took out, a rutter's or the settings', such as `go_basic`'s `**/*_test.go`. | The settings, when the files are the project's: `re_include` takes them back, with no rutter change. |
 
 ## Rules that ran and made less than they should
 
@@ -31,6 +32,13 @@ explains every part.
 
 Each row is a file, a line, a rule and a reason: the rule matched there and could not build what
 it emits. Open the file at the line.
+
+Several rules try one call, so a row is a gap only when no edge in the map sits at its file and
+line. This lists the rows with no edge there:
+
+```
+python3 -c 'import json; m = json.load(open(".periplus/map.json")); r = json.load(open(".periplus/map-report.json")); at = {(l["file"], l["line"]) for e in m["edges"] for l in e.get("locations", [])}; [print(s["file"], s["line"], s["rule"], s["reason"]) for s in r["skipped"] if (s["file"], s["line"]) not in at]'
+```
 
 | Reason in the row | Means | Fix |
 |---|---|---|

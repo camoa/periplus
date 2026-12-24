@@ -120,11 +120,16 @@ Each reference below says when to use an option, with one command and its reply:
 
 The commands are small; you combine them. By job:
 - **Find starts:** `periplus find` (`--type`, `--path`, `--mark`, `--any`), `periplus at`,
-  `periplus in`, `periplus members`, and `affected --depth all` from what the topic does.
+  `periplus in`, `periplus members`, and `affected --depth all` from what the topic does. Run
+  `periplus find WORDS` without `--type` first, and take type names only from `periplus types`.
+  A `--type` that names no type in the map drops every row and every edge, so its `no matches`
+  says nothing about the map.
 - **Bound and plan:** cheap facts, the same each run, to decide what to read and how to slice.
   `depth` says how far each walk goes, both ways, and where hubs stop it; `hubs` names them.
   `count` and `files` say how big a set is and what it holds; `pieces`, one flow or several.
-  `neighbors` lists what a start sets off, `affected` what sets it off, `reach` both. Before a
+  `neighbors` lists what a start sets off, `affected` what sets it off, `reach` both.
+  `neighbors`, `affected` and `slice` keep one edge kind with `--kind K`, repeated for several,
+  named as `periplus legend` prints them. Before a
   slice, they should say roughly how big it will be and whether it leaves the topic; a refused or
   oversized slice means a planning question was skipped. references/find-a-feature.md shows how
   to read each reply. Leave counting and walking to the commands; spend your effort on meaning:
@@ -142,6 +147,8 @@ Defaults that bound a result:
 
 ## Rules
 
+- Before the first command, check that `.periplus/map.json` exists. When it does not, or a
+  command exits 29, use the periplus-setup skill to build the map first.
 - Ask the map first: it holds links no text search finds. A thing missing from it is a missing
   rule, not proof the code lacks it.
 - Before set work, run `periplus fresh`. On exit 34, tell the user the map is older than the
@@ -165,7 +172,9 @@ Defaults that bound a result:
   you go on; an old name leads to the thing its term names.
 - Run from the folder that holds `.periplus/`, and run `periplus map` only when asked. A short
   name that fits several things exits 31 and lists their ids, unless all but one are parts, such
-  as parameters; paste one as printed.
+  as parameters; paste one as printed. Never build an id by hand: its prefix depends on the node
+  type, not the type column. A PHP class is `php.type::`; in Python a class is `py.class::`, a
+  function or method `py::`, a field `py.variable::`. Pass a short name or paste a printed id.
 - When the map and the code disagree, say so. It is a map gap; the periplus-gaps skill records it.
 - Exit 28 means a grammar a rutter pins is missing or the wrong version. Run the command the
   message names, `periplus grammars install`. Do not read the code by hand in place of the map.
@@ -181,7 +190,15 @@ Defaults that bound a result:
 - What a change did to how things connect: `periplus diff OLD NEW` on two maps.
 - The steps from A to B: `periplus path A B`, one step a line, each with its file and line. A
   chain holds only the steps that lead to B. For what a method does after that step, run
-  `periplus show` on the method: it lists every call the method makes, each with its line.
+  `periplus show` on the method: it lists every call the method makes, each with its line. A path
+  is one spine. For everything that runs on the way, such as every write a request makes, walk off
+  the entrance with `periplus neighbors ROUTE --depth 3`, at the depth `depth` gave, and read
+  each step's calls there, not in the code.
+- What breaks if a field changes: `periplus show FIELD` lists its readers, a reads-attribute kind
+  with cause `touch`. Then run `periplus affected CLASS --depth all` on the class that holds it,
+  for the routes and code that use it, and `periplus show CLASS` for its subclasses. No readers
+  means the rutter joins no such reads: search the code for them, as references/code-search.md
+  says, and tell the user.
 - From a line, in an error, a diff or a search hit: `periplus at FILE:42` names the thing on
   that line and what holds it. `periplus in FILE` lists what else the map holds in that file, in
   line order.
@@ -209,5 +226,4 @@ periplus minus .periplus/rim.map.json .periplus/login.map.json
 - The periplus-document skill connects the project's docs to the map: which pages name a thing.
   For a feature as a whole, read the pages that name its things. A description says what one
   thing does; a page says how they fit. A page shows what someone wrote, not what the code does.
-- When the project has no map, the periplus-setup skill makes one.
 - When the map has no answer, or to confirm a line, see references/code-search.md.

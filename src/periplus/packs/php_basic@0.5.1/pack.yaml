@@ -58,6 +58,8 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # Reflection, exif, shmop, SimpleXML, snmp, soap, sockets, sodium, sysvmsg, sysvsem, sysvshm, tidy,
 # tokenizer, dom, xml, xmlreader, xmlwriter, xsl, zip. A function of an extension not loaded there
 # is not listed.
+# A PHP attribute gives no edge from the class, method, property or parameter that carries it to
+# the attribute's class: #[IsGranted('ROLE_X')] on a method leaves nothing in the map.
 #
 # False results:
 # - The names are compared with the text as written. A builtin called in another letter case,

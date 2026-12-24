@@ -109,7 +109,10 @@ another feature, a test). A set whose rim was never read is not finished.
 
 When a set that should be one flow falls into pieces, or the code holds a link the map lacks,
 that is a map gap. Report it with the file and line; the periplus-gaps skill records it. Do not
-patch over it by adding things the map does not link.
+patch over it by adding things the map does not link. When a gap cuts a flow, slice each piece
+from its own entrance, as `periplus slice --from PostForm.save --direction off --out FILE`, join
+the slices, and name the gap at its file and line. Never build the set from a pattern over
+`periplus in` or a code search.
 
 ## Code, descriptions and cost
 

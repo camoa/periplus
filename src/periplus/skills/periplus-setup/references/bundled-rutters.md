@@ -6,6 +6,10 @@ whole stack in detail, **start** maps the main things only, **add-on** is one mo
 between stacks. [Bundled rutters](https://github.com/camoa/periplus/blob/v0.14.1/docs/rutters.md)
 says in full what each maps.
 
+Each rutter's `pack.yaml` opens with a comment that says what it maps and what it does not map
+yet. Read only that part, as `sed -n '1,/^pack:/p' PATH/pack.yaml`, never the whole file: some
+run to thousands of lines of names. After the map, `periplus legend` says what each kind means.
+
 ## Languages and file types
 
 | Rutter | Depth | Maps | Depends on |

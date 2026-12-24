@@ -80,6 +80,12 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   lists. So does a name starting with _, a name a module sets up at run time, as mail.outbox,
 #   and each name of django.contrib.gis.
 # - Django REST framework, Channels, Celery and other libraries.
+# - A template's use of a tag, {% breadcrumbs %} in a template that {% load %}s the library that
+#   registers breadcrumbs: no edge joins the template to the django.template_tag, so a walk from a
+#   page does not reach the templates its inclusion tags render.
+# - The context a view passes and a template reads: the keys of a render() or TemplateResponse()
+#   dict, as context = {"self": self, "tag": tag, "posts": posts}, and a template's {{ page.x }}
+#   or {% for blog in posts %} make no node or edge.
 #
 # Settings to know:
 # - The pack reads every folder python_basic reads; templates are found below any folder named

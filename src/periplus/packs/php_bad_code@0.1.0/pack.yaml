@@ -55,6 +55,9 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   @include: no edge (rules/bad_practice/error_suppression.yaml).
 # - Deprecated ini settings, deprecated parameters and argument values, and deprecated syntax:
 #   no rule.
+# - The kinds and attributes start only at php.callable and php.class_like: a property, as a
+#   column's type, cannot carry php_uses_deprecated or php_uses_bad_practice, and no
+#   php_uses_old_pattern kind or php_old_code attribute exists for a project rutter to reuse.
 pack: php_bad_code
 version: 0.1.0
 depends: [php_basic]

@@ -13,6 +13,14 @@ both, plus attributes.
   line. The id is a template over captures, path values, settings values and `file_stem`.
 - **Data**: a file type with `reader: data`. The rule reads keys: `{from: {key: <key path>}}` on an
   id or an end, and `match.each: 'jobs.*'` for one fire per entry, with the entry's key as `{key}`.
+  An edge runs from `this_node` to a `{from: {key: ...}}` end; any other end is refused with exit
+  26. To point at one fixed node, such as a pattern, read the key, filter it with `where`, and
+  give the fixed `template`:
+
+  ```yaml
+  - edge: {kind: config_uses_pattern, from: this_node, to: {from: {key: 'security.firewalls.*.anonymous'},
+      where: [{matches: 'true'}], template: 'anonymous firewall', type: shop.pattern}}
+  ```
 - **Binding**: emits only `binding`, the names a file's imports bind. It writes nothing to the
   map; text rules that resolve names read it.
 

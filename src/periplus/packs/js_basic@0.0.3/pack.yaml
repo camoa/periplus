@@ -68,6 +68,8 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #   excluded_objects holds P: no member function. A rutter that adds P maps it, and its node may be
 #   where the calls inside start. A function assigned to P.x.y stays a member function. A call to
 #   P.x.y on a shared object makes no unresolved member function: that rutter marks it.
+# - A property read on an object, data.balance, makes no node or edge, so the code that reads
+#   a field an API sends is not in the map.
 # The grammar is pinned at tree-sitter-javascript 0.25.0, and periplus map installs it when it is
 # missing. With another version installed, periplus map stops with a problem that names the pin.
 pack: js_basic

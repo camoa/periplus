@@ -21,6 +21,8 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # - Wagtail's own modules, classes and functions other than the page bases below end unresolved:
 #   the pack lists no further boundary. StreamField blocks, snippets, hooks, settings, the API
 #   router and the admin views it registers are not read.
+# - The keys a page's get_context() adds, context["posts"] = ..., to the context its derived
+#   template renders with: no node or edge.
 #
 # Settings to know:
 # - The pack reads every folder django_basic reads, and finds a page's template below any

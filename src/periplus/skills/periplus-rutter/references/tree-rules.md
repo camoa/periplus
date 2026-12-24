@@ -328,6 +328,30 @@ name no `name_matches` pattern captures is refused with exit 26.
   statement: list the node types the walk back may pass, and a comment as `{type, pattern}`.
 - One fire per item of a repeated child, docblock line or annotation entry is in
   [One fire per item](one-fire-per-item.md).
+- An edge runs from `this_node`, `enclosing_class`, `enclosing_method`, `enclosing_file` or
+  `{declared: <type>}` to one of them, or to `{from: qualified_name}`. A template end is refused
+  with exit 26. For an end whose id joins two names, emit an internal node whose id holds both,
+  then join it with a map rule, as the skill's Close a gap through an internal node says.
+
+## Attribute and annotation rules
+
+A PHP attribute rule reads `#[X(...)]`; an annotation rule reads a docblock's `@X(...)`:
+
+```yaml
+match: {attribute: 'Symfony\Component\Security\Http\Attribute\IsGranted', filetype: php, where: [{applies_to: method_declaration}]}
+match: {annotation: Route, filetype: php, where: [{applies_to: class_declaration}]}
+```
+
+- An edge runs from `this_node`, `enclosing_class` or `enclosing_method` to one of them, or to the
+  value an argument or key names: `{from: {attribute_argument: '0'}}` or
+  `{from: {annotation_key: id}}`. An annotation rule's edge may also end at `{template: ...}`.
+  Any other end is refused with exit 26.
+- An attribute rule cannot end at one fixed node, such as a bad-code pattern. Write a reference
+  rule on the tree node `attribute`, with `name_child: name` and
+  `where: [{in_table: {table: <table>, fill: qualified_name}}]`, and a template end of the
+  pattern's type. `laravel_basic`'s rules/attributes.yaml holds the shape.
+- [Every entry of a group in a docblock annotation](https://github.com/camoa/periplus/blob/v0.14.1/docs/rutter-author-guide-abilities.md#every-entry-of-a-group-in-a-docblock-annotation)
+  gives the annotation keys in full.
 
 ## Code nested in a method or a nameless class
 

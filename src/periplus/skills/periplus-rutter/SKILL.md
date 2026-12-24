@@ -24,7 +24,8 @@ for a new stack, or to make a custom rutter that extends a bundled one.
 ## The work loop
 
 1. Look at the code. Find two or three real places that hold the shape, and note the file, the
-   line and the text.
+   line and the text. Ask the map what it already holds for the shape: `periplus find --type <type>`,
+   `periplus legend --type <type>` and `periplus show <id>`. Never parse `map.json` by hand.
 2. Find the rutter that already covers the stack: `periplus status` lists the pinned rutters and
    their folders, and `periplus spec <pack>` prints each name a rule of that rutter may use. Put
    the new rule in a rule file of that rutter.
@@ -34,7 +35,8 @@ for a new stack, or to make a custom rutter that extends a bundled one.
 6. Read the report: `not_executed` and `problems` empty, the rule's fires under Rules executed,
    and its rows under `skipped`.
 7. Compare the map before and after, as [Measure what the rule added](#measure-what-the-rule-added)
-   says, and check a few new edges against the code.
+   says, and check a few new edges against the code: `periplus find --type <new type>` lists
+   them, and `periplus show <id>` prints each with its line.
 8. Offer the next rule, one per turn, until the person says stop.
 
 The [README](https://github.com/camoa/periplus/blob/v0.14.1/README.md) section "Write a rutter" and [CONTRIBUTING](https://github.com/camoa/periplus/blob/v0.14.1/CONTRIBUTING.md) give the loop: write the rutter in the
@@ -48,6 +50,7 @@ project's own `.periplus/packs` first, and map that project until the map holds 
 | in a YAML or JSON file, under a key | a data rule | [text and data rules](references/text-and-data-rules.md) |
 | one node per file, named by its path | a whole-file rule | [text and data rules](references/text-and-data-rules.md) |
 | in code a grammar parses: a declaration or a use, such as a call | a tree rule | [tree rules](references/tree-rules.md) |
+| a PHP attribute, `#[X(...)]`, or a docblock annotation, `@X(...)` | an attribute or annotation rule | [tree rules](references/tree-rules.md#attribute-and-annotation-rules) |
 | a link between things found in different files | a map rule, which reads the map, not files | [map rules](references/map-rules.md) |
 | a thing a name convention found that other code shows is something else | a withhold rule, a map rule that takes it back | [map rules](references/map-rules.md#withhold-rules) |
 

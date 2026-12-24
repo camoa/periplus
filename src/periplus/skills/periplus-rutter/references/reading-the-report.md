@@ -9,7 +9,7 @@ keys below. After a new rule, read these parts, in this order.
 | `added_folders` | Folders whose values rutters that do not depend on each other add up | a folder two rutters add up; the rules of every rutter that reads it read both values; printed only with rows |
 | `not_executed` | Rules not executed | each rule the engine cannot run, with the reason; should be empty |
 | `executed` | Rules executed | how many times each rule fired; compare with the files |
-| `zero_fires` | Rules that fired zero times | rules that matched nothing; a rule you expected here holds a shape the files lack |
+| `zero_fires` | Rules that fired zero times | rules that matched nothing; a rule you expected here holds a shape the files lack, or each match starts inside a section the file type skips, such as a comment or a string. The file type's `sections`, in its rutter's `pack.yaml`, name them, as `php_basic`'s `block_comment`; name the one the rule must read in `match.reads_sections`, as `[block_comment]` for a docblock |
 | `no_file` | Rules whose file pattern selected no file | a `match.file` with a folder part or an ending; write the stem alone, as `'fields-*'` |
 | `skipped` | Matches skipped | each match that made less than its rule names, with file, line, rule and reason |
 | `near_misses` | Ids a mapped id matches without the marks at the ends of the name | an edge end whose value carries a mark the target's id lacks, such as a leading backslash; printed only with rows |

@@ -50,7 +50,9 @@ A rutter is pinned only when its `pack.yaml` declares a detector that matches. T
 the language and framework rutters look at the project root and its `src` or `lib` folder, so a
 stack in a subfolder, such as a front end in `frontend/`, is not detected. When nothing matched,
 init says so. So look at the project yourself: the manifests at the root and in subfolders, and
-the file endings that hold most of the code.
+the file endings that hold most of the code. After the first map, a family of the project's own
+code files under Files no rule read that a bundled rutter covers, such as `.js` and `.mjs` for
+`js_basic`, is present and not pinned, even when it is a small part of the project.
 
 [bundled-rutters](references/bundled-rutters.md) lists each bundled rutter, what it maps, what
 it depends on, and which rutters load together in one project. For each stack you find:
@@ -59,7 +61,8 @@ it depends on, and which rutters load together in one project. For each stack yo
 - **Pinned, not wanted.** The list under `packs` is the project's to change. When the user does
   not want a rutter that init pinned, delete its line and say so.
 - **Present, not pinned.** Pin it by hand under `packs`, with the version `periplus status`
-  lists. Tell the user why init missed it. For example, a JavaScript project whose scripts are
+  lists, exclude its built bundles, such as `static/app.js`, and map again. Tell the user why
+  init missed it. For example, a JavaScript project whose scripts are
   not in `index.js`, `src` or `lib` gets:
 
 ```yaml
@@ -90,11 +93,14 @@ The settings file names every key, with a comment on each. [settings](references
 says when to set each one, such as `first_party`, `extensions`, `supporting` and `re_include`,
 and how to keep a second settings file for a second map. A first setup needs these:
 
-- `folders`: where the code is, when it is not where a rutter's default says. The names and
-  defaults are under `folders` in the rutter's `pack.yaml`; `periplus status` prints its path.
-  For an `unplaced` folder, set it when the project has that code elsewhere. Leave it when the
-  project has none.
-- `exclude`: what is not the project's code: generated output, vendored copies, build folders.
+- `folders`: where the code is, when it is not where a rutter's default says. Run
+  `periplus spec <rutter> --summary` for each pinned rutter: it lists each folder name and its
+  default under Names a rule may use. Check that each default exists, even when init printed
+  no folder line for it. When the project keeps that code elsewhere, set the folder; for an
+  `unplaced` folder too. Leave it when the project has none.
+- `exclude`: what is not the project's code: generated output, vendored copies, build folders,
+  and tool folders. A `.claude/` folder holds skills and their Python scripts, so add
+  `.claude/**` before the first map.
   `php_basic` already leaves out `vendor` and `node_modules`, and `js_basic` and `typescript`
   leave out `node_modules`. A generated file that is read anyway can show as a skipped match.
 - `values`: text a rutter cannot find for itself. `go_basic` needs the module path as `go_module`.
@@ -152,7 +158,15 @@ When it stops, the Problems section names the cause, and no map is written:
 The report lists every rule of every loaded rutter. Read one part whole at a time, as
 `sed -n '/^Problems:/,/^$/p' .periplus/map-report.txt`. Read these parts:
 Problems, Packs that selected no file, Files, Files no rule read, Files that did not parse
-cleanly, and Matches skipped. Then run `periplus types` for the counts by type. Tell the user,
+cleanly, and Matches skipped. When Matches skipped runs past a screen, count its rows by rule
+and reason in one command, and report the top counts with one example row each, never a reading
+of a sample:
+
+```
+sed -n '/^Matches skipped:/,/^$/p' .periplus/map-report.txt | sed '1d;$d' | cut -d' ' -f4- | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -20
+```
+
+Then run `periplus types` for the counts by type. Tell the user,
 in plain words:
 
 - what was mapped: the main types and their counts, and the rutters that loaded;

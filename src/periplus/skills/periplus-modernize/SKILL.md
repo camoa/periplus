@@ -27,7 +27,9 @@ The comment at the top of its manifest says what it marks, then, under "Not mapp
 does not mark yet. For a pattern it does not name, write rules
 in the project's own rutter, with `depends` on the bad-code rutter, and point the edges at its
 pattern type and its edge kinds: a second declaration of `uses_deprecated` with other ends stops
-the map with exit 19.
+the map with exit 19. When the bad-code rutter lacks a kind, such as old code beside
+`php_bad_code`, name it with that rutter's prefix, `php_uses_old_pattern` with the attribute
+`php_old_code`, so it loads beside `drupal_bad_code`.
 
 ## Three marks
 
@@ -59,8 +61,12 @@ gives the shape with a complete example.
 1. **Agree which patterns matter.** When a bundled bad-code rutter covers the stack, pin it and
    map first, and agree only the patterns it does not mark. Take the names from the user, the framework's change records,
    or a linter's report the user gives you. They are input for rules: do not run the linter in
-   their place. Sort each pattern into a mark, with the removal version where one exists. For
-   each, find one or two real places in the code, with file and line. Agree the list first.
+   their place. With no list from the user, list the outside names the code uses with
+   `periplus find <Vendor> --state unresolved --state referenced --no-edges --limit 0`, and check
+   them against `vendor/<package>/UPGRADE-*.md`, its CHANGELOG or the framework's upgrade notes.
+   When neither the notes nor `vendor/` is present, tell the user the names come from memory.
+   Sort each pattern into a mark, with the removal version where one exists. For each, find one
+   or two real places with the map, not a code search, with file and line. Agree the list first.
 2. **Write the rules** in the project's own rutter under `.periplus/packs`, which depends on the
    bundled rutter for the stack: one edge rule per form of the pattern, plus its mark rules, and
    an advice rule where `instead` helps. The periplus-rutter skill says how to write each.
@@ -69,6 +75,8 @@ gives the shape with a complete example.
 4. **List what carries each mark.** Run `periplus find --mark deprecated --limit 0`, and the
    same with `--mark 'bad practice'` and `--mark 'old code'`. Each place from step 1 must be in a
    list. A missing one is a form the rule misses, or a node type no mark rule covers.
+   `periplus find --type <pack>.pattern --no-edges --limit 0` lists the patterns, and
+   `periplus affected PATTERN --depth 1` the code that uses each one, with lines.
 5. **Read what holds it and what depends on it.** `periplus show ID` lists what holds a marked
    thing and what it uses. `periplus affected PATTERN --depth all --limit 0` lists the code that
    uses the pattern and everything that reaches it. `periplus path FROM PATTERN` shows one chain.
@@ -82,10 +90,19 @@ periplus find --mark deprecated --ids | periplus affected - --depth all --limit 
    Ask the slice with `--map deprecated.json`, as `periplus find --type drupal.route --map deprecated.json`.
 
 6. **Plan by reach, not by line.** Group the marked code by what it shares: a class, a service,
-   an entrance. Plan bad practice that is a risk first, by risk and reach; then deprecated code
-   in full, by removal version, then reach; then old code where the fix pays. Where a bad
-   practice is a security matter, ask a person to check the code before you report a fault. For
-   each group, say what changes together, in what order, and what to test. Read the code at each
+   an entrance. To rank the patterns by reach, then list the files that use one pattern:
+
+```
+periplus find --type <pack>.pattern --ids | periplus depth -
+periplus affected PATTERN --depth 1 --ids | periplus files -
+```
+
+   A fix inside a body that keeps the signature changes only the marked code; its reach is what
+   to test, so size it by `affected --depth 1`. Use the full reach only when the fix changes a
+   name, type or signature that callers use. Plan bad practice that is a risk first, by risk and
+   reach; then deprecated code in full, by removal version, then reach; then old code where the
+   fix pays. Where a bad practice is a security matter, ask a person to check the code before
+   you report a fault. For each group, say what changes together, in what order, and what to test. Read the code at each
    line before you propose a change.
 7. **Map again after the fix.** Copy `.periplus/map.json` first. After the change, run
    `periplus map`, then `periplus diff OLD NEW`. The edge to the pattern is gone where the code

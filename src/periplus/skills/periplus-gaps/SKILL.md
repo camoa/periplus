@@ -20,6 +20,10 @@ The gaps are read from the map's own marks: `referenced` and `unresolved` nodes,
 is opened only at the file and line a mark points to. This skill does not survey the code for
 things the map lacks. A silent gap, code no rule looks at, leaves no mark: it shows as a wrong or
 missing answer when the map is used. Survey the code wider only when the user asks for it.
+"What is the map missing" is such a request. Before reading code for silent gaps, read the
+"Not mapped yet" block at the top of each loaded rutter's `pack.yaml`, whose folder
+`periplus status` prints, and take Files no rule read, by ending, as the stacks no rule reads.
+Then check the joins across stacks, as Where a rule belongs says.
 
 Run the steps in the project root, after `periplus map`. Exit 28 from it means a grammar a
 rutter pins is missing or the wrong version: run the command the message names, then map again.
@@ -36,7 +40,9 @@ classes.
    except an id step 4 prints under Site faults. A call that left no edge and no mark is listed
    as gap-signals says under Call sites with no target.
 3. Read the rows the map skipped. `periplus map --format json` prints the map report. It is
-   long, so send it to a file under `.periplus/`, as `.periplus/map-report.json`, and read its
+   long, so send it to a file under `.periplus/`, as `.periplus/map-report.json`. When gaps
+   follow setup, build the map once this way and read setup's parts there too; do not run the
+   map a second time for the text. Read its
    `skipped` rows, each a file, line, rule and reason, for code a rule matched and could not use.
    Its `made_nothing` rows name each data rule whose own filters left out every value it reached;
    check that filter against the files. Its `read_early` rows name each map rule that read the map
@@ -101,6 +107,13 @@ nodes, a `first-party <n>  outside <n>` line splits its nodes as the Resolution 
   mapped nodes that lean on it, and names the first pack in the map file's `packs` list that covers it, or `none`. Highest first:
   a module with a large count and no rutter is the next rutter to write. `periplus status` lists
   the packs on disk.
+- For other stacks the program prints no module line. Group the referenced and unresolved ids by
+  the import path before the type name. A third-party path with many names and no bundled
+  rutter, such as `xorm.io/xorm` in Go, is the next rutter to write:
+
+```
+periplus find --state referenced --state unresolved --limit 0 --no-edges --ids | sed -E 's/^[^:]*::(([^ ]*\/)?[^./ ]*)\..*/\1/' | sort | uniq -c | sort -rn
+```
 
 ## Site faults
 
@@ -148,7 +161,9 @@ An unknown boundary is anything the map could not make known; every one reads `u
 An end whose detail names a rule left the mapped code with no rule identifying it: it is the list
 of rules to write. The program prints a `no rule  <count>` line and one line per node as
 `<id>  <file>:<line>  <pack>/<rule>`; write the rule in the rutter that owns what it reaches,
-with `boundary` on the end.
+with `boundary` on the end. A Go `go.value_method` id ends in `|<local>.<method>` and names no
+type. Group those by the local, then read one `:=` line per group: the function the local is
+assigned from names the library whose rutter would type it.
 
 The other reason is run-time, a place where static reading stops: a call whose method name, callee
 or argument is built at run time. A rule marks it with the node attribute `resolution` set to

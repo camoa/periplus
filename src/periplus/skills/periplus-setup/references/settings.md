@@ -38,6 +38,10 @@ values:
   typescript_alias_root: frontend/src
 ```
 
+When no `tsconfig.json` declares `@/`, no import uses the value. Set it to the folder that holds
+the TypeScript source, the `rootDir` of the tsconfig when it names one, and tell the user the
+value is a placeholder.
+
 A wrong value still maps and exits 0. Each `@/` import then ends at a module that no file holds.
 After the map, list them:
 

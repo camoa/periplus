@@ -72,6 +72,11 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 # - A command name click would strip a suffix from, as seed_command, or one with capitals, when
 #   the decorator names none.
 # - Flask-RESTful, Flask-Admin, Flask-SQLAlchemy models and other extensions' own registrations.
+# - A route a project helper registers, add_views(bp, routes=["/a", "/b"],
+#   view_func=C.as_view("n")): the view_func keyword joins no endpoint to the view class and the
+#   routes list gives no route, so the class's endpoint has no route.
+# - {% include theme("x.html") %}, as above: every include and extends of a themed template
+#   loses its template edge.
 #
 # Settings to know:
 # - The pack reads every folder python_basic reads; templates are found below any folder named

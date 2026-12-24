@@ -66,8 +66,10 @@ The words are those of the periplus-map skill. An **entrance** sets something of
 the map sets it off. A **walk** follows what a thing sets off. A **slice** is a saved map file. A
 slice read with `--map` is the map.
 
-1. Know the working set: the map, or a slice read with `--map SLICE`. Give every command the
-   same `--map`, so the walk stays inside the set. Keep the slice in the project's `.periplus`
+1. Know the working set: the map, or a slice read with `--map SLICE`. With no
+   `.periplus/map.json`, use the periplus-setup skill first. For a feature named in words, build
+   and save its slice as the periplus-map skill's find-a-feature reference says. Give every
+   command the same `--map`, so the walk stays inside the set. Keep the slice in the project's `.periplus`
    folder: a command given `--map` looks for the descriptions file from the slice's folder up.
 2. Find its entrances. Give `periplus depth --entrances` all the set's ids; it lists the
    entrances. With `--map`, only links inside the set count. An id with nothing either way is a
@@ -150,6 +152,10 @@ name to its `text`, its `words`, optional `old` names, the node `ids` it names, 
   backslash twice.
 - Copy an edge entry's `from`, `kind` and `to` from the map, as `periplus show` on the node lists
   the link. Never guess them from the meaning.
+- What the commands check: any read refuses a file that breaks the schema, with exit 30, and
+  `periplus stale` lists node ids and term ids the map no longer holds. No command checks an
+  edge entry, so confirm each one under `periplus show FROM` at its line. Do not write a checker
+  script.
 
 <!-- example descriptions: .periplus/descriptions.yaml -->
 ```yaml
