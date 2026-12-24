@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.15.0] - 2026-12-24
 
 ### Added
 
@@ -60,6 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `fastapi_basic@0.1.0` no longer takes a `Depends()` or `Security()` parameter for a request body, nor adds a stray unresolved response model for a name a package re-exports. It reads `prefix=` of a router a function creates into its routes' full paths, places `fastapi_passed_as` at the call, and also maps the generic argument and union members of `response_model=`, `TemplateResponse()` chained over a line break or given a call as its request, and `.js` templates.
 - `flask_basic@0.1.0` also maps an application built from a subclass of `Flask` and the hooks written on a parameter annotated with that class, blueprints held in a function's own name with their registrations, hooks and routes, a `register_blueprint()` whose `url_prefix` is computed, `url_for('static')` as Flask's endpoint, an `add_url_rule()` with a computed rule as decided at run time, and filters and globals set on `jinja_env`, and no longer counts `del config['KEY']` as a read; its boundary adds `flask.typing`, the methods of `Flask` and `Blueprint`, the common members of `request`, `g`, `session` and `current_app`, and click.
 - `tree-sitter-php`, `tree-sitter-go` and `tree-sitter-javascript` are no longer Periplus dependencies. The bundled rutters that pin them get them the way any rutter does, on the first `periplus map` or `periplus grammars install`. `tree-sitter` stays.
+- The skills tell an agent how to check each folder default a rutter declares with `periplus spec RUTTER --summary`, to copy node ids as a command prints them, to walk by edge kind, and to list the patterns a bad-code rutter marks. Each rutter lists the gaps that real applications showed under what it does not map yet.
 
 ### Fixed
 

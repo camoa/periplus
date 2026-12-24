@@ -2,7 +2,7 @@
 
 Use this when a map holds two stacks that call each other, such as a front end and its back end,
 a job queue and its workers, or a client and an API, and no walk crosses from one to the other.
-[Joining two stacks](https://github.com/camoa/periplus/blob/v0.14.1/docs/joining-two-stacks.md)
+[Joining two stacks](https://github.com/camoa/periplus/blob/v0.15.0/docs/joining-two-stacks.md)
 holds the full worked example; the bundled `drupal_next` rutter is the real one.
 
 ## The pattern

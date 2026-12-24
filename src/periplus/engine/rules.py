@@ -2470,26 +2470,40 @@ def _declaration_id(
     if not rule.id_template:
         return _reshape("", rule.normalize, values=values)
     if templated is None:
-        if not rows.unfilled and _unfilled_id_pattern(rule, values):
-            rows.unfilled = True
-            skipped.append((file, line, rule.name, _UNFILLED.format(rule.id_pattern)))
-        for name in _lacking(rule, grammar, values) - rows.absent:
-            rows.absent.add(name)
-            skipped.append((file, line, rule.name, f"the id source {name} is absent"))
-        # Having no holder is not a gap; a holder that mints no id is, and so is a held holder,
-        # as a method, that holds the fire in no member.
-        unheld = _ENCLOSING & set(PLACEHOLDER.findall(rule.id_template)) - set(values)
-        at = _unheld(reading, match) if holder is None and unheld - rows.absent else None
-        for name in sorted(unheld - rows.absent) if at is not None else ():
-            rows.absent.add(name)
-            row = f"the id source {name} is absent: the holder at line {at} mints no id"
-            skipped.append((file, line, rule.name, row))
-        lacked = "enclosing_method" in unheld - rows.absent
-        if holder is not None and lacked and _hands_on_id(reading, match):
-            rows.absent.add("enclosing_method")
-            row = f"the id source enclosing_method is absent: no member of {holder[0]} holds it"
-            skipped.append((file, line, rule.name, row))
+        _list_id_misses(reading, match, values, holder, line, rows, skipped)
     return templated
+
+
+def _list_id_misses(
+    reading: _Reading,
+    match: Node,
+    values: dict[str, Any],
+    holder: tuple[str, str, str] | None,
+    line: int,
+    rows: _IdRows,
+    skipped: list[Skipped],
+) -> None:
+    """List, once per file and rule, why a declaration rule's id template gave no id."""
+    rule, grammar, file = reading.rule, reading.grammar, reading.file
+    if not rows.unfilled and _unfilled_id_pattern(rule, values):
+        rows.unfilled = True
+        skipped.append((file, line, rule.name, _UNFILLED.format(rule.id_pattern)))
+    for name in _lacking(rule, grammar, values) - rows.absent:
+        rows.absent.add(name)
+        skipped.append((file, line, rule.name, f"the id source {name} is absent"))
+    # Having no holder is not a gap; a holder that mints no id is, and so is a held holder,
+    # as a method, that holds the fire in no member.
+    unheld = _ENCLOSING & set(PLACEHOLDER.findall(rule.id_template or "")) - set(values)
+    at = _unheld(reading, match) if holder is None and unheld - rows.absent else None
+    for name in sorted(unheld - rows.absent) if at is not None else ():
+        rows.absent.add(name)
+        row = f"the id source {name} is absent: the holder at line {at} mints no id"
+        skipped.append((file, line, rule.name, row))
+    lacked = "enclosing_method" in unheld - rows.absent
+    if holder is not None and lacked and _hands_on_id(reading, match):
+        rows.absent.add("enclosing_method")
+        row = f"the id source enclosing_method is absent: no member of {holder[0]} holds it"
+        skipped.append((file, line, rule.name, row))
 
 
 def _file_end(
