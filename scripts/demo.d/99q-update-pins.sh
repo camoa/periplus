@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 python="$(head -1 "$(command -v "$PERIPLUS")" | sed 's/^#!//')"
 site="$work/site"
 mkdir -p "$site/.periplus/packs/mine@1.0.0"
+printf 'pack: mine\nversion: 1.0.0\ndepends: []\n' >"$site/.periplus/packs/mine@1.0.0/pack.yaml"
 cat >"$site/.periplus/settings.yml" <<'YML'
 # Kept comment, top.
 periplus_version: 0

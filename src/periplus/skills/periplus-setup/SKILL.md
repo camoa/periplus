@@ -163,7 +163,7 @@ and reason in one command, and report the top counts with one example row each, 
 of a sample:
 
 ```
-sed -n '/^Matches skipped:/,/^$/p' .periplus/map-report.txt | sed '1d;$d' | cut -d' ' -f4- | sed 's/[0-9][0-9]*/N/g' | sort | uniq -c | sort -rn | head -20
+sed -n '/^Matches skipped:/,/^$/p' .periplus/map-report.txt | sed '1d;$d' | cut -d' ' -f4- | sed 's|[0-9][0-9]*|N|g' | sort | uniq -c | sort -rn | head -20
 ```
 
 Then run `periplus types` for the counts by type. Tell the user,

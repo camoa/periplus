@@ -299,7 +299,12 @@ def test_advancedqueue_job_type_from_attribute_and_annotation_but_not_a_constant
     cls = "php.type::Drupal\\mymodule\\Plugin\\AdvancedQueue\\JobType\\"
     base = "php.type::Drupal\\advancedqueue\\Plugin\\AdvancedQueue\\JobType\\JobTypeBase"
     attribute = "php.type::Drupal\\advancedqueue\\Attribute\\AdvancedQueueJobType"
+    const = "php.class_constant::Drupal\\mymodule\\Plugin\\AdvancedQueue\\JobType\\ComputedJob::ID"
     assert _type_state(document) == {
+        "php.class_constant::Drupal\\mymodule\\Plugin\\AdvancedQueue\\JobType\\ComputedJob::ID": (
+            "php.class_constant",
+            "mapped",
+        ),
         "drupal.module::mymodule": ("drupal.module", "mapped"),
         "drupal.plugin.advancedqueue_job_type::my_job": ("drupal.queue_job_type", "mapped"),
         "drupal.plugin.advancedqueue_job_type::my_old_job": ("drupal.queue_job_type", "mapped"),
@@ -327,6 +332,8 @@ def test_advancedqueue_job_type_from_attribute_and_annotation_but_not_a_constant
         ("inherits", cls + "ComputedJob", base),
         ("has_attribute", cls + "MyJob", attribute),
         ("has_attribute", cls + "ComputedJob", attribute),
+        ("declares_constant", cls + "ComputedJob", const),
+        ("reads_constant", cls + "ComputedJob", const),
         ("class_in_module", cls + "MyJob", "drupal.module::mymodule"),
         ("class_in_module", cls + "OldJob", "drupal.module::mymodule"),
         ("class_in_module", cls + "ComputedJob", "drupal.module::mymodule"),
@@ -386,7 +393,12 @@ def test_ai_agent_and_function_call_plugins_from_attributes_including_a_constant
     function_base = "php.type::Drupal\\ai\\Base\\FunctionCallBase"
     agent_attribute = "php.type::Drupal\\ai_agents\\Attribute\\AiAgent"
     function_attribute = "php.type::Drupal\\ai\\Attribute\\FunctionCall"
+    const = "php.class_constant::Drupal\\mymodule\\Plugin\\AiFunctionCall\\ComputedFunction::ID"
     assert _type_state(document) == {
+        "php.class_constant::Drupal\\mymodule\\Plugin\\AiFunctionCall\\ComputedFunction::ID": (
+            "php.class_constant",
+            "mapped",
+        ),
         "drupal.module::mymodule": ("drupal.module", "mapped"),
         "drupal.plugin.ai_agent::my_agent": ("drupal.ai_agent", "mapped"),
         "drupal.plugin.ai_function_call::mymodule:my_function": (
@@ -420,6 +432,8 @@ def test_ai_agent_and_function_call_plugins_from_attributes_including_a_constant
         ("has_attribute", cls + "AiAgent\\MyAgent", agent_attribute),
         ("has_attribute", cls + "AiFunctionCall\\MyFunction", function_attribute),
         ("has_attribute", cls + "AiFunctionCall\\ComputedFunction", function_attribute),
+        ("declares_constant", cls + "AiFunctionCall\\ComputedFunction", const),
+        ("reads_constant", cls + "AiFunctionCall\\ComputedFunction", const),
         ("class_in_module", cls + "AiAgent\\MyAgent", "drupal.module::mymodule"),
         ("class_in_module", cls + "AiFunctionCall\\MyFunction", "drupal.module::mymodule"),
         ("class_in_module", cls + "AiFunctionCall\\ComputedFunction", "drupal.module::mymodule"),
@@ -551,7 +565,22 @@ def test_salesforce_mapping_config_field_plugin_and_event_subscriber(tmp_path: P
     field_base = "php.type::Drupal\\salesforce_mapping\\SalesforceMappingFieldPluginBase"
     interface = "php.type::Symfony\\Component\\EventDispatcher\\EventSubscriberInterface"
     event = "drupal.event::Drupal\\salesforce\\Event\\SalesforceEvents::"
+    events_class = "php.type::Drupal\\salesforce\\Event\\SalesforceEvents"
+    constant = "php.class_constant::Drupal\\salesforce\\Event\\SalesforceEvents::"
     assert _type_state(document) == {
+        "php.class_constant::Drupal\\salesforce\\Event\\SalesforceEvents::PULL_PRESAVE": (
+            "php.member_constant",
+            "unresolved",
+        ),
+        "php.class_constant::Drupal\\salesforce\\Event\\SalesforceEvents::PUSH_FAIL": (
+            "php.member_constant",
+            "unresolved",
+        ),
+        "php.class_constant::Drupal\\salesforce\\Event\\SalesforceEvents::PUSH_PARAMS": (
+            "php.member_constant",
+            "unresolved",
+        ),
+        "php.type::Drupal\\salesforce\\Event\\SalesforceEvents": ("php.class_like", "unresolved"),
         "drupal.bundle::node.my_type": ("drupal.bundle", "referenced"),
         instance: ("drupal.field_instance", "referenced"),
         "drupal.config::node.type.my_type": ("drupal.config_object", "referenced"),
@@ -608,6 +637,11 @@ def test_salesforce_mapping_config_field_plugin_and_event_subscriber(tmp_path: P
         ("contains", sub_class, sub_method + "getSubscribedEvents"),
         ("contains", sub_class, sub_method + "check"),
         ("implements", sub_class, interface),
+        ("reads_constant", sub_method + "getSubscribedEvents", constant + "PUSH_PARAMS"),
+        ("reads_constant", sub_method + "getSubscribedEvents", constant + "PULL_PRESAVE"),
+        ("reads_constant", sub_method + "check", constant + "PUSH_FAIL"),
+        ("reads_constant_of", sub_method + "getSubscribedEvents", events_class),
+        ("reads_constant_of", sub_method + "check", events_class),
         ("class_in_module", field_class, "drupal.module::mymodule"),
         ("class_in_module", sub_class, "drupal.module::mymodule"),
         ("plugin_in_module", "drupal.plugin.salesforce_mapping_field::my_field", OWN_MODULE),

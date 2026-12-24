@@ -13,10 +13,11 @@
 # the .v3 path. The blank import _ "embed" binds nothing, so _.Help(), which Go refuses and which is
 # written only to show it, makes nothing, and so does unicode.IsUpper() after the dot import
 # . "unicode". "example.com/app/api/v1" binds v1, since only /v2 and up is a version suffix. A bare
-# call fmt() of a parameter named fmt ends at example.com/app.fmt, not in the package fmt.
-# A method call on a value, s.Serve(), and the chained call
-# strings.NewReader("x").Len() add no edge and no node and are listed under skipped with a reason;
-# the chained call's inner call is a call of its own. A builtin call makes no node and no edge, a
+# call fmt() of a parameter named fmt ends at a go.func_value unknown boundary named by the
+# function and the line, not in the package fmt.
+# A method call s.Serve() on a local assigned &Server{} is a go_calls edge to Server.Serve. The
+# chained call strings.NewReader("x").Len() adds no edge and no node and is listed under skipped
+# with a reason; the chained call's inner call is a call of its own. A builtin call makes no node and no edge, a
 # method on a generic receiver drops its type parameters, and a test, testdata or vendor file makes
 # no node.
 set -euo pipefail
@@ -115,7 +116,7 @@ document, report = load("one.json"), load("one-report.json")
 assert report["problems"] == [] and report["not_executed"] == [], report
 
 # The node types and the edge kind of calls; the rutter's other types and kinds are not checked here.
-called = ("go.function::", "go.method::", "go.struct::", "go.interface::")
+called = ("go.function::", "go.method::", "go.struct::", "go.interface::", "go.func_value::")
 nodes = {n["id"]: n["state"] for n in document["nodes"] if n["id"].startswith(called)}
 # No node for append, len or make, for the test, testdata or vendor file; Push drops [T].
 mapped = sorted(node for node, state in nodes.items() if state == "mapped")
@@ -136,13 +137,14 @@ assert mapped == [
 ], mapped
 unresolved = sorted(node for node, state in nodes.items() if state == "unresolved")
 assert unresolved == [
-    "go.function::example.com/app.fmt",
     "go.function::fmt.Println",
     "go.function::github.com/spf13/cobra/v2.Execute",
     "go.function::gopkg.in/yaml.v3.Marshal",
     "go.function::strings.NewReader",
 ], unresolved
-assert len(nodes) == len(mapped) + len(unresolved), nodes
+boundary = sorted(node for node, state in nodes.items() if state == "unknown_boundary")
+assert boundary == ["go.func_value::example.com/app.paint@%d|fmt" % line("func paint(fmt func()) { fmt() }")], boundary
+assert len(nodes) == len(mapped) + len(unresolved) + len(boundary), nodes
 
 main_fn = "go.function::example.com/app.main"
 edges = sorted(
@@ -153,11 +155,13 @@ edges = sorted(
 assert edges == sorted([
     ("go_calls", main_fn, "go.function::example.com/app.helper", [("main.go", line("helper()"))]),
     ("go_calls", main_fn, "go.function::example.com/app/util.Help", [("main.go", line("util.Help()"))]),
+    ("go_calls", main_fn, "go.method::example.com/app.Server.Serve", [("main.go", line("s.Serve()"))]),
     ("go_calls", main_fn, "go.function::example.com/app/internal/deep.Dig",
      [("main.go", line("dg.Dig()"))]),
     ("go_calls", main_fn, "go.function::fmt.Println", [("main.go", line('fmt.Println("x")'))]),
     ("go_calls", main_fn, "go.function::example.com/app/api/v1.F", [("main.go", line("v1.F()"))]),
-    ("go_calls", "go.function::example.com/app.paint", "go.function::example.com/app.fmt",
+    ("go_calls", "go.function::example.com/app.paint",
+     "go.func_value::example.com/app.paint@%d|fmt" % line("func paint(fmt func()) { fmt() }"),
      [("main.go", line("func paint(fmt func()) { fmt() }"))]),
     ("go_calls", main_fn, "go.function::github.com/spf13/cobra/v2.Execute",
      [("main.go", line("cobra.Execute()"))]),
@@ -171,8 +175,9 @@ assert edges == sorted([
      [("main.go", line("func (s *Server) Serve() { helper() }"))]),
 ]), edges
 
-# s.Serve(), _.Help() and unicode.IsUpper(): no import binds s, _ or unicode. The chained call is
-# not a written name.
+# s.Serve(), _.Help() and unicode.IsUpper(): no import binds s, _ or unicode. s.Serve() still
+# makes an edge, from another rule (typed_calls); the skipped row is the import-path rule's miss.
+# The chained call is not a written name.
 none_holds = "no resolution step holds for function"
 skipped = sorted((row["file"], row["line"], row["rule"], row["reason"]) for row in report["skipped"])
 assert skipped == sorted([
