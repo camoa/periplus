@@ -1,0 +1,25 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The error of a standard-library call assigned to the blank identifier, n, _ := strconv.Atoi(s)
+# or _ = os.Remove(p): Effective Go, "The blank identifier in multiple assignment", calls
+# discarding the error terrible practice. The call's name, resolved through the file's imports, is
+# a key of go_error_last, the package-level functions whose every declaration in the Go 1.27.5
+# source returns error last, and the last name on the left is _. A call of a method, or of a
+# function outside the standard library, is not read, as no rule knows what it returns. Inferred:
+# the fault is a convention.
+
+rules:
+- rule: blank_error_result
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - in_table: {table: go_error_last, fill: qualified_name}
+    - within:
+      - {type: assignment_statement, field: right, with: {field: left, text: '(?s)(?:.*,\s*)?_'}}
+      - {type: short_var_declaration, field: right, with: {field: left, text: '(?s)(?:.*,\s*)?_'}}
+  emits: [{edge: {kind: go_uses_bad_practice, from: enclosing_declaration, to: {template: 'error result assigned to _', types: [go_bad_code.pattern]}, attributes: {go_instead: {template: 'check the error'}, go_fact_source: {template: 'Effective Go (go.dev/doc/effective_go), The blank identifier in multiple assignment'}}}}]
+  confidence: inferred

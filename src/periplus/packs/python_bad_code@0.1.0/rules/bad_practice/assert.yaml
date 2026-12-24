@@ -1,0 +1,89 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# assert used for a check: Python emits no code for an assert when optimization is requested,
+# python -O, so the check is gone, as CPython's language reference says. Bad practice outside test
+# code. A reference rule must read a child, and an assert has none in a field, so one file rule
+# per type of its expressions, tested present by name_matches, tags it by its line; an assert
+# that holds two of these types is tagged twice, the same edge. The map rule keeps the code whose dotted name holds no part
+# named test, tests, test_*, *_test, *_tests or conftest, the test layouts python_basic and
+# Django use. Inferred: the rule cannot tell a check from a statement of what must hold.
+
+node_types:
+- {name: python_bad_code.assertion, id_namespace: python_bad_code.assertion, internal: true, description: "internal: an assert statement, by its line, joined by assert_outside_tests"}
+
+edge_kinds:
+- {kind: py_bc_asserts, cause: from, description: "internal: the code holds an assert statement at that line", from: py.name, to: python_bad_code.assertion}
+
+rules:
+- rule: assert_identifier
+  reads: file
+  in: [python_source]
+  match: {reference: assert_statement, name_child: [identifier], filetype: python, where: [{name_matches: {child: identifier, pattern: '(?s).+'}}]}
+  emits: &emits [{edge: {kind: py_bc_asserts, from: enclosing_declaration, to: {template: '{line}', types: [python_bad_code.assertion]}}}]
+  confidence: declared
+- rule: assert_attribute
+  reads: file
+  in: [python_source]
+  match: {reference: assert_statement, name_child: [attribute], filetype: python, where: [{name_matches: {child: attribute, pattern: '(?s).+'}}]}
+  emits: *emits
+  confidence: declared
+- rule: assert_subscript
+  reads: file
+  in: [python_source]
+  match: {reference: assert_statement, name_child: [subscript], filetype: python, where: [{name_matches: {child: subscript, pattern: '(?s).+'}}]}
+  emits: *emits
+  confidence: declared
+- rule: assert_call
+  reads: file
+  in: [python_source]
+  match: {reference: assert_statement, name_child: [call], filetype: python, where: [{name_matches: {child: call, pattern: '(?s).+'}}]}
+  emits: *emits
+  confidence: declared
+- rule: assert_comparison_operator
+  reads: file
+  in: [python_source]
+  match: {reference: assert_statement, name_child: [comparison_operator], filetype: python, where: [{name_matches: {child: comparison_operator, pattern: '(?s).+'}}]}
+  emits: *emits
+  confidence: declared
+- rule: assert_not_operator
+  reads: file
+  in: [python_source]
+  match: {reference: assert_statement, name_child: [not_operator], filetype: python, where: [{name_matches: {child: not_operator, pattern: '(?s).+'}}]}
+  emits: *emits
+  confidence: declared
+- rule: assert_boolean_operator
+  reads: file
+  in: [python_source]
+  match: {reference: assert_statement, name_child: [boolean_operator], filetype: python, where: [{name_matches: {child: boolean_operator, pattern: '(?s).+'}}]}
+  emits: *emits
+  confidence: declared
+- rule: assert_parenthesized_expression
+  reads: file
+  in: [python_source]
+  match: {reference: assert_statement, name_child: [parenthesized_expression], filetype: python, where: [{name_matches: {child: parenthesized_expression, pattern: '(?s).+'}}]}
+  emits: *emits
+  confidence: declared
+- rule: assert_binary_operator
+  reads: file
+  in: [python_source]
+  match: {reference: assert_statement, name_child: [binary_operator], filetype: python, where: [{name_matches: {child: binary_operator, pattern: '(?s).+'}}]}
+  emits: *emits
+  confidence: declared
+- rule: assert_false
+  reads: file
+  in: [python_source]
+  match: {reference: assert_statement, name_child: ['false'], filetype: python, where: [{name_matches: {child: 'false', pattern: '(?s).+'}}]}
+  emits: *emits
+  confidence: declared
+- rule: assert_outside_tests
+  reads: map
+  match:
+    node_type: py.name
+    where: [{id_matches: '^py(?:\.class)?::(?!(?:\w+\.)*(?:tests?|test_\w*|\w+_tests?|conftest)(?:\.|$)).+$'}]
+    follow:
+    - {edge: py_bc_asserts}
+    - {place: edge}
+  emits:
+  - {edge: {kind: py_uses_bad_practice, from: this_node, to: {template: 'assert used for a check', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: 'an if statement that raises an exception'}, py_source: {template: 'Doc/reference/simple_stmts.rst:427 in CPython 3.16.0a3+dev (e67114d12f)'}}}}
+  - {attribute: {name: py_bad_practice, template: 'yes'}}
+  confidence: inferred

@@ -1,0 +1,29 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A plugin class declared by a docblock annotation, as @Block(...), of a plugin type whose manager
+# also reads a PHP attribute, as #[Block(...)]. Core 11.5.x and 12.0-dev trigger "Using @X
+# annotation for plugin with ID ... is deprecated and is removed from drupal:13.0.0" for each such
+# plugin (AttributeDiscoveryWithAnnotations.php). Declared: the docblock writes the annotation.
+# Read from the tree, as the text reader does not see comments. The class's id comes with the
+# annotation's name, and normalize turns it into the pattern's id. Generated: the names are the
+# dep_annotation table's.
+
+rules:
+- rule: deprecated_annotation
+  reads: file
+  in: [source]
+  match: &class {declaration: class_declaration, name_child: name, filetype: php}
+  id: &annotation
+    from: [declared_name, {docblock: "(?m)^[ \\t]*\\*?[ \\t]*@(?<annotation>EntityReferenceSelection|ViewsArgumentValidator|ImageToolkitOperation|MigrateProcessPlugin|ViewsArgumentDefault|ViewsDisplayExtender|LanguageNegotiation|MigrateDestination|PageDisplayVariant|ContentEntityType|ViewsRelationship|ConfigEntityType|ViewsExposedForm|CKEditor5Plugin|DisplayVariant|FieldFormatter|SectionStorage|MigrateSource|RenderElement|ViewsArgument|ImageToolkit|MigrateField|RestResource|SearchPlugin|ViewsDisplay|WorkflowType|FieldWidget|FormElement|HelpSection|ImageEffect|MediaSource|QueueWorker|ViewsAccess|ViewsFilter|ViewsWizard|Constraint|EntityType|ViewsCache|ViewsField|ViewsPager|ViewsQuery|ViewsStyle|Condition|FieldType|ViewsArea|ViewsJoin|ViewsSort|Archiver|DataType|PluginID|ViewsRow|Action|Editor|Filter|Layout|Block|Mail)\\s*\\("}]
+    template: '{declared_name}:{annotation}'
+    normalize: [{replace: '^[^:]*:', with: 'annotation @'}]
+  emits:
+  - edge: {kind: uses_deprecated, from: {declared: php.class}, to: this_node}
+  confidence: declared
+- rule: deprecated_annotation_pattern
+  reads: file
+  in: [source]
+  match: *class
+  id: *annotation
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: declared

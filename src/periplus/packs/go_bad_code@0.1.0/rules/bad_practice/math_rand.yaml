@@ -1,0 +1,31 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call into math/rand or math/rand/v2 in a function or method whose name holds token, secret,
+# password, passwd, key, salt, nonce, otp, csrf or session, in any letter case. The package
+# comment of each says its outputs might be easily predictable, and points to crypto/rand for
+# security-sensitive work (src/math/rand/rand.go:15, src/math/rand/v2/rand.go:18 in Go 1.27.5).
+# Inferred: the name of the function, a convention, stands for what the value is for. Read from
+# go_basic's go_calls edge, so the import may be aliased.
+
+rules:
+- rule: math_rand_secret_in_function
+  reads: map
+  match:
+    node_type: go.function
+    where: [{id_matches: '^go\.function::.*\.(?i:[^.]*(?:token|secret|password|passwd|key|salt|nonce|otp|csrf|session)[^.]*)$'}]
+    follow: &follow
+    - {edge: go_calls}
+    - {place: edge}
+    - {id_matches: '^go\.\w+::math/rand(?:/v2)?\.\w+$'}
+  emits: &emits
+  - {edge: {kind: go_uses_bad_practice, from: this_node, to: {template: 'math/rand for a security value', types: [go_bad_code.pattern]}, attributes: {go_instead: {template: 'crypto/rand'}, go_fact_source: {template: 'src/math/rand/rand.go:15 and src/math/rand/v2/rand.go:18 in Go 1.27.5'}}}}
+  - {attribute: {name: go_bad_practice, template: 'yes'}}
+  confidence: inferred
+- rule: math_rand_secret_in_method
+  reads: map
+  match:
+    node_type: go.method
+    where: [{id_matches: '^go\.method::.*\.(?i:[^.]*(?:token|secret|password|passwd|key|salt|nonce|otp|csrf|session)[^.]*)$'}]
+    follow: *follow
+  emits: *emits
+  confidence: inferred

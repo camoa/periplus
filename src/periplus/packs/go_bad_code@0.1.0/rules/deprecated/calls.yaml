@@ -1,0 +1,33 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call of a deprecated standard-library function, or a conversion to a deprecated type, read
+# from go_basic's go_calls edge, which resolves pkg.F() through the file's imports, an aliased
+# import too: ioutil.ReadFile() after "io/ioutil" ends at io/ioutil.ReadFile, a name of
+# go_dep_name. Declared: the Go source's Deprecated: paragraph marks the name, and the import names
+# the package. A target a mapped file declares, with a go_in_package edge, is the project's own and
+# makes nothing. Each edge sits at the call, holds the facts of the pattern, and the rule marks
+# the function or method that calls.
+
+rules:
+- rule: deprecated_call_in_function
+  reads: map
+  match:
+    node_type: go.function
+    follow: &follow
+    - {edge: go_calls}
+    - {place: edge}
+    - {id_matches: '^go\.\w+::(?<name>.+)$'}
+    - {in_table: {table: go_dep_name, capture: name, value: pattern}}
+    - &not_mapped {not: [{edge: go_in_package}]}
+    - &since {try: [{in_table: {table: go_pattern_deprecated_in, capture: pattern, value: since}}]}
+    - &instead {try: [{in_table: {table: go_pattern_instead, capture: pattern, value: instead}}]}
+    - &source {try: [{in_table: {table: go_pattern_source, capture: pattern, value: source}}]}
+  emits: &emits
+  - {edge: {kind: go_uses_deprecated, from: this_node, to: {template: '{pattern}', types: [go_bad_code.pattern]}, attributes: {go_deprecated_in: {template: '{since}'}, go_instead: {template: '{instead}'}, go_fact_source: {template: '{source}'}}}}
+  - {attribute: {name: go_deprecated, template: 'yes'}}
+  confidence: declared
+- rule: deprecated_call_in_method
+  reads: map
+  match: {node_type: go.method, follow: *follow}
+  emits: *emits
+  confidence: declared

@@ -1,0 +1,43 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An import of a deprecated or removed standard-library module, read from python_basic's
+# py_imports edge: the module imported, import cgi or from cgi import x, or a module inside one,
+# import distutils.core, whose first part py_dep_module names. Declared: CPython's documentation
+# marks the module, and the import statement names it. A module a mapped file defines is the
+# project's own and makes nothing. Each edge sits at the import line.
+
+rules:
+- rule: deprecated_module_import
+  reads: map
+  match:
+    node_type: py.module
+    follow:
+    - {edge: py_imports}
+    - {place: edge}
+    - {id_matches: '^py::(?<name>[A-Za-z_][\w.]*)$'}
+    - {in_table: {table: py_dep_module, capture: name, value: pattern}}
+    - &not_module {not: [{incoming_edge: py_defined_in}]}
+    - &since {try: [{in_table: {table: py_pattern_deprecated_in, capture: pattern, value: since}}]}
+    - &removed {try: [{in_table: {table: py_pattern_removed_in, capture: pattern, value: removed}}]}
+    - &instead {try: [{in_table: {table: py_pattern_instead, capture: pattern, value: instead}}]}
+    - &source {try: [{in_table: {table: py_pattern_source, capture: pattern, value: source}}]}
+  emits: &emits
+  - {edge: {kind: py_uses_deprecated, from: this_node, to: {template: '{pattern}', types: [python_bad_code.pattern]}, attributes: {py_deprecated_in: {template: '{since}'}, py_removed_in: {template: '{removed}'}, py_instead: {template: '{instead}'}, py_source: {template: '{source}'}}}}
+  - {attribute: {name: py_deprecated, template: 'yes'}}
+  confidence: declared
+- rule: deprecated_module_import_inside
+  reads: map
+  match:
+    node_type: py.module
+    follow:
+    - {edge: py_imports}
+    - {place: edge}
+    - {id_matches: '^py::(?<name>[A-Za-z_]\w*)\.[\w.]+$'}
+    - {in_table: {table: py_dep_module, capture: name, value: pattern}}
+    - *not_module
+    - *since
+    - *removed
+    - *instead
+    - *source
+  emits: *emits
+  confidence: declared

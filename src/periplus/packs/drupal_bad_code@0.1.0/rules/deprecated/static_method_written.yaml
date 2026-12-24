@@ -1,0 +1,18 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The pattern node of each deprecated static core method, at each call written Class::method() or
+# with the class's full name. The short form is read only where one deprecated method has it; a
+# class of the same short name in another namespace would give this node a wrong place.
+# Generated: the names are the dep_static_call table's, which gives the id.
+
+rules:
+- rule: deprecated_static_method_written
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: "(?<![\\w\\\\$>:])\\\\?(?<call>Drupal\\\\link\\\\Plugin\\\\Field\\\\FieldWidget\\\\LinkWidget::validateTitleElement|Drupal\\\\Core\\\\Database\\\\Database::findDriverAutoloadDirectory|Drupal\\\\Component\\\\Assertion\\\\Inspector::assertTraversable|Drupal\\\\Core\\\\Render\\\\Element\\\\StatusReport::getSeverities|Drupal\\\\Core\\\\Test\\\\TestSetupTrait::getDatabaseConnection|Drupal\\\\Core\\\\Datetime\\\\Element\\\\Datetime::formatExample|Drupal\\\\Component\\\\Serialization\\\\Yaml::getSerializer|Drupal\\\\Core\\\\Database\\\\Database::commitAllOnShutdown|Drupal\\\\Core\\\\Database\\\\Log::removeDatabaseEntries|Drupal\\\\Core\\\\DrupalKernel::generateServiceIdHash|Drupal\\\\Core\\\\Composer\\\\Composer::preAutoloadDump|Drupal\\\\Core\\\\Recipe\\\\RecipeRunner::installModule|Drupal\\\\Core\\\\Utility\\\\Error::currentErrorHandler|Drupal\\\\Core\\\\Test\\\\TestDiscovery::scanDirectory|Drupal\\\\Core\\\\Test\\\\TestDiscovery::getTestInfo|Drupal\\\\Core\\\\File\\\\FileExists::fromLegacyInt|Drupal\\\\media\\\\Entity\\\\Media::getRequestTime|Database::findDriverAutoloadDirectory|Drupal\\\\Core\\\\Cache\\\\Cache::keyFromQuery|TestSetupTrait::getDatabaseConnection|DrupalKernel::generateServiceIdHash|Drupal\\\\views\\\\Views::handlerManager|Drupal\\\\views\\\\Views::pluginManager|LinkWidget::validateTitleElement|Database::commitAllOnShutdown|Drupal\\\\Core\\\\Url::renderAccess|Drupal\\\\locale\\\\Locale::config|Inspector::assertTraversable|TestDiscovery::scanDirectory|RecipeRunner::installModule|StatusReport::getSeverities|Error::currentErrorHandler|Log::removeDatabaseEntries|TestDiscovery::getTestInfo|Composer::preAutoloadDump|FileExists::fromLegacyInt|Datetime::formatExample|Media::getRequestTime|Views::handlerManager|Views::pluginManager|Cache::keyFromQuery|Yaml::getSerializer|Url::renderAccess|Locale::config)\\s*\\("
+  id: {from: {capture: call}, resolve: [lookup_last_segment_in: dep_static_call], separator: ' '}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: declared

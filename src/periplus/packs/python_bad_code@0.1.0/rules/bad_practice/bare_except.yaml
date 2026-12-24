@@ -1,0 +1,42 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A bare except:, which catches every exception, KeyboardInterrupt and SystemExit among them, as
+# CPython's release notes for 2.5 say. Bad practice. A tree rule cannot ask that a clause have no
+# exception, so two file rules tag every except clause and every clause that names an exception,
+# each by its line, and the map rule keeps a clause the same code tags only once. Inferred: the
+# clause may re-raise.
+
+node_types:
+- {name: python_bad_code.handler, id_namespace: python_bad_code.handler, internal: true, description: "internal: an except clause, by its line, joined by bare_except"}
+
+edge_kinds:
+- {kind: py_bc_has_handler, cause: from, description: "internal: the code holds an except clause at that line", from: py.name, to: python_bad_code.handler}
+- {kind: py_bc_has_typed_handler, cause: from, description: "internal: the code holds an except clause that names an exception at that line", from: py.name, to: python_bad_code.handler}
+
+rules:
+- rule: except_clause
+  reads: file
+  in: [python_source]
+  match: {reference: except_clause, name_child: block, filetype: python}
+  emits: [{edge: {kind: py_bc_has_handler, from: enclosing_declaration, to: {template: '{line}', types: [python_bad_code.handler]}}}]
+  confidence: declared
+- rule: typed_except_clause
+  reads: file
+  in: [python_source]
+  match: {reference: except_clause, name_child: value, filetype: python, where: [{name_matches: {child: value, pattern: '(?s).+'}}]}
+  emits: [{edge: {kind: py_bc_has_typed_handler, from: enclosing_declaration, to: {template: '{line}', types: [python_bad_code.handler]}}}]
+  confidence: declared
+- rule: bare_except
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_bc_has_handler}
+    - {place: edge}
+    unless_matched:
+    - [{incoming_edge: py_bc_has_typed_handler}, {id_matches: '^{me}$'}]
+  emits:
+  - {edge: {kind: py_uses_bad_practice, from: this_node, to: {template: 'bare except', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: 'except Exception:, or the exceptions the code expects'}, py_source: {template: 'Doc/whatsnew/2.5.rst:831 in CPython 3.16.0a3+dev (e67114d12f)'}}}}
+  - {attribute: {name: py_bad_practice, template: 'yes'}}
+  confidence: inferred

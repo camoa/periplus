@@ -1,0 +1,13 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# shell=True in a call: the command runs through the system shell, and quoting it against shell
+# injection is the caller's work, as the subprocess documentation's security section says. Bad
+# practice. Inferred: the rule reads the keyword in any call, not only in subprocess calls.
+
+rules:
+- rule: shell_true_argument
+  reads: file
+  in: [python_source]
+  match: {reference: keyword_argument, name_child: name, filetype: python, where: [{name_matches: shell}, {name_matches: {child: value, pattern: 'True'}}]}
+  emits: [{edge: {kind: py_uses_bad_practice, from: enclosing_declaration, to: {template: 'shell=True', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: 'a list of arguments and the default shell=False'}, py_source: {template: 'Doc/library/subprocess.rst:789 in CPython 3.16.0a3+dev (e67114d12f)'}}}}]
+  confidence: inferred

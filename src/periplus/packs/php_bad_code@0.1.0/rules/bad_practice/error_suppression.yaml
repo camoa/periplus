@@ -1,0 +1,38 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The @ operator, @file_get_contents($f) or @$a['k']. It hides the errors the expression raises
+# (ZEND_AST_SILENCE, Zend/zend_language_parser.y), so a failure goes unseen. Bad practice: a
+# candidate for a person to review; some calls have no other way to stop a warning. Inferred: the
+# fault is a convention. The rules read a call, a static call or a variable inside the @
+# expression, so an @ in front of a text or a constant alone, as @include 'x.php', is not read;
+# two such things in one @ expression make one edge at that line. The variable rule fires on any
+# variable the @ expression holds, an argument too, so @$this->m() and @(int)$x are read: the
+# grammar gives the @ operand no field, and a rule that reads the operand as the first child of a
+# type leaves a skipped row at each @ whose operand is of another type.
+
+rules:
+- rule: error_suppressed_call
+  reads: file
+  in: [source]
+  match: {reference: function_call_expression, name_child: function, filetype: php, where: &silenced [{within: [error_suppression_expression]}]}
+  emits: &edge [{edge: {kind: php_uses_bad_practice, from: enclosing_declaration, to: {template: 'error suppression operator @', types: [php_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: error_suppressed_static_call
+  reads: file
+  in: [source]
+  match: {reference: scoped_call_expression, name_child: name, filetype: php, where: *silenced}
+  emits: *edge
+  confidence: inferred
+- rule: error_suppressed_expression_with_variable
+  reads: file
+  in: [source]
+  match: {reference: variable_name, name_child: [name], filetype: php, where: *silenced}
+  emits: *edge
+  confidence: inferred
+- rule: error_suppression_pattern
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '(?<![\w)\]$''"])@(?=\s*[\\$\w])'}
+  id: {template: 'error suppression operator @'}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: inferred

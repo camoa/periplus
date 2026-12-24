@@ -73,6 +73,11 @@ packs:
   [example rutters](https://github.com/camoa/periplus/blob/v0.14.1/examples/second-stack/packs)
   can be copied into `.periplus/packs`. A new rutter is the periplus-rutter skill's work. Never
   pin a rutter the project gives no evidence for.
+- **Bad-code rutters.** A bundled rutter whose name ends in `_bad_code`, such as
+  `drupal_bad_code`, `php_bad_code`, `python_bad_code` or `go_bad_code`, marks deprecated code, bad practice
+  and old code, and init never pins it.
+  Pin it beside the stack's rutter only when the user plans an upgrade or asks what is
+  deprecated; the periplus-modernize skill uses it.
 
 When init left nothing under `packs`, the settings file has no active `packs` key. Add one at the
 end of the file.

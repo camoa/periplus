@@ -1,0 +1,25 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A use of $_GET, $_POST or $_REQUEST. Drupal wraps the request in a Symfony Request object;
+# reading the superglobal skips it and cannot be replaced in a test. Bad practice: a candidate for
+# a person to review; code that runs before the container exists has no Request to read.
+# Inferred: the name is written, and the fault is a convention.
+
+rules:
+- rule: superglobal_use
+  reads: file
+  in: [source]
+  match:
+    reference: variable_name
+    name_child: [name]
+    filetype: php
+    where: [{name_matches: '_(?:GET|POST|REQUEST)'}]
+  emits: [{edge: {kind: uses_bad_practice, from: enclosing_declaration, to: {template: 'request superglobal $_GET, $_POST or $_REQUEST', types: [drupal_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: superglobal_pattern
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '\$_(?:GET|POST|REQUEST)\b'}
+  id: {template: 'request superglobal $_GET, $_POST or $_REQUEST'}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred

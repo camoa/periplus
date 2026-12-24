@@ -1,0 +1,20 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# assert() whose first argument is one text literal, assert('$a > 1'). assert() tests the argument
+# with zend_is_true (ext/standard/assert.c), so a non-empty text always passes and is not run as
+# code: the check it was written for never happens. Inferred: the fault is a convention.
+
+rules:
+- rule: assert_text_call
+  reads: file
+  in: [source]
+  match: {reference: function_call_expression, name_child: function, filetype: php, where: &assert_text [{name_matches: '\\?assert'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")\s*[,)].*'}}]}
+  emits: [{edge: {kind: php_uses_bad_practice, from: enclosing_declaration, to: {template: 'assert() with a text argument', types: [php_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: assert_text_pattern
+  reads: file
+  in: [source]
+  match: {declaration: function_call_expression, name_child: function, filetype: php, where: *assert_text}
+  id: {from: declared_name, normalize: [{replace: '^[\s\S]*$', with: 'assert() with a text argument'}]}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: inferred

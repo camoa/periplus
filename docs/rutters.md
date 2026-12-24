@@ -6,7 +6,7 @@ Each entry below gives the rutter, its version, what it maps and the rutters it 
 
 A rutter is one of three kinds:
 
-- **Ships with the package.** It loads by its pin alone. These are the tables down to Echo.
+- **Ships with the package.** It loads by its pin alone. These are the tables down to Bad code.
   Each language rutter's entry says whether it reads a parse tree or text.
 - **An example in the repository.** It is not in the package. You copy it into a project, as
   [Example rutters](#example-rutters) says. `python_text`, a smaller Python rutter that reads
@@ -394,6 +394,34 @@ the other rutters that read `.html`; `.tmpl`, `.tpl` and `.gohtml` files are not
 `gin_basic` gives those endings its own type. Instances, groups, routes and templates are
 `declared`; the edges that join them, read through variables, parameters, imports and names, are
 `inferred`. The list of what it does not map yet opens its `pack.yaml`.
+
+## Bad code (opt-in)
+
+These rutters mark deprecated code, bad practice and old code in a project's own code. Each
+pattern is one node, named in plain words, and the code that uses it has a deprecated,
+bad-practice or old-code edge to it and the mark `periplus find --mark` reads. In
+`drupal_bad_code` the kinds are `uses_deprecated`, `uses_bad_practice` and `uses_old_pattern`;
+each other row names its own.
+They are opt-in: `periplus init` never pins one. Pin one by hand beside the rutter of its stack,
+when you plan an upgrade or size old code, and remove the pin when the work is done:
+
+```yaml
+periplus_version: 0
+packs:
+  - drupal_basic@0.6.0
+  - drupal_bad_code@0.1.0
+```
+
+Then `periplus find --mark deprecated`, `--mark 'bad practice'` and `--mark 'old code'` list the
+marked code. A mark is a pointer to check, not a verdict. The periplus-modernize skill plans each fix from the
+marks.
+
+| Rutter | Depth | What it marks | Depends on |
+|---|---|---|---|
+| `drupal_bad_code@0.1.0` | add-on | Deprecated: a use of a deprecated core function, class, interface, trait, static method, method on a typed receiver, service or hook, read from the `@deprecated` docblocks and deprecation messages of Drupal core 10.6.x, 11.5.x and 12.0-dev, with the version that deprecated it, the version that removes it and what to use instead where core states them; a plugin annotation whose plugin type also takes an attribute; a function in a `.module`, `.profile` or `.theme` file. Bad practice: a `\Drupal::` call in a class that declares its own constructor, or a `create()` that takes the container, a `db_*()` call, the Twig `raw` filter, `t()` with a variable or joined text, and `$_GET`, `$_POST` or `$_REQUEST`. Old code: a procedural hook in an `.inc` or `.install` file that a `#[Hook]` method can implement. | `drupal_basic`, `twig_basic` |
+| `php_bad_code@0.1.0` | add-on | Deprecated: a call to a deprecated PHP function, a read of a deprecated global or class constant, and a deprecated method called statically, on `$this` in a subclass, or on a parameter or property typed as its class, read from the `#[\Deprecated]` attributes of PHP 8.7.0-dev's extension stubs, with the version that deprecated it and what to use instead where the stub states them. Bad practice: `eval()`, `extract()`, the `@` operator, a `global` statement, `assert()` with a text argument, and `create_function()`, `each()`, `mysql_*()` and `ereg*()`, which no PHP 8.7.0-dev stub declares. Its edge kinds are `php_uses_deprecated` and `php_uses_bad_practice`, so it loads beside `drupal_bad_code`. Pin it beside `php_basic` or the framework rutter that depends on it, as `laravel_basic`, `symfony_basic`, `wordpress_basic` or `drupal_basic`. | `php_basic` |
+| `python_bad_code@0.1.0` | add-on | Deprecated: an import of a deprecated or removed standard-library module, or of a module inside one, and a call, decorator, parameter type or return type that names a deprecated or removed standard-library function or class, read from CPython 3.16's documentation, its pending-removal pages and its release notes, with the version that deprecated it, the version that removes it and what to use instead where the source states them; the name is resolved through the module's imports. Old code: a call to a function CPython marks soft deprecated, as `re.match()` and `os.popen()`. Bad practice: `pickle.load()`, `pickle.loads()`, `marshal.load()`, `marshal.loads()` and `tempfile.mktemp()`, `eval()` and `exec()`, a bare `except:`, a mutable default value, `shell=True`, `assert` outside test code, and `yaml.load()` with no safe loader or `yaml.unsafe_load()`. Its edge kinds are `py_uses_deprecated`, `py_uses_bad_practice` and `py_uses_old_pattern`, so it loads beside the other bad-code rutters. Pin it beside `python_basic`, or the framework rutter that depends on it, as `django_basic`, `flask_basic` or `fastapi_basic`. | `python_basic` |
+| `go_bad_code@0.1.0` | add-on | Deprecated: an import of `io/ioutil` or `crypto/dsa`, a call of a deprecated standard-library function or a conversion to a deprecated type, and a struct field or embedded field of a deprecated type, read from the `Deprecated:` paragraphs of the Go 1.27.5 standard library and resolved through the file's imports, with the Go version that deprecated it and what to use instead where the comment states them; Go states no removal version. Bad practice: an import of `crypto/md5`, `crypto/sha1`, `crypto/des` or `crypto/rc4`; `http.ListenAndServe()`, `ListenAndServeTLS()`, `Serve()` and `ServeTLS()`, which run a server with no timeouts, and `http.Get()`, `Head()`, `Post()` and `PostForm()`, which use a client with no timeout; a `math/rand` call in a function named for a token, key, secret or the like; the error of a standard-library call assigned to `_`; `panic()` in a package with no `func main`, outside `func init`; `InsecureSkipVerify: true` in a `tls.Config`. Old code: `sort.Slice()`, `sort.Ints()` and the other `sort` functions whose comment names a newer function of `slices`. Its edge kinds are `go_uses_deprecated`, `go_uses_bad_practice` and `go_uses_old_pattern`, so it loads beside the other bad-code rutters. Pin it beside `go_basic`, or the framework rutter that depends on it, as `nethttp_basic`, `gin_basic` or `echo_basic`, with `values.go_module` set as `go_basic` needs. | `go_basic` |
 
 ## Exact pins and latest
 

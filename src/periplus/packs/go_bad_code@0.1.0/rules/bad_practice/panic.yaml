@@ -1,0 +1,41 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# panic() in a library package: Effective Go, "Panic", says real library functions should avoid
+# panic, and allows it during initialization. panic_site keeps each call outside func init as an
+# internal edge to go_bad_code.site::panic at its line; library_panic gives it to the function or
+# method of a package that declares no func main. Inferred: a package is a library by the
+# convention that only package main declares func main.
+
+rules:
+- rule: panic_site
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: 'panic'
+    - not_within: [{type: function_declaration, field: body, with: {field: name, text: 'init'}}]
+  emits: [{edge: {kind: go_bad_code_panics, from: enclosing_declaration, to: {template: 'panic', types: [go_bad_code.site]}}}]
+  confidence: inferred
+- rule: library_panic_in_function
+  reads: map
+  match:
+    node_type: go.function
+    where: [{id_matches: '^go\.function::(?<pkg>.+)\.[^.]+$'}]
+    unless: [[{node: 'go.function::{pkg}.main'}]]
+    follow: &follow [{edge: go_bad_code_panics}, {place: edge}]
+  emits: &emits
+  - {edge: {kind: go_uses_bad_practice, from: this_node, to: {template: 'panic in a library package', types: [go_bad_code.pattern]}, attributes: {go_fact_source: {template: 'Effective Go (go.dev/doc/effective_go), Panic'}}}}
+  - {attribute: {name: go_bad_practice, template: 'yes'}}
+  confidence: inferred
+- rule: library_panic_in_method
+  reads: map
+  match:
+    node_type: go.method
+    where: [{id_matches: '^go\.method::(?<pkg>.+)\.[^.]+\.[^.]+$'}]
+    unless: [[{node: 'go.function::{pkg}.main'}]]
+    follow: *follow
+  emits: *emits
+  confidence: inferred

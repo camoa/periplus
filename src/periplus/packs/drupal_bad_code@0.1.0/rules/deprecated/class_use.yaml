@@ -1,0 +1,96 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A deprecated core class, interface or trait the code builds on or names: in an extends,
+# implements or use clause, as a PHP attribute, in a new, in a static call on the class, or as a
+# parameter or property type. Read from php_basic's and drupal_basic's edges and nodes, whose
+# names the file's use statements resolve. Declared: the code writes the name and core's docblock
+# states the deprecation. One rule per edge the use leaves; each edge sits where the use is.
+
+rules:
+- rule: deprecated_class_extended
+  reads: map
+  match:
+    node_type: php.class_like
+    follow:
+    - edge: inherits
+    - place: edge
+    - &class {id_matches: '^php\.type::\\?(?<cls>[\w\\]+)$'}
+    - &lookup {in_table: {table: dep_class, capture: cls, value: pattern}}
+    - &removed {try: [{in_table: {table: pattern_removed_in, capture: pattern, value: removed}}]}
+    - &since {try: [{in_table: {table: pattern_deprecated_in, capture: pattern, value: since}}]}
+    - &instead {try: [{in_table: {table: pattern_instead, capture: pattern, value: instead}}]}
+    - &source {try: [{in_table: {table: pattern_source, capture: pattern, value: source}}]}
+  emits: &edge [{edge: {kind: uses_deprecated, from: this_node, to: {template: '{pattern}', types: [drupal_bad_code.pattern]}, attributes: {removed_in: {template: '{removed}'}, deprecated_in: {template: '{since}'}, instead: {template: '{instead}'}, source: {template: '{source}'}}}}]
+  confidence: declared
+- rule: deprecated_interface_implemented
+  reads: map
+  match: {node_type: php.class_like, follow: [{edge: implements}, {place: edge}, *class, *lookup, *removed, *since, *instead, *source]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_trait_used
+  reads: map
+  match: {node_type: php.class_like, follow: [{edge: mixes_in}, {place: edge}, *class, *lookup, *removed, *since, *instead, *source]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_class_as_attribute
+  reads: map
+  match: {node_type: php.class_like, follow: [{edge: has_attribute}, {place: edge}, *class, *lookup, *removed, *since, *instead, *source]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_class_attribute_on_callable
+  reads: map
+  match: {node_type: php.callable, follow: [{edge: has_attribute}, {place: edge}, *class, *lookup, *removed, *since, *instead, *source]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_class_instantiated
+  reads: map
+  match: {node_type: php.callable, follow: [{edge: instantiates}, {place: edge}, *class, *lookup, *removed, *since, *instead, *source]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_class_static_call
+  reads: map
+  match:
+    node_type: php.callable
+    follow:
+    - edge: calls
+    - place: edge
+    - id_matches: '^php\.method::\\?(?<cls>[\w\\]+)::\w+$'
+    - *lookup
+    - *removed
+    - *since
+    - *instead
+    - *source
+  emits: *edge
+  confidence: declared
+- rule: deprecated_class_parameter_type
+  reads: map
+  match:
+    node_type: php.callable
+    follow:
+    - edge: has_parameter
+    - edge: parameter_typed_as
+    - place: edge
+    - id_matches: '^php\.parameter_type::.*::\\?(?<cls>[A-Za-z_][\w\\]*)$'
+    - *lookup
+    - *removed
+    - *since
+    - *instead
+    - *source
+  emits: *edge
+  confidence: declared
+- rule: deprecated_class_property_type
+  reads: map
+  match:
+    node_type: php.class_like
+    follow:
+    - edge: declares_property
+    - edge: property_typed_as
+    - place: edge
+    - id_matches: '^php\.property_type::.*::\\?(?<cls>[A-Za-z_][\w\\]*)$'
+    - *lookup
+    - *removed
+    - *since
+    - *instead
+    - *source
+  emits: *edge
+  confidence: declared

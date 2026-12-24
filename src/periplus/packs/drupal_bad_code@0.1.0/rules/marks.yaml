@@ -1,0 +1,50 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The shared parts of the three marks. Code that uses a pattern is a PHP function or method, a PHP
+# class, interface, trait or enum, a service a custom services file declares, or a Twig template.
+# A map rule takes one node type, so each mark has one rule per type its edge kind starts at.
+
+node_types:
+- {name: drupal_bad_code.pattern, id_namespace: drupal_bad_code.pattern, description: "A way of writing Drupal code that is marked for change, named in plain words: a deprecated core function, class, method, service or hook, a bad practice, or an old form core has a newer one for."}
+
+edge_kinds:
+- kind: uses_deprecated
+  cause: from
+  description: the code uses a pattern its owner marks deprecated or will remove
+  from: [php.callable, php.class_like, drupal.service]
+  to: drupal_bad_code.pattern
+- kind: uses_bad_practice
+  cause: from
+  description: the code uses a pattern that is a risk or a design fault
+  from: [php.callable, php.class_like, drupal.template]
+  to: drupal_bad_code.pattern
+- kind: uses_old_pattern
+  cause: from
+  description: the code uses a pattern a better way has replaced
+  from: [php.callable]
+  to: drupal_bad_code.pattern
+
+attributes:
+- {name: deprecated, on: [php.callable, php.class_like, drupal.service], mark: deprecated, description: The code uses a pattern its owner marks deprecated or will remove.}
+- {name: bad_practice, on: [php.callable, php.class_like, drupal.template], mark: bad practice, description: The code uses a pattern that is a risk or a design fault.}
+- {name: old_code, on: [php.callable], mark: old code, description: The code uses a pattern a better way has replaced.}
+- {name: instead, on: [drupal_bad_code.pattern], description: "What to write in place of the pattern, as its source states it."}
+- {name: removed_in, on: [drupal_bad_code.pattern], description: "The core version that removes the pattern, as its source states it."}
+- {name: deprecated_in, on: [drupal_bad_code.pattern], description: "The core version that deprecated the pattern, as its source states it."}
+- {name: source, on: [drupal_bad_code.pattern], description: The core file and branches the fact about the pattern was read from.}
+
+edge_attributes:
+- {name: instead, on: [uses_deprecated], description: "What to write in place of the pattern, as its source states it."}
+- {name: removed_in, on: [uses_deprecated], description: "The core version that removes the pattern, as its source states it."}
+- {name: deprecated_in, on: [uses_deprecated], description: "The core version that deprecated the pattern, as its source states it."}
+- {name: source, on: [uses_deprecated], description: The core file and branches the fact about the pattern was read from.}
+
+rules:
+# Declared: the edge the mark reads is in the map.
+- {rule: mark_deprecated_callable, reads: map, match: {node_type: php.callable, follow: [{edge: uses_deprecated}]}, emits: [{attribute: {name: deprecated, template: 'yes'}}], confidence: declared}
+- {rule: mark_deprecated_class, reads: map, match: {node_type: php.class_like, follow: [{edge: uses_deprecated}]}, emits: [{attribute: {name: deprecated, template: 'yes'}}], confidence: declared}
+- {rule: mark_deprecated_service, reads: map, match: {node_type: drupal.service, follow: [{edge: uses_deprecated}]}, emits: [{attribute: {name: deprecated, template: 'yes'}}], confidence: declared}
+- {rule: mark_bad_practice_callable, reads: map, match: {node_type: php.callable, follow: [{edge: uses_bad_practice}]}, emits: [{attribute: {name: bad_practice, template: 'yes'}}], confidence: declared}
+- {rule: mark_bad_practice_class, reads: map, match: {node_type: php.class_like, follow: [{edge: uses_bad_practice}]}, emits: [{attribute: {name: bad_practice, template: 'yes'}}], confidence: declared}
+- {rule: mark_bad_practice_template, reads: map, match: {node_type: drupal.template, follow: [{edge: uses_bad_practice}]}, emits: [{attribute: {name: bad_practice, template: 'yes'}}], confidence: declared}
+- {rule: mark_old_code_callable, reads: map, match: {node_type: php.callable, follow: [{edge: uses_old_pattern}]}, emits: [{attribute: {name: old_code, template: 'yes'}}], confidence: declared}

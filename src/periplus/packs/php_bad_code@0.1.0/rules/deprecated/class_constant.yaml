@@ -1,0 +1,121 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A read of a deprecated class constant, Foo::X or \Foo::X. php_basic's reads_constant edge to a
+# class outside the map is made by a map rule, which no other map rule reads, so these read the
+# tree. The class, resolved through the file's imports, is a key of dep_class_constant_class: a
+# class that declares a deprecated constant or a stub class that inherits it. Each deprecated
+# constant name has one declaring class in the stubs, so one set of three rules per declaring
+# class names the pattern by that class. Declared: the code writes the read, and the stub's
+# #[\Deprecated] attribute states the deprecation. The third rule of each set puts the pattern
+# node at a read written with the class's full name, so it holds the facts of
+# rules/pattern_facts.yaml. Generated from the stubs.
+
+rules:
+- rule: deprecated_datetimeinterface_constant_read
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    where: [&datetimeinterface_class {in_table: {table: dep_class_constant_class, fill: qualified_name}}, {name_matches: {child: name, nth: 2, pattern: '(?<constant>RFC7231)'}}]
+  emits: &datetimeinterface_edge [{edge: {kind: php_uses_deprecated, from: enclosing_declaration, to: {template: 'class constant DateTimeInterface::{constant}', types: [php_bad_code.pattern]}}}]
+  confidence: declared
+- rule: deprecated_datetimeinterface_qualified_constant_read
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [qualified_name]
+    filetype: php
+    where: [*datetimeinterface_class, {name_matches: {child: name, pattern: '(?<constant>RFC7231)'}}]
+  emits: *datetimeinterface_edge
+  confidence: declared
+- rule: deprecated_datetimeinterface_constant_pattern
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '(?<![\w$>\\])\\?(?:DateTimeImmutable|DateTimeInterface|DateTime)::(?<constant>RFC7231)\b'}
+  id: {template: 'class constant DateTimeInterface::{constant}'}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: declared
+- rule: deprecated_numberformatter_constant_read
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    where: [&numberformatter_class {in_table: {table: dep_class_constant_class, fill: qualified_name}}, {name_matches: {child: name, nth: 2, pattern: '(?<constant>TYPE_CURRENCY)'}}]
+  emits: &numberformatter_edge [{edge: {kind: php_uses_deprecated, from: enclosing_declaration, to: {template: 'class constant NumberFormatter::{constant}', types: [php_bad_code.pattern]}}}]
+  confidence: declared
+- rule: deprecated_numberformatter_qualified_constant_read
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [qualified_name]
+    filetype: php
+    where: [*numberformatter_class, {name_matches: {child: name, pattern: '(?<constant>TYPE_CURRENCY)'}}]
+  emits: *numberformatter_edge
+  confidence: declared
+- rule: deprecated_numberformatter_constant_pattern
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '(?<![\w$>\\])\\?(?:NumberFormatter)::(?<constant>TYPE_CURRENCY)\b'}
+  id: {template: 'class constant NumberFormatter::{constant}'}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: declared
+- rule: deprecated_pdo_pgsql_constant_read
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    where: [&pdo_pgsql_class {in_table: {table: dep_class_constant_class, fill: qualified_name}}, {name_matches: {child: name, nth: 2, pattern: '(?<constant>TRANSACTION_INERROR|TRANSACTION_INTRANS|TRANSACTION_UNKNOWN|TRANSACTION_ACTIVE|TRANSACTION_IDLE)'}}]
+  emits: &pdo_pgsql_edge [{edge: {kind: php_uses_deprecated, from: enclosing_declaration, to: {template: 'class constant Pdo\Pgsql::{constant}', types: [php_bad_code.pattern]}}}]
+  confidence: declared
+- rule: deprecated_pdo_pgsql_qualified_constant_read
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [qualified_name]
+    filetype: php
+    where: [*pdo_pgsql_class, {name_matches: {child: name, pattern: '(?<constant>TRANSACTION_INERROR|TRANSACTION_INTRANS|TRANSACTION_UNKNOWN|TRANSACTION_ACTIVE|TRANSACTION_IDLE)'}}]
+  emits: *pdo_pgsql_edge
+  confidence: declared
+- rule: deprecated_pdo_pgsql_constant_pattern
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '(?<![\w$>\\])\\?(?:Pdo\\Pgsql)::(?<constant>TRANSACTION_INERROR|TRANSACTION_INTRANS|TRANSACTION_UNKNOWN|TRANSACTION_ACTIVE|TRANSACTION_IDLE)\b'}
+  id: {template: 'class constant Pdo\Pgsql::{constant}'}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: declared
+- rule: deprecated_ziparchive_constant_read
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [name]
+    filetype: php
+    where: [&ziparchive_class {in_table: {table: dep_class_constant_class, fill: qualified_name}}, {name_matches: {child: name, nth: 2, pattern: '(?<constant>FL_RECOMPRESS)'}}]
+  emits: &ziparchive_edge [{edge: {kind: php_uses_deprecated, from: enclosing_declaration, to: {template: 'class constant ZipArchive::{constant}', types: [php_bad_code.pattern]}}}]
+  confidence: declared
+- rule: deprecated_ziparchive_qualified_constant_read
+  reads: file
+  in: [source]
+  match:
+    reference: class_constant_access_expression
+    name_child: [qualified_name]
+    filetype: php
+    where: [*ziparchive_class, {name_matches: {child: name, pattern: '(?<constant>FL_RECOMPRESS)'}}]
+  emits: *ziparchive_edge
+  confidence: declared
+- rule: deprecated_ziparchive_constant_pattern
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '(?<![\w$>\\])\\?(?:ZipArchive)::(?<constant>FL_RECOMPRESS)\b'}
+  id: {template: 'class constant ZipArchive::{constant}'}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: declared

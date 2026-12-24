@@ -1,0 +1,13 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# eval() and exec(): each runs the text it is given as Python code. Bad practice: a risk when any
+# part of that text comes from outside, as CPython's documentation warns. Inferred: the rule reads
+# the name written, so a local function named eval is marked too.
+
+rules:
+- rule: eval_or_exec_call
+  reads: file
+  in: [python_source]
+  match: {reference: call, name_child: function, filetype: python, where: [{name_matches: '(?<fn>eval|exec)'}]}
+  emits: [{edge: {kind: py_uses_bad_practice, from: enclosing_declaration, to: {template: '{fn}()', types: [python_bad_code.pattern]}, attributes: {py_source: {template: 'Doc/builtins/functions.rst:665 (eval) and :735 (exec) in CPython 3.16.0a3+dev (e67114d12f)'}}}}]
+  confidence: inferred

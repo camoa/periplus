@@ -1,0 +1,29 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call of http.ListenAndServe(), ListenAndServeTLS(), Serve() or ServeTLS(), each of which runs a
+# Server with no timeout set, and of http.Get(), Head(), Post() or PostForm(), which use
+# DefaultClient, a Client with no Timeout: net/http's source says a zero timeout means none. The
+# names of go_bad_name, read from go_basic's go_calls edge as rules/deprecated/calls.yaml reads a
+# deprecated call. Inferred: the risk depends on where the server or client runs.
+
+rules:
+- rule: no_timeout_call_in_function
+  reads: map
+  match:
+    node_type: go.function
+    follow: &follow
+    - {edge: go_calls}
+    - {place: edge}
+    - {id_matches: '^go\.\w+::(?<name>.+)$'}
+    - {in_table: {table: go_bad_name, capture: name, value: pattern}}
+    - {not: [{edge: go_in_package}]}
+    - {try: [{in_table: {table: go_pattern_source, capture: pattern, value: source}}]}
+  emits: &emits
+  - {edge: {kind: go_uses_bad_practice, from: this_node, to: {template: '{pattern}', types: [go_bad_code.pattern]}, attributes: {go_fact_source: {template: '{source}'}}}}
+  - {attribute: {name: go_bad_practice, template: 'yes'}}
+  confidence: inferred
+- rule: no_timeout_call_in_method
+  reads: map
+  match: {node_type: go.method, follow: *follow}
+  emits: *emits
+  confidence: inferred

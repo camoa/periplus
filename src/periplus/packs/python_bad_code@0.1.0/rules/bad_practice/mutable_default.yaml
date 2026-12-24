@@ -1,0 +1,20 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A mutable default value: a list, dict or set literal or comprehension, or list(), dict(), set()
+# or bytearray(), as a parameter's default, typed or not. Python evaluates a default once, so
+# every call shares the one object, as CPython's FAQ explains. Bad practice. Inferred: the rule
+# reads the shape of the value, not whether the function changes it.
+
+rules:
+- rule: mutable_default
+  reads: file
+  in: [python_source]
+  match: {reference: default_parameter, name_child: name, filetype: python, where: [&mutable {name_matches: {child: value, pattern: '(?s)[\[{].*|(?:list|dict|set|bytearray)\(.*\)'}}]}
+  emits: &emits [{edge: {kind: py_uses_bad_practice, from: enclosing_declaration, to: {template: 'mutable default value', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: 'None as the default, and the object made in the body'}, py_source: {template: 'Doc/faq/programming.rst:339 in CPython 3.16.0a3+dev (e67114d12f)'}}}}]
+  confidence: inferred
+- rule: mutable_typed_default
+  reads: file
+  in: [python_source]
+  match: {reference: typed_default_parameter, name_child: name, filetype: python, where: [*mutable]}
+  emits: *emits
+  confidence: inferred

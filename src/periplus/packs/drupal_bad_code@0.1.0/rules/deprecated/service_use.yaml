@@ -1,0 +1,54 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A deprecated core service the code uses: one a function or method gets from the container or by
+# a \Drupal:: shortcut, or calls a method on, read from drupal_basic's uses_service and
+# calls_service edges; and one a service of a custom module's services file names as an argument,
+# a parent or an alias target. A service of core's or a contributed module's services file is not
+# the project's code, and is passed over. drupal_basic reads the container calls by convention, so
+# those edges are inferred; a services file writes its names, so those are declared.
+
+rules:
+- rule: deprecated_service_used
+  reads: map
+  match:
+    node_type: php.callable
+    follow:
+    - edge: uses_service
+    - place: edge
+    - &service {id_matches: '^drupal\.service::(?<svc>.+)$'}
+    - &lookup {in_table: {table: dep_service, capture: svc, value: pattern}}
+    - &removed {try: [{in_table: {table: pattern_removed_in, capture: pattern, value: removed}}]}
+    - &since {try: [{in_table: {table: pattern_deprecated_in, capture: pattern, value: since}}]}
+    - &instead {try: [{in_table: {table: pattern_instead, capture: pattern, value: instead}}]}
+    - &source {try: [{in_table: {table: pattern_source, capture: pattern, value: source}}]}
+  emits: &edge [{edge: {kind: uses_deprecated, from: this_node, to: {template: '{pattern}', types: [drupal_bad_code.pattern]}, attributes: {removed_in: {template: '{removed}'}, deprecated_in: {template: '{since}'}, instead: {template: '{instead}'}, source: {template: '{source}'}}}}]
+  confidence: inferred
+- rule: deprecated_service_called
+  reads: map
+  match: {node_type: php.callable, follow: [{edge: calls_service}, {place: edge}, *service, *lookup, *removed, *since, *instead, *source]}
+  emits: *edge
+  confidence: inferred
+- rule: deprecated_service_injected
+  reads: map
+  match:
+    node_type: drupal.service
+    unless: &custom [[{not: [{edge: service_in_module}]}]]
+    follow: [{edge: injects_service}, {place: edge}, *service, *lookup, *removed, *since, *instead, *source]
+  emits: *edge
+  confidence: declared
+- rule: deprecated_service_extended
+  reads: map
+  match:
+    node_type: drupal.service
+    unless: *custom
+    follow: [{edge: extends_service}, {place: edge}, *service, *lookup, *removed, *since, *instead, *source]
+  emits: *edge
+  confidence: declared
+- rule: deprecated_service_aliased
+  reads: map
+  match:
+    node_type: drupal.service
+    unless: *custom
+    follow: [{edge: alias_of_service}, {place: edge}, *service, *lookup, *removed, *since, *instead, *source]
+  emits: *edge
+  confidence: declared

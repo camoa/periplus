@@ -1,0 +1,35 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A struct field declared with a deprecated standard-library type, Hdr *reflect.SliceHeader, and a
+# struct that embeds one, http.CloseNotifier. Read from go_basic's internal go.field_type,
+# <field>|<type>, and go.field_line, <struct>|<file>:<line>|<type>, whose type a file rule resolved
+# through the imports; the go_field_type and go_embeds edges cannot be read, as a map rule
+# composed their ends. An embedded field is a field line with no go.named_field_line, as go_basic
+# reads it. Declared: the type's Deprecated: paragraph marks it. The edge sits at the field line
+# and the rule marks the field, or the struct that embeds, itself.
+
+rules:
+- rule: deprecated_field_type
+  reads: map
+  match:
+    node_type: go.field_type
+    where: [{id_matches: '^go\.field_type::(?<field>[^|]+)\|(?<name>.+)$'}]
+    follow:
+    - &table {in_table: {table: go_dep_name, capture: name, value: pattern}}
+    - &since {try: [{in_table: {table: go_pattern_deprecated_in, capture: pattern, value: since}}]}
+    - &instead {try: [{in_table: {table: go_pattern_instead, capture: pattern, value: instead}}]}
+    - &source {try: [{in_table: {table: go_pattern_source, capture: pattern, value: source}}]}
+    - {node: 'go.field::{field}'}
+  emits: &emits
+  - {edge: {kind: go_uses_deprecated, from: matched_node, to: {template: '{pattern}', types: [go_bad_code.pattern]}, attributes: {go_deprecated_in: {template: '{since}'}, go_instead: {template: '{instead}'}, go_fact_source: {template: '{source}'}}}}
+  - {attribute: {name: go_deprecated, template: 'yes', target: matched_node}}
+  confidence: declared
+- rule: deprecated_embedded_type
+  reads: map
+  match:
+    node_type: go.field_line
+    where: [{id_matches: '^go\.field_line::(?<holder>[^|]+)\|(?<place>[^|]+)\|(?<name>.+)$'}]
+    unless: [[{node: 'go.named_field_line::{holder}|{place}'}]]
+    follow: [*table, *since, *instead, *source, {node: 'go.struct::{holder}'}]
+  emits: *emits
+  confidence: declared

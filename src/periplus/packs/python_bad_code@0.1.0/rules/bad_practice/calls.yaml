@@ -1,0 +1,47 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call to a standard-library function whose documentation warns it is not safe: pickle.load(),
+# pickle.loads(), marshal.load(), marshal.loads() and tempfile.mktemp(), the names of py_bad_name.
+# Read as rules/deprecated/calls.yaml reads a deprecated call, written in full or bound by a
+# from-import. Declared: the documentation states the risk, and the binding names the function.
+# tempfile.mktemp() is deprecated too, so its code carries both marks.
+
+rules:
+- rule: unsafe_call_written_in_full
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<name>(?<head>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)+)$'}
+    - {in_table: {table: py_bad_name, capture: name, value: pattern}}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::{head}$'}
+    - &not_defined {not: [{edge: py_defined_in}]}
+    - &not_module {not: [{incoming_edge: py_defined_in}]}
+    - &instead {try: [{in_table: {table: py_pattern_instead, capture: pattern, value: instead}}]}
+    - &source {try: [{in_table: {table: py_pattern_source, capture: pattern, value: source}}]}
+  emits: &emits
+  - {edge: {kind: py_uses_bad_practice, from: this_node, to: {template: '{pattern}', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: '{instead}'}, py_source: {template: '{source}'}}}}
+  - {attribute: {name: py_bad_practice, template: 'yes'}}
+  confidence: declared
+- rule: unsafe_call_bound
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<name>.+)$'}
+    - {in_table: {table: py_bad_name, capture: name, value: pattern}}
+    - *not_defined
+    - *not_module
+    - *instead
+    - *source
+  emits: *emits
+  confidence: declared

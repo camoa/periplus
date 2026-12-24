@@ -1,0 +1,53 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A \Drupal:: static call, as \Drupal::service() or \Drupal::entityTypeManager(), in a method of a
+# class that declares a constructor or a create() method that takes the container, so it could
+# take the service by injection. A static create() with no container parameter is a factory of
+# the class's own, not the container's. Sorted as bad practice, by choice: core keeps \Drupal and announces no removal; its
+# docblock says code should accept its dependencies by injection and that the class exists only
+# to support legacy code that cannot be dependency injected (core/lib/Drupal.php, 11.5.x). Read from php_basic's calls edge to
+# php.method::Drupal::<name>. Inferred: whether the class can inject is a convention. Two rules,
+# one per way the class can inject; a class with both gives one edge with two rows.
+
+rules:
+- rule: static_drupal_call_with_constructor
+  reads: map
+  match:
+    node_type: php.method
+    where: [&class {id_matches: '^php\.method::(?<cls>[^:]+)::\w+$'}]
+    follow:
+    - edge: calls
+    - place: edge
+    - &drupal {id_matches: '^php\.method::\\?Drupal::\w+$'}
+    - not: [{not: [{node: 'php.method::{cls}::__construct'}]}]
+  emits: &edge [{edge: {kind: uses_bad_practice, from: this_node, to: {template: 'static \Drupal call in a class that can inject', types: [drupal_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: static_drupal_call_with_create
+  reads: map
+  match:
+    node_type: php.method
+    where: [*class]
+    follow:
+    - edge: calls
+    - place: edge
+    - *drupal
+    - not: [{not: [{node: 'php.method::{cls}::create'}, {edge: has_parameter}, {edge: parameter_typed_as}, {id_matches: '^php\.parameter_type::.*[:\\]ContainerInterface$'}]}]
+  emits: *edge
+  confidence: inferred
+# The pattern node, at each \Drupal:: call in a method of a class whose body writes a function
+# __construct, or a function create whose first parameter is typed ContainerInterface, so it holds
+# instead. The edges above decide which code carries the mark.
+- rule: static_drupal_call_pattern
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: scope
+    filetype: php
+    where:
+    - name_matches: '\\?Drupal'
+    - within: [method_declaration]
+    - within: [{type: class_declaration, field: body, with: {field: body, text: '[\s\S]*\bfunction\s+(?:__construct\s*\(|create\s*\(\s*(?:[\w\\]*\\)?ContainerInterface\b)[\s\S]*'}}]
+  id: {from: declared_name, normalize: [{replace: '^[\s\S]*$', with: 'static \Drupal call in a class that can inject'}]}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred

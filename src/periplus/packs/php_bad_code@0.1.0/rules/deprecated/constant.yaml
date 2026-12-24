@@ -1,0 +1,133 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A read of a deprecated global constant, E_STRICT or \E_STRICT, its name a key of dep_constant.
+# php_basic makes no edge for a global constant read, so these read the tree where a value sits:
+# the right side of an assignment, either side of an operator, after ~ or !, a call's argument,
+# an array element, a returned value, a condition in parentheses, a property default and a class
+# constant's value. Declared: the code writes the name, and the stub's #[\Deprecated] attribute
+# states the deprecation. The last rule puts the pattern node at each read, so it holds the facts
+# of rules/pattern_facts.yaml; it is generated from the dep_constant table.
+
+rules:
+- rule: deprecated_constant_in_assignment
+  reads: file
+  in: [source]
+  match:
+    reference: assignment_expression
+    name_child: right
+    filetype: php
+    where: [{name_matches: {child: right, pattern: &constant '\\?(?<constant>\w+)'}}, &listed {in_table: {table: dep_constant, capture: constant}}]
+  emits: &edge [{edge: {kind: php_uses_deprecated, from: enclosing_declaration, to: {template: 'constant {constant}', types: [php_bad_code.pattern]}}}]
+  confidence: declared
+- rule: deprecated_constant_left_of_operator
+  reads: file
+  in: [source]
+  match:
+    reference: binary_expression
+    name_child: left
+    filetype: php
+    where: [{name_matches: {child: left, pattern: *constant}}, *listed]
+  emits: *edge
+  confidence: declared
+- rule: deprecated_constant_right_of_operator
+  reads: file
+  in: [source]
+  match:
+    reference: binary_expression
+    name_child: right
+    filetype: php
+    where: [{name_matches: {child: right, pattern: *constant}}, *listed]
+  emits: *edge
+  confidence: declared
+- rule: deprecated_constant_after_unary_operator
+  reads: file
+  in: [source]
+  match:
+    reference: unary_op_expression
+    name_child: argument
+    filetype: php
+    where: [{name_matches: {child: argument, pattern: *constant}}, *listed]
+  emits: *edge
+  confidence: declared
+- rule: deprecated_constant_as_default
+  reads: file
+  in: [source]
+  match:
+    reference: property_element
+    name_child: default_value
+    filetype: php
+    where: [{name_matches: {child: default_value, pattern: *constant}}, *listed]
+  emits: *edge
+  confidence: declared
+# A value with no field of its own: a bare name, or a name with a leading backslash.
+- rule: deprecated_constant_in_argument
+  reads: file
+  in: [source]
+  match: {reference: argument, name_child: [name], filetype: php, where: [{name_matches: *constant}, *listed]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_qualified_constant_in_argument
+  reads: file
+  in: [source]
+  match: {reference: argument, name_child: [qualified_name], filetype: php, where: [{name_matches: *constant}, *listed]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_constant_in_array
+  reads: file
+  in: [source]
+  match: {reference: array_element_initializer, name_child: [name], filetype: php, where: [{name_matches: *constant}, *listed]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_qualified_constant_in_array
+  reads: file
+  in: [source]
+  match: {reference: array_element_initializer, name_child: [qualified_name], filetype: php, where: [{name_matches: *constant}, *listed]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_constant_returned
+  reads: file
+  in: [source]
+  match: {reference: return_statement, name_child: [name], filetype: php, where: [{name_matches: *constant}, *listed]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_qualified_constant_returned
+  reads: file
+  in: [source]
+  match: {reference: return_statement, name_child: [qualified_name], filetype: php, where: [{name_matches: *constant}, *listed]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_constant_in_condition
+  reads: file
+  in: [source]
+  match: {reference: parenthesized_expression, name_child: [name], filetype: php, where: [{name_matches: *constant}, *listed]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_qualified_constant_in_condition
+  reads: file
+  in: [source]
+  match: {reference: parenthesized_expression, name_child: [qualified_name], filetype: php, where: [{name_matches: *constant}, *listed]}
+  emits: *edge
+  confidence: declared
+# const D = E_STRICT: the second name is the value; the first is the constant declared.
+- rule: deprecated_constant_as_constant_value
+  reads: file
+  in: [source]
+  match: {reference: const_element, name_child: [name], filetype: php, where: [{name_matches: {child: name, nth: 2, pattern: *constant}}, *listed]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_qualified_constant_as_constant_value
+  reads: file
+  in: [source]
+  match: {reference: const_element, name_child: [qualified_name], filetype: php, where: [{name_matches: *constant}, *listed]}
+  emits: *edge
+  confidence: declared
+- rule: deprecated_constant_pattern
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?<![\w$>:\\])(?<!const )\\?(?<constant>MYSQLI_SERVER_QUERY_NO_GOOD_INDEX_USED|MYSQLI_SERVER_QUERY_NO_INDEX_USED|MYSQLI_STORE_RESULT_COPY_DATA|U_MULTIPLE_DECIMAL_SEPERATORS|MYSQLI_SERVER_QUERY_WAS_SLOW|MYSQLI_SERVER_PS_OUT_PARAMS|MYSQLI_REFRESH_BACKUP_LOG|FILTER_SANITIZE_STRIPPED|PGSQL_LIBPQ_VERSION_STR|CURLOPT_BINARYTRANSFER|FILTER_SANITIZE_STRING|MYSQLI_REFRESH_REPLICA|MYSQLI_REFRESH_THREADS|SUNFUNCS_RET_TIMESTAMP|MYSQLI_DATA_TRUNCATED|MYSQLI_REFRESH_MASTER|MYSQLI_REFRESH_STATUS|MYSQLI_REFRESH_TABLES|GSLC_SSL_ONEWAY_AUTH|GSLC_SSL_TWOWAY_AUTH|MB_ONIGURUMA_VERSION|MYSQLI_REFRESH_GRANT|MYSQLI_REFRESH_HOSTS|MYSQLI_REFRESH_SLAVE|SUNFUNCS_RET_DOUBLE|SUNFUNCS_RET_STRING|MYSQLI_REFRESH_LOG|SOAP_FUNCTIONS_ALL|SORT_LOCALE_STRING|MYSQLI_IS_MARIADB|ASSERT_EXCEPTION|GSLC_SSL_NO_AUTH|ASSERT_CALLBACK|ENCHANT_MYSPELL|ASSERT_WARNING|ENCHANT_ISPELL|MYSQLI_NO_DATA|ASSERT_ACTIVE|DATE_RFC7231|ASSERT_BAIL|DOM_PHP_ERR|FILE_BINARY|MT_RAND_PHP|FILE_TEXT|E_STRICT)(?![\w(])'
+  id: {template: 'constant {constant}'}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: declared

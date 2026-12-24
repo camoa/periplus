@@ -1,0 +1,37 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call to create_function(), each(), a mysql_*() function or an ereg*() function. No *.stub.php
+# in php-src 8.7.0-dev declares any of them, so such a call names a function PHP no longer has,
+# or a project function named like one. Bad practice by name: inferred. Read from php_basic's
+# calls edge, a file rule's, which ends at the global name when no mapped function has it. A
+# global function the project declares under one of these names is marked too: a node step
+# reaches the unresolved end as well, so no step tells the two apart. The pattern rule puts the
+# pattern node at each call.
+
+rules:
+- rule: removed_function_call
+  reads: map
+  match:
+    node_type: php.callable
+    follow:
+    - edge: calls
+    - place: edge
+    - id_matches: '^php\.function::\\?(?<fn>create_function|each|mysql_\w+|ereg\w*)$'
+  emits: [{edge: {kind: php_uses_bad_practice, from: this_node, to: {template: 'function {fn}()', types: [php_bad_code.pattern]}, attributes: {php_source: {template: &source 'no *.stub.php in php-src 8.7.0-dev (8cbf807a29) declares the function'}}}}]
+  confidence: inferred
+- rule: removed_function_pattern
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?(?:create_function|each|mysql_\w+|ereg\w*)'}]
+  id: {from: declared_name, normalize: [{replace: '^\\?', with: 'function '}, {replace: '$', with: '()'}]}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: inferred
+- rule: removed_function_source
+  reads: map
+  match: {node_type: php_bad_code.pattern, where: [{id_matches: '^php_bad_code\.pattern::function (?:create_function|each|mysql_\w+|ereg\w*)\(\)$'}]}
+  emits: [{attribute: {name: php_source, template: *source}}]
+  confidence: inferred

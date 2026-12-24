@@ -1,0 +1,107 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A parameter type or a return type, a plain or dotted name, that names a deprecated or removed standard-library name, read from python_basic's
+# py_names_parameter_type or py_names_return_type edge to its py.ref and the binding the first name has in the module of the code,
+# found through its py_defined_in edge (a module is its own). Written in full after import x, or
+# bound by a from-import, as rules/deprecated/calls.yaml reads a call. Declared: CPython's
+# documentation marks the name, and the binding names it. Each edge sits at the use.
+
+rules:
+- rule: deprecated_parameter_type_written_in_full
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_parameter_type}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<name>(?<head>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)+)$'}
+    - {in_table: {table: py_dep_name, capture: name, value: pattern}}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::{head}$'}
+    - &not_defined {not: [{edge: py_defined_in}]}
+    - &not_module {not: [{incoming_edge: py_defined_in}]}
+    - &since {try: [{in_table: {table: py_pattern_deprecated_in, capture: pattern, value: since}}]}
+    - &removed {try: [{in_table: {table: py_pattern_removed_in, capture: pattern, value: removed}}]}
+    - &instead {try: [{in_table: {table: py_pattern_instead, capture: pattern, value: instead}}]}
+    - &source {try: [{in_table: {table: py_pattern_source, capture: pattern, value: source}}]}
+  emits: &emits
+  - {edge: {kind: py_uses_deprecated, from: this_node, to: {template: '{pattern}', types: [python_bad_code.pattern]}, attributes: {py_deprecated_in: {template: '{since}'}, py_removed_in: {template: '{removed}'}, py_instead: {template: '{instead}'}, py_source: {template: '{source}'}}}}
+  - {attribute: {name: py_deprecated, template: 'yes'}}
+  confidence: declared
+- rule: deprecated_parameter_type_bound
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_parameter_type}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<name>.+)$'}
+    - {in_table: {table: py_dep_name, capture: name, value: pattern}}
+    - *not_defined
+    - *not_module
+    - *since
+    - *removed
+    - *instead
+    - *source
+  emits: *emits
+  confidence: declared
+- rule: deprecated_return_type_written_in_full
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_return_type}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<name>(?<head>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)+)$'}
+    - {in_table: {table: py_dep_name, capture: name, value: pattern}}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::{head}$'}
+    - *not_defined
+    - *not_module
+    - *since
+    - *removed
+    - *instead
+    - *source
+  emits: *emits
+  confidence: declared
+- rule: deprecated_return_type_bound
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_return_type}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<name>.+)$'}
+    - {in_table: {table: py_dep_name, capture: name, value: pattern}}
+    - *not_defined
+    - *not_module
+    - *since
+    - *removed
+    - *instead
+    - *source
+  emits: *emits
+  confidence: declared

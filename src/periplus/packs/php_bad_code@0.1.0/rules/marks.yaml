@@ -1,0 +1,40 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The shared parts of the marks. Code that uses a pattern is a PHP function or method, or a PHP
+# class, interface, trait or enum when the use sits in a constant or property default. No rule
+# marks old code yet, so this rutter declares no uses_old_pattern kind.
+
+node_types:
+- {name: php_bad_code.pattern, id_namespace: php_bad_code.pattern, description: "A way of writing PHP code that is marked for change, named in plain words: a deprecated PHP function, constant, class constant or method, or a bad practice."}
+
+edge_kinds:
+- kind: php_uses_deprecated
+  cause: from
+  description: the code uses a pattern PHP marks deprecated
+  from: [php.callable, php.class_like]
+  to: php_bad_code.pattern
+- kind: php_uses_bad_practice
+  cause: from
+  description: the code uses a pattern that is a risk or a design fault
+  from: [php.callable, php.class_like]
+  to: php_bad_code.pattern
+
+attributes:
+- {name: php_deprecated, on: [php.callable, php.class_like], mark: deprecated, description: The code uses a pattern PHP marks deprecated.}
+- {name: php_bad_practice, on: [php.callable, php.class_like], mark: bad practice, description: The code uses a pattern that is a risk or a design fault.}
+- {name: php_instead, on: [php_bad_code.pattern], description: "What to write in place of the pattern, as its source states it."}
+- {name: php_deprecated_in, on: [php_bad_code.pattern], description: "The PHP version that deprecated the pattern, as its source states it."}
+- {name: php_source, on: [php_bad_code.pattern], description: "The php-src file, line and version the fact about the pattern was read from."}
+
+edge_attributes:
+- {name: php_instead, on: [php_uses_deprecated], description: "What to write in place of the pattern, as its source states it."}
+- {name: php_deprecated_in, on: [php_uses_deprecated], description: "The PHP version that deprecated the pattern, as its source states it."}
+- {name: php_source, on: [php_uses_deprecated, php_uses_bad_practice], description: "The php-src file, line and version the fact about the pattern was read from."}
+
+rules:
+# Declared: the edge the mark reads is in the map.
+- {rule: mark_deprecated_callable, reads: map, match: {node_type: php.callable, follow: [{edge: php_uses_deprecated}]}, emits: [{attribute: {name: php_deprecated, template: 'yes'}}], confidence: declared}
+- {rule: mark_deprecated_class, reads: map, match: {node_type: php.class_like, follow: [{edge: php_uses_deprecated}]}, emits: [{attribute: {name: php_deprecated, template: 'yes'}}], confidence: declared}
+# Inferred: every bad-practice edge is inferred, and the mark rests on it.
+- {rule: mark_bad_practice_callable, reads: map, match: {node_type: php.callable, follow: [{edge: php_uses_bad_practice}]}, emits: [{attribute: {name: php_bad_practice, template: 'yes'}}], confidence: inferred}
+- {rule: mark_bad_practice_class, reads: map, match: {node_type: php.class_like, follow: [{edge: php_uses_bad_practice}]}, emits: [{attribute: {name: php_bad_practice, template: 'yes'}}], confidence: inferred}

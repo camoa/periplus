@@ -1,0 +1,21 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# extract(): by default it overwrites the local variables named by the array's keys
+# (ext/standard/array.c). Bad practice: which variables a function holds depends on data, and a
+# key from outside can replace any of them. Inferred: the fault is a convention; the rule does not
+# read the flags argument.
+
+rules:
+- rule: extract_call
+  reads: file
+  in: [source]
+  match: {reference: function_call_expression, name_child: function, filetype: php, where: &extract [{name_matches: '\\?extract'}]}
+  emits: [{edge: {kind: php_uses_bad_practice, from: enclosing_declaration, to: {template: 'extract()', types: [php_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: extract_pattern
+  reads: file
+  in: [source]
+  match: {declaration: function_call_expression, name_child: function, filetype: php, where: *extract}
+  id: {from: declared_name, normalize: [{replace: '^[\s\S]*$', with: 'extract()'}]}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: inferred

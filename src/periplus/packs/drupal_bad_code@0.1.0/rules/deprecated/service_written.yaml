@@ -1,0 +1,27 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The pattern node of each deprecated core service, at each place a quoted text in PHP is its id,
+# and at each @id in a services file. Generated: the ids are the dep_service table's.
+
+rules:
+- rule: deprecated_service_written
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    reads_sections: [string]
+    text: "['\"](?<svc>Drupal\\\\Core\\\\Cache\\\\MemoryCache\\\\MemoryCacheInterface|Drupal\\\\sdc\\\\Component\\\\SchemaCompatibilityChecker|Drupal\\\\sdc\\\\Component\\\\ComponentValidator|system\\.module_admin_links_memory_cache|module_installer\\.uninstall_validators|Drupal\\\\sdc\\\\Twig\\\\TwigComponentLoader|update\\.post_update_registry_factory|update\\.update_hook_registry_factory|Drupal\\\\sdc\\\\ComponentNegotiator|Drupal\\\\sdc\\\\Twig\\\\TwigExtension|plugin\\.manager\\.migrate\\.field|library\\.discovery\\.collector|plugin\\.manager\\.archiver|pgsql\\.entity\\.query\\.sql|workspaces\\.association|cache\\.backend\\.memory|path_alias\\.whitelist|locale\\.project|cache\\.static|update\\.root)['\"]"
+  id: {template: 'service {svc}'}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: declared
+- rule: deprecated_service_argument_written
+  reads: file
+  in: [module_root, theme_root]
+  match:
+    file: '*.services'
+    filetype: drupal_yml_text
+    text: "@\\??(?<svc>Drupal\\\\Core\\\\Cache\\\\MemoryCache\\\\MemoryCacheInterface|Drupal\\\\sdc\\\\Component\\\\SchemaCompatibilityChecker|Drupal\\\\sdc\\\\Component\\\\ComponentValidator|system\\.module_admin_links_memory_cache|module_installer\\.uninstall_validators|Drupal\\\\sdc\\\\Twig\\\\TwigComponentLoader|update\\.post_update_registry_factory|update\\.update_hook_registry_factory|Drupal\\\\sdc\\\\ComponentNegotiator|Drupal\\\\sdc\\\\Twig\\\\TwigExtension|plugin\\.manager\\.migrate\\.field|library\\.discovery\\.collector|plugin\\.manager\\.archiver|pgsql\\.entity\\.query\\.sql|workspaces\\.association|cache\\.backend\\.memory|path_alias\\.whitelist|locale\\.project|cache\\.static|update\\.root)(?![\\w.])"
+  id: {template: 'service {svc}'}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: declared

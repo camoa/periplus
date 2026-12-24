@@ -1,0 +1,20 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# eval(): it runs the text it is given as PHP code (Zend/zend_language_parser.y). Bad practice: a
+# risk when any part of the text comes from outside, and code no reader or tool can follow.
+# Inferred: the fault is a convention; the rule sees the call, not where its text comes from.
+
+rules:
+- rule: eval_call
+  reads: file
+  in: [source]
+  match: {reference: function_call_expression, name_child: function, filetype: php, where: &eval [{name_matches: 'eval'}]}
+  emits: [{edge: {kind: php_uses_bad_practice, from: enclosing_declaration, to: {template: 'eval()', types: [php_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: eval_pattern
+  reads: file
+  in: [source]
+  match: {declaration: function_call_expression, name_child: function, filetype: php, where: *eval}
+  id: {from: declared_name, normalize: [{replace: '^[\s\S]*$', with: 'eval()'}]}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: inferred

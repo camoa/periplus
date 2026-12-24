@@ -1,0 +1,29 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call to a global function named db_*(), the procedural wrappers of the database API in older
+# Drupal. None of core 10.6.x, 11.5.x and 12.0-dev declares a db_* function except
+# db_installer_object() (core/includes/install.inc), so such a call names a function core no
+# longer has, or a custom one named like it. Inferred: the name is the convention. Read from
+# php_basic's calls edge, which ends at the global name.
+
+rules:
+- rule: db_function_call
+  reads: map
+  match:
+    node_type: php.callable
+    follow:
+    - edge: calls
+    - place: edge
+    - id_matches: '^php\.function::\\?db_(?!installer_object$)\w+$'
+  emits: [{edge: {kind: uses_bad_practice, from: this_node, to: {template: 'procedural database function db_*()', types: [drupal_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: db_function_pattern
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?<![\w$>:\\])(?<!function )\\?db_(?!installer_object\b)[a-z_]+\s*\('
+  id: {template: 'procedural database function db_*()'}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred

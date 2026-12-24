@@ -988,7 +988,9 @@ one kind must agree on `cause`.
 A rule can mark code written in a way the project wants to change. The map then shows what holds
 that code, what uses it, and which entrances reach it, so a fix is planned by its reach, not line
 by line. This adds the reach to what a linter or an upgrade tool finds; it replaces neither.
-Periplus ships no such rules: whoever knows the stack writes them in the project's own rutter.
+Periplus ships opt-in bad-code rutters for some stacks, listed in
+[Bundled rutters](rutters.md#bad-code-opt-in); for any other pattern, whoever knows the stack writes
+the rules in the project's own rutter.
 
 Three marks are the standard set, so skills and people share the words:
 

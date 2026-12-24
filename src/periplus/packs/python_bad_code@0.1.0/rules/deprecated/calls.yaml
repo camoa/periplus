@@ -1,0 +1,77 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call to a deprecated or removed standard-library function or class, read from python_basic's
+# call site and the binding its first name has in the module. Declared: CPython's documentation
+# marks the name, and the binding names it. A name a mapped file defines is the project's own and
+# makes nothing: a target with a py_defined_in edge, or a module that one reaches.
+#
+# Three forms, each its own rule. Written in full after import x, x.y.f(): the first name is bound
+# to the module of that name. Bound by from x.y import f, f(): the binding's target is the name.
+# One attribute of a bound name, from x import y; y.f(): py_dep_member gives what holds f, and the
+# binding's target must be that; a member name two rows end in is not in that table. Each edge
+# sits at the call, holds the facts of the pattern, and the rule marks the code that calls.
+
+rules:
+- rule: deprecated_call_written_in_full
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<name>(?<head>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)+)$'}
+    - {in_table: {table: py_dep_name, capture: name, value: pattern}}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::{head}$'}
+    - &not_defined {not: [{edge: py_defined_in}]}
+    - &not_module {not: [{incoming_edge: py_defined_in}]}
+    - &since {try: [{in_table: {table: py_pattern_deprecated_in, capture: pattern, value: since}}]}
+    - &removed {try: [{in_table: {table: py_pattern_removed_in, capture: pattern, value: removed}}]}
+    - &instead {try: [{in_table: {table: py_pattern_instead, capture: pattern, value: instead}}]}
+    - &source {try: [{in_table: {table: py_pattern_source, capture: pattern, value: source}}]}
+  emits: &emits
+  - {edge: {kind: py_uses_deprecated, from: this_node, to: {template: '{pattern}', types: [python_bad_code.pattern]}, attributes: {py_deprecated_in: {template: '{since}'}, py_removed_in: {template: '{removed}'}, py_instead: {template: '{instead}'}, py_source: {template: '{source}'}}}}
+  - {attribute: {name: py_deprecated, template: 'yes'}}
+  confidence: declared
+- rule: deprecated_call_bound
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<name>.+)$'}
+    - {in_table: {table: py_dep_name, capture: name, value: pattern}}
+    - *not_defined
+    - *not_module
+    - *since
+    - *removed
+    - *instead
+    - *source
+  emits: *emits
+  confidence: declared
+- rule: deprecated_call_member
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<attr>[A-Za-z_]\w*)$'}
+    - {in_table: {table: py_dep_member, capture: attr, value: owner}}
+    - {in_table: {table: py_dep_member_pattern, capture: attr, value: pattern}}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?!{head}$){owner}$'}
+    - *not_defined
+    - *not_module
+    - *since
+    - *removed
+    - *instead
+    - *source
+  emits: *emits
+  confidence: declared

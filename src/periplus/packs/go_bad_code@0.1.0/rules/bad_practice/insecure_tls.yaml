@@ -1,0 +1,20 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# InsecureSkipVerify: true in a tls.Config or &tls.Config literal. crypto/tls says it should be
+# used only for testing or with VerifyConnection or VerifyPeerCertificate
+# (src/crypto/tls/common.go:727 in Go 1.27.5). Inferred: tls is read as written, not resolved.
+
+rules:
+- rule: insecure_skip_verify
+  reads: file
+  in: [go_source]
+  match:
+    reference: keyed_element
+    name_child: key
+    filetype: go
+    where:
+    - name_matches: 'InsecureSkipVerify'
+    - name_matches: {child: value, pattern: 'true'}
+    - within: [{type: composite_literal, field: body, with: {field: type, text: 'tls\.Config'}}]
+  emits: [{edge: {kind: go_uses_bad_practice, from: enclosing_declaration, to: {template: 'tls.Config with InsecureSkipVerify true', types: [go_bad_code.pattern]}, attributes: {go_instead: {template: 'VerifyConnection or VerifyPeerCertificate'}, go_fact_source: {template: 'src/crypto/tls/common.go:727 in Go 1.27.5'}}}}]
+  confidence: inferred

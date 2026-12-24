@@ -11,9 +11,12 @@ says in full what each maps.
 | Rutter | Depth | Maps | Depends on |
 |---|---|---|---|
 | `php_basic` | deep | PHP classes, functions, methods, inheritance, properties, parameters and calls | none |
+| `php_bad_code` | add-on | Opt-in marks on a PHP project's own code: deprecated PHP functions, constants and methods, and bad practice such as `eval()` and `@` | `php_basic` |
 | `js_basic` | start | JavaScript scripts, named functions and their calls, in `.js` files | none |
 | `go_basic` | start | Go packages and imports, functions, methods, types, fields, embedding, method sets, constants, variables and calls; needs the value `go_module` | none |
+| `go_bad_code` | add-on | Opt-in marks on a Go project's own code: deprecated standard-library packages, functions and types, the `sort` functions `slices` replaces, and bad practice such as `http.ListenAndServe()` with no timeouts, a discarded error and `panic()` in a library | `go_basic` |
 | `python_basic` | start | Python modules, packages, classes, functions, methods, variables, imports, bases, decorators and calls | none |
+| `python_bad_code` | add-on | Opt-in marks on a Python project's own code: deprecated and removed standard-library modules, functions and classes, soft-deprecated calls, and bad practice such as `eval()`, a bare `except:` and `pickle.loads()` | `python_basic` |
 | `typescript` | start | TypeScript modules, imports and functions; needs the value `typescript_alias_root` | none |
 | `react` | start | React components and hooks, what a component renders and the hooks it uses | `typescript` |
 | `nextjs` | start | Next.js App Router pages, layouts, route handlers, middleware, and the routes code fetches or links to | `react` |
@@ -26,7 +29,24 @@ says in full what each maps.
 | `drupal_basic` | deep | A Drupal site: configuration, modules, themes, services, routes, hooks, plugins, templates, forms, entity types and more | `php_basic`, `yaml_basic`, `twig_basic` |
 | `drupal_js_basic` | add-on | Drupal behaviors, `drupalSettings`, libraries and the paths scripts request | `js_basic`, `drupal_basic` |
 | `drupal_more` | add-on | Base fields, reference targets, entity handlers, Advanced Queue jobs and permission checks | `drupal_basic`, `advancedqueue_basic` |
+| `drupal_bad_code` | add-on | Opt-in marks on the site's own code: deprecated core APIs, bad practice and old code | `drupal_basic`, `twig_basic` |
 | `drupal_next` | add-on | A Next.js front end joined to Drupal: each front-end call to a Drupal endpoint, and the route that serves it | `drupal_basic`, `php_basic`, `typescript`, `react`, `nextjs` |
+
+`drupal_bad_code` is opt-in: `periplus init` never pins it. Pin it beside `drupal_basic` only when
+the user plans an upgrade or asks what is deprecated, bad practice or old code; it marks those
+uses in the site's own code. The periplus-modernize skill plans the fixes.
+
+`php_bad_code` is opt-in in the same way: pin it beside `php_basic`, or the framework rutter the
+project uses, when the user plans a PHP upgrade or asks what is deprecated or bad practice. It
+loads beside `drupal_bad_code`, so a Drupal site may pin both.
+
+`python_bad_code` is opt-in in the same way: pin it beside `python_basic`, or the Django, Flask
+or FastAPI rutter the project uses, when the user plans a Python upgrade or asks what is
+deprecated, bad practice or old code.
+
+`go_bad_code` is opt-in in the same way: pin it beside `go_basic`, or the net/http, Gin or Echo
+rutter the project uses, when the user plans a Go upgrade or asks what is deprecated, bad practice
+or old code.
 
 Pin one of these beside `drupal_basic` when the site uses the contributed module:
 `advancedqueue_basic`, `ai_basic`, `config_pages_basic`, `crop_basic`, `ctools_basic`,

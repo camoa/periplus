@@ -1,0 +1,92 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Code in a module's or install profile's .module or .profile file, and in a theme's .theme file.
+# Core 12.0-dev triggers "Code in X.module is deprecated in drupal:11.5.0 and must be converted
+# before drupal:13.0.0. Use classes instead." for each such file, passing over a function with
+# #[LegacyHook] or #[LegacyRequirementsHook] and a file one of whose functions carries
+# #[ExtensionFileIsConverted] (core/lib/Drupal/Core/Hook/HookCollectorPass.php). Core 11.5.x
+# triggers "Using X.theme is deprecated in drupal:11.5.0 and is removed from drupal:13.0.0. Use
+# classes instead." for each .theme file, passing over a file with #[ExtensionFileIsConverted]
+# (core/lib/Drupal/Core/Hook/ThemeHookCollectorPass.php). Declared: the file's ending states it.
+# Each function of such a file is an internal node named by its extension, the name the file
+# starts with, so a map rule can pass over a converted file.
+
+node_types:
+- {name: drupal_bad_code.module_file_function, id_namespace: drupal_bad_code.module_file_function, internal: true, description: "A function written in a .module or .profile file, named <extension>|<function>."}
+- {name: drupal_bad_code.theme_file_function, id_namespace: drupal_bad_code.theme_file_function, internal: true, description: "A function written in a .theme file, named <extension>|<function>."}
+- {name: drupal_bad_code.converted_file, id_namespace: drupal_bad_code.converted_file, internal: true, description: "An extension whose .module, .profile or .theme file holds a function with #[ExtensionFileIsConverted], named by the extension."}
+
+rules:
+- rule: module_file_function
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php, ending: [module, profile]}
+  id: {from: [extension, declared_name], template: '{extension}|{declared_name}'}
+  emits: [{node: {type: drupal_bad_code.module_file_function}}]
+  confidence: declared
+- rule: theme_file_function
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php, ending: [theme]}
+  id: {from: [extension, declared_name], template: '{extension}|{declared_name}'}
+  emits: [{node: {type: drupal_bad_code.theme_file_function}}]
+  confidence: declared
+- rule: converted_extension_file
+  reads: file
+  in: [source]
+  match:
+    declaration: attribute
+    name_child: [name]
+    filetype: php
+    ending: [module, profile, theme]
+    where: [{name_matches: {child: name, pattern: 'ExtensionFileIsConverted'}}]
+  id: {from: extension}
+  emits: [{node: {type: drupal_bad_code.converted_file}}]
+  confidence: declared
+- rule: converted_extension_file_qualified
+  reads: file
+  in: [source]
+  match:
+    declaration: attribute
+    name_child: [qualified_name]
+    filetype: php
+    ending: [module, profile, theme]
+    where: [{name_matches: {child: qualified_name, pattern: '\\?Drupal\\Core\\Hook\\Attribute\\ExtensionFileIsConverted'}}]
+  id: {from: extension}
+  emits: [{node: {type: drupal_bad_code.converted_file}}]
+  confidence: declared
+- rule: module_file_code
+  reads: map
+  match:
+    node_type: drupal_bad_code.module_file_function
+    where: [{id_matches: '^drupal_bad_code\.module_file_function::(?<ext>[^|]+)\|(?<fn>\w+)$'}]
+    unless: [[{node: 'drupal_bad_code.converted_file::{ext}'}]]
+    follow: [{node: 'php.function::{fn}'}]
+    unless_matched:
+    - [{edge: has_attribute}, {id_matches: '^php\.type::Drupal\\Core\\Hook\\Attribute\\Legacy(?:Requirements)?Hook$'}]
+  emits: [{edge: {kind: uses_deprecated, from: matched_node, to: {template: 'function in a .module or .profile file', types: [drupal_bad_code.pattern]}}}]
+  confidence: declared
+- rule: theme_file_code
+  reads: map
+  match:
+    node_type: drupal_bad_code.theme_file_function
+    where: [{id_matches: '^drupal_bad_code\.theme_file_function::(?<ext>[^|]+)\|(?<fn>\w+)$'}]
+    unless: [[{node: 'drupal_bad_code.converted_file::{ext}'}]]
+    follow: [{node: 'php.function::{fn}'}]
+  emits: [{edge: {kind: uses_deprecated, from: matched_node, to: {template: 'function in a .theme file', types: [drupal_bad_code.pattern]}}}]
+  confidence: declared
+# The pattern nodes, at each function of such a file, so they hold what the source states.
+- rule: module_file_code_pattern
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php, ending: [module, profile]}
+  id: {from: declared_name, normalize: [{replace: '^[\s\S]*$', with: 'function in a .module or .profile file'}]}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: declared
+- rule: theme_file_code_pattern
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php, ending: [theme]}
+  id: {from: declared_name, normalize: [{replace: '^[\s\S]*$', with: 'function in a .theme file'}]}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: declared

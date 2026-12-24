@@ -1,0 +1,21 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# PyYAML's unsafe loading: yaml.unsafe_load() and yaml.unsafe_load_all(), which, as PyYAML 6.0.2's
+# yaml/__init__.py says at line 137, resolve all tags, even those known to be unsafe on untrusted
+# input; and yaml.load() or yaml.load_all() with no SafeLoader, CSafeLoader or BaseLoader among
+# its arguments. Bad practice. Inferred: the rule reads the module as written, yaml, and the
+# arguments as text.
+
+rules:
+- rule: yaml_load_without_safe_loader
+  reads: file
+  in: [python_source]
+  match: {reference: call, name_child: function, filetype: python, where: [{name_matches: 'yaml\.(?<fn>load|load_all)'}, {name_matches: {child: arguments, pattern: '(?s)(?!.*\b(?:C?SafeLoader|BaseLoader)\b).*'}}]}
+  emits: [{edge: {kind: py_uses_bad_practice, from: enclosing_declaration, to: {template: 'yaml.{fn}() without a safe loader', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: 'yaml.safe_load(), or Loader=yaml.SafeLoader'}, py_source: {template: 'yaml/__init__.py:137 in PyYAML 6.0.2'}}}}]
+  confidence: inferred
+- rule: yaml_unsafe_load
+  reads: file
+  in: [python_source]
+  match: {reference: call, name_child: function, filetype: python, where: [{name_matches: 'yaml\.(?<fn>unsafe_load|unsafe_load_all)'}]}
+  emits: [{edge: {kind: py_uses_bad_practice, from: enclosing_declaration, to: {template: 'yaml.{fn}()', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: 'yaml.safe_load()'}, py_source: {template: 'yaml/__init__.py:137 in PyYAML 6.0.2'}}}}]
+  confidence: inferred

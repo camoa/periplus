@@ -1,0 +1,48 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A procedural hook implementation in an .inc or .install file, for a hook a method with
+# #[Hook('name')] can implement (core/lib/Drupal/Core/Hook/Attribute/Hook.php, in 11.5.x and
+# 12.0-dev). Old code, not deprecated: core 12.0-dev deprecates the code of .module, .profile and
+# .theme files (rules/deprecated/extension_file.yaml), not of these. Not marked: the hooks
+# Hook.php lists as procedural only, in the table procedural_only_hooks; hook_requirements,
+# hook_requirements_alter and hook_module_implements_alter, which
+# rules/deprecated/legacy_attribute_hooks.yaml reads; and a function with #[LegacyHook].
+# Inferred: drupal_basic finds the hook by the function's name.
+
+node_types:
+- {name: drupal_bad_code.include_file_function, id_namespace: drupal_bad_code.include_file_function, internal: true, description: "A function written in an .inc or .install file, named by its function name."}
+
+rules:
+- rule: include_file_function
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php, ending: [inc, install]}
+  id: {from: declared_name}
+  emits: [{node: {type: drupal_bad_code.include_file_function}}]
+  confidence: declared
+- rule: procedural_hook_in_include_file
+  reads: map
+  match:
+    node_type: drupal_bad_code.include_file_function
+    where: [{id_matches: '^drupal_bad_code\.include_file_function::(?<fn>\w+)$'}]
+    follow:
+    - node: 'php.function::{fn}'
+    - not: [{edge: has_attribute}, {id_matches: '^php\.type::Drupal\\Core\\Hook\\Attribute\\LegacyHook$'}]
+    - edge: implements_hook
+    - place: edge
+    - id_matches: '^drupal\.hook::(?<hook>\w+)$'
+    - not: [{in_table: {table: procedural_only_hooks, capture: hook}}]
+    - not: [{id_matches: '^drupal\.hook::(?:requirements|requirements_alter|module_implements_alter)$'}]
+    - node: 'php.function::{fn}'
+  emits: [{edge: {kind: uses_old_pattern, from: matched_node, to: {template: 'procedural hook implementation', types: [drupal_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: procedural_hook_pattern
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php, ending: [inc, install]}
+  id:
+    from: [declared_name, {docblock: 'Implements hook_(?!(?:hook_info|module_implements_alter|install|install_tasks|install_tasks_alter|post_update_NAME|removed_post_updates|schema|uninstall|update_dependencies|update_last_removed|update_N|update|update_\d+|requirements|requirements_alter)\(\))(?<hook>\w+)\(\)'}]
+    template: '{declared_name}:{hook}'
+    normalize: [{replace: '^[\s\S]*$', with: 'procedural hook implementation'}]
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred

@@ -1,0 +1,23 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An import of crypto/md5, crypto/sha1, crypto/des or crypto/rc4, each of whose package comment
+# says it is cryptographically broken and should not be used for secure applications. Read from
+# go_basic's internal go.import at the import line, as rules/deprecated/imports.yaml reads one.
+# Inferred: the import is a risk only when the code uses it for security, which the rule does not
+# see. The rule marks the importing package itself.
+
+rules:
+- rule: weak_crypto_import
+  reads: map
+  match:
+    node_type: go.import
+    where:
+    - {id_matches: '^go\.import::(?<owner>[^|]+)\|(?<name>.+)$'}
+    follow:
+    - {in_table: {table: go_bad_package, capture: name, value: pattern}}
+    - {try: [{in_table: {table: go_pattern_source, capture: pattern, value: source}}]}
+    - {node: 'go.package::{owner}'}
+  emits:
+  - {edge: {kind: go_uses_bad_practice, from: matched_node, to: {template: '{pattern}', types: [go_bad_code.pattern]}, attributes: {go_fact_source: {template: '{source}'}}}}
+  - {attribute: {name: go_bad_practice, template: 'yes', target: matched_node}}
+  confidence: inferred

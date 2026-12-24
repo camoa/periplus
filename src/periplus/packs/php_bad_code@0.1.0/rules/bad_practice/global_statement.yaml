@@ -1,0 +1,20 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A global statement, global $db;, which binds a local name to a global variable
+# (Zend/zend_language_parser.y). Bad practice: hidden shared state that a caller cannot see or
+# replace in a test. Inferred: the fault is a convention. php_basic maps no edge for it.
+
+rules:
+- rule: global_statement
+  reads: file
+  in: [source]
+  match: {reference: global_declaration, name_child: [variable_name], filetype: php}
+  emits: [{edge: {kind: php_uses_bad_practice, from: enclosing_declaration, to: {template: 'global statement', types: [php_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: global_statement_pattern
+  reads: file
+  in: [source]
+  match: {declaration: global_declaration, name_child: [variable_name], filetype: php}
+  id: {from: declared_name, normalize: [{replace: '^[\s\S]*$', with: 'global statement'}]}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: inferred

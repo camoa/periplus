@@ -1,0 +1,22 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call to a deprecated core function, read from php_basic's calls edge, which ends at the global
+# name when no mapped function has it. Declared: the code writes the call and core's docblock
+# states the deprecation. The edge sits at the call and holds the facts of the pattern.
+
+rules:
+- rule: deprecated_function_call
+  reads: map
+  match:
+    node_type: php.callable
+    follow:
+    - edge: calls
+    - place: edge
+    - id_matches: '^php\.function::\\?(?<fn>[\w\\]+)$'
+    - in_table: {table: dep_function, capture: fn, value: pattern}
+    - &removed {try: [{in_table: {table: pattern_removed_in, capture: pattern, value: removed}}]}
+    - &since {try: [{in_table: {table: pattern_deprecated_in, capture: pattern, value: since}}]}
+    - &instead {try: [{in_table: {table: pattern_instead, capture: pattern, value: instead}}]}
+    - &source {try: [{in_table: {table: pattern_source, capture: pattern, value: source}}]}
+  emits: [{edge: {kind: uses_deprecated, from: this_node, to: {template: '{pattern}', types: [drupal_bad_code.pattern]}, attributes: {removed_in: {template: '{removed}'}, deprecated_in: {template: '{since}'}, instead: {template: '{instead}'}, source: {template: '{source}'}}}}]
+  confidence: declared

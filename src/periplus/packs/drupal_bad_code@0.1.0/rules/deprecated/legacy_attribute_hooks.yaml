@@ -1,0 +1,27 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Procedural hooks core 11.5.x deprecates unless the function carries a Legacy attribute
+# (core/lib/Drupal/Core/Hook/HookCollectorPass.php, addProceduralImplementation()):
+# "$function without a #[LegacyModuleImplementsAlter] attribute is deprecated in drupal:11.2.0 and
+# removed in drupal:12.0.0", and "$function without a #[LegacyRequirementsHook] attribute is
+# deprecated in drupal:11.3.0 and removed in drupal:13.0.0" for hook_requirements and
+# hook_requirements_alter. Inferred: drupal_basic finds the hook by the function's name. A function
+# with the attribute, read from drupal_basic's has_attribute edge, is passed over.
+
+rules:
+- rule: module_implements_alter_without_legacy_attribute
+  reads: map
+  match:
+    node_type: php.function
+    follow: [{edge: implements_hook}, {place: edge}, {id_matches: '^drupal\.hook::module_implements_alter$'}]
+    unless: [[{edge: has_attribute}, {id_matches: '^php\.type::Drupal\\Core\\Hook\\Attribute\\LegacyModuleImplementsAlter$'}]]
+  emits: [{edge: {kind: uses_deprecated, from: this_node, to: {template: 'hook_module_implements_alter() without #[LegacyModuleImplementsAlter]', types: [drupal_bad_code.pattern]}, attributes: {removed_in: {template: 'drupal:12.0.0'}, deprecated_in: {template: 'drupal:11.2.0'}, source: {template: 'core/lib/Drupal/Core/Hook/HookCollectorPass.php in Drupal 11.5.x; https://www.drupal.org/node/3496788'}}}}]
+  confidence: inferred
+- rule: requirements_without_legacy_attribute
+  reads: map
+  match:
+    node_type: php.function
+    follow: [{edge: implements_hook}, {place: edge}, {id_matches: '^drupal\.hook::requirements(?:_alter)?$'}]
+    unless: [[{edge: has_attribute}, {id_matches: '^php\.type::Drupal\\Core\\Hook\\Attribute\\LegacyRequirementsHook$'}]]
+  emits: [{edge: {kind: uses_deprecated, from: this_node, to: {template: 'hook_requirements() without #[LegacyRequirementsHook]', types: [drupal_bad_code.pattern]}, attributes: {removed_in: {template: 'drupal:13.0.0'}, deprecated_in: {template: 'drupal:11.3.0'}, source: {template: 'core/lib/Drupal/Core/Hook/HookCollectorPass.php in Drupal 11.5.x and 12.0-dev; https://www.drupal.org/node/3549685'}}}}]
+  confidence: inferred

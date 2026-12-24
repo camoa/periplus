@@ -1,0 +1,56 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# t() or $this->t() whose first argument is not one literal text: a variable, a double-quoted text
+# with a variable in it, or a literal text joined with a dot. Core says $string should never
+# contain a variable: user input there is a security risk, and other text is not found for
+# translation (core/lib/Drupal/Core/StringTranslation/TranslatableMarkup.php, 11.5.x). Inferred: the rule sees the shape
+# of the argument, not where its value comes from. A constant as the argument is not read.
+
+rules:
+- rule: t_with_variable
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where:
+    - name_matches: '\\?t'
+    - &argument {name_matches: {child: arguments, pattern: '\(\s*(?:\$|"(?:[^"\\$]|\\[\s\S])*\$|(?:''(?:[^''\\]|\\[\s\S])*''|"(?:[^"\\]|\\[\s\S])*")\s*\.)[\s\S]*'}}
+  emits: &edge [{edge: {kind: uses_bad_practice, from: enclosing_declaration, to: {template: 't() with a variable or joined text', types: [drupal_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: this_t_with_variable
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: 't'
+    - name_matches: {child: object, pattern: '\$this'}
+    - *argument
+  emits: *edge
+  confidence: inferred
+- rule: t_with_variable_pattern
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?t'}, *argument]
+  id: {from: declared_name, normalize: [{replace: '^[\s\S]*$', with: 't() with a variable or joined text'}]}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred
+- rule: this_t_with_variable_pattern
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: [{name_matches: 't'}, {name_matches: {child: object, pattern: '\$this'}}, *argument]
+  id: {from: declared_name, normalize: [{replace: '^[\s\S]*$', with: 't() with a variable or joined text'}]}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred

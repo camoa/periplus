@@ -1,0 +1,27 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What the source states about each pattern node a file rule found: the pattern_* tables of
+# pack.yaml, keyed by the pattern's id. A pattern only an edge names, with no place a file rule
+# reads, gets none of these; the edge holds them.
+
+rules:
+- rule: pattern_instead
+  reads: map
+  match: {node_type: drupal_bad_code.pattern, where: [&id {id_matches: '^drupal_bad_code\.pattern::(?<pattern>.+)$'}], follow: [{in_table: {table: pattern_instead, capture: pattern, value: text}}]}
+  emits: [{attribute: {name: instead, template: '{text}'}}]
+  confidence: declared
+- rule: pattern_removed_in
+  reads: map
+  match: {node_type: drupal_bad_code.pattern, where: [*id], follow: [{in_table: {table: pattern_removed_in, capture: pattern, value: text}}]}
+  emits: [{attribute: {name: removed_in, template: '{text}'}}]
+  confidence: declared
+- rule: pattern_deprecated_in
+  reads: map
+  match: {node_type: drupal_bad_code.pattern, where: [*id], follow: [{in_table: {table: pattern_deprecated_in, capture: pattern, value: text}}]}
+  emits: [{attribute: {name: deprecated_in, template: '{text}'}}]
+  confidence: declared
+- rule: pattern_source
+  reads: map
+  match: {node_type: drupal_bad_code.pattern, where: [*id], follow: [{in_table: {table: pattern_source, capture: pattern, value: text}}]}
+  emits: [{attribute: {name: source, template: '{text}'}}]
+  confidence: declared

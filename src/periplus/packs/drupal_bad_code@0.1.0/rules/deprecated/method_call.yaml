@@ -1,0 +1,113 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call to a deprecated core method. A static call, Class::method(), is read from php_basic's
+# calls edge, declared: the code writes the class. A call on $this in a class whose parent
+# declares the method, or on a parameter or a property typed as the class that declares it, is
+# read from php_basic's call site and the declared type, the way php_basic joins such a call, so it
+# is inferred, as php_basic's own edge is. Those read the method by its name in the
+# dep_method_owner table, which holds only a name one deprecated method has; a receiver typed as
+# a subclass or a sub-interface of the declaring class is not read. Each edge sits at the call.
+
+rules:
+- rule: deprecated_static_method_call
+  reads: map
+  match:
+    node_type: php.callable
+    follow:
+    - edge: calls
+    - place: edge
+    - id_matches: '^php\.method::\\?(?<meth>[\w\\]+::\w+)$'
+    - in_table: {table: dep_method, capture: meth, value: pattern}
+    - &removed {try: [{in_table: {table: pattern_removed_in, capture: pattern, value: removed}}]}
+    - &since {try: [{in_table: {table: pattern_deprecated_in, capture: pattern, value: since}}]}
+    - &instead {try: [{in_table: {table: pattern_instead, capture: pattern, value: instead}}]}
+    - &source {try: [{in_table: {table: pattern_source, capture: pattern, value: source}}]}
+  emits: [{edge: {kind: uses_deprecated, from: this_node, to: &to {template: '{pattern}', types: [drupal_bad_code.pattern]}, attributes: &facts {removed_in: {template: '{removed}'}, deprecated_in: {template: '{since}'}, instead: {template: '{instead}'}, source: {template: '{source}'}}}}]
+  confidence: declared
+# $this->m() in a class that does not declare m, whose parent is the class that declares it.
+- rule: deprecated_method_on_this
+  reads: map
+  match:
+    node_type: php.call_site
+    where:
+    - id_matches: '^php\.call_site::(?<cls>[^:]+)::(?<meth>[^:]+)::\$this->(?<m>\w+)$'
+    - in_table: {table: dep_method_owner, capture: m}
+    follow:
+    - &owner {in_table: {table: dep_method_owner, capture: m, value: owner}}
+    - &pattern {in_table: {table: dep_method_by_name, capture: m, value: pattern}}
+    - node: 'php.type::{cls}'
+    - not: [{node: 'php.method::{cls}::{m}'}]
+    - edge: inherits
+    - id_matches: '^php\.type::\\?{owner}$'
+    - *removed
+    - *since
+    - *instead
+    - *source
+    - &method {node: 'php.method::{cls}::{meth}'}
+  emits: &edge [{edge: {kind: uses_deprecated, from: matched_node, to: *to, attributes: *facts}}]
+  confidence: inferred
+# $x->m() in a method, $x a parameter typed as the class that declares m.
+- rule: deprecated_method_on_parameter
+  reads: map
+  match:
+    node_type: php.call_site
+    where:
+    - id_matches: '^php\.call_site::(?<cls>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this->)\w+)\??->(?<m>\w+)$'
+    - in_table: {table: dep_method_owner, capture: m}
+    follow:
+    - *owner
+    - *pattern
+    - node: 'php.parameter::{cls}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?{owner}$'
+    - *removed
+    - *since
+    - *instead
+    - *source
+    - *method
+    unless: [[{node: 'php.local_variable::{cls}::{meth}::${var}'}]]
+  emits: *edge
+  confidence: inferred
+# $x->m() in a function, $x a parameter typed as the class that declares m.
+- rule: deprecated_method_on_function_parameter
+  reads: map
+  match:
+    node_type: php.call_site
+    where:
+    - id_matches: '^php\.call_site::(?<fn>[^:]+)::\$(?<var>(?!this->)\w+)\??->(?<m>\w+)$'
+    - in_table: {table: dep_method_owner, capture: m}
+    follow:
+    - *owner
+    - *pattern
+    - node: 'php.parameter::{fn}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?{owner}$'
+    - *removed
+    - *since
+    - *instead
+    - *source
+    - node: 'php.function::{fn}'
+    unless: [[{node: 'php.local_variable::{fn}::${var}'}]]
+  emits: *edge
+  confidence: inferred
+# $this->p->m() in a method, p a property of its class typed as the class that declares m.
+- rule: deprecated_method_on_property
+  reads: map
+  match:
+    node_type: php.call_site
+    where:
+    - id_matches: '^php\.call_site::(?<cls>[^:]+)::(?<meth>[^:]+)::\$this->(?<p>\w+)\??->(?<m>\w+)$'
+    - in_table: {table: dep_method_owner, capture: m}
+    follow:
+    - *owner
+    - *pattern
+    - node: 'php.property::{cls}::${p}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?{owner}$'
+    - *removed
+    - *since
+    - *instead
+    - *source
+    - *method
+  emits: *edge
+  confidence: inferred

@@ -1,0 +1,14 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The pattern node of each deprecated core hook, at each function named for it after the
+# extension's name, as mymod_ranking in mymod.module. Inferred: the name is a convention.
+# Generated: the hooks are the dep_hook table's.
+
+rules:
+- rule: deprecated_hook_written
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php}
+  id: {from: declared_name, pattern: "^{extension}_(?<hook>file_mimetype_mapping_alter|filetransfer_info_alter|verify_update_archive|install_tasks_alter|updater_info_alter|filetransfer_info|system_info_alter|file_validate|install_tasks|updater_info|ranking)$", template: 'hook_{hook}()'}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred

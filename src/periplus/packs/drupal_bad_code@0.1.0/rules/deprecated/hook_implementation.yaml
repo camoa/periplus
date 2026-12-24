@@ -1,0 +1,21 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A function or method that implements a deprecated core hook, read from drupal_basic's
+# implements_hook edge. Inferred: drupal_basic finds a procedural hook by the function's name.
+
+rules:
+- rule: deprecated_hook_implemented
+  reads: map
+  match:
+    node_type: php.callable
+    follow:
+    - edge: implements_hook
+    - place: edge
+    - id_matches: '^drupal\.hook::(?<hook>\w+)$'
+    - in_table: {table: dep_hook, capture: hook, value: pattern}
+    - {try: [{in_table: {table: pattern_removed_in, capture: pattern, value: removed}}]}
+    - {try: [{in_table: {table: pattern_deprecated_in, capture: pattern, value: since}}]}
+    - {try: [{in_table: {table: pattern_instead, capture: pattern, value: instead}}]}
+    - {try: [{in_table: {table: pattern_source, capture: pattern, value: source}}]}
+  emits: [{edge: {kind: uses_deprecated, from: this_node, to: {template: '{pattern}', types: [drupal_bad_code.pattern]}, attributes: {removed_in: {template: '{removed}'}, deprecated_in: {template: '{since}'}, instead: {template: '{instead}'}, source: {template: '{source}'}}}}]
+  confidence: inferred

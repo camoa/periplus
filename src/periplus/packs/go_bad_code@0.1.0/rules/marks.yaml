@@ -1,0 +1,49 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The shared parts of the marks. Code that uses a pattern is a Go package, function, method,
+# struct or field; go_basic gives them no parent type, so the kinds list each, and each mark takes
+# one rule per type. Each edge holds the facts of its pattern.
+
+node_types:
+- {name: go_bad_code.pattern, id_namespace: go_bad_code.pattern, description: "A way of writing Go code that is marked for change, named in plain words: a deprecated standard-library package, function or type, a bad practice, or a sort function package slices does better."}
+- {name: go_bad_code.site, id_namespace: go_bad_code.site, internal: true, description: "internal: the panic() calls of the map, one node that each go_bad_code_panics edge ends at, at the line of the call."}
+
+edge_kinds:
+- kind: go_uses_deprecated
+  cause: from
+  description: the code uses a pattern the Go source marks deprecated
+  from: [go.package, go.function, go.method, go.struct, go.field]
+  to: go_bad_code.pattern
+- kind: go_uses_bad_practice
+  cause: from
+  description: the code uses a pattern that is a risk or a design fault
+  from: [go.package, go.function, go.method]
+  to: go_bad_code.pattern
+- kind: go_uses_old_pattern
+  cause: from
+  description: the code uses a pattern for which the Go source names a newer way
+  from: [go.function, go.method]
+  to: go_bad_code.pattern
+# Internal: a panic() call, joined to the function or method that holds it.
+- kind: go_bad_code_panics
+  cause: none
+  description: "internal step: the function or method calls panic() at that line"
+  from: [go.function, go.method]
+  to: go_bad_code.site
+
+attributes:
+- {name: go_deprecated, on: [go.package, go.function, go.method, go.struct, go.field], mark: deprecated, description: The code uses a pattern the Go source marks deprecated.}
+- {name: go_bad_practice, on: [go.package, go.function, go.method], mark: bad practice, description: The code uses a pattern that is a risk or a design fault.}
+- {name: go_old_code, on: [go.function, go.method], mark: old code, description: The code uses a pattern for which a newer way exists.}
+
+edge_attributes:
+- {name: go_deprecated_in, on: [go_uses_deprecated], description: "The Go version that deprecated the pattern, where its source states it."}
+- {name: go_instead, on: [go_uses_deprecated, go_uses_bad_practice, go_uses_old_pattern], description: "What to write in place of the pattern, as its source states it."}
+- {name: go_fact_source, on: [go_uses_deprecated, go_uses_bad_practice, go_uses_old_pattern], description: "The file, line and Go version, or the Effective Go section, the fact about the pattern was read from."}
+
+rules:
+# The mark of an edge a file rule makes, here and in a project rutter that extends this one. A map
+# rule's edge is read by no other map rule, so each map rule of this rutter sets the mark itself.
+# Inferred: every bad-practice edge a file rule makes rests on a convention.
+- {rule: mark_bad_practice_function, reads: map, match: {node_type: go.function, follow: [{edge: go_uses_bad_practice}]}, emits: [{attribute: {name: go_bad_practice, template: 'yes'}}], confidence: inferred}
+- {rule: mark_bad_practice_method, reads: map, match: {node_type: go.method, follow: [{edge: go_uses_bad_practice}]}, emits: [{attribute: {name: go_bad_practice, template: 'yes'}}], confidence: inferred}

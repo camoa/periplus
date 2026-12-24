@@ -7,8 +7,26 @@ description: Marks deprecated code, bad practice and old code in a Periplus map,
 
 A linter finds the line that uses an old pattern. The map adds what that line sits in: what
 holds the code, what calls it, what it extends, and which routes or features reach it. So a fix
-can cover what must change together. The rules are written for this project, in its own rutter.
-Periplus itself does not change, and ships no list of patterns.
+can cover what must change together. The rules are written for this project, in its own rutter,
+or come from a bundled bad-code rutter.
+
+## Bundled bad-code rutters
+
+`periplus init` never pins these. Pin one by hand beside the rutter of its stack, at the start of
+an upgrade or when the user asks what is deprecated, bad practice or old code, and run
+`periplus map`; remove the pin when the work is done.
+
+| Rutter | Pin beside | Marks |
+|---|---|---|
+| `drupal_bad_code@0.1.0` | `drupal_basic` | uses of what Drupal core 10.6.x, 11.5.x and 12.0-dev deprecate, with the version that removes each and what to use instead; plugin annotations and `.module`, `.profile` and `.theme` code; `\Drupal::` calls in a class that can inject, `db_*()`, the Twig `raw` filter, `t()` with a variable, and `$_GET`, `$_POST` and `$_REQUEST`; procedural hooks in `.inc` and `.install` files |
+| `php_bad_code@0.1.0` | `php_basic`, or the framework rutter that depends on it | uses of the functions, constants, class constants and methods PHP 8.7.0-dev's stubs mark `#[\Deprecated]`, with the version that deprecated each and what to use instead; `eval()`, `extract()`, the `@` operator, `global`, `assert()` with a text argument, and calls to `create_function()`, `each()`, `mysql_*()` and `ereg*()`; its kinds are `php_uses_deprecated` and `php_uses_bad_practice`, so it pins beside `drupal_bad_code` |
+| `python_bad_code@0.1.0` | `python_basic`, or the framework rutter that depends on it | imports and uses of the standard-library modules, functions and classes CPython 3.16's documentation marks deprecated or removed, with the versions and what to use instead, resolved through the imports; soft-deprecated calls such as `re.match()` as old code; `pickle.loads()`, `eval()`, `exec()`, a bare `except:`, a mutable default, `shell=True`, `assert` outside tests and an unsafe `yaml.load()` as bad practice; its kinds are `py_uses_deprecated`, `py_uses_bad_practice` and `py_uses_old_pattern` |
+| `go_bad_code@0.1.0` | `go_basic`, or the framework rutter that depends on it | imports, calls and field types of what the Go 1.27.5 standard library marks `Deprecated:`, resolved through the imports, with the Go version and what to use instead where the comment states them; the `sort` functions `slices` replaces as old code; weak `crypto` packages, `net/http` servers and clients with no timeout, `math/rand` in a function named for a secret, a discarded standard-library error, `panic()` in a library package and `InsecureSkipVerify: true` as bad practice; its kinds are `go_uses_deprecated`, `go_uses_bad_practice` and `go_uses_old_pattern` |
+
+Its manifest opens with what it does not mark yet. For a pattern it does not name, write rules
+in the project's own rutter, with `depends` on the bad-code rutter, and point the edges at its
+pattern type and its edge kinds: a second declaration of `uses_deprecated` with other ends stops
+the map with exit 19.
 
 ## Three marks
 
@@ -37,7 +55,8 @@ gives the shape with a complete example.
 
 ## The loop
 
-1. **Agree which patterns matter.** Take the names from the user, the framework's change records,
+1. **Agree which patterns matter.** When a bundled bad-code rutter covers the stack, pin it and
+   map first, and agree only the patterns it does not mark. Take the names from the user, the framework's change records,
    or a linter's report the user gives you. They are input for rules: do not run the linter in
    their place. Sort each pattern into a mark, with the removal version where one exists. For
    each, find one or two real places in the code, with file and line. Agree the list first.

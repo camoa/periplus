@@ -1,0 +1,33 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call to a deprecated PHP function, strftime() or \strftime(), its name a key of dep_function.
+# php_basic makes no calls edge to a PHP function, so this reads the call in the tree. Declared:
+# the code writes the call, and the stub's #[\Deprecated] attribute states the deprecation; an
+# unqualified name in a namespace reaches the global function unless the namespace declares one.
+# The second rule puts the pattern node at each call, so it holds the facts of
+# rules/pattern_facts.yaml.
+
+rules:
+- rule: deprecated_function_call
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: &deprecated_function
+    - name_matches: '\\?(?<fn>\w+)'
+    - in_table: {table: dep_function, capture: fn}
+  emits: [{edge: {kind: php_uses_deprecated, from: enclosing_declaration, to: {template: 'function {fn}()', types: [php_bad_code.pattern]}}}]
+  confidence: declared
+- rule: deprecated_function_pattern
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: *deprecated_function
+  id: {from: declared_name, normalize: [{replace: '^\\?', with: 'function '}, {replace: '$', with: '()'}]}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: declared

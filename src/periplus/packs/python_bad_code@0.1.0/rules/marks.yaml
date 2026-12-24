@@ -1,0 +1,45 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The shared parts of the marks. Code that uses a pattern is a Python module, class, function or
+# method, so the kinds start at py.name, their parent. Each edge holds the facts of its pattern.
+
+node_types:
+- {name: python_bad_code.pattern, id_namespace: python_bad_code.pattern, description: "A way of writing Python code that is marked for change, named in plain words: a deprecated or removed standard-library module, function or class, a soft-deprecated function, or a bad practice."}
+
+edge_kinds:
+- kind: py_uses_deprecated
+  cause: from
+  description: the code uses a pattern Python marks deprecated or has removed
+  from: py.name
+  to: python_bad_code.pattern
+- kind: py_uses_bad_practice
+  cause: from
+  description: the code uses a pattern that is a risk or a design fault
+  from: py.name
+  to: python_bad_code.pattern
+- kind: py_uses_old_pattern
+  cause: from
+  description: the code uses a pattern Python marks soft deprecated, for which a better way exists
+  from: py.name
+  to: python_bad_code.pattern
+
+attributes:
+- {name: py_deprecated, on: [py.name], mark: deprecated, description: The code uses a pattern Python marks deprecated or has removed.}
+- {name: py_bad_practice, on: [py.name], mark: bad practice, description: The code uses a pattern that is a risk or a design fault.}
+- {name: py_old_code, on: [py.name], mark: old code, description: The code uses a pattern for which a better way exists.}
+
+edge_attributes:
+- {name: py_deprecated_in, on: [py_uses_deprecated, py_uses_old_pattern], description: "The Python version that deprecated the pattern, as its source states it."}
+- {name: py_removed_in, on: [py_uses_deprecated], description: "The Python version that removes or removed the pattern, as its source states it."}
+- {name: py_instead, on: [py_uses_deprecated, py_uses_bad_practice, py_uses_old_pattern], description: "What to write in place of the pattern, as its source states it."}
+- {name: py_source, on: [py_uses_deprecated, py_uses_bad_practice, py_uses_old_pattern], description: "The file, line and version the fact about the pattern was read from."}
+
+rules:
+# The mark of an edge a file rule makes, here and in a project rutter that extends this one. A map
+# rule's edge ends at a pattern no file rule found, which no other map rule reads, so each map rule
+# of this rutter sets the mark itself.
+# Declared: a deprecated or old-code edge rests on a name CPython's source marks.
+- {rule: mark_deprecated, reads: map, match: {node_type: py.name, follow: [{edge: py_uses_deprecated}]}, emits: [{attribute: {name: py_deprecated, template: 'yes'}}], confidence: declared}
+- {rule: mark_old_code, reads: map, match: {node_type: py.name, follow: [{edge: py_uses_old_pattern}]}, emits: [{attribute: {name: py_old_code, template: 'yes'}}], confidence: declared}
+# Inferred: a bad-practice edge a file rule makes rests on a convention.
+- {rule: mark_bad_practice, reads: map, match: {node_type: py.name, follow: [{edge: py_uses_bad_practice}]}, emits: [{attribute: {name: py_bad_practice, template: 'yes'}}], confidence: inferred}

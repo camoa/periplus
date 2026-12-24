@@ -1,0 +1,30 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call of sort.Slice(), sort.Sort(), sort.Ints() or another sort function whose comment names a
+# newer function of package slices, the names of go_old_name: "in many situations, the newer
+# slices.SortFunc function is more ergonomic and runs faster", or "as of Go 1.22, this function
+# simply calls slices.Sort". Read from go_basic's go_calls edge. Declared: the source names the
+# newer function, and the import names sort.
+
+rules:
+- rule: sort_call_in_function
+  reads: map
+  match:
+    node_type: go.function
+    follow: &follow
+    - {edge: go_calls}
+    - {place: edge}
+    - {id_matches: '^go\.\w+::(?<name>.+)$'}
+    - {in_table: {table: go_old_name, capture: name, value: pattern}}
+    - {not: [{edge: go_in_package}]}
+    - {try: [{in_table: {table: go_pattern_instead, capture: pattern, value: instead}}]}
+    - {try: [{in_table: {table: go_pattern_source, capture: pattern, value: source}}]}
+  emits: &emits
+  - {edge: {kind: go_uses_old_pattern, from: this_node, to: {template: '{pattern}', types: [go_bad_code.pattern]}, attributes: {go_instead: {template: '{instead}'}, go_fact_source: {template: '{source}'}}}}
+  - {attribute: {name: go_old_code, template: 'yes'}}
+  confidence: declared
+- rule: sort_call_in_method
+  reads: map
+  match: {node_type: go.method, follow: *follow}
+  emits: *emits
+  confidence: declared

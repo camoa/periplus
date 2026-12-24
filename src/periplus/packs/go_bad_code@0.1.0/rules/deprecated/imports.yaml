@@ -1,0 +1,26 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An import of a deprecated standard-library package, io/ioutil or crypto/dsa, read from
+# go_basic's internal go.import, <package>|<path>, which a file rule makes at each import line, a
+# blank or aliased import too. The go_imports edge cannot be read: a map rule composed its end.
+# Declared: the package's doc comment holds the Deprecated: paragraph, and the import names the
+# path. The edge sits at the import line; the rule marks the importing package itself, as no map
+# rule reads an edge whose end a map rule composed.
+
+rules:
+- rule: deprecated_package_import
+  reads: map
+  match:
+    node_type: go.import
+    where:
+    - {id_matches: '^go\.import::(?<owner>[^|]+)\|(?<name>.+)$'}
+    follow:
+    - {in_table: {table: go_dep_package, capture: name, value: pattern}}
+    - {try: [{in_table: {table: go_pattern_deprecated_in, capture: pattern, value: since}}]}
+    - {try: [{in_table: {table: go_pattern_instead, capture: pattern, value: instead}}]}
+    - {try: [{in_table: {table: go_pattern_source, capture: pattern, value: source}}]}
+    - {node: 'go.package::{owner}'}
+  emits:
+  - {edge: {kind: go_uses_deprecated, from: matched_node, to: {template: '{pattern}', types: [go_bad_code.pattern]}, attributes: {go_deprecated_in: {template: '{since}'}, go_instead: {template: '{instead}'}, go_fact_source: {template: '{source}'}}}}
+  - {attribute: {name: go_deprecated, template: 'yes', target: matched_node}}
+  confidence: declared
