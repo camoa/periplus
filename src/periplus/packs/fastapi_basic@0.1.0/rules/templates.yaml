@@ -57,7 +57,7 @@ rules:
 - rule: template_js
   reads: file
   in: [fastapi_templates]
-  match: {file: '**', filetype: fastapi_js_template}
+  match: {file: '**', filetype: js_text}
   id: {template: '{fastapi_template}'}
   emits: [{node: {type: fastapi.template}}]
   confidence: declared

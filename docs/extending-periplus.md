@@ -38,7 +38,12 @@ without an engine change is the measure. A rule can:
   ([Mark old code](rutter-author-guide.md#mark-old-code)).
 - Keep both values when one place gives two, under `differs`, each with its line.
 - Name a data rule's own values, the file's stem or the entry's key at an edge end.
-- Give a record with no key of its own an id from its line (`{line}`).
+- Give a record with no key of its own an id from its line (`{line}`), and two nameless
+  declarations on one line an id each from their column (`{column}`).
+- Map code nested in a method, or in a class with no name, under the node its holder made (a
+  holder rule whose id names `enclosing_type`).
+- Keep two imports of one short name in separate tables, as PHP's `use function` (`bind.table`
+  on an imports entry, `imports_table` on the end that reads it).
 - Pass a match only inside some code (`within`), and test the second child of one type
   (`name_matches` with `nth`).
 - Try a lookup that may fail and still leave a mark (`try`), and skip a fire where another node

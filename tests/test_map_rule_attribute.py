@@ -228,6 +228,24 @@ ITEM_NAMES = r"""- rule: item_names
 """
 
 
+def test_a_map_rule_attribute_naming_line_is_refused(tmp_path: Path) -> None:
+    """A map rule has no line, so an attribute template naming one is refused at load; one
+    naming a capture of the rule loads."""
+    project(tmp_path, off(value="{line}"))
+    report, _ = map_project(tmp_path)
+    assert [(p.code, p.message) for p in report.problems] == [
+        (
+            ExitCode.RULE_NOT_EXECUTABLE,
+            "box/rules/map.yaml: the rule unit_off cannot be executed: a template names line, "
+            "which a map rule does not give: its fire makes a record at each location of the "
+            "node it matched, not at one line",
+        )
+    ]
+    project(tmp_path / "kept", ITEM_NAMES)
+    report, _ = map_project(tmp_path / "kept")
+    assert report.problems == () and report.not_executed == (), report
+
+
 def test_one_map_rule_at_one_place_with_different_values_shows_both(tmp_path: Path) -> None:
     project(tmp_path, ITEM_NAMES, yard="unit A\nitem A g\nitem A f\n")
     report, document = map_project(tmp_path)

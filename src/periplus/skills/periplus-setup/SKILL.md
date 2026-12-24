@@ -30,13 +30,15 @@ Run `periplus init` in the project root, the folder that holds the code and its 
 
 - It creates `.periplus/settings.yml` and `.periplus/packs/`. It prints one `detected` line per
   rutter it pinned, with the file that matched.
-- It prints one line per folder a pinned rutter reads: `folder` when found, `optional` when the
-  rutter needs none, and `unplaced` when it found the folder nowhere. A folder found away from the
+- It prints one line per folder a pinned rutter lists places to look for, under
+  `folder_candidates`: `folder` when found, `optional` when the rutter needs none, and `unplaced`
+  when it found the folder nowhere. A folder found away from the
   rutter's default is written under `folders` in the settings.
 - When it prints `refused` and exit 10, the project already has a settings file. Read it and go
   on from what it says. Never delete it or write it again.
 - It installs the grammars the pinned rutters read code with, one `installed the grammar` line
-  each. Tell the user in plain words which grammars were installed. After you change the pins,
+  each, or one line that every grammar is present. Tell the user in plain words which grammars
+  were installed. After you change the pins,
   run `periplus grammars install`.
 
 Then run `periplus status`. Under Effective settings it shows the pins and folders now in force.

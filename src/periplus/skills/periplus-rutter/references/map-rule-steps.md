@@ -260,7 +260,7 @@ and the map report's `not_executed` name it. Three faults planted in the example
 
 ```text
 26  shop/rules/shop.yaml: the rule ask_finds_method cannot be executed: the follow step node shop.method::{decl}.{name} inside try names decl, which no id_matches captures before it
-26  shop/rules/shop.yaml: the rule function_not_routed cannot be executed: the follow step node shop.handler_name::{fn} inside unless names fn, which no id_matches captures before it; a chain that names a capture of follow goes in unless_matched
+26  shop/rules/shop.yaml: the rule route_handled_by cannot be executed: the follow step node shop.handler_name::{fn} inside unless names fn, which no id_matches captures before it; a chain that names a capture of follow goes in unless_matched
 26  shop/rules/shop.yaml: the rule route_handled_by cannot be executed: the follow step place comes right after an edge step
 ```
 

@@ -283,7 +283,15 @@ Outside Drupal, `init` pins `laravel_basic` when `composer.json` requires `larav
 `go_basic` for a `go.mod`. It pins `nextjs` when `package.json` names `next` or a `next.config`
 file exists, `typescript` for a `tsconfig.json`, and `react` for a `.tsx` file in `src`. It pins
 `php_basic` for PHP files in the project folder or `src`, and `js_basic` for `index.js` or scripts
-in `src` or `lib`. A stack in a subfolder is not detected. When nothing matches, `init` says so.
+in `src` or `lib`. It pins `symfony_basic` when `composer.json` requires
+`symfony/framework-bundle` or `config/bundles.php` exists, and `wordpress_basic` for
+`wp-config.php` or `wp-content/index.php`, with `elementor_basic` when a plugin or theme extends
+Elementor. It pins `python_basic` for Python files, and `django_basic`, `flask_basic`,
+`fastapi_basic` or `wagtail_basic` when the settings, the requirements or the imports name that
+framework. Beside `go_basic`, it pins `gin_basic` or `echo_basic` when `go.mod` names Gin or
+Echo, and `nethttp_basic` for a Go file, not a test, that calls `http.Handle()`,
+`http.HandleFunc()` or `http.NewServeMux()`. It never pins a bad-code rutter. A stack in a
+subfolder is not detected. When nothing matches, `init` says so.
 `go_basic` needs `go_module` and `typescript` needs `typescript_alias_root` under `values`; without
 them `periplus map` stops at exit 26.
 
@@ -424,6 +432,9 @@ What the map holds depends on the rutters loaded. A rutter is one of three kinds
   - Python frameworks: `django_basic`, `flask_basic` and `fastapi_basic`, plus `wagtail_basic`,
     pinned beside `django_basic` when the site uses Wagtail.
   - Go frameworks: `nethttp_basic`, `gin_basic` and `echo_basic`.
+  - Bad code, opt-in: `drupal_bad_code`, `php_bad_code`, `python_bad_code` and `go_bad_code` mark
+    deprecated code, bad practice and old code. `periplus init` never pins one; pin it beside the
+    rutter of its stack.
 - **An example in the repository:** `python_text`, `typer_text` and `speckitty`, in
   `examples/second-stack/packs`. Copy one into `.periplus/packs`, or name its folder under
   `pack_paths`, then pin it.

@@ -59,7 +59,7 @@ Two rules that give one id two types, and an edge whose end has the wrong type:
 A custom rutter that declares its own text type for `.yml` beside `drupal_basic`:
 
 ```text
-19  the file ending yml is claimed for different file types read as text: badges_yml in shop_badges/pack.yaml; drupal_yml_text in drupal_basic/pack.yaml, drupal_next/pack.yaml; keep one type: a rule reads these files as filetype: drupal_yml_text
+19  the file ending yml is claimed for different file types read as text: badges_yml in shop_badges/pack.yaml; drupal_yml_text in drupal_basic/pack.yaml; keep one type: a rule reads these files as filetype: drupal_yml_text
 ```
 
 Exit 26 messages read `the rule <name> cannot be executed: <reason>`. [Follow steps](map-rule-steps.md#when-a-step-is-refused)
@@ -73,11 +73,14 @@ kit/rules/settings.yaml: the rule reads_setting cannot be executed: not_within n
 
 - A `normalize` step whose `with` names a group of its pattern, as `$1`: exit 26. Capture the
   parts in the rule's pattern and write them in the template.
-- A name the engine gives, as `index`, `line` or `file_stem`, used for a group or a value: refused
-  at load.
-- A map rule template that names `{line}`: refused, since a map rule's fire has no one line.
+- A name the engine gives used for a value, as `line` or `file_stem`, for a group of a tree rule's
+  docblock or `match.each`, as `line`, or `index` beside `split` or `match.each`: refused at load.
+  A text rule's capture named `line` or `file_stem` wins over the engine's.
+- A map rule template that names `{line}`, an attribute's template included: refused, since a
+  map rule's fire has no one line.
 - A template that names `{column}` anywhere but a declaration rule's id, or there with a docblock
-  source's `each`: refused at load. A source or group named `column` is refused too.
+  source's `each`: refused at load. A source of a declaration rule's id, or a group of its
+  docblock, named `column` is refused too.
 - `imports_table` on a template end, or an end from a call's argument, with no `resolve` or
   `fallback`: refused at load, since only those steps read the table there.
 - `split.on` or `item` that can match empty text: refused before any file is read.

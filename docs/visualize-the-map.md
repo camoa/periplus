@@ -18,7 +18,7 @@ under `shop/`:
 ```
 $ periplus slice --path shop/ --out billing.map.json
 periplus slice
-wrote /path/to/project/billing.map.json: 8 nodes, 7 edges
+wrote /path/to/project/billing.map.json: 6 nodes, 7 edges
 $ periplus export --format graphml --map billing.map.json > billing.graphml
 ```
 
@@ -33,12 +33,12 @@ Each node carries these attributes, and each edge carries these:
 
 | On | Attribute | Holds |
 |---|---|---|
-| node | `id` | the map id, such as `python.function::shop.tax.tax_for` |
+| node | `id` | the map id, such as `py::shop.tax.tax_for` |
 | node | `label` | the short name of the id |
-| node | `type` | the node type, such as `python.module` |
+| node | `type` | the node type, such as `py.module` |
 | node | `state` | `mapped`, `boundary`, `unknown_boundary`, `unresolved` or `referenced` |
 | node | `file`, `line` | the first place in the code, where there is one |
-| edge | `kind` and `label` | the edge kind, such as `calls`, `imports`, `contains` |
+| edge | `kind` and `label` | the edge kind, such as `py_calls`, `py_imports`, `py_contains` |
 | edge | `file`, `line` | the place in the code, where there is one |
 
 The export does not carry confidence, descriptions or a node's other locations. To check a link's
@@ -94,9 +94,9 @@ output in a code fence marked `mermaid`.
 ```
 periplus export --format mermaid --map billing.map.json
 flowchart LR
-  n0["python.class::shop.billing.Invoice (python.class)"]
-  n3["python.module::shop.billing (python.module)"]
-  n3 -- "contains" --> n0
+  n1["py.class::shop.billing.Invoice (py.class)"]
+  n2["py::shop.billing (py.module)"]
+  n1 -- "py_defined_in" --> n2
   ...
 ```
 
@@ -105,8 +105,8 @@ flowchart LR
 ```
 periplus export --format dot --map billing.map.json > billing.dot
 digraph periplus {
-  "python.class::shop.billing.Invoice" [label="python.class::shop.billing.Invoice\npython.class"];
-  "python.module::shop.billing" -> "python.class::shop.billing.Invoice" [label="contains"];
+  "py.class::shop.billing.Invoice" [label="py.class::shop.billing.Invoice\npy.class"];
+  "py.class::shop.billing.Invoice" -> "py::shop.billing" [label="py_defined_in"];
   ...
 }
 ```

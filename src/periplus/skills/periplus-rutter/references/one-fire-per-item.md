@@ -158,7 +158,8 @@ start of the line, so a tab is one column. Two arrow functions in one array then
 `acme.closure::Acme\Box::run::closure@6:15` and `acme.closure::Acme\Box::run::closure@6:26`.
 Use it only where the line alone merges two things: the id changes when text before it on its
 line changes. No other template may name `column`, nor a declaration rule's id with a docblock
-source's `each`, and no source or group may be named `column`.
+source's `each`, and no source of a declaration rule's id, nor a group of its docblock, may be
+named `column`.
 
 ## Like children of a tree node
 

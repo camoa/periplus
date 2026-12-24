@@ -35,10 +35,11 @@ Nothing runs in the background. See [principles](principles.md).
 ### Which languages and frameworks does it read today?
 
 The rutters that ship with the package read PHP, JavaScript, TypeScript, React, Next.js, Go,
-Python, Drupal with several contributed modules, Laravel, Symfony, WordPress, Django, Flask,
-FastAPI, Go's net/http, Gin and Echo. `examples/second-stack/packs` holds example rutters for
-Typer and spec-kitty, and a smaller text-only Python rutter, which you copy into a project. Any
-other stack needs a rutter you write. See [Bundled rutters](rutters.md).
+Python, Drupal with several contributed modules, Laravel, Symfony, WordPress with Elementor,
+Django with Wagtail, Flask, FastAPI, Go's net/http, Gin and Echo. Opt-in rutters for Drupal, PHP,
+Python and Go mark deprecated code, bad practice and old code. `examples/second-stack/packs`
+holds example rutters for Typer and spec-kitty, and a smaller text-only Python rutter, which you
+copy into a project. Any other stack needs a rutter you write. See [Bundled rutters](rutters.md).
 
 ### How do I set it up with an AI agent?
 
@@ -303,8 +304,8 @@ See [Using the map with an AI agent](using-the-map-with-an-agent.md#things-you-c
 
 ### …which paths no test reaches?
 
-Partly, for PHP. `php_basic` maps code under `tests` folders as supporting code, and its calls are
-links like any other. So the map lists the test methods that call a method, directly or further
+Partly, for PHP, Python and JavaScript. `php_basic`, `python_basic` and `js_basic` map test code,
+such as code under `tests` folders, as supporting code, and its calls are links like any other. So the map lists the test methods that call a method, directly or further
 out, each marked `[supporting code]`. This rests on calls the rules read, not on running the
 tests. Prompt: "This project has a Periplus map. Which billing methods does no test call, directly
 or further out?" See [Navigating the map](navigation.md#affected).

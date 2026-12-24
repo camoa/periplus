@@ -31,7 +31,8 @@ grammar:
 
 Take each name from the grammar's own package, never from memory. `distribution` is its name on
 PyPI. Pin it with `grammar_version`, run `periplus grammars install`, and read the folder
-`periplus status` lists under Grammars: `module` is the package in it, and `function` is one of
+`periplus status` lists under Grammars, or the Python environment when it says `present in
+environment`: `module` is the package in it, and `function` is one of
 the `language_` functions that module defines. A wrong module or function is refused with exit 28,
 `cannot be imported`, naming what is missing.
 
@@ -381,7 +382,7 @@ same way. An `identity` block in a rutter that declares no file type read as a t
 
 ## Keys the engine does not run
 
-The schemas accept some keys the engine does not run, as the `resolution` block and
-`excluded_tokens` of `php_basic`. A rule that holds one is listed under `not_executed`; a manifest
-or pack file that holds one outside a rule refuses the map. Do not copy them from a bundled rutter.
+The schemas accept some keys the engine does not run, as a `resolution` block and
+`excluded_tokens`. A rule that holds one is listed under `not_executed`; a manifest or pack file
+that holds one outside a rule refuses the map. Do not write them.
 The rutter author guide's tree references page lists them all.

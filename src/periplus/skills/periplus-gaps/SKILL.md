@@ -54,8 +54,9 @@ classes.
    run-time call site in state `unknown_boundary`. A `referenced` or `unresolved` node is always
    outside; for those two lists a
    `reached from first-party` line counts the ones an edge from a first-party node reaches. The
-   map file holds no folder list, so read the folders `custom_module`, `custom_theme` and
-   `js_source` in `settings.yml` to tell which first-party files a gap sits in.
+   map file holds no folder list, so read the folders in `settings.yml`, such as `custom_module`,
+   `custom_theme` and `js_source` on a Drupal site, to tell which first-party files a gap sits
+   in. A folder the settings do not name keeps its rutter's default.
 5. Open the file and line of each gap and read the code; a row whose location is null has none,
    so `periplus affected ID --raw` names the nodes whose edges reach it, and you read those. Skip
    the ids printed under Site faults; they are site faults, not missing rules. Decide
@@ -167,6 +168,8 @@ accept it, add an entry under `accepted_unknowns` in `.periplus/settings.yml` wi
 
 A plain class is a first-party class, interface, trait or enum that no more specific type claims:
 its type is still the language rutter's, and no edge from a node of another stack reaches it. The
+program counts only the class-like types that an `inherits` or `implements` edge joins, so a map
+with no such edge prints `claimed  0`, `plain  0` and `none  0`, not "every class is claimed". The
 program prints `claimed  <n>` and `plain  <n>`, then one group per line,
 `<kind>  <outside id>  <count>  <example id>`, highest count first:
 

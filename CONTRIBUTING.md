@@ -27,8 +27,8 @@ from real projects. A rutter change holds to the way every rutter maps a stack:
 
 A bundled rutter lives in `src/periplus/packs/<pack>@<version>/`. The folder name gives the
 rutter's name and its exact version. The `pack` and `version` keys in its `pack.yaml` give the
-same two values. The bundled rutters that make a map are named `<stack>_basic`, as `php_basic`,
-`go_basic` and `laravel_basic`.
+same two values. Most bundled rutters that make a map are named `<stack>_basic`, as `php_basic`,
+`laravel_basic` and `go_basic`.
 
 To learn how to write a rutter, read [`docs/rutter-author-guide.md`](docs/rutter-author-guide.md)
 and the pages it links. Write the rutter in your own project first, in `.periplus/packs/`, and map
@@ -48,9 +48,9 @@ A pull request for a rutter contains:
 - A row in the table of [docs/rutters.md](docs/rutters.md), with what the rutter finds.
 
 A rutter that adds to a list another rutter owns adds rows to that rutter's table through
-`add_table_rows`, rather than copying its rule. A bundled pack's folder version stays as it is
-while its content changes; the package version in `pyproject.toml` is what moves, and
-`periplus update` moves a project's pins to the versions installed.
+`add_table_rows`, rather than copying its rule. A bundled rutter that changes gets a new version:
+rename its folder and move every pin to the new version. A change to rules alone is a patch
+version. `periplus update` moves a project's pins to the versions installed.
 
 Run `periplus validate <pack>` before you open the pull request. A rutter that does not validate
 stops the map.
@@ -63,8 +63,8 @@ Install `uv`. Then, in the repository:
 uv sync --frozen --all-extras
 ```
 
-This installs Periplus, the development tools and the Go grammar into `.venv`, at the versions
-in `uv.lock`.
+This installs Periplus, the development tools and the PHP, Go, JavaScript and Python grammars
+the bundled rutters pin into `.venv`, at the versions in `uv.lock`.
 
 Run the pytest suite:
 

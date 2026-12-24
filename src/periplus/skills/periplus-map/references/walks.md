@@ -12,6 +12,7 @@ count the rest; `--depth all` walks to the end.
 
 ```
 $ periplus neighbors OrderController::one --depth all --kind calls
+periplus neighbors php.method::Drupal\\shop\\Controller\\OrderController::one
 sets off:     2 hops, 5 things; 0 hubs stopped
 one  php.method  mapped  start  web/modules/custom/shop/src/Controller/OrderController.php:19
   service  php.method  unresolved  calls  :21
@@ -31,6 +32,7 @@ handles a method. Repeat `--kind` for several kinds. `neighbors`, `affected` and
 
 ```
 $ periplus affected OrderController::list --depth all --kind handled_by
+periplus affected php.method::Drupal\\shop\\Controller\\OrderController::list
 set off by:   1 hop, 1 thing; 0 hubs stopped
 list  php.method  mapped  start  web/modules/custom/shop/src/Controller/OrderController.php:15
   shop.orders  drupal.route  mapped  handled_by (rev)  web/modules/custom/shop/shop.routing.yml:4
@@ -72,6 +74,7 @@ prints the full id.
 
 ```
 $ periplus neighbors OrderController::list --depth all --full
+periplus neighbors php.method::Drupal\\shop\\Controller\\OrderController::list
 sets off:     2 hops, 3 things; 0 hubs stopped
 php.method::Drupal\\shop\\Controller\\OrderController::list  php.method  mapped  start  web/modules/custom/shop/src/Controller/OrderController.php:15
   php.method::Drupal\\shop\\Service\\OrderRepository::all  php.method  mapped  calls  web/modules/custom/shop/src/Controller/OrderController.php:16
@@ -87,6 +90,7 @@ by themselves. Usually `periplus show` is the better tool for one thing.
 
 ```
 $ periplus affected OrderRepository::all --raw
+periplus affected php.method::Drupal\\shop\\Service\\OrderRepository::all
 6 items
   1  php.method::Drupal\\shop\\Service\\OrderRepository::load  php.method  mapped  via calls to php.method::Drupal\\shop\\Service\\OrderRepository::all  web/modules/custom/shop/src/Service/OrderRepository.php:12
       | return $this->all()[$id] ?? NULL;
@@ -131,7 +135,7 @@ periplus path typescript.callable::frontend/components/OrderList:OrderList php.m
   chain 1:
     typescript.callable::frontend/components/OrderList:OrderList --function_calls_endpoint--> drupal_next.endpoint::drupal/api/orders  frontend/components/OrderList.tsx:2
       | return drupal.fetch('/api/orders');
-    drupal_next.endpoint::drupal/api/orders --endpoint_served_by--> drupal.route::shop.orders  web/modules/custom/shop/shop.routing.yml:2
+    drupal_next.endpoint::drupal/api/orders --endpoint_served_by [methods: any]--> drupal.route::shop.orders  web/modules/custom/shop/shop.routing.yml:2
       | path: '/api/orders'
     drupal.route::shop.orders --handled_by--> php.method::Drupal\\shop\\Controller\\OrderController::list  web/modules/custom/shop/shop.routing.yml:4
       | _controller: '\\Drupal\\shop\\Controller\\OrderController::list'

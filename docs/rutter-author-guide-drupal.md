@@ -150,7 +150,8 @@ id:
   must_be: string_literal
 ```
 
-A data rule reads a YAML file as data. `each` fires once per key under `services`. `where` lists
+A data rule reads a YAML file as data. `services_source` adds the `*.services.yml` files of core
+and contributed modules to the custom ones. `each` fires once per key under `services`. `where` lists
 conditions that must all hold: `id_matches` tests that key against a pattern, here no leading
 underscore, and `key` tests a value below it, here that `alias` is set. `id` with `from: key` takes
 the key itself, the service's name. YAML read as text to reshape a value, or to take a list's first
@@ -162,6 +163,7 @@ and second item, misreads this: `route_definition.yaml` reshapes a key's value w
   reads: file
   in:
   - module_root
+  - services_source
   match:
     file: '*.services'
     filetype: yaml

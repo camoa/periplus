@@ -149,7 +149,7 @@ Packs:
   drupal_js_basic 0.3.0
   js_basic 0.0.3
   myproject 0.0.1
-  php_basic 0.5.0
+  php_basic 0.5.1
   twig_basic 0.1.0
   yaml_basic 0.1.0
 
@@ -285,9 +285,10 @@ the folder's permissions or exclude it.
 
 ### `not_executed`
 
-Text heading: Rules not executed. Each row is a pack, a rule and the reason the engine cannot run
-it, such as a key the engine does not support. The rule made nothing. When it is not empty, read
-the reason: rewrite the rule in a form the engine runs, or accept the gap.
+Text heading: Rules not executed. A row would be a pack, a rule and the reason the engine cannot
+run it, such as a key the engine does not support. Every such rule stops the map with exit 26,
+which names the rule and the reason, so a map that was written lists none. Rewrite the rule in a
+form the engine runs.
 
 ### `skipped`
 
@@ -507,7 +508,7 @@ Text: the Unknown boundaries section. JSON: `{"total": N, "by_pack": {...}, "by_
 `total` counts the nodes in state `unknown_boundary`: what the map could not make known.
 `by_pack` names the pack whose rule set the mark. `by_reason` is `no rule`, an end that leaves the
 mapped code with no rule identifying it yet, or `run-time`, a call whose target is built at run
-time. Each `no rule` node is a rule a rutter still lacks. No navigation command selects nodes by state;
+time. Each `no rule` node is a rule a rutter still lacks. `periplus find --state unknown_boundary` lists them;
 the map's `counts.nodes_by_state` counts them, and each row a command prints names its state.
 
 ### `type_conflicts`
@@ -665,7 +666,7 @@ Packs:
   drupal_basic 0.6.0
   drupal_js_basic 0.3.0
   js_basic 0.0.3
-  php_basic 0.5.0
+  php_basic 0.5.1
   twig_basic 0.1.0
   yaml_basic 0.1.0
 
@@ -764,7 +765,7 @@ Packs:
   drupal_js_basic 0.3.0
   js_basic 0.0.3
   myproject 0.0.1
-  php_basic 0.5.0
+  php_basic 0.5.1
   twig_basic 0.1.0
   yaml_basic 0.1.0
 

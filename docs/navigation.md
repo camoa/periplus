@@ -88,8 +88,9 @@ file that `slice --out`, `extract`, `join`, `common` or `minus` writes is a map 
 command that takes `--map` reads it. `join`, `common`, `minus` and `diff` take map files as
 their arguments instead. `--out` creates the missing folders of its path. Do not give `--out` the
 path of the map you read: the new file would replace it. Save map files under `.periplus/`, as
-`--out .periplus/items.map.json`: `fresh` reads no file there, and counts a map file saved
-elsewhere in the project as a file added, so it exits 34.
+`--out .periplus/items.map.json`: `fresh` reads no file there. Saved elsewhere in the project, a
+map file that a rule's file pattern matches, such as one for `*.json`, counts as a file added, so
+`fresh` exits 34.
 
 **JSON.** Every command takes `--format text|json` to pick the report (default `text`), except
 `export`. The JSON report has sorted keys and is described by the shipped

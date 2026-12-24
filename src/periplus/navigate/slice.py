@@ -85,7 +85,7 @@ __all__ = [
 
 #: The most start nodes the words pick in all, unless ``starts`` says otherwise.
 START_LIMIT = 12
-#: The most start nodes the words pick of any one node type.
+#: Among starts of one score, how many of one node type come before more of that type.
 TYPE_STARTS = 2
 #: The share of the start budget the first pass gives to the words, one start each in turn from
 #: the rarest word down; it gives every word one start while the budget lasts.

@@ -182,7 +182,7 @@ was. Fix what the message names, then run the command again.
 | 32 | `slice --out` holds more things than `--limit` allows. | Narrow the slice, or raise `--limit`. |
 | 33 | No pinned rutter found a file. The section Packs that selected no file names each folder it looked in. | Set the right folders under `folders`. |
 | 34 | `periplus fresh` found the map stale, or could not tell. | Run `periplus map`. |
-| 35 | `periplus upgrade` failed: it cannot read PyPI, cannot tell how Periplus was installed, the upgrade did not change the version, or the new Periplus could not install the project's grammars. | Read the message. `periplus upgrade --check` prints the installed version and the newest, and changes nothing. |
+| 35 | `periplus upgrade` failed: it cannot read PyPI, cannot tell how Periplus was installed, the upgrade did not change the version, or the new Periplus could not refresh the installed skills or install the project's grammars. | Read the message. `periplus upgrade --check` prints the installed version and the newest, and changes nothing. |
 | 36 | One match of one rutter pattern ran past `pattern_time_limit` seconds of processor time on one file. The message names the rutter, the rule, the pattern and the file. | Rewrite the pattern, as [Text spans](rutter-author-guide-text.md#patterns-that-cannot-run-away) shows, or raise `pattern_time_limit`. |
 | 141 | Standard output closed before the report was written, as when the output is piped into `head`. | Nothing. |
 
@@ -201,9 +201,11 @@ Problems:
 ```
 
 Two rutters that cannot load together end it. Here a rutter of the project's own, `mine`, declares
-the edge kind `calls` that `php_basic` also declares, with other ends:
+the edge kind `calls` that `php_basic` also declares, with other ends. Rows of exit 22 for each
+`php_basic` rule that makes `calls` follow, and the map exits 19, the lowest:
 
 ```
 Problems:
   19 the edge kind calls is declared with different ends, groups, realizes, cause or description in php_basic/edges/edge_kinds.yaml, after mine/types/kinds.yaml
+  ...
 ```

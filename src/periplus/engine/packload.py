@@ -1802,6 +1802,7 @@ def _check_map_names(rule: Rule, values: Mapping[str, str]) -> Rule:
         return replace(rule, supported=False, reason=reason)
     templates = [rule.id_template, *(edge.template or "" for edge in rule.edges)]
     templates += [t for edge in rule.edges for _, t in edge.attributes]
+    templates += [t for _, t, _ in rule.writes]
     missing = sorted({name for t in templates for name in PLACEHOLDER.findall(t)} - known)
     if FIRE_LINE in missing:
         reason = (

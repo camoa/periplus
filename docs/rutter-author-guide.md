@@ -244,6 +244,10 @@ off. A missing grammar then stops `map` and `validate` with exit 28. Run without
 ```
 Problems:
   28  tsx_components/pack.yaml pins tree-sitter-typescript 0.23.2, and the version found is none; run periplus grammars install
+      distribution: tree-sitter-typescript
+      found: none
+      pack: tsx_components
+      pinned: 0.23.2
 ```
 
 [Settings and exit codes](settings-and-exit-codes.md#grammars) lists the variables, and how to
@@ -277,9 +281,10 @@ So a rutter adds to the grammar of a rutter it extends, and it cannot change a v
 sets: the other rutter's rules read the grammar too. The rule holds for two rutters that do not
 depend on each other as well.
 
-The bundled `go_basic` declares no comment type, and a rule that reads a docblock needs one. This
-rutter depends on `go_basic`, declares the file type with `files.extends`, pins the same grammar,
-and adds the comment type and the node type of a parenthesised type to the written names:
+The bundled `go_basic` does not read a parenthesised type as a written name. This rutter depends on
+`go_basic`, declares the file type with `files.extends`, pins the same grammar, and adds that node
+type to the written names. It also sets `comment: comment`, the value `go_basic` sets, which is
+accepted:
 
 <!-- example extend-grammar: .periplus/settings.yml -->
 ```yaml
@@ -355,10 +360,12 @@ func Total() {}
 rules of `go_basic` read the combined `written_names` too: a list entry a rutter adds widens what
 every rule on that file type resolves.
 
-Without `comment: comment`, the rule `ref` is not executed:
+A rule that reads a docblock needs a comment type. Where no rutter of the file type declares one,
+the rule is refused with exit 26. Given the rule `ref`, and with no `comment` line, the
+`tsx_components` rutter above prints:
 
 ```text
-gox/rules/gox.yaml: the rule ref cannot be executed: the grammar for go declares no identity.comment; a rutter that depends on a pack that declares the grammar may declare it in its own identity block
+tsx_components/rules/components.yaml: the rule ref cannot be executed: the grammar for tsx declares no identity.comment; a rutter that depends on a pack that declares the grammar may declare it in its own identity block
 ```
 
 The same holds for an annotation rule, and for any docblock source, with `each`, `split` or
@@ -405,7 +412,7 @@ candidates all miss is printed as `unplaced`. A candidate outside the project is
 Only `init` reads this key; `periplus map` reads the settings it wrote.
 
 `optional_folders` lists folders a project may lack, such as one holding outside code read for
-names only: `optional_folders: [contrib_module, contrib_theme]` in `drupal_basic`. Such a folder
+names only: `optional_folders: [contrib_module, contrib_theme, core]` in `drupal_basic`. Such a folder
 that `init` finds nowhere is printed as `optional`, with no advice to declare it. `periplus map`
 reads it as empty and leaves it out of a rutter's row under Packs that selected no file; a rutter
 whose rules reach only absent optional folders gets no row.
@@ -776,11 +783,12 @@ place give one error. With `--format json`, each schema error holds `file`, `poi
 project matched, and from where; `periplus spec <pack>` prints the schemas, what the rutter's
 manifest declares and inherits, and each name a rule may use: folders, file types, path values,
 spans with their captures, values, tables, node types, edge kinds and attributes with their
-marks, each with the rutter that declares it. In the map report, `not_executed` lists the rules the engine cannot
-run and why, `problems` what the run could not do, `unlisted` the folders it could not list: each
+marks, each with the rutter that declares it. In the map report, `not_executed` stays empty, since a rule the
+engine cannot run stops the map with exit 26; `problems` lists what the run could not do, `unlisted` the folders it could not list: each
 should be empty. `unread` lists the files in the rules' folders that no rule read. No rule reads a
 file under `.periplus` or under a `.git` folder, so none is listed. A
-rule holding a key the schemas accept and the engine does not run is not executed;
+rule holding a key the schemas accept and the engine does not run stops the map with exit 26,
+which names the rule and the reason;
 [Tree references](rutter-author-guide-references.md) lists the keys. An unresolved end is a node in
 state `unresolved`, counted in `counts.nodes_by_state`.
 
@@ -795,9 +803,9 @@ $ cp .periplus/map.json before.map.json
 $ periplus map
 $ periplus diff before.map.json .periplus/map.json --by-rule
 periplus diff
-old: before.map.json (3 things, 1 edge)
-new: .periplus/map.json (3 things, 2 edges)
-header: cause_from_kinds, legend, packs
+old: before.map.json (4 things, 2 edges)
+new: .periplus/map.json (4 things, 3 edges)
+header: cause_from_kinds, legend
 things: 0 added, 0 removed, 0 changed
 edges: 1 added, 0 removed, 0 changed
   added by kind: renders 1

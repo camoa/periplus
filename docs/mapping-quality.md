@@ -117,7 +117,7 @@ The `periplus-gaps` skill runs a small program over the map file. Its report has
 **Resolution gaps** counts the `referenced` and `unresolved` nodes and the `inferred` and
 `mentioned` links. Each count is split into first-party, code with a location, and outside.
 **Detail gaps** counts the nodes each rule made and each child type, so a large group left on a
-general type shows where a more specific rutter would add detail. Unknown boundaries, site faults
+general type shows where a more specific rutter would add detail. Site faults, unknown boundaries
 and plain classes follow. From the example:
 
 ```text

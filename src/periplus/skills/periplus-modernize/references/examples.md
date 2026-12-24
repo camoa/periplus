@@ -241,7 +241,7 @@ After line 12 of the controller changed to
 two maps list, among the rest:
 
 ```text
-  removed by kind: calls 1, uses_old_pattern 1, uses_service 1
+  removed by kind: call_site_in 1, calls 1, has_call_site 1, uses_old_pattern 1, uses_service 1
 ```
 
 The method also lost its `uses_service` edge to `entity_type.manager`: this small class has no

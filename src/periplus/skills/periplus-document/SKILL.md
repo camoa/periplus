@@ -90,8 +90,8 @@ Read the map report's passes too: the missing-name rule must fire in a later pas
 Keep a copy of the old map before you map again. `periplus diff OLD NEW` then lists each lost
 link from a page beside the missing-name mark that took its place, so the change names the
 sections to rewrite. A page or a section can take a description, and `periplus stale` lists it
-when its text changes. A renamed heading shows as gone: a section's id is its anchor, so every
-link to the old anchor breaks too.
+when its text changes. A renamed heading shows as gone, or as unreadable while a link still names
+the old anchor: a section's id is its anchor, so every link to the old anchor breaks too.
 [Navigation](https://github.com/camoa/periplus/blob/v0.14.1/docs/navigation.md#diff) gives the
 options.
 

@@ -15,7 +15,7 @@ type declares its spans beside its sections, each with a `name`, an `open` patte
 ```yaml laravel_basic@0.1.1/pack.yaml
 spans:
 - name: group
-  open: 'Route::(?:(?:prefix\(\s*[''"](?<prefix>[^''"]*)[''"]\s*\)|name\(\s*[''"](?<name>[^''"]*)[''"]\s*\)|middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\))\s*->\s*)+group(?=\s*\()'
+  open: 'Route::(?<chain>(?:(?:prefix\(\s*[''"](?<prefix>[^''"]*)[''"]\s*\)|name\(\s*[''"](?<name>[^''"]*)[''"]\s*\)|(?:withoutM|m)iddleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\))(?:\s|//[^\n]*)*->\s*)+)group(?=\s*\()'
   balance: ['(', ')']
 ```
 
@@ -220,7 +220,8 @@ A capture that is also a settings value stays refused, as for any template.
 ## The keys of a list as paths
 
 A data rule can turn each key under a list into the path of another file. A path value on the
-file's type gives the folder the file sits in, and the edge's `to` joins it with each key:
+file's type gives the folder the file sits in, with a slash after it, and the edge's `to` joins it
+with each key:
 
 ```yaml drupal_js_basic@0.3.0/pack.yaml
     yml:
@@ -229,11 +230,11 @@ file's type gives the folder the file sits in, and the edge's `to` joins it with
       format: yaml
       path_values:
         libraries_dir:
-          pattern: '^(?<dir>.+)/[^/]+$'
+          pattern: '^(?<dir>(?:.*/)?)[^/]+$'
           template: '{dir}'
 ```
 
-With `to: {from: [{each: js.*}], template: '{libraries_dir}/{key}', where: [{not_matches: 'http:*'}]}`,
+With `to: {from: [{each: js.*}], template: '{libraries_dir}{key}', where: [{not_matches: 'http:*'}]}`,
 a libraries file `web/modules/custom/m/m.libraries.yml` that lists `js/form.js` under `js:` gives
 an edge to `web/modules/custom/m/js/form.js`, and a key starting `http:` gives none. `matches` and
 `not_matches` are globs on the key and are described in

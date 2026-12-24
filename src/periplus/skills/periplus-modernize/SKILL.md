@@ -23,7 +23,8 @@ an upgrade or when the user asks what is deprecated, bad practice or old code, a
 | `python_bad_code@0.1.0` | `python_basic`, or the framework rutter that depends on it | imports and uses of the standard-library modules, functions and classes CPython 3.16's documentation marks deprecated or removed, with the versions and what to use instead, resolved through the imports; soft-deprecated calls such as `re.match()` as old code; `pickle.loads()`, `eval()`, `exec()`, a bare `except:`, a mutable default, `shell=True`, `assert` outside tests and an unsafe `yaml.load()` as bad practice; its kinds are `py_uses_deprecated`, `py_uses_bad_practice` and `py_uses_old_pattern` |
 | `go_bad_code@0.1.0` | `go_basic`, or the framework rutter that depends on it | imports, calls and field types of what the Go 1.27.5 standard library marks `Deprecated:`, resolved through the imports, with the Go version and what to use instead where the comment states them; the `sort` functions `slices` replaces as old code; weak `crypto` packages, `net/http` servers and clients with no timeout, `math/rand` in a function named for a secret, a discarded standard-library error, `panic()` in a library package and `InsecureSkipVerify: true` as bad practice; its kinds are `go_uses_deprecated`, `go_uses_bad_practice` and `go_uses_old_pattern` |
 
-Its manifest opens with what it does not mark yet. For a pattern it does not name, write rules
+The comment at the top of its manifest says what it marks, then, under "Not mapped yet", what it
+does not mark yet. For a pattern it does not name, write rules
 in the project's own rutter, with `depends` on the bad-code rutter, and point the edges at its
 pattern type and its edge kinds: a second declaration of `uses_deprecated` with other ends stops
 the map with exit 19.

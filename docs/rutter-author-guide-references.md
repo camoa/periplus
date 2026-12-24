@@ -132,11 +132,13 @@ map rule per name, each with an `unless` chain for every name before it. The thi
   method; an `overrides` edge joins the child's method to it.
 - A function call where the file also imports a class of that short name. `php_basic`'s
   function table holds every import, since an imports entry cannot bind only the `use function`
-  clauses, so `Foo()` after `use Lib\Str\Foo;` lands on a function `Lib\Str\Foo` when the map
-  holds one.
+  clauses, so `Foo()` after `use Lib\Str\Foo;` lands on a function `Lib\Str\Foo`, unresolved
+  when the map holds none.
 - A call in a class constant or a property default, which no function or method holds: skipped.
 - A call on a variable function or class, `$f()` or `$class::m()`. The name is not written.
-- A variable or parameter called by name, Go's `fn()`: an unresolved function of the namespace.
+- A variable or parameter called by name, Go's `fn()`. The value is decided at run time, so
+  `go_basic` ends the call at a `go.func_value`, an unknown boundary, with `on_miss:
+  unknown_boundary`; a map rule joins a local's call to the function literal it holds.
 
 [Import paths and call arguments](rutter-author-guide-imports.md) covers `name_matches` and the keys
 that read a call's argument.
@@ -172,7 +174,8 @@ a table that none of them declares refuses the map with exit 26, naming the `tab
 # \Drupal::logger('my_module'), \Drupal::currentUser() and the other shortcuts, to the service the
 # table shortcut_services gives for the method's name. Inferred: the table, not the file, names the
 # service. The methods other rules read, and getContainer, are left to them; setContainer and
-# unsetContainer set the container and name no service.
+# unsetContainer set the container and name no service. A method the table does not list, such as
+# \Drupal::root(), makes nothing and lists no row.
 - rule: drupal_shortcut_call
   reads: file
   in: [source]
@@ -180,9 +183,11 @@ a table that none of them declares refuses the map with exit 26, naming the `tab
     reference: scoped_call_expression
     name_child: [scope, name]
     filetype: php
+    ending: *php_endings
     where:
     - name_matches: {child: scope, pattern: '\\?Drupal'}
-    - name_matches: {child: name, pattern: '(?!(?:service|getContainer|setContainer|unsetContainer|cache|entityQuery(?:Aggregate)?)$)\w+'}
+    - name_matches: {child: name, pattern: '(?!(?:service|getContainer|setContainer|unsetContainer|cache|entityQuery(?:Aggregate)?)$)(?<shortcut>\w+)'}
+    - in_table: {table: shortcut_services, capture: shortcut}
   emits:
   - edge:
       kind: uses_service
@@ -197,9 +202,9 @@ looks a class up in the table `entity_classes`, for `load` and `loadMultiple`, a
 `entity_class_static_create` does the same for `create`. The table is keyed by the class's full
 name, and the end's `separator` is a space, which no class name holds, so the whole name, resolved
 through the file's use statements, is the segment looked up: a module's own `User` gives no edge
-to core's `user`. A `load` or `create` call on any other capitalised class leaves a skipped row,
-except a `create` whose first argument is quoted text, `$container` or `$this->container`, which
-no entity's `create` takes.
+to core's `user`. A `load` or `create` call on a class the table does not hold makes nothing and
+lists no row, and so does a `create` whose first argument is quoted text, a concatenation,
+`$container` or `$this->container`, which no entity's `create` takes.
 
 ### Adding rows to a table another rutter owns
 
@@ -253,7 +258,7 @@ name the table `shared` holds is one node for every file, any other is named in 
 ```yaml
 - rule: member_shared
   reads: file
-  in: [source]
+  in: [js_source]
   match:
     declaration: assignment_expression
     name_child: left
@@ -266,7 +271,7 @@ name the table `shared` holds is one node for every file, any other is named in 
   confidence: declared
 - rule: member_local
   reads: file
-  in: [source]
+  in: [js_source]
   match:
     declaration: assignment_expression
     name_child: left
@@ -290,7 +295,7 @@ first part of the name it is assigned to is in `shared`; `js_basic` names that o
 ```yaml
 - rule: object_member_shared
   reads: file
-  in: [source]
+  in: [js_source]
   match:
     declaration: pair
     name_child: key
@@ -438,8 +443,10 @@ emitting a node.
 
 A declaration rule's id may name, beside declared_name, namespace, qualified_name and
 enclosing_type, a path value of its file type, a settings value, or a field of the matched node. A
-template needs a `from` listing exactly the names it names, or the rule refuses the map with exit
-26: `id: {from: [dir, name, return_type], template: '{dir}.{name}:{return_type}'}`. The engine's
+template needs a `from` listing exactly the names it names, `line` and `column` aside
+([the column in the id](rutter-author-guide-abilities.md#two-nameless-things-on-one-line-the-column-in-the-id)),
+or the rule refuses the map with exit 26:
+`id: {from: [dir, name, return_type], template: '{dir}.{name}:{return_type}'}`. The engine's
 names, then path values and settings, shadow a field of the same name. A name that is none of these,
 nor a grammar field, refuses the map with exit 19; a match lacking one makes nothing, and `skipped`
 names it once per file. Under `identity`, `namespace: {path_value: pkg}` takes the file's namespace
@@ -617,7 +624,7 @@ its own end: a key path with a star is read inside the list item the end comes f
 `labels.*.color` gives each `labels.*.name` edge its own label's color, and a key path with no
 star, as `shelf`, is read once for the fire. The item is the end's key path, or the `each` part of
 the list form, cut after its last star; a key path with a star in another list, or on an end that
-reads no list, leaves the rule not executed. `literal`, `pattern` and `normalize` are accepted and
+reads no list, refuses the rule with exit 26. `literal`, `pattern` and `normalize` are accepted and
 not executed, on an edge as on a node. A map rule reads the value a file rule wrote on an edge it
 walks with the `edge_attribute` follow step
 ([Map rules](rutter-author-guide-map-rules.md)).
@@ -658,7 +665,10 @@ known type.
 ## The grammar's node kinds
 
 No page lists a grammar's node types and fields. Print the tree of a sample file with the
-pinned grammar, in an environment holding it, and read the names from it:
+pinned grammar and read the names from it. Use the Python that Periplus runs in, which holds
+`tree_sitter`. `periplus status` lists each pinned grammar under Grammars: `present in
+environment`, or present in a folder Periplus installed it into. For a folder, start the command
+with `PYTHONPATH=<folder>`:
 
 ```
 $ python3 -c "import sys, tree_sitter as ts, tree_sitter_php as g; \
@@ -676,7 +686,7 @@ When an edge end's `from` is a list holding an `each` part, `where` may hold `li
 selects. `not_matches` drops the keys its glob selects and may repeat, one glob per condition. A
 key that is dropped gives no edge and no node. `listed_at` and `matches` may each appear once.
 Any other condition, a repeat of those two, a glob that is not a string, or a glob on a list with
-no `each` part refuses the edge, and the rule is not run.
+no `each` part refuses the rule with exit 26.
 
 An end that reads one key, `from: {key: ...}`, takes the same `matches` and `not_matches`, as
 globs on each value it reads. `where: [{matches: '*+*'}, {not_matches: '*,*'}]` keeps a value
@@ -715,8 +725,8 @@ and edges as the bundled rutters.
 A data rule's edge end may be `from: []` with a `template` and nothing else. The template is
 filled once per fire from what the rule's id may name, the file's path values among them, at the
 fire's line, and reads no key of the file. `drupal_basic` uses it for `config_owner_named`: each simple configuration file links to an
-internal node named for the module or theme its name starts with. An end with `from: []` and no template is refused, and the rule is not
-run. This project-local pack links each configuration file to the module its file name starts
+internal node named for the module or theme its name starts with. An end with `from: []` and no template refuses the rule with exit
+26. This project-local pack links each configuration file to the module its file name starts
 with:
 
 ```yaml .periplus/packs/owner@0.0.1/pack.yaml
@@ -791,25 +801,55 @@ A `property_typed_as` edge runs from each property to its type node. The map rul
     where: [{id_matches: '^php\.call_site::(?<site>(?<class>[^:]+)::[^:]+::\$this->(?<member>\w+)->(?<method>\w+))$'}]
     follow:
     - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
     - ancestors: [inherits]
+    - ancestors: [mixes_in]
     - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
     - node: 'php.property::{owner}::${member}'
     - edge: property_typed_as
     - id_matches: '^php\.property_type::[^:]+::\$\w+::(?<type>(?<declarer>\\?[A-Za-z_][\w\\]*))$'
     - try: *method_on_type_or_ancestor
     - node: 'php.call_site::{site}'
     - edge: call_site_in
+    unless_matched:
+    - - &type_not_held {not: [{node: 'php.type::{type}'}]}
+      - node: 'php.member_assignment::{owner}::$this->{member}'
+      - edge: assigned_value
+      - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+      - node: 'php.parameter::{owner}::{setter}::${parameter}'
+      - edge: parameter_typed_as
+      - id_matches: '^php\.parameter_type::[^:]+::\$\w+::(?<held>\\?[A-Za-z_][\w\\]*)$'
+      - node: 'php.type::{held}'
+    - - *type_not_held
+      - node: 'php.member_assignment::{class}::$this->{member}'
+      - edge: assigned_value
+      - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+      - node: 'php.parameter::{class}::{setter}::${parameter}'
+      - edge: parameter_typed_as
+      - id_matches: '^php\.parameter_type::[^:]+::\$\w+::(?<held>\\?[A-Za-z_][\w\\]*)$'
+      - node: 'php.type::{held}'
+    - - *type_not_held
+      - node: 'php.member_assignment::{owner}::$this->{member}'
+      - edge: member_new_typed_as
+      - id_matches: '^php\.member_new_type::[^:]+::\$this->\w+::(?<held>\\?[A-Za-z_][\w\\]*)$'
+      - node: 'php.type::{held}'
   emits: [{edge: {kind: calls, from: matched_node, to: {template: '{declarer}::{method}', types: [php.method], on_miss: unresolved}}}]
   confidence: inferred
 ```
 
-It goes up `inherits` from the call's class to the class that declares the property, through
-`property_typed_as` to its type. The `try` step, the YAML alias of the steps that
-`calls_through_assigned_property` below names `method_on_type_or_ancestor`, goes up `inherits`
-from the type to the nearest class that declares the method, and sets `declarer` to it. A `try`
-step that finds nothing is skipped, so `declarer` stays the type. The rule emits `calls` from the
-method around the call to `<declarer>::<method>`, at the call site's line, inferred. A property with no declared type keeps its
-call site node and gets no `calls` edge and no skipped row.
+It goes up `inherits`, and `mixes_in` to the traits each class uses, from the call's class to the
+class that declares the property, through `property_typed_as` to its type. A `not` step passes
+over a private property that an ancestor declares, which the calling class cannot reach. The
+`try` step, the YAML alias of the steps that `calls_through_assigned_property` below names
+`method_on_type_or_ancestor`, climbs the same way from the type to the nearest class that declares
+the method, passing over an abstract trait method and an ancestor's private method, and sets
+`declarer` to it. A `try` step that finds nothing is skipped, so `declarer` stays the type. The
+rule emits `calls` from the method around the call to `<declarer>::<method>`, at the call site's
+line, inferred. A property with no declared type keeps its call site node and gets no `calls` edge
+and no skipped row. The `unless_matched` chains drop the edge when the map does not hold the
+declared type and the property is also assigned a class the map holds, from a typed parameter or
+by a `new`: a stale `@var` beside a typed constructor gives no edge.
 
 A nullable type, `?Mailer`, and a union of one class name with null, false or scalars, such as
 `Mailer|null` or `string|Mailer`, also give the class. `find_nullable_property_type` and its
@@ -844,8 +884,11 @@ node, not its twin. A function's parameter has no enclosing method;
     where: [{id_matches: '^php\.call_site::(?<site>(?<class>[^:]+)::[^:]+::\$this->(?<member>\w+)->(?<method>\w+))$'}]
     follow:
     - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
     - ancestors: [inherits]
+    - ancestors: [mixes_in]
     - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
     - node: 'php.property::{owner}::${member}'
     - node: 'php.member_assignment::{owner}::$this->{member}'
     - edge: assigned_value
@@ -855,8 +898,12 @@ node, not its twin. A function's parameter has no enclosing method;
     - id_matches: '^php\.parameter_type::[^:]+::\$\w+::(?<type>(?<declarer>\\?[A-Za-z_][\w\\]*))$'
     - try: &method_on_type_or_ancestor
       - node: 'php.type::{type}'
+      - id_matches: '^(?<from_node>.+)$'
       - ancestors: [inherits]
+      - ancestors: [mixes_in]
       - id_matches: '^php\.type::(?<declarer>.+)$'
+      - not: [{node: 'php.trait_abstract_method::{declarer}::{method}'}]
+      - not: [{node: 'php.private_method::{declarer}::{method}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]
       - node: 'php.method::{declarer}::{method}'
     - node: 'php.call_site::{site}'
     - edge: call_site_in
@@ -864,7 +911,7 @@ node, not its twin. A function's parameter has no enclosing method;
   confidence: inferred
 ```
 
-It goes up `inherits` to the call's class or its nearest ancestor that declares the property, to
+It goes up `inherits` and `mixes_in` to the call's class or its nearest ancestor that declares the property, to
 that class's assignment of it, to the assigned parameter of the assigning method, and to its type.
 Every step names a whole id with `node:` or follows an edge. The `try` step then finds the class
 that declares the method, as in the rule above. The `calls` edge runs from the method around the
@@ -888,8 +935,8 @@ the service `create()` names, at the call's line.
 
 ## Keys the schemas accept and the engine does not run
 
-A rule holding one is not run, and `not_executed` names it; a manifest or pack file holding one
-outside a rule refuses the map, naming it and the file. Each line is a holder and its keys; a
+A rule holding one cannot be executed, and a manifest or pack file holding one outside a rule is
+refused too. Either stops the map with exit 26, naming the key and the file. Each line is a holder and its keys; a
 star is any key or item.
 
 ```text

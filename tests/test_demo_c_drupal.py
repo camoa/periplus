@@ -4461,7 +4461,10 @@ def test_a_role_named_in_code_is_checked_or_changed_and_a_variable_role_is_a_run
     # outside the map.
     assert marks == [
         (role + "ghost", "drupal.role"),
-        ("php.class_constant::Drupal\\user\\RoleInterface::AUTHENTICATED_ID", "php.member_constant"),
+        (
+            "php.class_constant::Drupal\\user\\RoleInterface::AUTHENTICATED_ID",
+            "php.member_constant",
+        ),
         ("php.type::Drupal\\user\\RoleInterface", "php.class_like"),
     ]
     # php_basic's variable_calls rules give each $account call its own site besides. In

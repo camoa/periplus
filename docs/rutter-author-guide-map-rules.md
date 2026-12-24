@@ -6,7 +6,8 @@ A rule with `reads: file` reads one file and cannot see another rule. A rule wit
 runs after every file rule, over the map they made, and the engine runs the map rules in passes
 until a pass adds nothing. Each pass reads the map as it stood when the pass began, so a map rule
 that reads an edge another map rule made fires one pass later. A chain across files is small
-rules, one hop each; no rule takes a weight or a number.
+rules, one hop each; no rule takes a weight or a number. A rule this page says is left not
+executed is refused: the map stops with exit 26 and names the rule and the reason.
 
 A map rule takes no `in`. Its `match` holds `node_type`, the type of the node it fires on (or a
 type below it), an optional `where` of `id_matches` patterns searched in that node's whole id,
@@ -676,7 +677,8 @@ as [Mark a place decided at run time](#mark-a-place-decided-at-run-time) says. E
 `{name, template}`, the template filled from the captures, with an optional `target`:
 `this_node`, the default, writes on the node the rule matched, and `matched_node` on the node its
 `follow` reached. A template that
-names an absent capture writes nothing. The attribute must be declared by the rule's rutter or one
+names an absent capture writes nothing. A template that names `{line}`, or a name the rule does
+not capture, is refused at load with exit 26, since a map rule has no one line. The attribute must be declared by the rule's rutter or one
 it depends on, as [Declared attributes](rutter-author-guide-references.md#declared-attributes)
 says. This rule writes `switched: 'off'` on each unit no list names:
 
@@ -987,7 +989,8 @@ function's place, the hook its name gave it:
 ```
 
 A rule that withholds emits nothing else, and `matched_node` needs `follow`; either refusal leaves
-the rule not executed. A file rule cannot withhold. Because it runs before every other map rule,
+the rule not executed. A withhold beside an edge breaks the pack schema instead, exit 16. A file
+rule cannot withhold. Because it runs before every other map rule,
 an `edge` or `incoming_edge` step over a kind that only map rules make never reaches an edge;
 `periplus validate` names such a rule and the map rules that make the kind.
 
@@ -1014,7 +1017,8 @@ A name that is no rule of those packs, or a rule that withholds nothing, leaves 
 executed:
 
 ```text
-kit/rules/kit.yaml: the rule hook_of_name cannot be executed: yields_to names kit/hook, which is no withhold rule the engine runs
+kit/rules/kit.yaml: the rule hook_of_name cannot be executed: yields_to names kit/hook, which is no rule of kit or of a pack it depends on
+kit/rules/kit.yaml: the rule hook_of_name cannot be executed: yields_to names kit/fn, which is no withhold rule the engine runs
 ```
 
 ## Internal node types

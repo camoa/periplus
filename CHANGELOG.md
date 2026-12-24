@@ -42,7 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A bundled rutter for Echo, `echo_basic@0.1.0`, maps instances, groups with their prefix or host, routes with their method, path and full path, static and file routes, joined to the instance or group they sit on, to their handler and middleware, and to the function that registers them, the middleware `Use()` and `Pre()` add, templates and those `c.Render()` renders and a renderer loads, the `echo.Context` method each handler responds with, and the struct a bind call binds into, for Echo v4 and v5. Echo is the boundary. `docs/rutters.md` says how to pin it.
 - An imports entry may bind into a named table with `bind.table: <name>`, and a reference rule's end reads that table with `imports_table: <name>`. A rutter for a language that keeps separate import tables, as PHP does for `use function`, can now keep them apart, so the last import of a name no longer wins across kinds. An entry or end with no table uses the default table, as before. On a template end or an end from a call's argument, `imports_table` needs `resolve` or `fallback`, or the rule is refused.
 - A bundled add-on rutter for Elementor, `elementor_basic@0.1.0`, maps the Elementor extensions in a site's own plugins and themes beside `wordpress_basic`: widgets with their categories and script and style handles, dynamic tags, custom controls, form actions, widget categories, controls and control sections, what a method registers, and saved templates and kit documents joined to the widgets they use. Elementor's classes, hooks, handles, widgets and categories are the boundary. `docs/rutters.md` says how to pin it.
-- A declaration rule's id template may name `{column}` beside or without `{line}`: the 1-based byte column of the place its line is read at. Two nameless declarations on one line, such as two closures in one array, now get one id each. A source or group named `column`, and `{column}` in any other template, is refused at load.
+- A declaration rule's id template may name `{column}` beside or without `{line}`: the 1-based byte column of the place its line is read at. Two nameless declarations on one line, such as two closures in one array, now get one id each. A declaration rule whose id source or docblock group is named `column` is refused at load, and so is `{column}` in any other template.
 
 ### Changed
 
@@ -64,6 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `php_basic@0.5.1`: a call through a property whose `@var` names a class the map does not hold no longer gets a `calls` edge to that class when the property is also assigned a class the map holds, from a typed parameter or by a `new`: PHP ignores a docblock, so that edge was false. The same holds for a `@var` written with a backslash inside and none in front. A call in a trait, through a property the using class declares with such a `@var`, now ends on the assigned class. A `@var` that is the property's only type keeps its unresolved end (#1).
+- A map rule whose attribute template names `{line}`, or a name the rule does not capture, is now refused at load with exit 26. It passed `periplus validate` before and wrote nothing.
 
 ## [0.14.1] - 2026-12-22
 

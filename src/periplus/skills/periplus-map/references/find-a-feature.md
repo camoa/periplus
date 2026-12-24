@@ -127,20 +127,20 @@ hides the source line under a `find` row. Read those rows; they are short.
 
 ```
 periplus find invoice billing --any --limit 1
-periplus find invoice --type route
+periplus find invoice --type drupal.route
 periplus affected InvoiceMailer::send --depth all
 periplus affected InvoiceRepository::save --depth all
 periplus depth invoice.view
 periplus depth invoice.pay
 periplus hubs invoice.view invoice.pay
-periplus slice --from invoice.view --direction off --depth 3 --out invoice-view.map.json
-periplus slice --from invoice.pay --direction off --depth 3 --out invoice-pay.map.json
-periplus join invoice-view.map.json invoice-pay.map.json --out invoice.map.json
-periplus find --map invoice.map.json --ids | periplus files -
-periplus find --map invoice.map.json --ids | periplus pieces -
-periplus find --map invoice.map.json --ids | periplus reach - --depth 1 --ids | periplus extract - --out rim.map.json
-periplus minus rim.map.json invoice.map.json
-periplus undescribed --map invoice.map.json
+periplus slice --from invoice.view --direction off --depth 3 --out .periplus/invoice-view.map.json
+periplus slice --from invoice.pay --direction off --depth 3 --out .periplus/invoice-pay.map.json
+periplus join .periplus/invoice-view.map.json .periplus/invoice-pay.map.json --out .periplus/invoice.map.json
+periplus find --map .periplus/invoice.map.json --ids | periplus files -
+periplus find --map .periplus/invoice.map.json --ids | periplus pieces -
+periplus find --map .periplus/invoice.map.json --ids | periplus reach - --depth 1 --ids | periplus extract - --out .periplus/rim.map.json
+periplus minus .periplus/rim.map.json .periplus/invoice.map.json
+periplus undescribed --map .periplus/invoice.map.json
 ```
 
 The counts show the words land on routes and a mailer; the mailer's walk by leads back to the two
@@ -149,4 +149,4 @@ the same two routes, so no entrance hides under another name. `depth`, asked per
 of each walk within 3 hops, with one hub, a logger, left unwalked. Two partial slices, joined,
 make the set. `files` shows one test folder, named in the answer; `pieces`, one flow. The rim
 holds the customer record, shared with other features, so it stays out. The set is saved as
-`invoice.map.json`, and `undescribed` says what to describe next.
+`.periplus/invoice.map.json`, and `undescribed` says what to describe next.

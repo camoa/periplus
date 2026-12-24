@@ -333,6 +333,7 @@ mark. Adding this file, and changing no other, gives one edge and removes nothin
 
 ```console
 $ periplus diff map-new-way-before.json map-new-way-after.json
+...
 things: 0 added, 0 removed, 0 changed
 edges: 1 added, 0 removed, 0 changed
   added by kind: documents 1
@@ -644,14 +645,18 @@ missing name on the new map.
 
 **Has this section changed since it was described?** A page and a section take a description
 like any thing. `periplus stamp` ties it to the section's text, and `periplus stale` lists it
-when that text changes. A renamed heading changes the section's id, so its entry shows as gone:
+when that text changes:
 
 ```console
 $ periplus stale
 1 node entry: 0 fresh, 1 changed, 0 gone, 0 unreadable, 0 not stamped
 changed:
-  sending  md.section  mapped  docs/billing.md:10
+  billing.md#sending  md.section  mapped  docs/billing.md:10
 ```
+
+A renamed heading changes the section's id, so its entry shows as gone. While a link still names
+the old anchor, the old section stays in the map as `unresolved`, and its entry shows as
+unreadable instead.
 
 ## Limits
 

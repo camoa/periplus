@@ -88,8 +88,8 @@ slice read with `--map` is the map.
 periplus find --map SLICE --ids | periplus depth --map SLICE - --entrances
 periplus neighbors --map SLICE ENTRANCE --depth all --ids | periplus order --map SLICE - --ids
 periplus in --map SLICE FILE --ids | periplus undescribed --map SLICE - --ids
-periplus slice --map SLICE --from ENTRANCE --direction off --depth all --out FLOW-A.map.json
-periplus common FLOW-A.map.json FLOW-B.map.json
+periplus slice --map SLICE --from ENTRANCE --direction off --depth all --out .periplus/FLOW-A.map.json
+periplus common .periplus/FLOW-A.map.json .periplus/FLOW-B.map.json
 ```
 
 When several writers share the work:

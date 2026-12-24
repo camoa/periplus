@@ -199,10 +199,11 @@ call_literal_content: [interpreted_string_literal_content, raw_string_literal_co
 
 On PHP, a named argument such as `show(x: 'c')` is not read at its position, and a declared
 `escape_sequence` is skipped. A grammar whose string node holds named delimiter children, such as a start and an end quote,
-declares them in `call_literal_delimiters`; no bundled pack does yet.
+declares them in `call_literal_delimiters`, as `django_basic`, `flask_basic` and `fastapi_basic`
+declare Python's `string_start` and `string_end`.
 
 A declaration rule's id may come from an argument too, with an optional `normalize` and no other
-key. In the Periplus repository, [`tests/test_argument_ends.py`](../tests/test_argument_ends.py) plants this rule, which gives one node per
+key. In the Periplus repository, [`tests/test_demo_laravel_sites.py`](../tests/test_demo_laravel_sites.py) plants this rule, which gives one node per
 `Route::get` or `Route::post` call, named by its URI:
 
 ```

@@ -174,7 +174,8 @@ files:
       path_values: *template_path
       sections: *template_sections
     # A .js file below a templates folder, which TemplateResponse() renders as any other template.
-    fastapi_js_template:
+    # Named js_text, the name drupal_js_basic gives a script read as text.
+    js_text:
       endings: [js]
       reader: text
       path_values: *template_path

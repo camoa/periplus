@@ -864,7 +864,8 @@ files:
 ```
 
 Each section adds one rule file and its source files. `periplus validate acme` reports no
-problem, and `periplus map` lists nothing under `skipped`.
+problem, and `periplus map` lists under `skipped` only the two rows for `kit saw(...)` that
+[Items that hold the separator](#items-that-hold-the-separator) describes.
 
 A tree declaration rule's `name_child` may be a list, a path of one step or more walked from the
 matched node. Each step is the child in that field, or else the first named child of that node
@@ -1636,8 +1637,9 @@ starts on. A blank line, a comment after code on its line, and a comment the pat
 each end the run. Without `comment_run`, the docblock is one comment. Every reader of a docblock
 reads the run: annotation rules, `match.each`, and a docblock source with `each` or `split`.
 
-Go's doc comments are `//` lines, and `go_basic` declares no comment, run or annotation syntax.
-This rutter extends `go_basic` and adds the three keys to the same grammar
+Go's doc comments are `//` lines. `go_basic` declares `comment` and a `comment_run` of `'^//'`,
+but no annotation syntax. This rutter extends `go_basic` and adds the `annotation` block to the
+same grammar
 ([Adding grammar keys to a rutter you extend](rutter-author-guide.md#adding-grammar-keys-to-a-rutter-you-extend)):
 
 <!-- example go-annotations: .periplus/settings.yml -->
@@ -1661,8 +1663,6 @@ grammar:
   language: go
   grammar_version: "0.25.0"
 identity:
-  comment: comment
-  comment_run: '^//'
   annotation:
     line_prefix: '[ \t]*//[ \t]*'
     sigil: '@'
@@ -1711,7 +1711,7 @@ func Show() {}
 and `routes.route::order` at line 7. Another
 syntax is other marks: `/// [Route(Path: '/x'; Name: 'y')]` reads with `sigil: '['`,
 `quote: "'"`, `key_value: ':'`, `entry_separator: ';'`, a `line_prefix` of `'[ \t]*///[ \t]*'`
-and a `comment_run` of `'^///'`.
+and, in a rutter whose grammar sets no `comment_run`, a `comment_run` of `'^///'`.
 
 Refusals at load, each leaving the rule not executed with exit 26 when the map runs:
 

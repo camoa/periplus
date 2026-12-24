@@ -7,7 +7,9 @@ Each entry below gives the rutter, its version, what it maps and the rutters it 
 A rutter is one of three kinds:
 
 - **Ships with the package.** It loads by its pin alone. These are the tables down to Bad code.
-  Each language rutter's entry says whether it reads a parse tree or text.
+  Each language rutter's entry says whether it reads a parse tree or text. A rutter that reads a
+  parse tree pins a grammar, which `periplus map` installs when it is missing, as
+  [Settings and exit codes](settings-and-exit-codes.md#grammars) says.
 - **An example in the repository.** It is not in the package. You copy it into a project, as
   [Example rutters](#example-rutters) says. `python_text`, a smaller Python rutter that reads
   text, is one of these.
@@ -515,7 +517,7 @@ run `periplus validate NAME`:
 $ periplus validate mine
 ...
 Problems:
-  19  the edge kind calls is declared with different ends, groups, realizes, cause or description in php_basic/edges/edge_kinds.yaml, after mine/types/kinds.yaml
+  19  the edge kind calls is declared with different ends, groups, realizes, cause or description in mine/types/kinds.yaml, after php_basic/edges/edge_kinds.yaml
 ```
 
 Since the bundled rutters load together, such a clash comes from a rutter of your own, in

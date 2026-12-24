@@ -946,7 +946,10 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         metavar="N",
-        help="most start nodes the words pick, at most two of one type (default: 12)",
+        help=(
+            "most start nodes the words pick (default: 12); among starts of one score, two of a "
+            "type come before more of it"
+        ),
     )
     cut.add_argument(
         "--support",

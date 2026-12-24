@@ -89,14 +89,15 @@ Welcome
 =======
 ```
 
-In a project with no settings, `periplus init` prints:
+In a project with no settings, `periplus init` prints, among its lines:
 
 ```text
   detected  rst_pages@0.1.0 via conf.py
   folder    pages = source, written to the settings; the default ./docs/** does not exist
 ```
 
-It pins `rst_pages@0.1.0` and writes `pages: source` under `folders`. Then `periplus validate
+It pins `rst_pages@0.1.0`, beside `python_basic@0.1.1`, which `conf.py` also matches, and writes
+`pages: source` under `folders`. Then `periplus validate
 rst_pages` reports no problem, and `periplus map` writes the node `rst.page::source/index`. In a
 project that already has settings, add the pin to `packs` by hand.
 
