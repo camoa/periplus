@@ -1,0 +1,183 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Controls and control sections, the settings a widget, a dynamic tag, a document or an element
+# shows in the Elementor panel. add_control('id', ...) and add_responsive_control('id', ...) with
+# the id as a text literal, add_group_control(X::get_type(), ['name' => 'id', ...]) with the
+# name key first, and start_controls_section('id', ...), each called in a method, give an
+# elementor.control or elementor.control_section node named by the class around the call and the
+# id, as SiteExtras\Widgets\Card_Widget::heading, with an elementor_adds_control or
+# elementor_adds_section edge from the method. A call on $this is declared; a call on another
+# object, as $element in a hook callback or $document, is inferred, and one on $wp_customize,
+# WordPress's customizer, is left out. Read as text, each control between a start_controls_section
+# and the end_controls_section that closes it gives an elementor_control_in_section edge to that
+# section, under the namespace the file's namespace statement names.
+
+node_types:
+- name: elementor.control
+  description: "a control of the Elementor panel, named by the class whose code adds it and the control's id"
+  id_namespace: elementor.control
+- name: elementor.control_section
+  description: "a section of controls in the Elementor panel, named by the class whose code opens it and the section's id"
+  id_namespace: elementor.control_section
+
+edge_kinds:
+- kind: elementor_adds_control
+  cause: from
+  description: "the method adds that control to the panel"
+  from: php.method
+  to: elementor.control
+- kind: elementor_adds_section
+  cause: from
+  description: "the method opens that section of controls in the panel"
+  from: php.method
+  to: elementor.control_section
+- kind: elementor_control_in_section
+  groups: true
+  description: "the control sits in that section, added between its start_controls_section and end_controls_section"
+  from: elementor.control
+  to: elementor.control_section
+
+rules:
+- rule: control
+  reads: file
+  in: [source]
+  match: &control
+    declaration: member_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - {name_matches: {child: name, pattern: 'add_(?:responsive_)?control'}}
+    - &on_this {name_matches: {child: object, pattern: '\$this'}}
+    - &in_method {within: [method_declaration]}
+  id: &control_id {from: declared_name, pattern: &literal_id '(?s)^\(\s*''(?<cid>[^''\\]+)''\s*,.*$', template: '{enclosing_type}::{cid}'}
+  emits: [{node: {type: elementor.control}}]
+  confidence: declared
+- rule: control_added
+  reads: file
+  in: [source]
+  match: *control
+  id: *control_id
+  emits: [{edge: {kind: elementor_adds_control, from: enclosing_method, to: this_node}}]
+  confidence: declared
+
+- rule: group_control
+  reads: file
+  in: [source]
+  match: &group_control
+    declaration: member_call_expression
+    name_child: arguments
+    filetype: php
+    where: [{name_matches: {child: name, pattern: 'add_group_control'}}, *on_this, *in_method]
+  id: &group_id {from: declared_name, pattern: &group_pattern '(?s)^\(\s*\\?[A-Za-z_][\w\\]*::get_type\(\s*\)\s*,\s*(?:\[|array\s*\()\s*''name''\s*=>\s*''(?<cid>[^''\\]+)''.*$', template: '{enclosing_type}::{cid}'}
+  emits: [{node: {type: elementor.control}}]
+  confidence: declared
+- rule: group_control_added
+  reads: file
+  in: [source]
+  match: *group_control
+  id: *group_id
+  emits: [{edge: {kind: elementor_adds_control, from: enclosing_method, to: this_node}}]
+  confidence: declared
+
+- rule: section
+  reads: file
+  in: [source]
+  match: &section
+    declaration: member_call_expression
+    name_child: arguments
+    filetype: php
+    where: [{name_matches: {child: name, pattern: 'start_controls_section'}}, *on_this, *in_method]
+  id: &section_id {from: declared_name, pattern: *literal_id, template: '{enclosing_type}::{cid}'}
+  emits: [{node: {type: elementor.control_section}}]
+  confidence: declared
+- rule: section_added
+  reads: file
+  in: [source]
+  match: *section
+  id: *section_id
+  emits: [{edge: {kind: elementor_adds_section, from: enclosing_method, to: this_node}}]
+  confidence: declared
+
+# The same calls on another object, as $element->add_control() in a callback on an elementor/element
+# hook: the receiver's name is the only test that it is Elementor's.
+- rule: control_on_object
+  reads: file
+  in: [source]
+  match: &control_on_object
+    declaration: member_call_expression
+    name_child: arguments
+    filetype: php
+    where:
+    - {name_matches: {child: name, pattern: 'add_(?:responsive_)?control'}}
+    - &on_object {name_matches: {child: object, pattern: '\$(?!this$|wp_customize$)\w+'}}
+    - *in_method
+  id: *control_id
+  emits: [{node: {type: elementor.control}}]
+  confidence: inferred
+- rule: control_on_object_added
+  reads: file
+  in: [source]
+  match: *control_on_object
+  id: *control_id
+  emits: [{edge: {kind: elementor_adds_control, from: enclosing_method, to: this_node}}]
+  confidence: inferred
+
+- rule: group_control_on_object
+  reads: file
+  in: [source]
+  match: &group_control_on_object
+    declaration: member_call_expression
+    name_child: arguments
+    filetype: php
+    where: [{name_matches: {child: name, pattern: 'add_group_control'}}, *on_object, *in_method]
+  id: *group_id
+  emits: [{node: {type: elementor.control}}]
+  confidence: inferred
+- rule: group_control_on_object_added
+  reads: file
+  in: [source]
+  match: *group_control_on_object
+  id: *group_id
+  emits: [{edge: {kind: elementor_adds_control, from: enclosing_method, to: this_node}}]
+  confidence: inferred
+
+- rule: section_on_object
+  reads: file
+  in: [source]
+  match: &section_on_object
+    declaration: member_call_expression
+    name_child: arguments
+    filetype: php
+    where: [{name_matches: {child: name, pattern: 'start_controls_section'}}, *on_object, *in_method]
+  id: *section_id
+  emits: [{node: {type: elementor.control_section}}]
+  confidence: inferred
+- rule: section_on_object_added
+  reads: file
+  in: [source]
+  match: *section_on_object
+  id: *section_id
+  emits: [{edge: {kind: elementor_adds_section, from: enclosing_method, to: this_node}}]
+  confidence: inferred
+
+# Read as text: the section a control sits in.
+- rule: control_in_section
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '->\s*add_(?:responsive_)?control\s*\(\s*''(?<cid>[^''\\]+)''\s*,'}
+  values: &section_values
+    section: {from: {enclosing: elementor_section, capture: section}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    cls: {from: {enclosing: wp_class, capture: cls}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    php_ns: {from: {enclosing: wp_namespace, capture: php_ns}}
+    full_cls: {template: '{php_ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{full_cls}::{cid}'}
+  emits: [{edge: {kind: elementor_control_in_section, from: this_node, to: {template: '{full_cls}::{section}', types: [elementor.control_section], on_miss: unresolved}}}]
+  confidence: declared
+- rule: group_control_in_section
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '->\s*add_group_control\s*\(\s*\\?[A-Za-z_][\w\\]*::get_type\(\s*\)\s*,\s*(?:\[|array\s*\()\s*''name''\s*=>\s*''(?<cid>[^''\\]+)'''}
+  values: *section_values
+  id: {template: '{full_cls}::{cid}'}
+  emits: [{edge: {kind: elementor_control_in_section, from: this_node, to: {template: '{full_cls}::{section}', types: [elementor.control_section], on_miss: unresolved}}}]
+  confidence: declared

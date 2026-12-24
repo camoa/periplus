@@ -112,6 +112,7 @@ contributed code included. A project that pins both sets `source` under `folders
 | Rutter | Depth | What it maps | Depends on |
 |---|---|---|---|
 | `wordpress_basic@0.1.0` | starting point | A site's own plugins and themes, never WordPress core or a plugin or theme installed from elsewhere. The hooks the site's code fires, and the function, method, closure or run-time callback each `add_action` and `add_filter` adds to a hook. Post types, taxonomies, shortcodes, admin pages, REST routes with their methods and callbacks, AJAX actions, cron hooks, options, script and style handles with their dependencies, and `wp-config.php` constants with the code that reads them by `defined()` or `constant()`. Block types from `block.json` with their scripts, styles and render file, and `register_block_type` by name or by folder. Plugin headers and theme `style.css` headers. Each theme file by its place in the template hierarchy, custom page templates, block templates and template parts, and the templates each file loads with `get_template_part`, `get_header`, `get_footer`, `get_sidebar`, `locate_template`, `load_template` or an include. The blocks, template parts and patterns in block markup, `theme.json` presets, per-block settings and styles, custom templates and template parts, and ACF Local JSON field groups and fields with the code that reads them. A call to core, a hook core fires, and a core class, constant, post type, taxonomy, script, style, option or block type end at a boundary node named after it. Reads a parse tree, and text for the rest. | `php_basic` |
+| `elementor_basic@0.1.0` | add-on | The Elementor extensions in a site's own plugins and themes: widgets by their `get_name()`, with their title, class, categories and the script and style handles they need, dynamic tags, custom controls, Elementor Pro form actions, widget categories, the controls and control sections a class adds, and what a method registers with `register()` or `register_widget_type()`. Saved templates and kit documents as JSON, each joined to the widgets its `widgetType` keys name. Elementor's own classes, hooks, script and style handles, widgets and widget categories end at boundary nodes. Reads text, and a parse tree for the calls. | `wordpress_basic`, `php_basic` |
 
 To map a WordPress site, run Periplus at the folder that holds `wp-config.php` or `wp-content`.
 `periplus init` pins `wordpress_basic@0.1.0` when `wp-config.php` names `ABSPATH` or
@@ -133,6 +134,24 @@ The rules follow the API WordPress core exposes and have not been run against a 
 plugins and themes yet. `wordpress_basic` narrows `php_basic`'s `source` to the own plugins and
 themes; beside `laravel_basic`, which reads PHP in every folder, the two values add up, so set
 `source` under `folders`.
+
+`periplus init` pins `elementor_basic@0.1.0` beside `wordpress_basic` when a plugin's main file has
+a `Requires Plugins: elementor` header or extends `\Elementor\Widget_Base`, a file in a plugin's
+`widgets` folder extends `Widget_Base`, or a theme's `functions.php` names an `elementor/` hook. It
+needs no settings of its own and reads the plugins and themes `wp_own_plugins` and
+`wp_own_themes` name:
+
+```yaml
+periplus_version: 0
+packs:
+  - wordpress_basic@0.1.0
+  - elementor_basic@0.1.0
+folders:
+  wp_own_plugins: [acme-widgets]
+  wp_own_themes: [acme-theme]
+```
+
+Elementor itself is the boundary and is not read; leave its folder out of `wp_own_plugins`.
 
 ## Symfony
 

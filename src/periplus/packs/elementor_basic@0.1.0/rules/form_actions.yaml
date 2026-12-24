@@ -1,0 +1,29 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Elementor Pro form actions. A class written to extend Action_Base, bare or as
+# \ElementorPro\Modules\Forms\Classes\Action_Base, whose first get_name() after its class line
+# returns one text literal is an elementor.form_action node named by that text, at its line, with
+# its get_label() text as elementor_title and an elementor_action_class edge to the class. A
+# callback on elementor_pro/forms/actions/register registers it (rules/registers.yaml). Elementor
+# Pro is not read, so its base class and hook end at an unknown boundary.
+
+rules:
+- rule: form_action
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bclass\s+(?<cls>[A-Za-z_\x80-\xff][\w\x80-\xff]*)\s+extends\s+(?:\\?ElementorPro\\Modules\\Forms\\Classes\\)?Action_Base\b[^{;]*?(?=\{(?:(?!\bclass\s)[\s\S])*?\bfunction\s+get_name\s*\(\s*\)[^{;]*\{\s*return\s+''(?<name>[^''\\]+)''\s*;)(?:(?=\{(?:(?!\bclass\s)[\s\S])*?\bfunction\s+get_label\s*\(\s*\)[^{;]*\{\s*return\s+(?:(?:esc_html__|esc_attr__|__)\s*\(\s*)?''(?<title>[^''\\]+)''))?'}
+  line: {capture: name}
+  id: {template: '{name}'}
+  emits: [{node: {type: elementor.form_action}}, {attribute: {name: elementor_title, template: '{title}'}}]
+  confidence: declared
+
+- rule: form_action_class
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bclass\s+(?<cls>[A-Za-z_\x80-\xff][\w\x80-\xff]*)\s+extends\s+(?:\\?ElementorPro\\Modules\\Forms\\Classes\\)?Action_Base\b[^{;]*?(?=\{(?:(?!\bclass\s)[\s\S])*?\bfunction\s+get_name\s*\(\s*\)[^{;]*\{\s*return\s+''(?<name>[^''\\]+)''\s*;)'}
+  values:
+    php_ns: {from: {enclosing: wp_namespace, capture: php_ns}}
+    full_cls: {template: '{php_ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{name}'}
+  emits: [{edge: {kind: elementor_action_class, from: this_node, to: {template: '{full_cls}', types: [php.class], on_miss: unresolved}}}]
+  confidence: declared

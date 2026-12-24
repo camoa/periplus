@@ -1,0 +1,58 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The things a site's Elementor code declares, each named by the text its class's get_name() or
+# get_type() returns, and the class types the boundary list in pack.yaml gives a class that
+# extends an Elementor base.
+
+node_types:
+- name: elementor.widget
+  description: "an Elementor widget, named by the text its class's get_name() returns, as site-card; Elementor's own widgets are boundary nodes"
+  id_namespace: elementor.widget
+- name: elementor.dynamic_tag
+  description: "an Elementor dynamic tag, named by the text its class's get_name() returns"
+  id_namespace: elementor.dynamic_tag
+- name: elementor.control_type
+  description: "a custom Elementor control, named by the text its class's get_type() returns, the type a control's 'type' key names"
+  id_namespace: elementor.control_type
+- name: elementor.form_action
+  description: "an Elementor Pro form action, named by the text its class's get_name() returns"
+  id_namespace: elementor.form_action
+- name: elementor.category
+  description: "a widget category of the Elementor panel, named by its slug, as add_category registers it; Elementor's own are boundary nodes"
+  id_namespace: elementor.category
+- name: elementor.widget_class
+  description: "a class that extends Elementor's Widget_Base, itself or through other classes the map holds"
+  parent: php.class
+- name: elementor.dynamic_tag_class
+  description: "a class that extends Elementor's Tag or Data_Tag, itself or through other classes the map holds"
+  parent: php.class
+- name: elementor.control_class
+  description: "a class that extends one of Elementor's control bases, itself or through other classes the map holds"
+  parent: php.class
+
+edge_kinds:
+- kind: elementor_widget_class
+  realizes: to
+  description: "that class carries out the widget, as its get_name() names it"
+  from: elementor.widget
+  to: php.class
+- kind: elementor_tag_class
+  realizes: to
+  description: "that class carries out the dynamic tag, as its get_name() names it"
+  from: elementor.dynamic_tag
+  to: php.class
+- kind: elementor_control_type_class
+  realizes: to
+  description: "that class carries out the custom control, as its get_type() names it"
+  from: elementor.control_type
+  to: php.class
+- kind: elementor_action_class
+  realizes: to
+  description: "that class carries out the form action, as its get_name() names it"
+  from: elementor.form_action
+  to: php.class
+
+attributes:
+- name: elementor_title
+  on: [elementor.widget, elementor.dynamic_tag, elementor.form_action, elementor.template]
+  description: "the title Elementor shows for it: the text get_title() or get_label() returns, or a template export's title key"

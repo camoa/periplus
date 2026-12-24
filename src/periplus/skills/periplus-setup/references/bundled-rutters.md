@@ -41,6 +41,7 @@ Pin one of these beside `drupal_basic` when the site uses the contributed module
 | `laravel_basic` | start | Laravel routes, controllers, models, migrations, Blade views and configuration | `php_basic` |
 | `symfony_basic` | start | Symfony routes, controllers, services, event subscribers, console commands, Doctrine entities, permissions and Twig templates | `php_basic`, `yaml_basic`, `twig_basic` |
 | `wordpress_basic` | start | A site's own plugins and themes: hooks and their callbacks, post types, taxonomies, shortcodes, REST routes and more; needs `wp_own_plugins` or `wp_own_themes` under `folders` | `php_basic` |
+| `elementor_basic` | add-on | Elementor widgets, dynamic tags, controls, form actions and categories in a site's own plugins and themes, and the widgets saved templates use; pin beside `wordpress_basic` | `wordpress_basic`, `php_basic` |
 | `django_basic` | start | Django URL patterns and their views, models and fields, admin, forms, signals, commands, settings and templates | `python_basic` |
 | `flask_basic` | start | Flask applications, blueprints, routes and their view functions, hooks, error handlers and templates | `python_basic` |
 | `fastapi_basic` | start | FastAPI applications, routers, path operations, dependencies, models and templates | `python_basic` |

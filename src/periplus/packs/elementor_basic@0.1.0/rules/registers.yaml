@@ -1,0 +1,118 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What a function or method hands to an Elementor manager. A new X() written as an argument of
+# ->register_widget_type(...), the widgets manager's method before Elementor 3.5, gives an
+# elementor_registers edge from the function or method around the call to the class X, resolved
+# through the file's use statements, declared. One written in ->register(...), the method every
+# Elementor manager has since 3.5, gives the same edge, inferred: any object's register() counts.
+# new $class() in a method gives an elementor_registers_runtime edge to the call site php_basic marks
+# resolution runtime. A map rule
+# then joins each edge to a class to the widget, dynamic tag, control or form action that class
+# carries out, at the line of the call. A callback on elementor/elements/categories_registered
+# that calls add_category gives the edge to the category (rules/categories.yaml).
+
+edge_kinds:
+- kind: elementor_registers
+  cause: from
+  description: "the function or method registers that class, widget, dynamic tag, control, form action or widget category with Elementor"
+  from: [php.function, php.method]
+  to: [php.class_like, elementor.widget, elementor.dynamic_tag, elementor.control_type, elementor.form_action, elementor.category]
+- kind: elementor_registers_runtime
+  cause: from
+  description: "the method hands Elementor's register() an object of a class it names at run time, new $class()"
+  from: php.method
+  to: php.call_site
+
+rules:
+- rule: registers_widget_type
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [name]
+    filetype: php
+    where: [{name_matches: {child: name, pattern: '\w+'}}, &old_register {within: [{type: member_call_expression, field: arguments, with: {field: name, text: 'register_widget_type'}}]}]
+    skip_names: [self, static, parent]
+  emits: [{edge: {kind: elementor_registers, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: registers_qualified_widget_type
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    where: [{name_matches: {child: qualified_name, pattern: '.+'}}, *old_register]
+  emits: [{edge: {kind: elementor_registers, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: registers
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [name]
+    filetype: php
+    where: [{name_matches: {child: name, pattern: '\w+'}}, &register {within: [{type: member_call_expression, field: arguments, with: {field: name, text: 'register'}}]}]
+    skip_names: [self, static, parent]
+  emits: [{edge: {kind: elementor_registers, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: registers_qualified
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    where: [{name_matches: {child: qualified_name, pattern: '.+'}}, *register]
+  emits: [{edge: {kind: elementor_registers, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: inferred
+
+# new $class_name(): the class is decided at run time. The id is that of the call site php_basic
+# declares there, marked resolution runtime.
+- rule: registers_runtime
+  reads: file
+  in: [source]
+  match:
+    declaration: object_creation_expression
+    name_child: [variable_name]
+    filetype: php
+    where: [{within: [{type: member_call_expression, field: arguments, with: {field: name, text: 'register(?:_widget_type)?'}}]}]
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: '{enclosing_type}::{enclosing_method}::new {declared_name}'}
+  emits: [{edge: {kind: elementor_registers_runtime, from: enclosing_method, to: this_node}}]
+  confidence: inferred
+
+# The class registered, joined to the thing it carries out.
+- rule: registers_widget
+  reads: map
+  match:
+    node_type: php.callable
+    follow: [{edge: elementor_registers}, {place: edge}, {incoming_edge: elementor_widget_class}]
+  emits: [{edge: {kind: elementor_registers, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: registers_dynamic_tag
+  reads: map
+  match:
+    node_type: php.callable
+    follow: [{edge: elementor_registers}, {place: edge}, {incoming_edge: elementor_tag_class}]
+  emits: [{edge: {kind: elementor_registers, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: registers_control_type
+  reads: map
+  match:
+    node_type: php.callable
+    follow: [{edge: elementor_registers}, {place: edge}, {incoming_edge: elementor_control_type_class}]
+  emits: [{edge: {kind: elementor_registers, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: registers_form_action
+  reads: map
+  match:
+    node_type: php.callable
+    follow: [{edge: elementor_registers}, {place: edge}, {incoming_edge: elementor_action_class}]
+  emits: [{edge: {kind: elementor_registers, from: this_node, to: matched_node}}]
+  confidence: inferred

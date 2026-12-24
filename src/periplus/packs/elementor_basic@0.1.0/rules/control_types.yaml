@@ -1,0 +1,28 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Custom controls. A class written to extend Base_Control, Base_Data_Control, Base_UI_Control,
+# Control_Base_Multiple or Control_Base_Units, bare or under \Elementor\, whose first get_type()
+# after its class line returns one text literal is an elementor.control_type node named by that
+# text, at its line, with an elementor_control_type_class edge to the class. A callback on
+# elementor/controls/register registers it (rules/registers.yaml).
+
+rules:
+- rule: control_type
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bclass\s+(?<cls>[A-Za-z_\x80-\xff][\w\x80-\xff]*)\s+extends\s+(?:\\?Elementor\\)?(?:Base_Control|Base_Data_Control|Base_UI_Control|Control_Base_Multiple|Control_Base_Units)\b[^{;]*?(?=\{(?:(?!\bclass\s)[\s\S])*?\bfunction\s+get_type\s*\(\s*\)[^{;]*\{\s*return\s+''(?<name>[^''\\]+)''\s*;)'}
+  line: {capture: name}
+  id: {template: '{name}'}
+  emits: [{node: {type: elementor.control_type}}]
+  confidence: declared
+
+- rule: control_type_class
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bclass\s+(?<cls>[A-Za-z_\x80-\xff][\w\x80-\xff]*)\s+extends\s+(?:\\?Elementor\\)?(?:Base_Control|Base_Data_Control|Base_UI_Control|Control_Base_Multiple|Control_Base_Units)\b[^{;]*?(?=\{(?:(?!\bclass\s)[\s\S])*?\bfunction\s+get_type\s*\(\s*\)[^{;]*\{\s*return\s+''(?<name>[^''\\]+)''\s*;)'}
+  values:
+    php_ns: {from: {enclosing: wp_namespace, capture: php_ns}}
+    full_cls: {template: '{php_ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{name}'}
+  emits: [{edge: {kind: elementor_control_type_class, from: this_node, to: {template: '{full_cls}', types: [php.class], on_miss: unresolved}}}]
+  confidence: declared

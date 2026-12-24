@@ -1,0 +1,149 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Widgets. A class written to extend Widget_Base or \Elementor\Widget_Base whose first get_name()
+# after its class line returns one text literal is an elementor.widget node named by that text,
+# at the line of the text, with an elementor_widget_class edge to the class, under the namespace the
+# file's namespace statement names. Inside the class, read as text: get_title()'s text, bare or
+# in __(), esc_html__() or esc_attr__(), as elementor_title; each quoted slug of the list
+# get_categories() returns as an elementor_in_category edge; each quoted handle of the lists
+# get_script_depends() and get_style_depends() return as an elementor_script_depends or
+# elementor_style_depends edge, to the wp.script or wp.style node wordpress_basic maps, else to
+# a handle Elementor or core registers, else to an unresolved one.
+
+node_types:
+- name: elementor.name_ref
+  description: "the text a class's get_name() returns, kept for the map rule that makes the widget of a class that reaches Widget_Base through other classes"
+  internal: true
+  id_namespace: elementor.name_ref
+
+edge_kinds:
+- kind: elementor_returns_name
+  cause: none
+  description: "the get_name() method returns that text, kept for the map rule that makes a widget"
+  from: php.method
+  to: elementor.name_ref
+- kind: elementor_in_category
+  groups: true
+  description: "the widget shows in that category of the Elementor panel, as its get_categories() lists it"
+  from: elementor.widget
+  to: elementor.category
+- kind: elementor_script_depends
+  cause: from
+  description: "the widget needs that script on a page that shows it, as its get_script_depends() lists it"
+  from: elementor.widget
+  to: wp.script
+- kind: elementor_style_depends
+  cause: from
+  description: "the widget needs that stylesheet on a page that shows it, as its get_style_depends() lists it"
+  from: elementor.widget
+  to: wp.style
+
+rules:
+- rule: widget
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bclass\s+(?<cls>[A-Za-z_\x80-\xff][\w\x80-\xff]*)\s+extends\s+\\?(?:Elementor\\)?Widget_Base\b[^{;]*?(?=\{(?:(?!\bclass\s)[\s\S])*?\bfunction\s+get_name\s*\(\s*\)[^{;]*\{\s*return\s+''(?<name>[^''\\]+)''\s*;)(?:(?=\{(?:(?!\bclass\s)[\s\S])*?\bfunction\s+get_title\s*\(\s*\)[^{;]*\{\s*return\s+(?:(?:esc_html__|esc_attr__|__)\s*\(\s*)?''(?<title>[^''\\]+)''))?'}
+  line: {capture: name}
+  id: {template: '{name}'}
+  emits: [{node: {type: elementor.widget}}, {attribute: {name: elementor_title, template: '{title}'}}]
+  confidence: declared
+
+- rule: widget_class
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bclass\s+(?<cls>[A-Za-z_\x80-\xff][\w\x80-\xff]*)\s+extends\s+\\?(?:Elementor\\)?Widget_Base\b[^{;]*?(?=\{(?:(?!\bclass\s)[\s\S])*?\bfunction\s+get_name\s*\(\s*\)[^{;]*\{\s*return\s+''(?<name>[^''\\]+)''\s*;)'}
+  values:
+    php_ns: {from: {enclosing: wp_namespace, capture: php_ns}}
+    full_cls: {template: '{php_ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{name}'}
+  emits: [{edge: {kind: elementor_widget_class, from: this_node, to: {template: '{full_cls}', types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+# The lists, each read as quoted texts in array( ... ) or [ ... ], inside the widget's class.
+- rule: widget_category
+  reads: file
+  in: [source]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '\bfunction\s+get_categories\s*\(\s*\)[^{;]*\{\s*return\s+(?:array\s*\(|\[)\s*(?<items>''[^''\\]+''(?:\s*,\s*''[^''\\]+'')*)\s*,?\s*[)\]]'
+    split: {group: items, on: '\s*,\s*', item: '''(?<slug>[^''\\]+)'''}
+  values: &widget_name
+    widget: {from: {enclosing: elementor_widget, capture: name}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{widget}'}
+  emits: [{edge: {kind: elementor_in_category, from: this_node, to: {template: '{slug}', types: [elementor.category], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: widget_script
+  reads: file
+  in: [source]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '\bfunction\s+get_script_depends\s*\(\s*\)[^{;]*\{\s*return\s+(?:array\s*\(|\[)\s*(?<items>''[^''\\]+''(?:\s*,\s*''[^''\\]+'')*)\s*,?\s*[)\]]'
+    split: {group: items, on: '\s*,\s*', item: '''(?<handle>[^''\\]+)'''}
+  values: *widget_name
+  id: {template: '{widget}'}
+  emits: [{edge: {kind: elementor_script_depends, from: this_node, to: {template: '{handle}', types: [wp.script], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: widget_style
+  reads: file
+  in: [source]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '\bfunction\s+get_style_depends\s*\(\s*\)[^{;]*\{\s*return\s+(?:array\s*\(|\[)\s*(?<items>''[^''\\]+''(?:\s*,\s*''[^''\\]+'')*)\s*,?\s*[)\]]'
+    split: {group: items, on: '\s*,\s*', item: '''(?<handle>[^''\\]+)'''}
+  values: *widget_name
+  id: {template: '{widget}'}
+  emits: [{edge: {kind: elementor_style_depends, from: this_node, to: {template: '{handle}', types: [wp.style], on_miss: unresolved}}}]
+  confidence: declared
+
+# A class that reaches Widget_Base through classes of the site's own, or names it under another
+# name: each get_name() whose first return is one single-quoted text gets an internal node named
+# by that text, with an elementor_returns_name edge from the method. A map rule makes the widget,
+# inferred, at the class line, when php_basic's inherits edges climb from the class to
+# \Elementor\Widget_Base and the rules above found no widget for the class. Such a widget gets its
+# class edge and no title, category or handle.
+- rule: widget_name_ref
+  reads: file
+  in: [source]
+  match: &name_ref
+    declaration: method_declaration
+    name_child: [body, return_statement, string, string_content]
+    filetype: php
+    where: [{name_matches: {child: name, pattern: 'get_name'}}]
+  id: {from: declared_name}
+  emits: [{node: {type: elementor.name_ref}}]
+  confidence: declared
+
+- rule: widget_name_returned
+  reads: file
+  in: [source]
+  match: *name_ref
+  id: {from: declared_name}
+  emits: [{edge: {kind: elementor_returns_name, from: {declared: php.method}, to: this_node}}]
+  confidence: declared
+
+- rule: inherited_widget
+  reads: map
+  match: &inherited
+    node_type: php.class
+    where: [{id_matches: '^php\.type::(?<cls>.+)$'}]
+    unless: [[{incoming_edge: elementor_widget_class}]]
+    follow:
+    - ancestors: [inherits]
+    - id_matches: '^php\.type::Elementor\\Widget_Base$'
+    - node: 'php.method::{cls}::get_name'
+    - edge: elementor_returns_name
+    - id_matches: '^elementor\.name_ref::(?<name>.+)$'
+  id: {template: '{name}'}
+  emits: [{node: {type: elementor.widget}}]
+  confidence: inferred
+
+- rule: inherited_widget_class
+  reads: map
+  match: *inherited
+  emits: [{edge: {kind: elementor_widget_class, from: {template: '{name}', types: [elementor.widget]}, to: this_node}}]
+  confidence: inferred

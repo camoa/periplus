@@ -1,0 +1,47 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Saved Elementor templates and the documents of a kit export. Each .json file of an own plugin or
+# theme that holds an "elType" key is an elementor.template node named by its path from the project
+# folder less .json, at its first line. A template export, whose top level ends with its version,
+# title and type keys in that order, gives the title as elementor_title and the type, as page or
+# section, as elementor_template_type. Each "widgetType" key, at any depth, gives an
+# elementor_uses_widget edge to the widget of that name: one the site's code declares, else one
+# Elementor declares, else an unresolved one. All of it is read as text; the settings of each
+# element are not read.
+
+node_types:
+- name: elementor.template
+  description: "a saved Elementor template or kit document, a .json file of elements, named by its path from the project folder less .json"
+  id_namespace: elementor.template
+
+edge_kinds:
+- kind: elementor_uses_widget
+  cause: from
+  description: "the template places that widget, as a widgetType key of its elements names it"
+  from: elementor.template
+  to: elementor.widget
+
+attributes:
+- name: elementor_template_type
+  on: [elementor.template]
+  description: "the type key of a template export, as page, section or header"
+
+rules:
+- rule: template
+  reads: file
+  in: [wp_plugin_tree, wp_theme_tree]
+  match: {file: '*', filetype: typescript_asset, text: '\A\s*\{(?=[\s\S]*?"elType"[ \t]*:[ \t]*")(?:(?=[\s\S]*"version"[ \t]*:[ \t]*"[^"\\]*"\s*,\s*"title"[ \t]*:[ \t]*"(?<title>(?:[^"\\]|\\.)*)"\s*,\s*"type"[ \t]*:[ \t]*"(?<ttype>[^"\\]+)"))?'}
+  id: {template: '{elementor_json_file}'}
+  emits:
+  - node: {type: elementor.template}
+  - attribute: {name: elementor_title, template: '{title}'}
+  - attribute: {name: elementor_template_type, template: '{ttype}'}
+  confidence: declared
+
+- rule: template_widget
+  reads: file
+  in: [wp_plugin_tree, wp_theme_tree]
+  match: {file: '*', filetype: typescript_asset, text: '"widgetType"[ \t]*:[ \t]*"(?<widget>[^"\\]+)"'}
+  id: {template: '{elementor_json_file}'}
+  emits: [{edge: {kind: elementor_uses_widget, from: this_node, to: {template: '{widget}', types: [elementor.widget], on_miss: unresolved}}}]
+  confidence: declared

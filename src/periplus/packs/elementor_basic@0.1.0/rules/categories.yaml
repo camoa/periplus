@@ -1,0 +1,30 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Widget categories. ->add_category('slug', [...]) with the slug as a text literal, the call a
+# callback on elementor/elements/categories_registered makes on the elements manager, is an
+# elementor.category node at the call, with an elementor_registers edge from the function or
+# method around it (rules/registers.yaml). A slug built at run time goes under skipped.
+
+rules:
+- rule: category
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: [{name_matches: 'add_category'}, &literal_first {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:''[^''\\]+''|"[^"\\$]+")\s*,.*'}}]
+  id: {from: {argument: 0}}
+  emits: [{node: {type: elementor.category}}]
+  confidence: declared
+
+- rule: category_registered
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where: [{name_matches: 'add_category'}, *literal_first]
+  emits: [{edge: {kind: elementor_registers, from: enclosing_declaration, to: {from: {argument: 0}, types: [elementor.category]}}}]
+  confidence: declared
