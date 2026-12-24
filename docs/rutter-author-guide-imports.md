@@ -52,6 +52,69 @@ under `skipped`: no resolution step holds for its `name_child`. `Missing\thing()
 edge and fail on the other, only the edge they hold on is made. The reference counts a fire, and no
 row under `skipped` names the other edge.
 
+## Named import tables
+
+All imports entries bind into one table per namespace block, the default table. Some languages
+keep separate tables for different kinds of imports. PHP keeps one for classes, one for functions
+and one for constants, so `use Lib\Str\Foo;` and `use function Lib\Fn\Foo;` can both stand in one
+file. In one table the last import of `Foo` wins, and `new Foo()` lands on the function.
+
+`bind.table: <name>` puts an entry's bindings into a table of that name instead. The name is free.
+A reference rule's to end with `imports_table: <name>` reads that table in place of the default:
+in the grammar's identity resolve for the written name, and in the end's own `resolve` and
+`fallback`. An end without `imports_table` reads the default table only, and so does every other
+rule. A qualified argument, `{argument: N, qualified: true}`, resolves its scope through the
+default table. An end that names a table no imports entry of its file type binds into is refused
+at load with exit 26, as
+`the rule calls_function cannot be executed: an end's imports_table nowhere names no table an
+imports entry of the grammar for php binds into with bind.table`. A template end, as
+`{template: '{n}', ...}`, or an end from a call's argument, has no written name for the identity
+resolve, so its table reaches only its own `resolve` and `fallback`. Such an end with
+`imports_table` and `resolve: [bound_first_segment, {prefix_with: namespace}]` maps through the
+table; with neither step it is refused, exit 26, as `the rule calls_function cannot be executed:
+an end's imports_table names the table resolve and fallback read, and a template or argument end
+without them reads no table`.
+
+Two entries for one declaration bind into two tables. Both belong in the rutter that owns the
+imports for that node type: a later rutter's entries for the same `ast` that differ are a clash.
+This standalone rutter keeps type names in the default table and function imports in the table
+`function`:
+
+```yaml
+imports:
+- ast: namespace_use_declaration
+  group_ast: namespace_use_group
+  clause: namespace_use_clause
+  facts: {alias: alias, use_kind: type}
+  bind:
+    name: [alias, last_segment]
+    prefix_from_group: true
+    strip_prefix: "\\"
+    skip_when_field_set: use_kind
+- ast: namespace_use_declaration
+  group_ast: namespace_use_group
+  clause: namespace_use_clause
+  facts: {alias: alias}
+  bind:
+    table: function
+    name: [alias, last_segment]
+    prefix_from_group: true
+    strip_prefix: "\\"
+rules:
+- rule: calls_function
+  reads: file
+  in: [source]
+  match: {reference: function_call_expression, name_child: function, filetype: php}
+  emits: [{edge: {kind: calls, from: enclosing_declaration,
+    to: {types: [fn_tables.function], on_miss: unresolved, imports_table: function}}}]
+  confidence: declared
+```
+
+With both imports above, `Foo()` lands on `Lib\Fn\Foo` and `new Foo()`, from a rule whose end names
+no table, on `Lib\Str\Foo`. The second entry has no skip, so it binds the class import into
+`function` too. That holds here because the function import comes later and wins. An entry cannot
+yet bind only the clauses where a field is set.
+
 ## A call's argument and its name
 
 `name_matches` in `where`, on a tree declaration or reference rule, passes over with no row or fire

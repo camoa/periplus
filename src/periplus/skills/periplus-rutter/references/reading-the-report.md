@@ -32,6 +32,11 @@ the shape there is one the rule does not cover. Common reasons:
 - `edge <kind>: no value for capture b`: one edge end lacked its value; the rule's other edges
   still emit.
 - `no resolution step holds for capture b`: no `resolve` step gave the name.
+- `the id source enclosing_type is absent: the holder at line N mints no id`: the match's holder
+  lacks an enclosing value of its own, as an anonymous class at the top of a file.
+- `the id source enclosing_method is absent: no member of X holds it`: no member of the holder X
+  that a rule mints holds the match, as a function in a method that is itself a holder; use
+  `{enclosing_type}` there, which is the method's id.
 - `the items before item 1 are read; item 1 is not read, or is read only in part`: a `split` with
   `item` stopped before the end of the list.
 - A map rule that would start from, or reach by a `node` step, a node only a map rule made. The

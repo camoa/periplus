@@ -1106,7 +1106,7 @@
         },
         "template": {
           "type": "string",
-          "description": "Assembles captures and sources into the final id, including its namespace prefix. On a text, data or tree rule it may also name {line}, the line the fire sits at, as the record's location shows it; a map rule may not. An id holding a line changes when a line above it is added or removed."
+          "description": "Assembles captures and sources into the final id, including its namespace prefix. On a text, data or tree rule it may also name {line}, the line the fire sits at, as the record's location shows it; a map rule may not. An id holding a line changes when a line above it is added or removed. A declaration rule's template may also name {column}, the 1-based byte column of the place its line is read at, so two nameless declarations on one line get one id each; no other rule may."
         },
         "must_be": {
           "enum": [
@@ -1165,7 +1165,7 @@
       ]
     },
     "idSource": {
-      "description": "A source of a declaration rule's id: any name. declared_name, namespace, qualified_name, enclosing_type and enclosing_method are filled by the engine, a path value of the rule's file type or a settings value by its name, and any other name is the field of the matched node of that name, read as name_child reads it. enclosing_method is the declared name of the member of the enclosing type that holds the match, at which a rule of the pack or of a pack it depends on mints a node. In a from list, {qualified: <field>} reads that field and resolves its text through the file's imports and namespace, as a written name at a reference rule's end is; a text that resolves to nothing is used as written, and the template names it by the field name. The five engine names, then path values and settings values, shadow a node field of the same name, so such a field cannot be named. line is the line the engine gives the fire, so no source is named line. A name that is none of these and no field of the grammar, or a field the grammar rules out on the matched node type, is refused at load. A source absent for a match makes nothing, and the rule's report lists it once per file under skipped. Every other rule kind, and every other place a source is named, takes a listed source only.",
+      "description": "A source of a declaration rule's id: any name. declared_name, namespace, qualified_name, enclosing_type and enclosing_method are filled by the engine, a path value of the rule's file type or a settings value by its name, and any other name is the field of the matched node of that name, read as name_child reads it. enclosing_method is the declared name of the member of the enclosing type that holds the match, at which a rule of the pack or of a pack it depends on mints a node. enclosing_type is the nearest holder's full name, or its id when the holder's rule has no full name or names enclosing_type in its id, as a method or an anonymous class. In a from list, {qualified: <field>} reads that field and resolves its text through the file's imports and namespace, as a written name at a reference rule's end is; a text that resolves to nothing is used as written, and the template names it by the field name. The five engine names, then path values and settings values, shadow a node field of the same name, so such a field cannot be named. line is the line the engine gives the fire, so no source is named line. A name that is none of these and no field of the grammar, or a field the grammar rules out on the matched node type, is refused at load. A source absent for a match makes nothing, and the rule's report lists it once per file under skipped. Every other rule kind, and every other place a source is named, takes a listed source only.",
       "anyOf": [
         {
           "type": "string",
@@ -1536,6 +1536,11 @@
               "type": "string",
               "description": "The separator bound_first_segment splits on and joins with, and prefix_with joins with."
             },
+            "imports_table": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Only on the to end of a reference rule: the import table, named by an imports entry's bind.table, that bound_first_segment reads in place of the default table, in the grammar's identity resolve for the written name and in this end's resolve and fallback. A template end, or an end from a call's argument, has no written name, so there the key needs resolve or fallback, or the rule is refused. Without it the end reads the default table. A name no imports entry of the file type's grammar binds into is refused at load, naming the rule."
+            },
             "on_miss_name": {
               "enum": ["fallback"],
               "description": "fallback: when no candidate is mapped, the end takes on_miss under the fallback name's first candidate id, and the unresolved node searches for the fallback name. The order tried stays: the first name under each candidate type, then the fallback name under each. Without it the mark goes under the first name. Needs on_miss and fallback in the same end; the engine refuses it otherwise, naming the rule. A fallback name equal to the first name leaves one name to mark."
@@ -1668,6 +1673,11 @@
             "skip_when_field_set": {
               "type": "string",
               "description": "A fact: a declaration or clause where the field it names is set binds nothing."
+            },
+            "table": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A name the rutter chooses for the import table this entry binds into. Without it the entry binds into the default table, which the grammar's identity resolve reads. Only a reference rule's end with imports_table of this name reads the table; entries naming one table share it, the last import of a name winning."
             }
           },
           "description": "How a declaration binds names. Without it the declaration binds nothing."

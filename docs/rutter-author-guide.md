@@ -61,6 +61,9 @@ Before you write a workaround, check whether one of these abilities states the s
 - Records with no key of their own, one per line, as table rows that can repeat every cell:
   `{line}` in the id, the line the fire sits at; the id then changes when a line above it moves
   ([The line in the id](rutter-author-guide-abilities.md#a-record-with-no-key-of-its-own-the-line-in-the-id)).
+- Two nameless declarations on one line, as two closures in one array: `{column}` beside
+  `{line}` in a declaration rule's id, the 1-based byte column of the same place
+  ([The column in the id](rutter-author-guide-abilities.md#two-nameless-things-on-one-line-the-column-in-the-id)).
 - Several annotations of one docblock, when a later rule must pick one by its name:
   `annotation: '*'`, once per annotation at the top level, with the name as `{annotation}`; the id
   wraps one key's value, or the value written first without a key, `annotation_key: '0'`
@@ -71,6 +74,9 @@ Before you write a workaround, check whether one of these abilities states the s
 - Annotations in a language whose comments differ, or a doc comment written as several line
   comments: `identity.annotation` and `identity.comment_run` in the manifest
   ([Annotations in another language](rutter-author-guide-abilities.md#annotations-and-doc-comments-in-another-language)).
+- Code nested in a method, or in a class with no name, mapped under the node its holder made:
+  a holder rule whose id names `enclosing_type` hands that id on
+  ([Code nested in a method or in a nameless holder](rutter-author-guide-abilities.md#code-nested-in-a-method-or-in-a-nameless-holder)).
 - A match that is not the rule's business, such as a call in a closure or in an attribute:
   `within` or `not_within`, on a declaration or a reference rule; an entry
   `{type, field}` tells the left side of an assignment from the right. `direct: true` asks that

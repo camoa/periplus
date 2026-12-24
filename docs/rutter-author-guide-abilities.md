@@ -357,8 +357,14 @@ name. As an edge end it is that node's id, at `from` or at `to`, with `this_node
 ```
 
 A match outside any type, or in no member a rule mints, has no enclosing method. An id that names
-it makes nothing, and an edge that names it is not made. No row under `skipped` reports either, as
-for an id that names `enclosing_type` outside any type.
+it makes nothing, and an edge that names it is not made. Outside any type no row under `skipped`
+reports it, as for an id that names `enclosing_type` there, nor under a holder that gives its
+full name, as a top-level function. Under a holder that hands on its own id, as a method made a
+holder, an id that names it lists `the id source enclosing_method is absent: no member of <holder>
+holds it`, once per file.
+A match whose holder mints no id lists a row too, as
+[Code nested in a method or in a nameless holder](#code-nested-in-a-method-or-in-a-nameless-holder)
+shows.
 
 The member sits in a body of the match's nearest holder, the nearest tree node a rule with a
 `body_child` fires on. A function declared inside a method, which such a rule maps, is the nearest
@@ -644,6 +650,188 @@ kit/rules/callbacks.yaml: the rule calls_callback cannot be executed: within nam
 The climb still stops at the nearest holder. A function declared inside a class or an object that
 a holder rule maps does not see the parameters of a function outside that holder.
 
+## Code nested in a method or in a nameless holder
+
+A holder gives what it holds an `enclosing_type`. A holder whose id is its full name, as a named
+class's `{from: qualified_name}`, gives that name. A holder whose rule has no full name, or names
+`enclosing_type` in its id, gives its own id instead. A method with the id
+`{enclosing_type}::{declared_name}` is such a holder, and so is an anonymous class with the id
+`{enclosing_type}@{line}`. That holder reads its own `enclosing_type` from the holder around it.
+So a function declared in a method, and the members of an anonymous class, map under the node
+their holder's rule made, and `enclosing_class` and `enclosing_method` reach that node.
+
+This rutter makes methods holders, with `body_child: body`, and maps a function declared in a
+method and an anonymous class:
+
+<!-- example holder: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs: [probe@0.0.1]
+```
+
+<!-- example holder: .periplus/packs/probe@0.0.1/pack.yaml -->
+```yaml
+pack: probe
+version: 0.0.1
+depends: []
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: php
+  grammar_version: "0.24.1"
+folders:
+  source: ./**
+files:
+  extensions: [php]
+identity:
+  qualified_name: {parts: [namespace, declared_name], separator: "\\"}
+  namespace: {declaration: namespace_definition, name_child: name}
+  written_names: [name, qualified_name, namespace_name]
+```
+
+<!-- example holder: .periplus/packs/probe@0.0.1/rules/holders.yaml -->
+```yaml
+node_types:
+- {name: probe.class, id_namespace: probe.class}
+- {name: probe.method, id_namespace: probe.method}
+- {name: probe.function, id_namespace: probe.function}
+edge_kinds:
+- {kind: method_in, from: probe.method, to: probe.class}
+- {kind: function_in, from: probe.function, to: probe.method}
+rules:
+- rule: class
+  reads: file
+  in: [source]
+  match: {declaration: class_declaration, name_child: name, body_child: declaration_list, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: probe.class}}]
+  confidence: declared
+- rule: anonymous_class
+  reads: file
+  in: [source]
+  match: {declaration: anonymous_class, name_child: body, body_child: declaration_list, filetype: php}
+  id: {from: enclosing_type, template: '{enclosing_type}@{line}'}
+  emits: [{node: {type: probe.class}}]
+  confidence: declared
+- rule: method
+  reads: file
+  in: [source]
+  match: {declaration: method_declaration, name_child: name, body_child: body, filetype: php}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{node: {type: probe.method}}]
+  confidence: declared
+- rule: method_in_class
+  reads: file
+  in: [source]
+  match: {declaration: method_declaration, name_child: name, filetype: php}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{edge: {kind: method_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: nested_function
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php, where: [{within: [method_declaration]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{node: {type: probe.function}}]
+  confidence: declared
+- rule: function_in_method
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php, where: [{within: [method_declaration]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{edge: {kind: function_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+```
+
+<!-- example holder: src/Box.php -->
+```php
+<?php
+
+namespace App;
+
+class Box
+{
+    public function run()
+    {
+        function helper()
+        {
+        }
+        return new class {
+            public function go()
+            {
+            }
+        };
+    }
+}
+
+$loose = new class {
+    public function stray()
+    {
+    }
+};
+```
+
+`periplus validate probe` reports no problem. The map holds these:
+
+<!-- example holder map -->
+```text
+node probe.class::App\Box mapped src/Box.php:5
+node probe.method::App\Box::run mapped src/Box.php:7
+node probe.function::App\Box::run::helper mapped src/Box.php:9
+node probe.class::App\Box::run@12 mapped src/Box.php:12
+node probe.method::App\Box::run@12::go mapped src/Box.php:13
+edge probe.method::App\Box::run method_in probe.class::App\Box src/Box.php:7
+edge probe.function::App\Box::run::helper function_in probe.method::App\Box::run src/Box.php:9
+edge probe.method::App\Box::run@12::go method_in probe.class::App\Box::run@12 src/Box.php:13
+skipped src/Box.php:21 method the id source enclosing_type is absent: the holder at line 20 mints no id
+skipped src/Box.php:21 method_in_class the id source enclosing_type is absent: the holder at line 20 mints no id
+```
+
+The anonymous class at line 20 has no holder, so it has no `enclosing_type` and mints no id.
+That makes no row, since having no holder is not a gap. Its method `stray` has a holder that mints
+no id, so each rule whose id names an enclosing value lists that row, once per file. A holder
+that mints no id for another reason, such as an id pattern that does not fit, lists none.
+
+A method that is a holder is also the nearest holder of its own parameters, since the walk does
+not test which child of the holder a match sits in. A parameter rule then reads the method's id as
+`enclosing_type` and has no `enclosing_method`. Use `{enclosing_type}::{declared_name}` and an
+edge to `enclosing_class` for it. A rutter whose methods are not holders keeps
+`{enclosing_type}::{enclosing_method}::{declared_name}`.
+
+A holder may name `enclosing_method` in its id too. This rutter keeps methods out of the holders
+and makes a function in a method one, its id under the class and the method:
+
+```yaml
+- rule: method
+  reads: file
+  in: [source]
+  match: {declaration: method_declaration, name_child: name, filetype: php}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{node: {type: probe.method}}]
+  confidence: declared
+- rule: nested_function
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: php, where: [{within: [method_declaration]}]}
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: '{enclosing_type}::{enclosing_method}::{declared_name}'}
+  emits: [{node: {type: probe.function}}]
+  confidence: declared
+- rule: parameter
+  reads: file
+  in: [source]
+  match: {declaration: simple_parameter, name_child: name, filetype: php, where: [{within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{node: {type: probe.parameter}}]
+  confidence: declared
+```
+
+With `function helper($p)` in `App\Box::run()`, the map holds
+`probe.function::App\Box::run::helper` and `probe.parameter::App\Box::run::helper::$p`: the
+holder hands on the id it mints. Add `body_child: body` to `method` and `run` becomes the nearest
+holder of `helper`, so no member of it holds `helper` and `nested_function` makes nothing. It lists
+`the id source enclosing_method is absent: no member of App\Box::run holds it` at line 9, and
+`parameter` lists `the id source enclosing_type is absent: the holder at line 9 mints no id`.
+
 ## A name below the match, and a value from the docblock
 
 The first three blocks are not worked examples. In the Periplus repository,
@@ -787,9 +975,10 @@ The schema refuses the first two shapes, and its errors name the source:
 - A group of the pattern named as a path value or settings value of the rule's file type: "a group
   of the docblock source is named script, which a path value or settings value gives", with the
   name.
-- A group of the pattern named `line` or `declared_name`, `namespace`, `qualified_name`,
-  `enclosing_type` or `enclosing_method`, or another source named `line`: "a group of the docblock
-  source or a source of the id is named line, which the engine gives", with the name.
+- A group of the pattern named `line`, `column` or `declared_name`, `namespace`,
+  `qualified_name`, `enclosing_type` or `enclosing_method`, or another source named `line` or
+  `column`: "a group of the docblock source or a source of the id is named line, which the engine
+  gives", with the name.
 - With `each`, a group of the pattern or another source named `index`: "with each, the docblock
   source gives index, so no other source of the id and no group of its pattern is named index".
 - A template naming `{index}` with no source giving it: "a template naming index needs match.each,
@@ -1754,3 +1943,63 @@ Each of these is refused before any file is read:
   rule already fills", with the file type's name.
 
 A text rule's capture named `line` wins over the engine's, as a capture named `file_stem` does.
+
+### Two nameless things on one line: the column in the id
+
+Two nameless declarations on one line, as two arrow functions in one array, get the same
+`{line}`, so an id from the holder and the line merges them into one node. A declaration rule's
+id template may also name `{column}`, the 1-based column of the place `{line}` is read at: the
+name child's start, a `match.each` child's start, or else the matched node's start. The column
+counts bytes from the start of the line, as the parse tree gives it, so a tab is one column and a
+non-ASCII character before it counts each of its bytes. The template may name `{column}` with or
+without `{line}`, wherever it may name `{line}`:
+
+```yaml acme@0.0.1/rules/closures.yaml
+node_types:
+- {name: acme.type, id_namespace: acme.type}
+- {name: acme.closure, id_namespace: acme.closure}
+rules:
+- rule: class
+  reads: file
+  in: [source]
+  match: {declaration: class_declaration, name_child: name, body_child: declaration_list,
+    filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: acme.type}}]
+  confidence: declared
+- rule: method
+  reads: file
+  in: [source]
+  match: {declaration: method_declaration, name_child: name, body_child: body, filetype: php}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{node: {type: acme.type}}]
+  confidence: declared
+- rule: closure
+  reads: file
+  in: [source]
+  match: {declaration: arrow_function, filetype: php}
+  id: {from: enclosing_type, template: '{enclosing_type}::closure@{line}:{column}'}
+  emits: [{node: {type: acme.closure}}]
+  confidence: declared
+```
+
+In `Acme\Box::run()`, the line `        $a = [fn() => 1, fn() => 2];` at line 6 maps
+`acme.closure::Acme\Box::run::closure@6:15` and `acme.closure::Acme\Box::run::closure@6:26`.
+With `{line}` alone they would be one node, `acme.closure::Acme\Box::run::closure@6`.
+
+An id holding a column changes when text before it on its line changes, as one holding a line
+does when a line above it moves. Use it only where the line alone merges two things.
+
+Each of these is refused before any file is read:
+
+- A source of the id or a group of a docblock source named `column`: "a group of the docblock
+  source or a source of the id is named column, which the engine gives".
+- `{column}` with a docblock source's `each`, whose line is a line inside the comment: "with a
+  docblock source's each, the line is the match's line in the comment, so the id template names
+  no column".
+- A map rule's template naming `column`: "a template names column, which a map rule does not
+  give: only a declaration rule's id template names it".
+
+Only a declaration rule's id template gives a column. A text rule's template, a reference rule's
+end and a declaration rule's attribute naming `{column}` are refused at load, each with its own
+message about the names it may use.

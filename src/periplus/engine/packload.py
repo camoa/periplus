@@ -207,7 +207,7 @@ EXECUTED_KEYS = frozenset(
             f"file.imports.*.bind{k}"
             for k in ("", _KEY_NAME, ".prefix_from_group", ".strip_prefix")
         ),
-        "file.imports.*.bind.skip_when_field_set",
+        *(f"file.imports.*.bind{k}" for k in (".skip_when_field_set", ".table")),
         *(f"file.imports.*.bind{k}" for k in (".unbound_aliases", _KEY_NORMALIZE)),
         *(f"file.imports.*.bind.normalize.*{k}" for k in (".replace", ".with")),
         "file.rules",
@@ -311,6 +311,7 @@ EXECUTED_KEYS = frozenset(
                 *(".boundary.into.template", ".boundary.into.type"),
                 ".where.*.not_matches",
                 *(".from.*.key", ".from.*.each", _KEY_TYPES, ".declared", *_RESOLVE),
+                ".imports_table",
                 *_TABLE_STEPS,
                 *(
                     k.replace(_KEY_RESOLVE, ".fallback", 1)
@@ -426,6 +427,11 @@ _TREE_FILLED = {
 #: the match's number. No source of a tree rule's id and no group of a docblock source may take
 #: them.
 FIRE_LINE, FIRE_INDEX = "line", "index"
+
+#: The 1-based column, in bytes, of the place a declaration rule's ``line`` is read at, which only
+#: that rule's id template may name. No source of its id and no group of a docblock source may
+#: take it.
+FIRE_COLUMN = "column"
 
 #: The values a reference rule gives its edge ends' templates, beside its name_matches groups.
 _REFERENCE_VALUES = {"enclosing_type", "enclosing_method", FIRE_LINE}
@@ -778,6 +784,8 @@ class EdgeSpec:
     attributes: tuple[tuple[str, str], ...] = ()
     #: A reference rule's argument end: read as the full name of the scope its constant names.
     qualified: bool = False
+    #: A reference rule's end: the import table its names resolve through, ``""`` for the default.
+    imports_table: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -850,7 +858,8 @@ class RuleSet:
     ``tables`` holds, for each pack, the tables its table steps may name.
     ``boundary`` holds, by node id, each listing of a name by a boundary group of a loaded pack,
     sorted by pack and group. ``attributes`` holds each declared attribute by name, and
-    ``edge_attributes`` each declared edge attribute.
+    ``edge_attributes`` each declared edge attribute. ``within`` holds, for each pack, its name
+    and the name of every pack it depends on, directly or not.
     """
 
     rules: tuple[Rule, ...]
@@ -864,6 +873,7 @@ class RuleSet:
     boundary: Mapping[str, tuple[BoundaryEntry, ...]] = field(default_factory=dict)
     attributes: Mapping[str, Attribute] = field(default_factory=dict)
     edge_attributes: Mapping[str, EdgeAttribute] = field(default_factory=dict)
+    within: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -996,6 +1006,19 @@ def _import_names_reason(
     )
 
 
+def _imports_table_reason(rule: Rule, grammar: Grammar) -> str | None:
+    """The reason the rule cannot run, when an end's ``imports_table`` names a table no imports
+    entry of its file type's grammar binds into; ``None`` otherwise."""
+    declared = {"", *(entry.table for entry in grammar.imports)}
+    unknown = sorted({s.imports_table for s in rule.edges if s.imports_table not in declared})
+    if not unknown:
+        return None
+    return (
+        f"an end's imports_table {', '.join(unknown)} names no table an imports entry of the "
+        f"grammar for {rule.filetype} binds into with bind.table"
+    )
+
+
 def _grammar_reason(
     rule: Rule,
     grammars: Mapping[str, Grammar],
@@ -1011,6 +1034,8 @@ def _grammar_reason(
         reason = _annotation_name_reason(rule, grammars[rule.filetype])
     if reason is None and tree and _reads_imports(rule, grammars[rule.filetype]):
         reason = _import_names_reason(rule, grammars[rule.filetype], files, known)
+    if reason is None and tree:
+        reason = _imports_table_reason(rule, grammars[rule.filetype])
     return reason
 
 
@@ -1173,6 +1198,7 @@ def load_rules(
         boundary=boundary,
         attributes=attributes,
         edge_attributes=edge_attributes,
+        within={pack: frozenset(walk) for pack, walk in visible.items()},
     )
 
 
@@ -1508,7 +1534,7 @@ def _declaration_names(rule: Rule, known: set[str]) -> Rule:
         return replace(rule, supported=False, reason=_each_taken(group))
     named = {*PLACEHOLDER.findall(rule.id_template), rule.id_source} - {""}
     named = named - _TREE_FILLED - known - captures - set(_groups(rule.docblock))
-    named -= {FIRE_LINE}
+    named -= {FIRE_LINE, FIRE_COLUMN}
     named -= {FIRE_INDEX} if rule.docblock_each or rule.split else set()
     named -= {FIRE_INDEX, *rule.each_pattern.groupindex} if rule.each_pattern else set()
     if set(rule.qualified) - named:
@@ -1781,6 +1807,12 @@ def _check_map_names(rule: Rule, values: Mapping[str, str]) -> Rule:
         reason = (
             "a template names line, which a map rule does not give: its fire makes a record at "
             "each location of the node it matched, not at one line"
+        )
+        return replace(rule, supported=False, reason=reason)
+    if FIRE_COLUMN in missing:
+        reason = (
+            "a template names column, which a map rule does not give: only a declaration rule's "
+            "id template names it"
         )
         return replace(rule, supported=False, reason=reason)
     if missing:
@@ -2748,6 +2780,7 @@ def _import_rule(source: str, entry: Mapping[str, Any]) -> ImportRule:
         skip_when=str(bind.get("skip_when_field_set", "")),
         normalize=_read_normalize(bind["normalize"]) if "normalize" in bind else (),
         unbound_aliases=frozenset(str(alias) for alias in bind.get("unbound_aliases", [])),
+        table=str(bind.get("table", "")),
         source=source,
     )
     for fact in (*rule.names, *([rule.skip_when] if rule.skip_when else [])):
@@ -3652,7 +3685,7 @@ def _id_fields(listed: list[Any], groups: set[str]) -> set[Any]:
         for s in listed
         if isinstance(s, Mapping) and isinstance(s.get("qualified"), str)
     }
-    taken = sorted(fields & {FIRE_LINE} | groups & _TREE_FILLED)
+    taken = sorted(fields & {FIRE_LINE, FIRE_COLUMN} | groups & _TREE_FILLED)
     if taken:
         raise _Unsupported(
             f"a group of the docblock source or a source of the id is named {', '.join(taken)}, "
@@ -3814,6 +3847,11 @@ def _build_declaration(
     _refuse_resolution_value(pack, "declaration", ((a["name"], a["template"]) for a in attributes))
     argument, scope_at = _declaration_argument(block, match, children)
     template, pattern = _declaration_id(item, block, match, given, argument, nodes, edges)
+    if each and FIRE_COLUMN in PLACEHOLDER.findall(template):
+        raise _Unsupported(
+            "with a docblock source's each, the line is the match's line in the comment, so the "
+            "id template names no column"
+        )
     sources, docblocks, across = _declaration_docblocks(block, template, match)
     name_child = match.get("name_child", "")
     path = tuple(name_child) if isinstance(name_child, list) else ()
@@ -4318,16 +4356,21 @@ def _reference_argument(edge: Mapping[str, Any]) -> tuple[str | None, str | None
         or not set(end)
         <= {
             *("type", "types", "on_miss", "on_miss_name", "resolve", "fallback", "separator"),
-            *("from", "template", "boundary"),
+            *("from", "template", "boundary", "imports_table"),
         }
         or ("from" in end and argument is None)
         or not _types_ok(end)
     ):
         raise _Unsupported(
             "an edge of a reference rule does not run from enclosing_declaration or a template "
-            "to an end of type or types, resolve, separator, on_miss and boundary, and from a "
-            "call's "
-            "argument or a template"
+            "to an end of type or types, resolve, separator, on_miss, boundary and "
+            "imports_table, and from a call's argument or a template"
+        )
+    stepless = not {"resolve", "fallback"} & set(end)
+    if "imports_table" in end and {"template", "from"} & set(end) and stepless:
+        raise _Unsupported(
+            "an end's imports_table names the table resolve and fallback read, and a template or "
+            "argument end without them reads no table"
         )
     return argument, scope_at
 
@@ -4403,6 +4446,7 @@ def _reference_edge(
         from_template=from_template,
         attributes=attributes,
         qualified=scope_at is not None,
+        imports_table=str(end.get("imports_table", "")),
     )
 
 
@@ -4959,12 +5003,14 @@ def _pattern_tree_id(source: Any, template: Any) -> str:
 
 def _listed_tree_id(source: Any, template: Any, each: set[str] | None) -> str | None:
     """The template of an id block over a list of sources, or over one source beside what
-    ``each`` or the line gives; ``None`` when the template does not name exactly those."""
+    ``each``, the line or the column gives; ``None`` when the template does not name exactly
+    those."""
     gates: set[str] = set()
     given: set[str] = set()
-    # With match.each, or a template naming line, one source and a template naming what each
-    # or the line gives beside it.
-    lined = isinstance(template, str) and FIRE_LINE in PLACEHOLDER.findall(template)
+    # With match.each, or a template naming line or column, one source and a template naming
+    # what each, the line or the column gives beside it.
+    placed = {FIRE_LINE, FIRE_COLUMN}
+    lined = isinstance(template, str) and bool(placed & set(PLACEHOLDER.findall(template)))
     source = [source] if (each or lined) and isinstance(source, str) else source
     if isinstance(source, list):
         found = [_docblock(s) for s in source if isinstance(s, Mapping)]
@@ -4974,7 +5020,7 @@ def _listed_tree_id(source: Any, template: Any, each: set[str] | None) -> str | 
     if (
         isinstance(source, list)
         and isinstance(template, str)
-        and set(PLACEHOLDER.findall(template)) - given - {FIRE_LINE} - (each or set()) | gates
+        and set(PLACEHOLDER.findall(template)) - given - placed - (each or set()) | gates
         == set(source)
     ):
         return template
@@ -4996,7 +5042,7 @@ def _tree_id(block: Mapping[str, Any], each: set[str] | None = None) -> str:
             return listed
     raise _Unsupported(
         "the id block of a declaration rule is not from one source, or from a list with a "
-        "template naming each and maybe line, and an optional normalize"
+        "template naming each and maybe line and column, and an optional normalize"
     )
 
 
