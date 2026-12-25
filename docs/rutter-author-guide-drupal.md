@@ -237,7 +237,9 @@ id no services file declares and no table lists, and emits the same edge again w
 declares stays mapped, and one a table lists stays a boundary node.
 
 What a contributed module defines belongs to that module's rutter, written the same way and read
-once from the module's source, never from its files when the map runs. `webform_basic` adds
+once from the module's source, never from its files when the map runs. Its hooks are those the
+module's `*.api.php` files document and those its code invokes by a written name, as
+`alterInfo('webform_exporter_info')` for `webform_exporter_info_alter`. `webform_basic` adds
 Webform's hooks to `hook_names` and lists its services and hooks in groups of its own:
 
 ```yaml webform_basic@0.0.3/pack.yaml
@@ -404,7 +406,8 @@ two calls share holds each place's value under `differs`.
   `mymod_node_presave`, to the entity type `node`.
 - `hook_known`, an attribute with the mark `hook by name only`, from `hook/hook_known.yaml`. A
   hook a function's name gives is known when the table `hook_names` lists it, every hook of
-  core's `*.api.php` files; when it fits one of core's placeholder forms, such as
+  core's `*.api.php` files and each hook core invokes by a written name that none documents;
+  when it fits one of core's placeholder forms, such as
   `form_FORM_ID_alter`, with `ENTITY_TYPE` bound to an entity type the table `entity_type_ids`
   lists or the map holds; when a custom `*.api.php` file defines it, a name with a
   placeholder in capitals, such as `hook_mymodule_TYPE_alter`, read as a pattern; when custom

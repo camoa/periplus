@@ -53,6 +53,13 @@ add_table_rows:
     core_event_names:
       migrate_plus.missing_source_item: 'Drupal\migrate_plus\Event\MigrateEvents::MISSING_SOURCE_ITEM'
       migrate_plus.prepare_row: 'Drupal\migrate_plus\Event\MigrateEvents::PREPARE_ROW'
+    # migrate_plus has no *.api.php file. Each hook its code invokes by a written name,
+    # alterInfo('x'), alter('x') as x_alter, invokeAll('x') or invoke($m, 'x'), so an implementation
+    # reads as a known hook (drupal_basic's hook/hook_known.yaml).
+    hook_names:
+      authentication_info_alter: authentication_info_alter
+      data_fetcher_info_alter: data_fetcher_info_alter
+      data_parser_info_alter: data_parser_info_alter
 
 # Where the module begins (see the paragraph above pack:).
 boundary:
@@ -72,3 +79,11 @@ boundary:
     names:
       'Drupal\migrate_plus\Event\MigrateEvents::MISSING_SOURCE_ITEM': ~
       'Drupal\migrate_plus\Event\MigrateEvents::PREPARE_ROW': ~
+  # The hooks of hook_names above.
+  migrate_plus_hooks:
+    type: drupal.hook
+    ancestry: [instance_of_hook]
+    names:
+      authentication_info_alter: ~
+      data_fetcher_info_alter: ~
+      data_parser_info_alter: ~

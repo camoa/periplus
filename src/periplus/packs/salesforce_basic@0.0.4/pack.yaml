@@ -86,9 +86,13 @@ add_table_rows:
       Drupal\salesforce_mapping\Entity\MappedObject: salesforce_mapped_object
       Drupal\salesforce_mapping\Entity\SalesforceMapping: salesforce_mapping
     # Each hook_NAME of salesforce's *.api.php files, its submodules' too, outside tests, as NAME,
-    # so an implementation reads as a known hook (drupal_basic's hook/hook_known.yaml).
+    # and each hook its code invokes by a written name, alterInfo('x'), alter('x') as x_alter,
+    # invokeAll('x') or invoke($m, 'x'), so an implementation reads as a known hook (drupal_basic's
+    # hook/hook_known.yaml).
     hook_names:
+      salesforce_auth_provider_info_alter: salesforce_auth_provider_info_alter
       salesforce_mapping_entity_uris_alter: salesforce_mapping_entity_uris_alter
+      salesforce_mapping_field_info_alter: salesforce_mapping_field_info_alter
       salesforce_mapping_fieldmap_type: salesforce_mapping_fieldmap_type
       salesforce_mapping_fieldmap_type_alter: salesforce_mapping_fieldmap_type_alter
       salesforce_pull_entity_insert: salesforce_pull_entity_insert
@@ -168,7 +172,9 @@ boundary:
     type: drupal.hook
     ancestry: [instance_of_hook]
     names:
+      salesforce_auth_provider_info_alter: ~
       salesforce_mapping_entity_uris_alter: ~
+      salesforce_mapping_field_info_alter: ~
       salesforce_mapping_fieldmap_type: ~
       salesforce_mapping_fieldmap_type_alter: ~
       salesforce_pull_entity_insert: ~

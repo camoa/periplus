@@ -77,8 +77,10 @@ add_table_rows:
       WebformHandler: 'Plugin\WebformHandler'
       WebformSourceEntity: 'Plugin\WebformSourceEntity'
       WebformVariant: 'Plugin\WebformVariant'
-    # Each hook_NAME of webform's *.api.php files, its submodules' too, outside tests, as NAME, so
-    # an implementation reads as a known hook (drupal_basic's hook/hook_known.yaml).
+    # Each hook_NAME of webform's *.api.php files, its submodules' too, outside tests, as NAME, and
+    # each hook its code invokes by a written name, alterInfo('x'), alter('x') as x_alter,
+    # invokeAll('x') or invoke($m, 'x'), so an implementation reads as a known hook (drupal_basic's
+    # hook/hook_known.yaml).
     hook_names:
       webform_access_rules: webform_access_rules
       webform_access_rules_alter: webform_access_rules_alter
@@ -92,6 +94,7 @@ add_table_rows:
       webform_element_input_masks: webform_element_input_masks
       webform_element_input_masks_alter: webform_element_input_masks_alter
       webform_element_translatable_properties_alter: webform_element_translatable_properties_alter
+      webform_exporter_info_alter: webform_exporter_info_alter
       webform_handler_info_alter: webform_handler_info_alter
       webform_handler_invoke_METHOD_NAME_alter: webform_handler_invoke_METHOD_NAME_alter
       webform_handler_invoke_alter: webform_handler_invoke_alter
@@ -116,7 +119,7 @@ add_table_rows:
 # Where the module begins (see the paragraph above pack:).
 boundary:
   # Each service and alias webform's *.services.yml files declare, its submodules' too, outside
-  # tests.
+  # tests, and the one its WebformServiceProvider registers in code.
   webform_services:
     type: drupal.service
     ancestry: [extends_service]
@@ -171,6 +174,7 @@ boundary:
       plugin.manager.webform.handler: ~
       plugin.manager.webform.source_entity: ~
       plugin.manager.webform.variant: ~
+      serializer.normalizer.webform_entity_reference_item: ~
       webform.access_rules_manager: ~
       webform.breadcrumb: ~
       webform.conditions_manager: ~
@@ -243,6 +247,7 @@ boundary:
       webform_element_input_masks: ~
       webform_element_input_masks_alter: ~
       webform_element_translatable_properties_alter: ~
+      webform_exporter_info_alter: ~
       webform_handler_info_alter: ~
       webform_handler_invoke_METHOD_NAME_alter: ~
       webform_handler_invoke_alter: ~

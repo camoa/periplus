@@ -203,6 +203,12 @@ add_table_rows:
       eca_views.query_alter: 'Drupal\eca_views\Event\ViewsEvents::QUERYALTER'
       eca_views.query_substitutions: 'Drupal\eca_views\Event\ViewsEvents::QUERYSUBSTITUTIONS'
       eca_workflow.transition: 'Drupal\eca_workflow\WorkflowEvents::TRANSITION'
+    # eca has no *.api.php file. Each hook its code invokes by a written name, alterInfo('x'),
+    # alter('x') as x_alter, invokeAll('x') or invoke($m, 'x'), so an implementation reads as a
+    # known hook (drupal_basic's hook/hook_known.yaml).
+    hook_names:
+      eca_condition_info_alter: eca_condition_info_alter
+      eca_event_info_alter: eca_event_info_alter
 
 # Where the module begins (see the paragraph above pack:).
 boundary:
@@ -347,3 +353,10 @@ boundary:
       'Drupal\eca_views\Event\ViewsEvents::QUERYALTER': ~
       'Drupal\eca_views\Event\ViewsEvents::QUERYSUBSTITUTIONS': ~
       'Drupal\eca_workflow\WorkflowEvents::TRANSITION': ~
+  # The hooks of hook_names above.
+  eca_hooks:
+    type: drupal.hook
+    ancestry: [instance_of_hook]
+    names:
+      eca_condition_info_alter: ~
+      eca_event_info_alter: ~

@@ -28,13 +28,34 @@ folders:
 
 add_table_rows:
   drupal_basic:
-    # Each hook_NAME of ai's *.api.php files, its submodules' too, outside tests, as NAME, so an
-    # implementation reads as a known hook (drupal_basic's hook/hook_known.yaml).
+    # Each hook_NAME of ai's *.api.php files, its submodules' too, outside tests, as NAME, and each
+    # hook its code invokes by a written name, alterInfo('x'), alter('x') as x_alter, invokeAll('x')
+    # or invoke($m, 'x'), so an implementation reads as a known hook (drupal_basic's
+    # hook/hook_known.yaml).
     hook_names:
+      ai_api_explorer_info_alter: ai_api_explorer_info_alter
+      ai_assistant_action_info_alter: ai_assistant_action_info_alter
+      ai_automator_process_alter: ai_automator_process_alter
+      ai_automator_type_alter: ai_automator_type_alter
+      ai_chatbot_style_modules_alter: ai_chatbot_style_modules_alter
+      ai_ckeditor_alter: ai_ckeditor_alter
+      ai_data_type_converter_info_alter: ai_data_type_converter_info_alter
+      ai_function_call_info_alter: ai_function_call_info_alter
+      ai_function_group_info_alter: ai_function_group_info_alter
+      ai_guardrail_info_alter: ai_guardrail_info_alter
+      ai_operation_types_alter: ai_operation_types_alter
+      ai_operationtype_alter: ai_operationtype_alter
+      ai_provider_info_alter: ai_provider_info_alter
       ai_search_boost_results_alter: ai_search_boost_results_alter
+      ai_short_term_memory_info_alter: ai_short_term_memory_info_alter
+      ai_tools_property_alter: ai_tools_property_alter
+      ai_vdb_provider_info_alter: ai_vdb_provider_info_alter
+      chat_memory_info_alter: chat_memory_info_alter
+      chat_processor_info_alter: chat_processor_info_alter
       deepchat_buttons_alter: deepchat_buttons_alter
       deepchat_prepend_message: deepchat_prepend_message
       deepchat_settings: deepchat_settings
+      embedding_strategy_info_alter: embedding_strategy_info_alter
     # Each event name a constant of ai's, or a submodule's, *Events class holds, or an event class's
     # EVENT_NAME, and that constant, so a listener tag's or a registration's text meets the event a
     # subscriber names by the constant (drupal_basic's core_event_names).
@@ -152,10 +173,29 @@ boundary:
     type: drupal.hook
     ancestry: [instance_of_hook]
     names:
+      ai_api_explorer_info_alter: ~
+      ai_assistant_action_info_alter: ~
+      ai_automator_process_alter: ~
+      ai_automator_type_alter: ~
+      ai_chatbot_style_modules_alter: ~
+      ai_ckeditor_alter: ~
+      ai_data_type_converter_info_alter: ~
+      ai_function_call_info_alter: ~
+      ai_function_group_info_alter: ~
+      ai_guardrail_info_alter: ~
+      ai_operation_types_alter: ~
+      ai_operationtype_alter: ~
+      ai_provider_info_alter: ~
       ai_search_boost_results_alter: ~
+      ai_short_term_memory_info_alter: ~
+      ai_tools_property_alter: ~
+      ai_vdb_provider_info_alter: ~
+      chat_memory_info_alter: ~
+      chat_processor_info_alter: ~
       deepchat_buttons_alter: ~
       deepchat_prepend_message: ~
       deepchat_settings: ~
+      embedding_strategy_info_alter: ~
   # The event constants of core_event_names above.
   ai_events:
     type: drupal.event

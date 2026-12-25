@@ -1653,9 +1653,10 @@ tables:
   # with each placeholder as any word. To regenerate, run in a core checkout:
   #   find . -name '*.api.php' -not -path '*/tests/*' | xargs grep -hoE '^function hook_\w+\(' \
   #     | sed -E 's/^function hook_//; s/\($//' | sort -u
-  # The first rows after ENTITY_TYPE_access are hooks core 11.4.11 runs and documents in no
-  # *.api.php file: alterInfo('x') of a plugin manager, a quoted alter('x') or invoke($m, 'x'),
-  # and EntityDisplayRepository's alter('entity_' . $display_type . '_info'), each x as NAME_alter.
+  # The first rows after ENTITY_TYPE_access are hooks core 11.4.11, 10.6, 11.5 or 12.0-dev runs
+  # and documents in no *.api.php file: alterInfo('x') of a plugin manager, a quoted alter('x') or
+  # invoke($m, 'x'), and EntityDisplayRepository's alter('entity_' . $display_type . '_info'), each
+  # x as NAME_alter.
   # MigratePluginManager's alterInfo('migrate_' . $type . '_info') and ViewsPluginManager's
   # alterInfo('views_plugins_' . $type) give a row for each type core's services pass them, where
   # no *.api.php file names that hook: views.api.php documents views_plugins_display_extenders_alter,
@@ -1663,6 +1664,8 @@ tables:
   # A contributed module's rutter adds its module's hooks under add_table_rows.
   hook_names: {ENTITY_TYPE_access: ENTITY_TYPE_access,
     action_info_alter: action_info_alter, breakpoints_alter: breakpoints_alter,
+    design_token_info_alter: design_token_info_alter,
+    design_token_value_info_alter: design_token_value_info_alter,
     entity_form_mode_info_alter: entity_form_mode_info_alter,
     field_config_create: field_config_create, icon_extractor_info_alter: icon_extractor_info_alter,
     image_toolkit_operation_alter: image_toolkit_operation_alter,
@@ -1670,8 +1673,9 @@ tables:
     migrate_destination_info_alter: migrate_destination_info_alter,
     migrate_id_map_info_alter: migrate_id_map_info_alter,
     migrate_process_info_alter: migrate_process_info_alter,
-    migrate_source_info_alter: migrate_source_info_alter,
-    top_bar_item_alter: top_bar_item_alter, views_handler_options_alter: views_handler_options_alter,
+    migrate_source_info_alter: migrate_source_info_alter, query_views_alter: query_views_alter,
+    top_bar_item_alter: top_bar_item_alter, translate_access: translate_access,
+    views_handler_options_alter: views_handler_options_alter,
     views_plugins_display_extender_alter: views_plugins_display_extender_alter,
     workflow_type_info_alter: workflow_type_info_alter,
     ENTITY_TYPE_build_defaults_alter: ENTITY_TYPE_build_defaults_alter,
@@ -5106,6 +5110,8 @@ boundary:
       default_admin_content_form_ignore_form_ids: ~
       default_admin_content_form_routes: ~
       default_admin_content_form_routes_alter: ~
+      design_token_info_alter: ~
+      design_token_value_info_alter: ~
       display_variant_plugin_alter: ~
       editor_info_alter: ~
       editor_js_settings_alter: ~
@@ -5279,6 +5285,7 @@ boundary:
       preprocess_HOOK: ~
       query_TAG_alter: ~
       query_alter: ~
+      query_views_alter: ~
       queue_info_alter: ~
       ranking: ~
       rebuild: ~
@@ -5313,6 +5320,7 @@ boundary:
       top_bar_item_alter: ~
       tour_tips_alter: ~
       tour_tips_info_alter: ~
+      translate_access: ~
       transliteration_overrides_alter: ~
       uninstall: ~
       update_N: ~
