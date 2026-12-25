@@ -39,7 +39,7 @@ for a new stack, or to make a custom rutter that extends a bundled one.
    them, and `periplus show <id>` prints each with its line.
 8. Offer the next rule, one per turn, until the person says stop.
 
-The [README](https://github.com/camoa/periplus/blob/v0.15.0/README.md) section "Write a rutter" and [CONTRIBUTING](https://github.com/camoa/periplus/blob/v0.15.0/CONTRIBUTING.md) give the loop: write the rutter in the
+The [README](https://github.com/camoa/periplus/blob/v0.16.0/README.md) section "Write a rutter" and [CONTRIBUTING](https://github.com/camoa/periplus/blob/v0.16.0/CONTRIBUTING.md) give the loop: write the rutter in the
 project's own `.periplus/packs` first, and map that project until the map holds what the code holds.
 
 ## Which kind of rule
@@ -74,7 +74,7 @@ Add `groups`, `realizes` and a `description` where they apply. The keys and a wo
 Several cases are several rules, even when they emit one type: in `php_basic`,
 `find_declarations.yaml` and `find_runtime_calls.yaml` each find `php.call_site` in their own way.
 The example adds a rule file to `python_text` in a project that already holds the
-[second-stack example](https://github.com/camoa/periplus/blob/v0.15.0/examples/second-stack) rutters. A module-level name in capitals is a constant only by convention,
+[second-stack example](https://github.com/camoa/periplus/blob/v0.16.0/examples/second-stack) rutters. A module-level name in capitals is a constant only by convention,
 so the rule is `inferred`:
 
 <!-- example write-rule: .periplus/packs/python_text@0.1.0/rules/constants.yaml -->
@@ -227,16 +227,16 @@ the issue. Five parts, in this order:
 2. One minimal example of the shape, written fresh. Quote no site file.
 3. The measured counts, from the measurement.
 4. The engine message, verbatim.
-5. A link to [When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.15.0/docs/map-report-guide.md#when-a-gap-is-the-engines).
+5. A link to [When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.16.0/docs/map-report-guide.md#when-a-gap-is-the-engines).
 
 ## The full guides
 
-The [rutter author guide](https://github.com/camoa/periplus/blob/v0.15.0/docs/rutter-author-guide.md)
-and its pages on [text](https://github.com/camoa/periplus/blob/v0.15.0/docs/rutter-author-guide-text.md),
-[abilities](https://github.com/camoa/periplus/blob/v0.15.0/docs/rutter-author-guide-abilities.md),
-[references](https://github.com/camoa/periplus/blob/v0.15.0/docs/rutter-author-guide-references.md),
-[imports](https://github.com/camoa/periplus/blob/v0.15.0/docs/rutter-author-guide-imports.md),
-[map rules](https://github.com/camoa/periplus/blob/v0.15.0/docs/rutter-author-guide-map-rules.md) and
-[the Drupal rutters](https://github.com/camoa/periplus/blob/v0.15.0/docs/rutter-author-guide-drupal.md)
-hold every detail and edge case. [Bundled rutters](https://github.com/camoa/periplus/blob/v0.15.0/docs/rutters.md)
+The [rutter author guide](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide.md)
+and its pages on [text](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-text.md),
+[abilities](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-abilities.md),
+[references](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-references.md),
+[imports](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-imports.md),
+[map rules](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-map-rules.md) and
+[the Drupal rutters](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-drupal.md)
+hold every detail and edge case. [Bundled rutters](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutters.md)
 lists every rutter that ships with Periplus.

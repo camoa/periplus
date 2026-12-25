@@ -124,7 +124,7 @@ When several writers share the work:
 
 Each takes `--map PATH`, so a file written by `periplus slice`, `extract`, `join`, `common` or
 `minus` works as the map. Options and output are in
-[Navigation](https://github.com/camoa/periplus/blob/v0.15.0/docs/navigation.md#undescribed).
+[Navigation](https://github.com/camoa/periplus/blob/v0.16.0/docs/navigation.md#undescribed).
 
 ## Tips
 
@@ -146,7 +146,7 @@ name to its `text`, its `words`, optional `old` names, the node `ids` it names, 
 `origin`. `fingerprint` is written by
 `periplus stamp`; do not write it by hand. Keep `nodes` sorted by id and `edges` by `from`,
 `kind`, `to`, so a new pass adds lines without moving old ones. The exact shape is in
-[the descriptions schema](https://github.com/camoa/periplus/blob/v0.15.0/src/periplus/contract/schema/descriptions.schema.json).
+[the descriptions schema](https://github.com/camoa/periplus/blob/v0.16.0/src/periplus/contract/schema/descriptions.schema.json).
 
 - When the map is written as a cover and sheets (a `.periplus/map/` folder is beside
   `.periplus/map.json`), write each new entry to `.periplus/descriptions/<folder>.yaml`, where `<folder>` is the folder of the entry's `file`:

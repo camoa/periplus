@@ -292,7 +292,7 @@ name no `name_matches` pattern captures is refused with exit 26.
   template end, or an end from a call's argument, the key needs `resolve` or `fallback`, which
   alone read it; without them it is refused, exit 26. Both
   entries go in the rutter that owns the imports for that node type; the full example is in
-  [Named import tables](https://github.com/camoa/periplus/blob/v0.15.0/docs/rutter-author-guide-imports.md#named-import-tables).
+  [Named import tables](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-imports.md#named-import-tables).
   The second entry and the end that reads it:
 
   ```yaml
@@ -350,7 +350,7 @@ match: {annotation: Route, filetype: php, where: [{applies_to: class_declaration
   rule on the tree node `attribute`, with `name_child: name` and
   `where: [{in_table: {table: <table>, fill: qualified_name}}]`, and a template end of the
   pattern's type. `laravel_basic`'s rules/attributes.yaml holds the shape.
-- [Every entry of a group in a docblock annotation](https://github.com/camoa/periplus/blob/v0.15.0/docs/rutter-author-guide-abilities.md#every-entry-of-a-group-in-a-docblock-annotation)
+- [Every entry of a group in a docblock annotation](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-abilities.md#every-entry-of-a-group-in-a-docblock-annotation)
   gives the annotation keys in full.
 
 ## Code nested in a method or a nameless class
