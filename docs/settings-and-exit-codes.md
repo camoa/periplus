@@ -15,7 +15,7 @@ relative to the folder that holds `.periplus/`. Patterns are globs: `*` stays in
 | Key | Set it when | Example |
 |---|---|---|
 | `periplus_version` | Always. `init` writes it. | `periplus_version: 0` |
-| `packs` | Always: the rutters this project loads, each as `name@version`, or as `name@latest` to load the highest version in the first folder of the search path that holds the rutter. A rutter's dependencies load with it, so pin only the one you want. [Bundled rutters](rutters.md) lists them, and [Exact pins and latest](rutters.md#exact-pins-and-latest) says when to use each form. | `packs: [drupal_basic@0.6.0]` |
+| `packs` | Always: the rutters this project loads, each as `name@version`, or as `name@latest` to load the highest version in the first folder of the search path that holds the rutter. A rutter's dependencies load with it, so pin only the one you want. [Bundled rutters](rutters.md) lists them, and [Exact pins and latest](rutters.md#exact-pins-and-latest) says when to use each form. | `packs: [drupal_basic@0.6.1]` |
 | `folders` | The code is not where a rutter's default says. `init` writes the folders it found elsewhere. | `folders: {config: config/default}` |
 | `values` | A rutter needs a text value it cannot find, such as Go's `go_module` or `typescript_alias_root`. Without it, the map stops at exit 26 and names the value. | `values: {go_module: example.com/app}` |
 | `exclude` | Files are not the project's code: generated output, vendored copies, build folders. It adds to what the rutters exclude. | `exclude: ['web/sites/*/files/**']` |
@@ -72,6 +72,32 @@ accepted_unknowns:
     accepted_on: 2026-01-01
 ```
 
+### A map in sheets
+
+A map with two or more units is written as a cover at `.periplus/map.json` and one sheet per unit
+under `.periplus/map/`. The units are the parts the rutters list, such as Drupal modules and
+themes, WordPress plugins and themes, Go packages and Python packages. Files outside every unit
+are one sheet per folder, holding that folder's own files, and nodes with no location one more.
+A unit inside another unit has its own sheet. An edge is stored in the sheet of its from-node.
+There is no size limit and no setting: a map with fewer than two units is one file. Every command
+reads a cover and its sheets as the one map they hold, and prints what it prints for the same map
+in one file. Each map file holds one node or one edge per line, with no indentation, so a diff
+shows one line per change. `map --output`, `slice --out`, `extract`, `join`, `common` and `minus`
+always write one file.
+
+Commit `.periplus/map/` with `.periplus/map.json`. The folder belongs to Periplus: `periplus map`
+may overwrite any file in it and deletes each `.json` file in it the new map does not use, and `--output` or `--out` into it stops with exit 27. A changed or
+missing sheet stops every command with exit 30 and `run periplus map`. After a write cut short or
+a damaged `.periplus/map.json`, the next `periplus map` writes the map again.
+
+To copy or compare a whole map, print it as one file with `periplus single`. Never copy
+`.periplus/map.json` or the `.periplus/map/` folder by hand. For example, before a change run
+`periplus single --out before.map.json`, map again, then run
+`periplus diff before.map.json .periplus/map.json`.
+
+Once a map is split, every reader needs Periplus 0.16.0 or later. Older versions refuse a split
+map with exit 30.
+
 ### Check what is in force
 
 `periplus status` prints Effective settings: each key, its value and the file it came from, or
@@ -119,6 +145,11 @@ run. `periplus grammars install` always installs. A missing grammar then stops `
 `validate` with exit 28, and the message names `periplus grammars install`. An install that
 fails ends `init`, `update` and `grammars install` with exit 28 too, after the pins are written.
 
+`update` installs a grammar only when it moves a pin. It then loads each rutter in the project's
+`.periplus/packs` as `validate` does and prints `checked <pin>: loads`, or each problem. A problem
+there ends `update` with the lowest problem code, after the pins are written. A pinned rutter
+folder there with no `pack.yaml` is exit 11.
+
 On a machine with no access to PyPI, give it the grammars another way:
 
 - Install each grammar at its pinned version into the Python environment Periplus runs in, as
@@ -158,7 +189,7 @@ was. Fix what the message names, then run the command again.
 | 6 | A pinned rutter is found in two places, such as a copy of a bundled rutter in `.periplus/packs` with the same name and version. | Remove the copy, or give it another version and pin that. |
 | 9 | A Python package that Periplus needs is not installed. | Install the package the message names. |
 | 10 | `init` found a settings file, or a file where its folders belong. | Read the file and go on from it. `init` overwrites nothing. |
-| 11 | A rutter's `pack.yaml` cannot be read. | Fix the file the message names. |
+| 11 | A rutter's `pack.yaml` cannot be read, or a pinned rutter folder has none. | Fix or add the file the message names. |
 | 12 | A rutter's `depends` names a rutter that is not on the search path. | Install or copy that rutter, or fix the name. |
 | 13 | A rutter's `depends` names a rutter found in two folders, such as a copy of a bundled rutter in `.periplus/packs`. | Remove one of the two. |
 | 14 | Rutters depend on each other in a circle. | Remove one `depends` entry. |
@@ -174,10 +205,10 @@ was. Fix what the message names, then run the command again.
 | 24 | A rule names an edge kind that its rutter and the rutters it depends on do not declare. | Declare the kind, or add the rutter that declares it to `depends`. |
 | 25 | Two rules of one rutter have one name. | Rename one. |
 | 26 | A rule cannot run. Most often a rutter needs a settings value the project does not give; the message names it. | Add that value under `values`. Otherwise fix the rule the message names. |
-| 27 | The map or another file cannot be written to the path. | Fix the folder's permissions, or give `--output` another path. |
+| 27 | The map or another file cannot be written to the path, or `--output` or `--out` names the map being read or a path under `.periplus/map/`. | Fix the folder's permissions, or give `--output` or `--out` another path. |
 | 28 | A rutter pins a parser or grammar version other than the one installed, or one that is missing, or Periplus could not install the grammar: PyPI could not be read, it holds no wheel for this machine, or the wheel's SHA-256 is not the one it lists. The message names the rutter, the package and both versions, or why the install failed. | Run `periplus grammars install`. With no access to PyPI, see [Grammars](#grammars). |
 | 29 | A read command found no map. | Run `periplus map`, or fix `--map`. |
-| 30 | The file is not a map, or the descriptions file is not valid. | Run `periplus check-map`; build the map again. |
+| 30 | The file is not a map, the descriptions file is not valid, or a sheet of a map in sheets is missing, changed or not listed by its cover. | Run `periplus check-map`; build the map again. |
 | 31 | An id names no node, or a short name fits more than one. | Use the full id from `periplus find`. |
 | 32 | `slice --out` holds more things than `--limit` allows. | Narrow the slice, or raise `--limit`. |
 | 33 | No pinned rutter found a file. The section Packs that selected no file names each folder it looked in. | Set the right folders under `folders`. |

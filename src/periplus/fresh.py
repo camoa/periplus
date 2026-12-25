@@ -25,7 +25,7 @@ from periplus.map import (
     settings_digest,
     short_digest,
 )
-from periplus.navigate.mapfile import _locate
+from periplus.navigate.mapfile import _locate, _read
 from periplus.preflight import DependencyStatus
 from periplus.report import _escape, _json_problem, amount
 
@@ -82,10 +82,10 @@ class FreshReport:
         return ExitCode.OK if self.state == "fresh" else ExitCode.MAP_STALE
 
 
-def _own_digest(path: Path) -> str | FreshReport:
-    """The digest of the map at ``path``, or the report of a map that cannot be read."""
+def _own_bytes(path: Path) -> bytes | FreshReport:
+    """The bytes of the map at ``path``, or the report of a map that cannot be read."""
     try:
-        return short_digest(path.read_bytes())
+        return path.read_bytes()
     except OSError as error:
         message = (
             f"no map at {path}; run periplus map"
@@ -160,9 +160,10 @@ def run(
         path = _locate(start, map_path)
     except HarnessError as error:
         return FreshReport(None, "unknown", problems=(error.problem(),))
-    own = _own_digest(path)
-    if isinstance(own, FreshReport):
-        return own
+    data = _own_bytes(path)
+    if isinstance(data, FreshReport):
+        return data
+    own = short_digest(data)
     record_path = inputs_path(path)
     record = _record(path, record_path)
     if isinstance(record, FreshReport):
@@ -174,6 +175,13 @@ def run(
             "it, by an older Periplus, by hand, or by a command that writes map files"
         )
         return FreshReport(str(path), "unknown", reason, made_by)
+    # The record holds the cover's digest and the cover each sheet's, so a cover's sheets are
+    # checked by reading them; the scan spares parsing a single file.
+    if b'"periplus_cover_version"' in data:
+        try:
+            _read(start, path)
+        except HarnessError as error:
+            return FreshReport(str(path), "unknown", made_by=made_by, problems=(error.problem(),))
     prepared = prepare(start, env, dependencies, settings_path)
     if not isinstance(prepared, Prepared):
         return FreshReport(str(path), "unknown", made_by=made_by, problems=prepared)

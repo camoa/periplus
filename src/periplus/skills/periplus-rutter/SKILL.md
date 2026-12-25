@@ -53,6 +53,7 @@ project's own `.periplus/packs` first, and map that project until the map holds 
 | a PHP attribute, `#[X(...)]`, or a docblock annotation, `@X(...)` | an attribute or annotation rule | [tree rules](references/tree-rules.md#attribute-and-annotation-rules) |
 | a link between things found in different files | a map rule, which reads the map, not files | [map rules](references/map-rules.md) |
 | a thing a name convention found that other code shows is something else | a withhold rule, a map rule that takes it back | [map rules](references/map-rules.md#withhold-rules) |
+| something the framework or a contributed module defines and the project's code uses, such as a core service, hook or event | a `boundary` group listing each name, a table for each fact a join needs, read with `in_table`, and `on_miss: unresolved` on the edge; a contributed module's names in that module's rutter, added with `add_table_rows`; never a rule that reads the framework's or the module's files, which stay outside the map | [rutter-manifest](references/rutter-manifest.md#list-what-the-framework-defines), [map rule steps](references/map-rule-steps.md#in_table); `drupal_basic`'s `core_services`, `core_hooks` and `core_events`; `webform_basic`'s `webform_services` |
 
 A rule emits nodes or edges, never both. Set its confidence on the rule: `declared` when the file
 states the thing, `inferred` when a convention or a resolved reference gives it, `mentioned` when
@@ -125,6 +126,7 @@ rules apart when they differ in what they match, in their walk, or in the edge t
 | a link that runs the right way in every walk | `cause` on the kind | [declare-types-and-kinds](references/declare-types-and-kinds.md#why-cause-decides-every-walk) |
 | a thing that belongs to a container, or a concrete form of a declared one | `groups`, `realizes` | [declare-types-and-kinds](references/declare-types-and-kinds.md#edge-kinds) |
 | a mark a reader sees beside a node | a declared attribute with `mark` | [declare-types-and-kinds](references/declare-types-and-kinds.md#node-attributes) |
+| the map split into one sheet per module, plugin or package | `units` | [declare-types-and-kinds](references/declare-types-and-kinds.md#units) |
 | a member found on a class or its nearest ancestor | `ancestors` | [map-rule-steps](references/map-rule-steps.md#ancestors) |
 | a lookup that may fail and must still leave a mark | `try`, with a default captured before it | [map-rule-steps](references/map-rule-steps.md#try) |
 | candidates a climb must pass over | `not` | [map-rule-steps](references/map-rule-steps.md#not) |
@@ -188,8 +190,9 @@ them up; with no such rutter below both, `periplus map` stops with exit 18. A wo
 Report what a rule added as numbers read from two maps, never as a number predicted from the rows
 the rule would match: a correct edge may already sit beside each false one.
 
-1. Before the batch, copy `.periplus/map.json` outside the project, by default under
-   `/tmp/periplus/<project-folder>/before.json`, and say the path. `periplus map` overwrites the map.
+1. Before the batch, save the map outside the project as one file:
+   `periplus single --out /tmp/periplus/<project-folder>/before.json`. Say the path.
+   `periplus map` overwrites the map. Never copy `.periplus/map.json` or `.periplus/map/` by hand.
 2. Write the batch's rules, running `periplus validate <pack>` after each, then `periplus map` once.
 3. Run `python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py /tmp/periplus/<project-folder>/before.json .periplus/map.json [<pack>/<rule>]`.
    It prints each changed count by state, type and kind, the nodes and edges added, and with a

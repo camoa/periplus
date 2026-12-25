@@ -19,7 +19,7 @@
       "prompt": "This project has a Periplus map, and its rutter already reads our docs. We removed a method and renamed a class. Which docs are now out of date?",
       "expected_output": "The agent keeps the old map, maps again, and compares the two maps with periplus diff. It names each page section that lost its link to the code beside the missing-name mark that took its place, with the page's file and line.",
       "expectations": [
-        "Keeps a copy of the old map before it runs periplus map",
+        "Saves the old map with periplus single --out before it runs periplus map",
         "Runs periplus diff on the old and new maps and reads the lost links from pages",
         "Lists the names that match nothing with periplus find on the missing-name type, each with its page and line",
         "Does not edit the pages unless the user asks"

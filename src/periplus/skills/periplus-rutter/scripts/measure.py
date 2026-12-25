@@ -8,14 +8,35 @@ the number of nodes and edges added and, with a rule, the nodes and edges whose 
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 
+def _read(path: Path) -> Any:
+    """The JSON at ``path``. A cover, written for a map with two or more units, is read through
+    ``periplus single``, which prints the one map it and its sheets hold."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or "periplus_cover_version" not in data:
+        return data
+    try:
+        done = subprocess.run(  # noqa: S603 - a fixed command; the path is an argument
+            ["periplus", "single", "--map", str(path)],  # noqa: S607 - the skills need it on PATH
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+    except OSError as error:
+        raise ValueError(f"periplus single cannot run: {error}") from error
+    if done.returncode != 0:
+        raise ValueError(done.stderr.strip() or f"periplus single exited {done.returncode}")
+    return json.loads(done.stdout)
+
+
 def _load(path: str) -> dict[str, Any]:
-    with Path(path).open(encoding="utf-8") as handle:
-        data = json.load(handle)
+    data = _read(Path(path))
     if not isinstance(data, dict) or not {"counts", "nodes", "edges"} <= data.keys():
         raise ValueError("not a Periplus map")
     return data

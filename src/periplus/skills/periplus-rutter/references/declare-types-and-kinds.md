@@ -207,3 +207,43 @@ value a file rule wrote with the `edge_attribute` step, as
 
 The check refuses, with exit 19, an attribute written where its declaration does not allow it,
 and one name declared two ways.
+
+## Units
+
+A map with two or more units is written as a cover at `.periplus/map.json` and one sheet per unit
+under `.periplus/map/`; with fewer, it is one file. `units`, a top-level key of any pack file,
+lists the node types that mark where one part of the project ends:
+
+```yaml
+# drupal_basic module/module.yaml
+units: [drupal.module]
+```
+
+- The folder of each location of each mapped node of a listed type, or of a type below it, is a
+  unit folder. A file belongs to the nearest unit folder at or above it, so a submodule in its own
+  folder is a unit of its own, with its own sheet. Files outside every unit are one sheet per
+  folder, holding that folder's own files. There is no size limit. An edge lives in the sheet of
+  the node it leaves.
+- Units add no node or edge. The map's content is the same with or without them.
+- A rutter may list a type it declares or one a rutter it depends on declares; a type listed twice
+  counts once. Any other name stops `validate` and `map` with exit 19:
+  `app/rules/units.yaml: units lists no.such, which neither app nor a pack it depends on declares`.
+- Bundled: `drupal.module`, `drupal.theme`, `wp.plugin`, `wp.theme`, `go.package`, `py.module`.
+
+A project's own rutter that depends on `go_basic`, on the Go module of demo step `98c`, which
+holds four packages:
+
+```yaml
+# .periplus/packs/app@0.0.1/pack.yaml
+pack: app
+version: 0.0.1
+depends: [go_basic]
+# .periplus/packs/app@0.0.1/rules/units.yaml
+units: [go.package]
+```
+
+`periplus validate app` reports `Problems: none`. `periplus map` writes the cover and five sheets:
+`map/@root.json` for the root package, `map/util.json`, `map/internal/deep.json`,
+`map/api/v1.json`, and `map/@unlocated.json` for the nodes with no location. `go_basic@0.1.1`
+lists `go.package` itself, so this rutter changes nothing there; it shows the form for a type a
+dependency declares and does not list.

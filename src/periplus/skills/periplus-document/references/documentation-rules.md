@@ -605,12 +605,12 @@ once, at the first start that reaches it. Ask one page at a time.
 kind. Save what the pages name and what the code holds as two map files, then subtract:
 
 ```
-periplus find --type md.part --ids | periplus neighbors - --touch --kind documents --depth 1 --ids | periplus extract - --out documented.json
-periplus find --type php.class_like --type php.method --ids | periplus extract - --out code.json
+periplus find --type md.part --ids | periplus neighbors - --touch --kind documents --depth 1 --ids | periplus extract - --out .periplus/documented.json
+periplus find --type php.class_like --type php.method --ids | periplus extract - --out .periplus/code.json
 ```
 
 ```console
-$ periplus minus code.json documented.json --ids
+$ periplus minus .periplus/code.json .periplus/documented.json --ids
 php.method::App\Billing\Customer::email
 php.method::App\Billing\Invoice::tax
 ...
@@ -622,10 +622,12 @@ php.type::App\Billing\Sender
 below.
 
 **What did a code change do to the docs?** The change removed `Invoice::addLine`, renamed the
-class `Refund` to `RefundRequest`, and added a page. Keep the old map, map again, and compare:
+class `Refund` to `RefundRequest`, and added a page. Save the old map with
+`periplus single --out .periplus/map-before.json`, map again, save the new one with
+`periplus single --out .periplus/map-after.json`, and compare:
 
 ```console
-$ periplus diff map-before.json map-after.json --limit 0
+$ periplus diff .periplus/map-before.json .periplus/map-after.json --limit 0
 ...
   added by kind: names_missing 4, contains 2, documents 2, ...
   removed by kind: documents 4, contains 3, ...

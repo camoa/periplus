@@ -27,7 +27,7 @@ MODULE_INFO = {
 def _map(root: Path, pack: str, files: dict[str, str | bytes]) -> tuple[Any, dict[str, Any]]:
     plant(root, {**MODULE_INFO, **files})
     (bundled,) = (Path(periplus.__file__).parent / "packs").glob(f"{pack}@*")
-    pin(root, "drupal_basic@0.6.0", bundled.name)
+    pin(root, "drupal_basic@0.6.1", bundled.name)
     report, document = map_project(root)
     assert report.problems == () and report.not_executed == (), report
     return report, document
@@ -602,8 +602,8 @@ def test_salesforce_mapping_config_field_plugin_and_event_subscriber(tmp_path: P
         interface: ("php.interface", "boundary"),
         "salesforce.event::SalesforceEvents::PULL_PRESAVE": ("salesforce.event", "referenced"),
         "salesforce.event::SalesforceEvents::PUSH_PARAMS": ("salesforce.event", "referenced"),
-        event + "PULL_PRESAVE": ("drupal.event", "referenced"),
-        event + "PUSH_PARAMS": ("drupal.event", "referenced"),
+        event + "PULL_PRESAVE": ("drupal.event", "boundary"),
+        event + "PUSH_PARAMS": ("drupal.event", "boundary"),
         sub_method + "pullPresave": ("php.method", "unresolved"),
         sub_method + "pushParams": ("php.method", "unresolved"),
     }

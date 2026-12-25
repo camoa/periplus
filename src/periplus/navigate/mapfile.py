@@ -12,13 +12,13 @@ import shlex
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, TypeGuard
 
 from periplus.engine.select import _glob
-from periplus.errors import ExitCode, HarnessError
+from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.layout import PROJECT_MARKER
-from periplus.mapshared import _DEFAULT_MAP
+from periplus.mapshared import _DEFAULT_MAP, SHEETS, short_digest
 from periplus.mapshared import MAP_SCHEMA as MAP_SCHEMA
 from periplus.settings import find_project_root
 
@@ -32,11 +32,15 @@ __all__ = [
     "as_text",
     "causes",
     "damaged",
+    "is_cover",
     "is_whole",
     "load_document",
     "load_map",
     "map_flag",
     "reading_fields",
+    "out_problem",
+    "reads",
+    "sheet_folder_problem",
 ]
 
 
@@ -315,13 +319,127 @@ def _locate(start: Path, map_path: Path | None) -> Path:
 
 
 def _read(start: Path, map_path: Path | None) -> tuple[Path, Any]:
-    """Find the map as ``load_map`` does and parse it as JSON, unchecked."""
+    """Find the map as ``load_map`` does and parse it as JSON, unchecked; a cover is read with
+    its sheets as the one document they hold."""
     map_path = _locate(start, map_path)
+    document = _parse(map_path)
+    if is_cover(document):
+        try:
+            return map_path, _whole(map_path, document, _sheets(map_path, document))
+        except (KeyError, TypeError, AttributeError) as error:
+            raise NotAMap(
+                f"{map_path} is a damaged cover ({type(error).__name__}: {error}); "
+                "run periplus map",
+                {"path": str(map_path)},
+            ) from error
+    return map_path, document
+
+
+def _parse(map_path: Path) -> Any:  # noqa: ANN401 - parsed JSON
+    """The JSON in the file at ``map_path``, unchecked."""
     if not map_path.is_file():
         raise MapNotFound(f"no map at {map_path}; run periplus map", {"path": str(map_path)})
     try:
-        return map_path, json.loads(map_path.read_text(encoding="utf-8"))
+        return json.loads(map_path.read_text(encoding="utf-8"))
     except OSError as error:
         raise MapNotFound(f"cannot read {map_path}: {error}", {"path": str(map_path)}) from error
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise NotAMap(f"{map_path} is not JSON: {error}", {"path": str(map_path)}) from error
+
+
+def is_cover(document: object) -> bool:
+    """Whether a parsed map file is a cover, whose sheets hold the nodes and edges."""
+    return isinstance(document, dict) and "periplus_cover_version" in document
+
+
+def reads(target: Path, path: Path) -> bool:
+    """Whether writing ``target`` would overwrite the map read from ``path``: the file itself or a
+    sheet its cover lists."""
+    if target.resolve() == path.resolve():
+        return True
+    # A sheet the read found exists, so a target that does not cannot be one.
+    if not target.is_file():
+        return False
+    cover = _parse(path)
+    return is_cover(cover) and target.resolve() in {
+        (path.parent / row["file"]).resolve() for row in cover["sheets"]
+    }
+
+
+def sheet_folder_problem(flag: str, target: Path) -> Problem | None:
+    """The problem with writing one map file to ``target`` under a project's sheet folder,
+    ``.periplus/map/``, which the default map's writer alone writes; ``None`` elsewhere."""
+    for folder in target.resolve().parents:
+        if folder.name == SHEETS and folder.parent.name == PROJECT_MARKER:
+            message = (
+                f"{flag} {target} is under {folder}, where a map's sheets are written; "
+                "choose another file"
+            )
+            return Problem(ExitCode.OUTPUT_UNWRITABLE, message, {"path": str(target)})
+    return None
+
+
+def out_problem(target: Path, path: Path) -> Problem | None:
+    """Why ``--out`` may not write ``target`` when the map read is at ``path``, or ``None``."""
+    if reads(target, path):
+        message = f"--out {target} is the map being read; choose another file"
+        return Problem(ExitCode.OUTPUT_UNWRITABLE, message, {"path": str(target)})
+    return sheet_folder_problem("--out", target)
+
+
+def _sheets(path: Path, cover: Mapping[str, Any]) -> list[tuple[str, Any]]:
+    """Each sheet the cover at ``path`` lists, as its ``file`` and its parsed document."""
+    return [
+        (as_text(row["file"]), _sheet(path, as_text(row["file"]), row["digest"]))
+        for row in cover["sheets"]
+    ]
+
+
+def _whole(path: Path, cover: Mapping[str, Any], sheets: list[tuple[str, Any]]) -> dict[str, Any]:
+    """The map document the cover at ``path`` and its sheets hold, nodes by id and edges by (kind,
+    from, to); ``NotAMap`` for a sheet listed twice or a node held by two sheets."""
+    held: dict[str, str] = {}
+    listed: set[str] = set()
+    for file, sheet in sheets:
+        if file in listed:
+            raise NotAMap(
+                f"{path} lists the sheet {file} twice; run periplus map",
+                {"path": str(path), "sheet": file},
+            )
+        listed.add(file)
+        for node in sheet["nodes"]:
+            if node["id"] in held:
+                raise NotAMap(
+                    f"{path}: the node {node['id']} is in {held[node['id']]} and in {file}; "
+                    "run periplus map",
+                    {"path": str(path), "sheet": file},
+                )
+            held[node["id"]] = file
+    nodes = [node for _, sheet in sheets for node in sheet["nodes"]]
+    edges = [edge for _, sheet in sheets for edge in sheet["edges"]]
+    return {
+        **cover["map"],
+        "nodes": sorted(nodes, key=lambda n: n["id"]),
+        "edges": sorted(edges, key=lambda e: (e["kind"], e["from"], e["to"])),
+    }
+
+
+def _sheet(path: Path, file: str, digest: object) -> Any:  # noqa: ANN401 - parsed JSON
+    """The sheet the cover at ``path`` lists as ``file``; ``NotAMap`` for one outside the cover's
+    folder, missing, changed since the cover was written, or not JSON."""
+    reason = "is outside the cover's folder"
+    if not PurePosixPath(file).is_absolute() and ".." not in PurePosixPath(file).parts:
+        try:
+            data = (path.parent / file).read_bytes()
+            reason = "does not match its digest"
+            if short_digest(data) == digest:
+                reason = "is not JSON"
+                return json.loads(data.decode("utf-8"))
+        except OSError:
+            reason = "cannot be read"
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            pass
+    raise NotAMap(
+        f"{path} lists the sheet {file}, which {reason}; run periplus map",
+        {"path": str(path), "sheet": file},
+    )

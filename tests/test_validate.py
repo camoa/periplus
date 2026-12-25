@@ -36,7 +36,7 @@ SCHEMA_DIRECTORY = SRC / "periplus" / "contract" / "schema"
 
 #: The bundled pack the fixtures are cut from, and the name every copy is renamed to. The version
 #: half is kept as it ships, so the copy is the real pack with one word changed.
-SOURCE_PACK = "go_basic@0.1.0"
+SOURCE_PACK = "go_basic@0.1.1"
 FIXTURE_PACK = "gofixture"
 FIXTURE_DIRECTORY = f"{FIXTURE_PACK}@0.0.3"
 

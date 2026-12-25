@@ -20,7 +20,14 @@ from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.map import write_document
 from periplus.navigate.count import _counted, _most
 from periplus.navigate.listing import problem_lines
-from periplus.navigate.mapfile import as_json, as_text, load_document, reading_fields
+from periplus.navigate.mapfile import (
+    as_json,
+    as_text,
+    load_document,
+    reading_fields,
+    reads,
+    sheet_folder_problem,
+)
 from periplus.report import _escape, _json_problem, amount
 
 __all__ = [
@@ -170,10 +177,13 @@ def run(start: Path, command: str, paths: Sequence[Path], out: Path | None) -> S
         maps = [load(start, path) for path in ordered]
         one_version(maps)
         target = None if out is None else start / out
-        if target is not None and any(target.resolve() == Path(m.path).resolve() for m in maps):
+        if target is not None and any(reads(target, Path(m.path)) for m in maps):
             message = f"--out {target} is one of the maps being read; choose another file"
             problem = Problem(ExitCode.OUTPUT_UNWRITABLE, message, {"path": str(target)})
             return SetReport(command, problems=(problem,))
+        refused = None if target is None else sheet_folder_problem("--out", target)
+        if refused is not None:
+            return SetReport(command, problems=(refused,))
         with reading_fields(start, ordered[0]):
             document, warnings = _combine(command, maps)
     except HarnessError as error:

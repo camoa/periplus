@@ -83,10 +83,11 @@ Read an `inferred` or `mentioned` link at its line before an answer rests on it.
 
 The Drupal rutter makes some statements with different confidence:
 
-- A function gets `implements_hook` when the map knows its hook: from core, an `*.api.php` file,
-  code that invokes the hook, a `Hook` attribute or an `Implements hook_NAME().` docblock. A
-  function only named like a hook gets `named_like_hook`, `mentioned`, and the mark
-  `[hook by name only]`. It may be a helper, or a hook of a module that is not on disk.
+- A function gets `implements_hook` when the map knows its hook: from core's or a rutter's list,
+  a custom `*.api.php` file, code that invokes the hook, a `Hook` attribute or an
+  `Implements hook_NAME().` docblock. A function only named like a hook gets `named_like_hook`,
+  `mentioned`, to an unresolved hook, and the mark `[hook by name only]`. It may be a helper, or a
+  hook of a contributed module that no pinned rutter lists.
 - A call on a service gives `calls_service`. It is `declared` when the code names the service in
   `create()`, in a services file's arguments or in `\Drupal::service('x')`. It is `inferred` when
   the map knows the service only from a declared type, or knows the container only by its name.
@@ -203,7 +204,8 @@ It exits 0 when the map is fresh and 34 when it is not. A changed settings value
 in a rutter and another Periplus version each make the map stale too, and the line says which.
 Run `periplus map` again to rebuild. Every run is a full run.
 
-`periplus diff OLD NEW` compares two maps. After a new method `Invoice::tax` was added:
+`periplus diff OLD NEW` compares two maps. Save the map before the change with
+`periplus single --out ../map-before.json`. After a new method `Invoice::tax` was added:
 
 ```text
 $ periplus diff ../map-before.json .periplus/map.json

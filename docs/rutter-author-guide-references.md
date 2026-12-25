@@ -149,7 +149,7 @@ A written name that no file declares, such as the method of a `\Drupal::` shortc
 its end through a table the rutter carries. `tables` is a top-level key of `pack.yaml`: a map from
 a table's name to a map of written name to node name. The Drupal pack declares several; two of them:
 
-```yaml drupal_basic@0.6.0/pack.yaml
+```yaml drupal_basic@0.6.1/pack.yaml
 # Name tables that call/call.yaml looks a written name up in.
 tables:
   # Each static method of core's Drupal class, as of Drupal 11.4, that gets one fixed service from
@@ -170,7 +170,7 @@ the nearer pack's wins whole, so a key that only the farther one holds is not fo
 a table that none of them declares refuses the map with exit 26, naming the `tables` key.
 `periplus validate` checks this too and gives the same message.
 
-```yaml drupal_basic@0.6.0/call/call.yaml
+```yaml drupal_basic@0.6.1/call/call.yaml
 # \Drupal::logger('my_module'), \Drupal::currentUser() and the other shortcuts, to the service the
 # table shortcut_services gives for the method's name. Inferred: the table, not the file, names the
 # service. The methods other rules read, and getContainer, are left to them; setContainer and
@@ -196,8 +196,9 @@ a table that none of them declares refuses the map with exit 26, naming the `tab
   confidence: inferred
 ```
 
-`\Drupal::logger('x')` ends at `drupal.service::logger.factory`. The end has no `on_miss`, so a
-service that no mapped file declares is `referenced`. The rule `entity_class_static_call` beside it
+`\Drupal::logger('x')` ends at `drupal.service::logger.factory`. The end has no `on_miss`. Each
+service the table names is one of core's, which the boundary group `core_services` lists, so the
+end is a boundary node. The rule `entity_class_static_call` beside it
 looks a class up in the table `entity_classes`, for `load` and `loadMultiple`, and
 `entity_class_static_create` does the same for `create`. The table is keyed by the class's full
 name, and the end's `separator` is a space, which no class name holds, so the whole name, resolved
@@ -363,7 +364,7 @@ The project's classes extend and implement classes the map never reads, such as 
 `ancestry` and its `names`. The Drupal pack declares two groups, `core_classes` and
 `core_interfaces`:
 
-```yaml drupal_basic@0.6.0/pack.yaml
+```yaml drupal_basic@0.6.1/pack.yaml
 # The core and Symfony classes and interfaces that the custom code builds on and the map never
 # reads. Each one an inherits or implements edge reaches becomes a boundary node this pack draws,
 # with no location. A custom class that descends from a name with a type takes that type: those
@@ -401,6 +402,87 @@ declaring pack declares, and an `ancestry` kind that no loaded pack declares. Ea
 the shape to write. The
 path-based keys of earlier releases, `applies_to_paths`, `emit_boundary_nodes` and
 `type_hierarchy`, fail the manifest schema with exit 16.
+
+### What a framework defines: list it, never read it
+
+A rutter never reads the framework's files, or a third-party module's, when the map runs. A map
+holds the project's own code. What the framework defines and the project uses, such as its
+services, hooks and events, is written in the rutter itself. Read it once from the framework's
+source. A `boundary` group lists each name. A table holds each fact a join needs, such as a
+service's class, and a map rule reads it with `in_table`. Each edge to such a name carries
+`on_miss: unresolved`. Boundary beats unresolved, so a listed name is a boundary node, and any
+other name no file declares is unresolved: the gap shows in the map.
+
+This rutter lists one service of its framework, `mailer`, with its class:
+
+<!-- example framework-list: .periplus/packs/shopkit@0.1.0/pack.yaml -->
+```yaml
+pack: shopkit
+version: 0.1.0
+depends: [yaml_basic]
+folders:
+  app_config: ./config
+tables:
+  framework_service_class:
+    mailer: Shop\Mail\Mailer
+boundary:
+  framework_services:
+    type: shop.service
+    ancestry: [uses_service]
+    names:
+      mailer: ~
+```
+
+<!-- example framework-list: .periplus/packs/shopkit@0.1.0/rules/services.yaml -->
+```yaml
+node_types:
+- {name: shop.service, id_namespace: shop.service}
+- {name: shop.class, id_namespace: shop.class}
+edge_kinds:
+- {kind: uses_service, from: shop.service, to: shop.service, cause: from}
+- {kind: uses_class, from: shop.service, to: shop.class, cause: from}
+rules:
+- rule: service
+  reads: file
+  in: [app_config]
+  match: {file: services, filetype: yaml, each: 'services.*'}
+  id: {from: key}
+  emits: [{node: {type: shop.service}}]
+  confidence: declared
+- rule: service_uses
+  reads: file
+  in: [app_config]
+  match: {file: services, filetype: yaml, each: 'services.*'}
+  id: {from: key}
+  emits: [{edge: {kind: uses_service, from: this_node, to: {from: [{each: 'uses.*'}], template: '{key}', on_miss: unresolved}}}]
+  confidence: declared
+- rule: uses_framework_class
+  reads: map
+  match:
+    node_type: shop.service
+    follow:
+    - {edge: uses_service}
+    - {id_matches: '^shop\.service::(?<svc>.+)$'}
+    - {in_table: {table: framework_service_class, capture: svc, value: cls}}
+  emits: [{edge: {kind: uses_class, from: this_node, to: {template: '{cls}', types: [shop.class], on_miss: unresolved}}}]
+  confidence: inferred
+```
+
+<!-- example framework-list: config/services.yml -->
+```yaml
+services:
+  billing:
+    uses: [mailer, cache.redis]
+```
+
+Pinned beside `yaml_basic@0.1.0`, `periplus validate shopkit` reports no problem. The map holds
+`shop.service::billing` mapped, `shop.service::mailer` in state `boundary`, and
+`shop.service::cache.redis` unresolved. `billing` gets `uses_class` to `Shop\Mail\Mailer`,
+unresolved, since the framework's class is outside the map. With `~` as each name's value, the
+group classifies nothing. `drupal_basic` lists Drupal core's services, hooks and events this way
+([Reading the Drupal rutters](rutter-author-guide-drupal.md#what-the-framework-defines-written-in-the-rutter)),
+and a contributed module's rutter lists that module's, adding rows to `drupal_basic`'s tables with
+`add_table_rows`.
 
 ## Two declaration rules on one tree node
 
@@ -916,7 +998,7 @@ that class's assignment of it, to the assigned parameter of the assigning method
 Every step names a whole id with `node:` or follows an edge. The `try` step then finds the class
 that declares the method, as in the rule above. The `calls` edge runs from the method around the
 call to `<declarer>::<method>`, at the call site's line, inferred.
-`drupal_basic@0.6.0/service` holds the same walk for a property assigned `\Drupal::service('<id>')`, in single or double quotes: it follows
+`drupal_basic@0.6.1/service` holds the same walk for a property assigned `\Drupal::service('<id>')`, in single or double quotes: it follows
 `service_class` from that service to its class. Its `service_chain_calls.yaml` and
 `service_local_calls.yaml` take the same walk for a call on the service written in one expression
 and on a method's local variable assigned the service.
@@ -930,7 +1012,7 @@ parent class through a property only a child assigns gives no edge: no rule walk
 to the child's assignment. A property typed by a union of two or more class names gives no edge
 either, and neither does a property set in `create()` from `$container->get('<id>')`. Such a call keeps its
 call site node, with no `calls` edge. In a Drupal class,
-`drupal_basic@0.6.0/call/service_through_create.yaml` gives that call a `calls_service` edge to
+`drupal_basic@0.6.1/call/service_through_create.yaml` gives that call a `calls_service` edge to
 the service `create()` names, at the call's line.
 
 ## Keys the schemas accept and the engine does not run

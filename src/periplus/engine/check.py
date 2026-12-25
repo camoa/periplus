@@ -30,7 +30,7 @@ from periplus.engine.source import DATA_READERS
 from periplus.engine.tree import grammar_problems
 from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.manifest import MANIFEST_FILENAME, LoadedPack
-from periplus.validate import _check_directory, pack_files
+from periplus.validate import SchemaError, _check_directory, pack_files
 
 __all__ = ["blind_withholds", "check_packs", "checked", "reachable"]
 
@@ -140,19 +140,21 @@ def _schema_problems(packs: Sequence[LoadedPack]) -> tuple[list[Problem], set[st
         found: list[Problem] = []
         _, errors = _check_directory(pack, found)
         problems.extend(found)
-        problems.extend(
-            Problem(
-                ExitCode.SCHEMA_INVALID,
-                f"{pack.name.pack}/{error.file} {error.pointer}: {error.message}"
-                + (f"; {error.best}" if error.best else "")
-                + (f"; {error.hint}" if error.hint else ""),
-                {"pack": pack.name.pack, "file": error.file, "pointer": error.pointer},
-            )
-            for error in errors
-        )
+        problems.extend(schema_problem(pack.name.pack, error) for error in errors)
         if found or errors:
             failed.add(pack.name.pack)
     return problems, failed
+
+
+def schema_problem(pack: str, error: SchemaError) -> Problem:
+    """One schema error of ``pack`` as the problem ``map`` reports it."""
+    return Problem(
+        ExitCode.SCHEMA_INVALID,
+        f"{pack}/{error.file} {error.pointer}: {error.message}"
+        + (f"; {error.best}" if error.best else "")
+        + (f"; {error.hint}" if error.hint else ""),
+        {"pack": pack, "file": error.file, "pointer": error.pointer},
+    )
 
 
 def check_packs(packs: Sequence[LoadedPack], rule_set: RuleSet) -> list[Problem]:
@@ -240,6 +242,16 @@ def check_packs(packs: Sequence[LoadedPack], rule_set: RuleSet) -> list[Problem]
                 for entry in _entries(document, "attributes")
                 for on in _strings(entry.get("on"))
                 if on not in types
+            )
+            problems.extend(
+                Problem(
+                    ExitCode.PACK_RULES_UNREADABLE,
+                    f"{name}/{file}: units lists {unit}, which neither {name} nor a pack it "
+                    "depends on declares",
+                    {"pack": name, "file": file, "type": unit},
+                )
+                for unit in _strings(document.get("units"))
+                if unit not in types
             )
             problems.extend(_spreads_along(name, file, document, known_kinds))
             problems.extend(_unexecuted_keys(name, file, document, "file."))

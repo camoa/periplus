@@ -519,11 +519,17 @@ so pointing at the storage loses nothing.
 
 **A boundary is named, never read.** A pack's `boundary` groups list the framework names the
 project builds on. Each group gives a `type`, its `ancestry` edge kinds and its `names`. A listed
-name that an edge reaches is a node with state `declared`: the group's type, no location, the
+name that an edge reaches is a node with state `boundary`: the group's type, no location, the
 drawing pack's provenance. A name's value classifies a mapped class whose ancestry reaches the
 name. A class whose type lies above the value takes the value's type. A class already of that
 type or below it keeps its type. Either way it gains an `inferred` row. When its type and the
 value lie on no one chain, it keeps its type and the report holds a skipped row naming both.
+
+A rutter never reads a framework's or a third-party module's files when the map runs. What the
+project's code uses of them, such as services, hooks and events, is listed in `boundary` groups,
+with a table for each fact a join needs. An edge end with `on_miss: unresolved` that names a
+listed name is a boundary node; one that names a name no group lists and no file declares is
+unresolved, so a missing entry shows in the map.
 
 ---
 

@@ -60,6 +60,13 @@ pack. `identity.call_arguments` has no default. A pack that gives `identity`, a 
 the pin, or `imports`, and declares no file type read as a tree, is refused: no grammar reads
 those keys.
 
+A pack file's top-level `units` lists node types. Each name must be a type the pack declares or a
+pack it depends on declares; any other name fails the run with exit 19, as `app/rules/units.yaml:
+units lists no.such, which neither app nor a pack it depends on declares`. The folder of each
+location of each mapped node of a listed type, or of a type below it, is a unit folder. A file
+belongs to the nearest unit folder at or above it, and a unit folder inside another is a unit of
+its own. Units add no node or edge; they decide only whether and how the map is split (step 7).
+
 ### 3. Select files
 
 From the folders each rule names, filtered by the extensions packs claim, minus every
@@ -132,6 +139,99 @@ it, or keeps its type with a skipped row when its type and the value lie on no o
 
 Canonical JSON. Keys in a fixed order, arrays sorted by a declared key, LF, no trailing
 whitespace, no timestamps, no absolute paths.
+
+Every map file Periplus writes (the single file, a cover, a sheet, and what `slice`, `extract`,
+`join`, `common` and `minus` write) has this text shape, so each node, edge and cover row is one
+line and a diff stays line by line:
+
+- No indentation, ASCII only (other characters as `\uXXXX`), no space after `,` or `:`.
+- `{` on the first line. Then each top-level key, sorted, on its own line, the lines joined by
+  `,`. A value that is an object or a list with members opens on its key's line with `{` or `[`;
+  each member or item follows on its own line, written compact with sorted keys, the lines joined
+  by `,`; then `}` or `]` on its own line. Any other value, `{}` and `[]` included, is written
+  compact on its key's line.
+- `}` and one LF end the file. An empty document is `{}` and one LF.
+
+```
+{
+"counts":{
+"edges":1,
+"edges_by_kind":{"calls":1},
+...
+},
+"edges":[
+{"from":"a","kind":"calls","locations":[{"file":"a.go","line":3}],"provenance":[...],"to":"b"}
+],
+"nodes":[
+{"id":"a",...},
+{"id":"b",...}
+],
+"periplus_map_version":0,
+...
+}
+```
+
+The map goes to `.periplus/map.json`. When the loaded rutters list no unit type, or the map holds
+fewer than two **unit nodes** (mapped nodes of a type a loaded rutter lists in `units`, or of a type
+below one), it is that one file. Otherwise it is written as a **cover** at that path and
+**sheets** under `.periplus/map/`. There is no size limit. `map --output`, `slice --out`,
+`extract`, `join`, `common` and `minus` always write one file.
+
+The layout is a function of the map document and the unit types alone: never of an earlier
+layout, the clock or a directory listing.
+
+- The folder of each location of each unit node is a unit folder. A file belongs to the nearest
+  unit folder at or above it. Each unit folder is one sheet, holding its files; a unit folder
+  inside another is a sheet of its own and is not part of its parent's.
+- Files outside every unit folder: one sheet per folder, holding that folder's own files only.
+- Nodes with no location are one sheet.
+- A node lives in the sheet of its first location's file. An edge lives in its from-node's sheet,
+  wherever its to-node is. An id joins sheets; nothing else does.
+
+Sheet names, relative to `.periplus/`, are POSIX paths that mirror the source tree:
+
+| Sheet | File |
+|---|---|
+| unit folder `F`, or the own files of folder `F` outside every unit | `map/F.json` |
+| a unit at the project root, or the root folder's own files | `map/@root.json` |
+| unlocated nodes | `map/@unlocated.json` |
+
+Each path segment that ends in `.json` or `~`, or starts with `@`, gets a `~` added, so no source
+path takes a reserved name such as `@root`. Two sheet names that are equal case-folded are an
+engine fault, since some file systems ignore case.
+
+The cover holds `periplus_cover_version: 0`; `map`, every top-level key of the map document but
+`nodes` and `edges`; `unit_types`, the names the loaded packs list, sorted; and `sheets`, one row
+per sheet sorted by `file`, with `file`, `folder` (or `null`), `unit` (the unit node's id, or
+`null`), `nodes`, `edges` and `digest`, the first 16 hex digits of the sheet's SHA-256. A sheet is
+`{"edges": [...], "nodes": [...], "periplus_sheet_version": 0}`, nodes sorted by id and edges by
+`(kind, from, to)`. Cover and sheets have the text shape above.
+
+Each sheet, and a map written as one file, is written to a temporary file `.<name>.tmp` beside it
+and renamed into place, the cover last. The writer then deletes every `.json` file under `map/`
+that the new layout does not hold, listed by the replaced cover or not, and the folders left
+empty; it never deletes a file outside `map/`. A single file written over a cover deletes those
+files first, then writes the file, so a write cut short leaves a cover whose sheets are gone,
+which every read refuses. Besides those, it deletes only its own
+`.<name>.json.tmp` files under `map/` that an interrupted write left, when it writes a cover or
+replaces one. A map path that is a symbolic link is written through to the file it names, and a
+file already there keeps its mode. `.periplus/map/` belongs to Periplus: `map` may overwrite any
+file in it, and `--output` and `--out` refuse any path under it with exit 27, whether the map is
+one file or a cover. After a write cut short or a `.periplus/map.json` that is not JSON, the next
+`map` writes the map again.
+
+A reader decides by content: a document with `periplus_cover_version` is a cover. It reads every
+sheet the cover lists, relative to the cover's folder, and returns the map document they hold,
+sorted as above. A sheet path that is absolute or holds `..`, a missing sheet, a digest that does
+not match, a sheet that is not JSON, a sheet listed twice and a node in two sheets each refuse
+the read with exit 30 and `run periplus map`.
+An interrupted write therefore gives a refusal, never a wrong answer. `check-map` also checks a
+cover's shape and each sheet's, that each node is in exactly one sheet and in the sheet the layout
+gives, that each edge is in its from-node's sheet and each edge end in some sheet, that `counts`
+match the rebuilt map, that each row's `nodes`, `edges`, `folder` and `unit` match its sheet and
+the layout, and that no `.json` file under `map/` is unlisted.
+The inputs record's `map` digest is of the cover's bytes, which hold each sheet's digest;
+`fresh` also reads the sheets.
 
 ## What it must refuse
 

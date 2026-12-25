@@ -78,16 +78,18 @@ take minutes on a large project. Then check each answer on a thing you know:
 - **Code that no page names:** no single command gives it. Save two map files and subtract:
 
 ```
-periplus find --type PAGE_TYPE --ids | periplus neighbors - --touch --kind KIND --depth 1 --ids | periplus extract - --out documented.json
-periplus find --type CODE_TYPE --ids | periplus extract - --out code.json
-periplus minus code.json documented.json --ids
+periplus find --type PAGE_TYPE --ids | periplus neighbors - --touch --kind KIND --depth 1 --ids | periplus extract - --out .periplus/documented.json
+periplus find --type CODE_TYPE --ids | periplus extract - --out .periplus/code.json
+periplus minus .periplus/code.json .periplus/documented.json --ids
 ```
 
 Read the map report's passes too: the missing-name rule must fire in a later pass than every join.
 
 ## 6. Use it when the code changes
 
-Keep a copy of the old map before you map again. `periplus diff OLD NEW` then lists each lost
+Before you map again, save the old map as one file outside the project:
+`periplus single --out /tmp/periplus/<project-folder>/before.json`. After `periplus map`,
+`periplus diff /tmp/periplus/<project-folder>/before.json .periplus/map.json` lists each lost
 link from a page beside the missing-name mark that took its place, so the change names the
 sections to rewrite. A page or a section can take a description, and `periplus stale` lists it
 when its text changes. A renamed heading shows as gone, or as unreadable while a link still names

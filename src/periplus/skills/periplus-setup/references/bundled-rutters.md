@@ -52,11 +52,12 @@ deprecated, bad practice or old code.
 rutter the project uses, when the user plans a Go upgrade or asks what is deprecated, bad practice
 or old code.
 
-Pin one of these beside `drupal_basic` when the site uses the contributed module:
+Pin one of these beside `drupal_basic` when the site uses the contributed module or the tool:
 `advancedqueue_basic`, `ai_basic`, `config_pages_basic`, `crop_basic`, `ctools_basic`,
 `drush_basic`, `eca_basic`, `eck_basic`, `migrate_plus_basic`, `paragraphs_basic`,
 `profile_basic`, `salesforce_basic`, `salesforce_eca_basic`, `twig_tweak_basic`,
-`webform_basic`.
+`webform_basic`. A service, hook or event of a module that no pinned rutter lists ends
+unresolved.
 
 ## Other frameworks
 

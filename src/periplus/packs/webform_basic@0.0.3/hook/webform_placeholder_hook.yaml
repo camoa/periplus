@@ -1,0 +1,45 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Webform's four placeholder hooks, as its *.api.php files write them:
+# webform_element_ELEMENT_TYPE_alter, webform_handler_invoke_METHOD_NAME_alter,
+# webform_image_select_images_WEBFORM_IMAGE_SELECT_IMAGES_ID_alter and
+# webform_options_WEBFORM_OPTIONS_ID_alter. The table hook_names lists each as written, which no
+# implementation's name equals, so drupal_basic's hook_by_name_only would take back an
+# implementation such as mymodule_webform_element_textfield_alter.
+#
+# webform_placeholder_hook_name reads a function that fits one of these shapes in the project's own
+# code and gives the internal drupal.hook_name <prefix>|_alter, the name drupal_basic's
+# hook_defined_in_api_file gives such a pattern from a custom *.api.php file; hook_by_name_only
+# then keeps the hook. Each instance rule links a hook of that shape to the placeholder hook by
+# instance_of_hook, confidence mentioned, read by the name's shape alone, as drupal_basic's
+# hook/hook_instance.yaml links query_TAG_alter. A name hook_names lists, as
+# webform_element_info_alter, is its own hook and gets no link.
+#
+# Limits: the element type, method name and options or image set id are not checked against
+# anything the map holds; a helper function of that shape reads as a hook.
+
+rules:
+- rule: webform_placeholder_hook_name
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    ending: [module, install, inc, theme, profile]
+    text: '(?m)^function\s+\w+?_(?<prefix>webform_(?:element|handler_invoke|image_select_images|options)_)\w+_alter\s*\('
+  id: {template: '{prefix}|_alter'}
+  line: {capture: prefix}
+  emits: [{node: {type: drupal.hook_name}}]
+  confidence: inferred
+
+- &instance_row
+  rule: webform_element_alter_instance_by_shape
+  reads: map
+  match:
+    node_type: drupal.hook
+    where: [{id_matches: '^drupal\.hook::(?<hook>webform_element_\w+_alter)$'}, &not_listed {not_in_table: {table: hook_names, capture: hook}}]
+  emits: [{edge: {kind: instance_of_hook, from: this_node, to: {template: 'webform_element_ELEMENT_TYPE_alter', types: [drupal.hook]}}}]
+  confidence: mentioned
+- {<<: *instance_row, rule: webform_handler_invoke_alter_instance_by_shape, match: {node_type: drupal.hook, where: [{id_matches: '^drupal\.hook::(?<hook>webform_handler_invoke_\w+_alter)$'}, *not_listed]}, emits: [{edge: {kind: instance_of_hook, from: this_node, to: {template: 'webform_handler_invoke_METHOD_NAME_alter', types: [drupal.hook]}}}]}
+- {<<: *instance_row, rule: webform_image_select_images_alter_instance_by_shape, match: {node_type: drupal.hook, where: [{id_matches: '^drupal\.hook::(?<hook>webform_image_select_images_\w+_alter)$'}, *not_listed]}, emits: [{edge: {kind: instance_of_hook, from: this_node, to: {template: 'webform_image_select_images_WEBFORM_IMAGE_SELECT_IMAGES_ID_alter', types: [drupal.hook]}}}]}
+- {<<: *instance_row, rule: webform_options_alter_instance_by_shape, match: {node_type: drupal.hook, where: [{id_matches: '^drupal\.hook::(?<hook>webform_options_\w+_alter)$'}, *not_listed]}, emits: [{edge: {kind: instance_of_hook, from: this_node, to: {template: 'webform_options_WEBFORM_OPTIONS_ID_alter', types: [drupal.hook]}}}]}

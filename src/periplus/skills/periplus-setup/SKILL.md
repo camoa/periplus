@@ -16,9 +16,14 @@ Run `periplus --version`. If the command is missing, tell the user how to instal
 
 To get a newer Periplus, the order is: `periplus upgrade` first, which upgrades the tool and
 refreshes the installed skills, then `periplus update` in each project, which moves that
-project's pins to the new rutter versions. Both install the grammars the pins need; when the
-pins name rutter versions the new Periplus does not ship, `upgrade` leaves them to `update`. A pin
-written `name@latest` needs no update. Then build the map again. Do not upgrade without asking. `periplus upgrade --check` says whether a newer release exists and changes nothing.
+project's pins to the new rutter versions and checks the project's own rutters in
+`.periplus/packs`. A line `checked <pin>: <code>  <message>` names a rule the new Periplus
+refuses; fix it with the periplus-rutter skill before you map. `upgrade` installs the grammars
+the pins need; `update` installs them only when a pin moves. When the pins name rutter versions
+the new Periplus does not ship, `upgrade` leaves them to `update`. A pin written `name@latest`
+needs no update. Then run `periplus map`: the first map after an upgrade may rewrite every line
+of the map once. A map split into `.periplus/map/` can be read only by Periplus 0.16.0 or later,
+so every teammate needs that version too. Do not upgrade without asking. `periplus upgrade --check` says whether a newer release exists and changes nothing.
 
 `periplus skills install` copies the skills that ship with Periplus into the Claude skills folder of your home folder,
 replacing older copies. A teammate runs it once after installing Periplus; `periplus upgrade`
@@ -112,11 +117,11 @@ Ask the user when the code alone cannot say, such as whether a folder of copied 
 
 For Drupal, two more cases:
 
-- `drupal_basic` reads the `*.services.yml` files of Drupal core and of contributed modules, so a
-  service the code injects is a mapped thing. From core it reads nothing else. It finds core in
-  the folder `core`, by default `web/core`, and contributed modules in `contrib_module`, by
-  default `web/modules/contrib`. init writes `docroot/core` or `core` when it finds one. When the
-  site keeps them elsewhere, set `folders: {core: <path>, contrib_module: <path>}`.
+- No rule reads a file of Drupal core or of a contributed module. `drupal_basic` lists core's
+  services, hooks and events, and each contributed module's rutter lists that module's, so a
+  listed name the code uses is a boundary node with no location. A service, hook or event no
+  pinned rutter lists is unresolved: pin the rutter of each contributed module the site enables
+  that has one, and name the rest as gaps.
 - A module, theme or install profile that is its own repository has its `*.info.yml` file at the
   root. init detects it, but the rules name a module by the folder that holds it, so they need
   its machine name. Run `periplus init` in the module's own folder, then add
@@ -182,7 +187,11 @@ says how far to trust it.
 ## 7. Say what to commit and what comes next
 
 Commit `.periplus/settings.yml`: the settings decide what the map holds. The map,
-`.periplus/map.json`, is a file to commit, compare and review. Commit the inputs record beside
+`.periplus/map.json`, is a file to commit, compare and review. A map with two or more units,
+such as modules or packages, is written as a cover at `.periplus/map.json` and sheets in
+`.periplus/map/`: commit that folder with the file. Periplus owns that folder: never write or
+edit a file in it. To read or copy the whole map as one file, run `periplus single --out FILE`.
+Commit the inputs record beside
 it, `.periplus/map.inputs.json`, so that `periplus fresh` can tell whether the map still matches
 the code. Commit `.periplus/packs` when it holds a rutter of the project's own.
 

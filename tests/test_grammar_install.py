@@ -470,3 +470,19 @@ def test_update_that_moves_no_pin_installs_nothing(
     assert main(["update"]) == ExitCode.OK
     assert asked == []
     assert not folder.exists()
+
+
+def test_update_with_installs_off_reports_the_missing_grammar_of_its_own_rutter(
+    tmp_path: Path,
+    folder: Path,
+    asked: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``periplus map`` would not install the grammar either, so update says it is missing."""
+    monkeypatch.chdir(_project(tmp_path / "project"))
+    monkeypatch.setenv("PERIPLUS_NO_INSTALL", "1")
+    capsys.readouterr()
+    assert main(["update"]) == ExitCode.GRAMMAR_MISMATCH
+    assert DISTRIBUTION in capsys.readouterr().out
+    assert asked == []

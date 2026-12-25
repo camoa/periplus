@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -30,8 +31,8 @@ def test_distinct_pins_in_two_roots_print_what_they_printed_before(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = _site(tmp_path, monkeypatch, ["alpha@1.0.0", "beta@1.0.0"])
-    (root / ".periplus" / "packs" / "alpha@1.0.0").mkdir()
-    (tmp_path / "extra" / "beta@1.0.0").mkdir()
+    _rutter(root / ".periplus" / "packs", "alpha")
+    _rutter(tmp_path / "extra", "beta")
 
     code = main(["update"])
 
@@ -39,6 +40,7 @@ def test_distinct_pins_in_two_roots_print_what_they_printed_before(
     assert capsys.readouterr().out == (
         "kept alpha@1.0.0: shipped from the project's own packs\n"
         "kept beta@1.0.0: shipped from a pack_paths root\n"
+        "checked alpha@1.0.0: loads\n"
     )
 
 
@@ -82,3 +84,91 @@ def test_roots_whose_names_hold_a_comma_and_space_print_whole_one_per_line(
         str(root / ".periplus" / "packs"),
         str(tmp_path / "extra, two"),
     ]
+
+
+_BROKEN_RULE = """rules:
+- rule: r
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: text}
+  id: {template: '{path}'}
+  emits: [{node: {type: nowhere.thing}}]
+  confidence: declared
+"""
+
+
+def _rutter(packs: Path, name: str, rules: str | None = None) -> None:
+    """A project rutter ``name@1.0.0`` under ``packs``, with ``rules`` as its one rule file."""
+    directory = packs / f"{name}@1.0.0"
+    directory.mkdir()
+    (directory / "pack.yaml").write_text(
+        f"pack: {name}\nversion: 1.0.0\ndepends: []\n", encoding="utf-8"
+    )
+    if rules is not None:
+        (directory / "rules.yaml").write_text(rules, encoding="utf-8")
+
+
+def test_each_project_rutter_is_checked_and_the_lowest_problem_code_is_the_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _site(tmp_path, monkeypatch, ["good@1.0.0", "bad@1.0.0"])
+    _rutter(root / ".periplus" / "packs", "good")
+    _rutter(root / ".periplus" / "packs", "bad", _BROKEN_RULE)
+
+    code = main(["update"])
+
+    assert code == ExitCode.UNDECLARED_TYPE
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == [
+        "kept good@1.0.0: shipped from the project's own packs",
+        "kept bad@1.0.0: shipped from the project's own packs",
+    ]
+    assert lines[2] == "checked good@1.0.0: loads"
+    assert [line.split("  ")[0] for line in lines[3:]] == [
+        "checked bad@1.0.0: 23",
+        "checked bad@1.0.0: 26",
+    ]
+    assert "nowhere.thing" in lines[3]
+
+
+def test_a_schema_error_of_a_project_rutter_is_reported_with_its_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _site(tmp_path, monkeypatch, ["bad@1.0.0"])
+    _rutter(root / ".periplus" / "packs", "bad", _BROKEN_RULE.replace(", filetype: text", ""))
+
+    code = main(["update"])
+
+    assert code == ExitCode.SCHEMA_INVALID
+    out = capsys.readouterr().out
+    assert "checked bad@1.0.0: 16  bad/rules.yaml $.rules[0].match: " in out
+    assert "'filetype' is a required property" in out
+
+
+def test_the_json_form_carries_the_check_under_its_own_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _site(tmp_path, monkeypatch, ["good@1.0.0", "bad@1.0.0"])
+    _rutter(root / ".periplus" / "packs", "good")
+    _rutter(root / ".periplus" / "packs", "bad", _BROKEN_RULE)
+
+    code = main(["update", "--format", "json"])
+
+    assert code == ExitCode.UNDECLARED_TYPE
+    report = json.loads(capsys.readouterr().out)
+    assert set(report) == {"changed", "kept", "problems", "checked"}
+    assert report["checked"][0] == {"pin": "good@1.0.0", "problems": []}
+    assert report["checked"][1]["pin"] == "bad@1.0.0"
+    assert [p["code"] for p in report["checked"][1]["problems"]] == [23, 26]
+
+
+def test_a_project_without_its_own_rutters_prints_nothing_new(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _site(tmp_path, monkeypatch, ["beta@1.0.0"])
+    (tmp_path / "extra" / "beta@1.0.0").mkdir()
+
+    code = main(["update"])
+
+    assert code == 0
+    assert capsys.readouterr().out == "kept beta@1.0.0: shipped from a pack_paths root\n"

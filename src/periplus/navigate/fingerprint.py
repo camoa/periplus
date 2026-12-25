@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from periplus.navigate.listing import problem_lines
 from periplus.navigate.mapfile import MapIndex, as_json, load_map, reading_fields
 from periplus.navigate.names import Names
 from periplus.navigate.nesting import Places, Thing, json_thing, thing, thing_line
-from periplus.navigate.show import read_descriptions
+from periplus.navigate.show import read_description_files
 from periplus.navigate.source import SourceLines
 from periplus.report import _escape, _json_problem
 from periplus.yamlread import load
@@ -104,9 +105,9 @@ def _fingerprint(places: Places, source: SourceLines, node_id: str) -> str | Non
 
 def _setup(start: Path, map_path: Path | None) -> tuple[Any, ...]:
     index = load_map(start, map_path)
-    path, document, problems = read_descriptions(start, map_path)
+    read, document, problems = read_description_files(start, map_path)
     places = Places(index, Names(index))
-    return index, path, document, problems, places, SourceLines(start, map_path)
+    return index, read, document, problems, places, SourceLines(start, map_path)
 
 
 def _stamp_entries(
@@ -141,44 +142,71 @@ def stamp(start: Path, every: bool, map_path: Path | None) -> StampReport:
     Each fingerprint is a line ``fingerprint: '<digits>'``, quoted so that digits alone stay a
     string, after the entry's ``line`` key, at its
     indent, or the value of the entry's ``fingerprint`` key replaced; no other byte changes. An
-    entry written inline, as ``{text: ...}``, is skipped. Nothing is written when the result read
-    back is not the old file with the fingerprints set.
+    entry written inline, as ``{text: ...}``, is skipped. Each descriptions file is stamped; none is
+    written when one of them read back is not the old file with the fingerprints set.
     """
     try:
-        index, path, document, problems, places, source = _setup(start, map_path)
+        index, read, document, problems, places, source = _setup(start, map_path)
     except HarnessError as error:
         return StampReport(problems=(error.problem(),))
     if problems:
         return StampReport(problems=problems)
-    if not path.is_file():
+    if not read:
         return StampReport(found=False)
     if not document.get("nodes"):
         return StampReport()
-    try:
-        with reading_fields(start, map_path):
-            raw = path.read_bytes().decode("utf-8")
-            entries = YAML().load(raw)["nodes"]
-            lines = raw.splitlines(keepends=True)
-            expected = {i: dict(e) for i, e in document["nodes"].items()}
-            stamped, kept, skipped = _stamp_entries(
-                index, places, source, lines, entries, expected, every
-            )
-    except HarnessError as error:
-        return StampReport(problems=(error.problem(),))
-    except (YAMLError, UnicodeDecodeError, OSError) as error:
-        return StampReport(problems=(_problem(error, path),))
-    written = "".join(lines)
-    if load(written) != {**document, "nodes": expected}:
-        message = (
-            f"{path}: the fingerprints cannot be set without changing other text; nothing written"
-        )
-        return StampReport(problems=(Problem(ExitCode.NOT_A_MAP, message, {"path": str(path)}),))
-    if written != raw:
+    stamped = kept = 0
+    skipped: list[tuple[str, str]] = []
+    writes: list[tuple[Path, str]] = []
+    for path, own in read:
+        if not own.get("nodes"):
+            continue
+        done = _stamp_file(start, map_path, index, places, source, path, own, every)
+        if isinstance(done, Problem):
+            return StampReport(problems=(done,))
+        counts, written, raw = done
+        stamped, kept = stamped + counts[0], kept + counts[1]
+        skipped += counts[2]
+        if written != raw:
+            writes.append((path, written))
+    for path, written in writes:
         try:
             path.write_bytes(written.encode("utf-8"))
         except OSError as error:
             return StampReport(problems=(_problem(error, path),))
     return StampReport(True, stamped, kept, tuple(skipped))
+
+
+def _stamp_file(
+    start: Path,
+    map_path: Path | None,
+    index: MapIndex,
+    places: Places,
+    source: SourceLines,
+    path: Path,
+    own: Mapping[str, Any],
+    every: bool,
+) -> tuple[tuple[int, int, list[tuple[str, str]]], str, str] | Problem:
+    """Stamp the node entries of the descriptions file at ``path``, whose document is ``own``: the
+    counts ``_stamp_entries`` gives, the new text and the old, or the problem that stops it."""
+    try:
+        with reading_fields(start, map_path):
+            raw = path.read_bytes().decode("utf-8")
+            entries = YAML().load(raw)["nodes"]
+            lines = raw.splitlines(keepends=True)
+            expected = {i: dict(e) for i, e in own["nodes"].items()}
+            counts = _stamp_entries(index, places, source, lines, entries, expected, every)
+    except HarnessError as error:
+        return error.problem()
+    except (YAMLError, UnicodeDecodeError, OSError) as error:
+        return _problem(error, path)
+    written = "".join(lines)
+    if load(written) != {**own, "nodes": expected}:
+        message = (
+            f"{path}: the fingerprints cannot be set without changing other text; nothing written"
+        )
+        return Problem(ExitCode.NOT_A_MAP, message, {"path": str(path)})
+    return counts, written, raw
 
 
 def _stamp_one(
@@ -227,10 +255,10 @@ def stale(start: Path, map_path: Path | None) -> StaleReport:
     """Compare each node entry's fingerprint with its code now, and find each term id the map no
     longer holds."""
     try:
-        index, path, document, problems, places, source = _setup(start, map_path)
+        index, read, document, problems, places, source = _setup(start, map_path)
         if problems:
             return StaleReport(problems=problems)
-        if not path.is_file():
+        if not read:
             return StaleReport(found=False)
         with reading_fields(start, map_path):
             entries = document.get("nodes") or {}

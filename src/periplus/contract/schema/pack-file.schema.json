@@ -67,6 +67,13 @@
         "$ref": "#/$defs/rule"
       }
     },
+    "units": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/typeName"
+      },
+      "description": "Node types whose mapped nodes mark a unit: the folder of each location of a node of a listed type, or of a type below it, is a unit folder, and a file belongs to the nearest unit folder at or above it. Each name must be a type this pack or a pack it depends on declares."
+    },
     "recommendations": {
       "type": "array",
       "items": {

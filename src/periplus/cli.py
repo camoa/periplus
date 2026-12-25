@@ -191,7 +191,10 @@ CATALOGUE: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("find", "show", "neighbors", "affected", "only", "members", "in", "at", "path"),
     ),
     ("macros: several answers in one reply", ("reach", "slice")),
-    ("sets and map files", ("extract", "join", "common", "minus", "diff", "export")),
+    (
+        "sets and map files",
+        ("extract", "join", "common", "minus", "diff", "export", "single"),
+    ),
     ("descriptions", ("undescribed", "order", "stamp", "stale")),
 )
 CONVENTIONS = (
@@ -1091,6 +1094,16 @@ def build_parser() -> argparse.ArgumentParser:
         default="text",
         help="how to print the warnings and problems to standard error (default: text)",
     )
+    single = subcommands.add_parser(
+        "single",
+        help="print the map as one map file",
+        description="Print the map as the one file periplus map --output writes, a cover read "
+        "with its sheets, and stop.",
+    )
+    add_map(single, MAP_HELP)
+    single.add_argument(
+        "--out", type=Path, default=None, metavar="FILE", help="write the map file to FILE"
+    )
     status = subcommands.add_parser(
         "status",
         help="report the settings, the pack search path and the directories on it",
@@ -1316,15 +1329,24 @@ def _run_update(call: _Call) -> int:
     dependencies = call.dependencies
     from periplus.grammars import automatic, install_pinned
     from periplus.update import RENDERERS as UPDATE_RENDERERS
-    from periplus.update import update_pins
+    from periplus.update import check_own, render_checked, update_pins
 
     updated = update_pins(start=Path.cwd(), env=os.environ, dependencies=dependencies)
-    sys.stdout.write(UPDATE_RENDERERS[args.format](updated))
-    if updated.changed and not args.no_install and automatic(os.environ):
+    if args.format == "text":
+        sys.stdout.write(UPDATE_RENDERERS["text"](updated))
+    code: int = updated.exit_code
+    install = bool(updated.changed) and not args.no_install and automatic(os.environ)
+    if install:
         # Standard error under json, so the report stays one document.
         stream = sys.stdout if args.format == "text" else sys.stderr
-        return updated.exit_code or install_pinned(Path.cwd(), os.environ, dependencies, stream)
-    return updated.exit_code
+        code = code or install_pinned(Path.cwd(), os.environ, dependencies, stream)
+    # After the install, since a missing grammar is a problem of the rutters that pin it.
+    if not updated.problems:
+        updated = check_own(updated, Path.cwd(), os.environ, dependencies, install)
+    sys.stdout.write(
+        render_checked(updated) if args.format == "text" else UPDATE_RENDERERS["json"](updated)
+    )
+    return min((c for c in (code, updated.exit_code) if c), default=ExitCode.OK)
 
 
 # Imported here for the reason `validate` is: `periplus.map` imports `jsonschema`.
@@ -1779,6 +1801,21 @@ def _run_diff(call: _Call) -> int:
     return _emit(args, DIFF_RENDERERS, compared, diff_listed)
 
 
+def _run_single(call: _Call) -> int:
+    """Run ``periplus single``."""
+    args = call.args
+    from periplus.navigate.listing import problem_lines
+    from periplus.navigate.single import run as run_single
+    from periplus.report import _escape
+
+    single = run_single(start=Path.cwd(), map_path=args.map, out=args.out)
+    sys.stdout.write(single.text)
+    if single.out is not None:
+        sys.stdout.write(f"wrote {_escape(single.out)}\n")
+    sys.stderr.write("".join(f"{line}\n" for line in problem_lines(single.problems)))
+    return single.exit_code
+
+
 def _run_export(call: _Call) -> int:
     """Run ``periplus export``."""
     args = call.args
@@ -1858,6 +1895,7 @@ _WALK_COMMANDS: dict[str, Callable[[_Call], int]] = {
     "minus": _run_join,
     "diff": _run_diff,
     "export": _run_export,
+    "single": _run_single,
     "path": _run_path,
 }
 

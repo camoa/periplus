@@ -9,7 +9,6 @@ It names no stack. Every folder, type and rule comes from a loaded pack.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import posixpath
@@ -65,7 +64,8 @@ from periplus.mapshared import _DEFAULT_MAP as _DEFAULT_MAP
 from periplus.mapshared import MAP_SCHEMA as MAP_SCHEMA
 from periplus.mapshared import _section as _section
 from periplus.mapshared import first_error
-from periplus.navigate.mapfile import MapIndex
+from periplus.mapshared import short_digest as short_digest
+from periplus.navigate.mapfile import MapIndex, sheet_folder_problem
 from periplus.navigate.names import Names
 from periplus.navigate.nesting import Places
 from periplus.packs import folder_digest
@@ -73,6 +73,16 @@ from periplus.preflight import DependencyStatus
 from periplus.report import _escape, _json_problem, _json_value, amount
 from periplus.resolution import ResolutionReport, folder_overrides, resolve, settings_values
 from periplus.settings import ResolvedSettings, SettingsSource
+from periplus.sheets import (
+    cover_and_sheets,
+    delete_stale,
+    leftovers,
+    listed_sheets,
+    replace_file,
+    sheet_files,
+    splits,
+    write_split,
+)
 from periplus.validate import _schema
 
 __all__ = [
@@ -90,16 +100,38 @@ __all__ = [
 ]
 
 
-def write_document(document: Mapping[str, object], target: Path) -> tuple[Problem, ...]:
+def write_document(
+    document: Mapping[str, Any], target: Path, unit_types: Sequence[str] | None = None
+) -> tuple[Problem, ...]:
     """Check ``document`` against the map schema and write it, making the missing folders of
-    ``target``'s path; the problems found, if any."""
+    ``target``'s path; the problems found, if any.
+
+    Given ``unit_types``, a document with two or more units is written as a cover at ``target``
+    and sheets beside it, the cover last, and then each ``.json`` file under the sheets folder
+    that this write does not hold is deleted, listed by the replaced cover or not. Without
+    ``unit_types``, only the sheets the replaced cover listed are. Written as one file over a
+    cover, those files are deleted first, so a write cut short leaves a cover every read refuses.
+    The folders left empty go, and when the write splits or replaces a cover, so do the temporary
+    sheet files under the sheets folder.
+    """
     invalid = first_error(Draft202012Validator(_schema(MAP_SCHEMA)).iter_errors(document))
     if invalid is not None:
         message = f"the map does not match its schema: {invalid.message}"
         return (Problem(ExitCode.MAP_INVALID, message, {}),)
+    stale = listed_sheets(target)
+    if unit_types is not None:
+        stale |= sheet_files(target.parent)
+    split = unit_types is not None and splits(document, unit_types)
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(render(document).encode("utf-8"))
+        if split or stale:
+            stale |= leftovers(target.parent)
+        if split:
+            cover, sheets = cover_and_sheets(document, unit_types or ())
+            write_split(target, cover, sheets)
+            delete_stale(target.parent, stale - set(sheets))
+        else:
+            delete_stale(target.parent, stale)
+            replace_file(target, render(document).encode("utf-8"))
     except OSError as error:
         blocked = next((p for p in target.parents if p.exists() and not p.is_dir()), None)
         reason = f"{blocked} is not a folder" if blocked else error.strerror or error
@@ -112,11 +144,6 @@ def inputs_path(map_path: Path) -> Path:
     """The inputs record of the map at ``map_path``: beside it, named as the map with a last
     ``.json`` replaced by ``.inputs.json``, or with ``.inputs.json`` added."""
     return map_path.with_name(map_path.name.removesuffix(".json") + ".inputs.json")
-
-
-def short_digest(data: bytes) -> str:
-    """The first 16 hex digits of the SHA-256 of ``data``."""
-    return hashlib.sha256(data).hexdigest()[:16]
 
 
 def inputs_of(prepared: Prepared, files: Mapping[str, bool]) -> dict[str, Any]:
@@ -425,6 +452,9 @@ def run(
     written map. A rule or span that runs longer than ``slow_after`` seconds on one file
     is named on standard error, and never in the report. ``install`` is ``prepare``'s.
     """
+    refused = None if output is None else sheet_folder_problem("--output", start / output)
+    if refused is not None:
+        return _failed([refused])
     prepared = prepare(start, env, dependencies, settings_path, install)
     if not isinstance(prepared, Prepared):
         return _failed(prepared)
@@ -512,7 +542,7 @@ def run(
     whole = MapIndex(document)
     document["part_types"] = Places(whole, Names(whole)).part_types()
     target = start / output if output is not None else root / PROJECT_MARKER / _DEFAULT_MAP
-    unwritten = write_document(document, target)
+    unwritten = write_document(document, target, None if output else rule_set.units)
     if unwritten:
         return _failed(unwritten)
     unrecorded = write_inputs(target, prepared)

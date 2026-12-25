@@ -11,9 +11,11 @@ follows one piece of knowledge from a first map to a rule or a description that 
   `<pack>@<version>`, so file names and settings call it a *pack*.
 - **The map** is one JSON file, `.periplus/map.json`, of nodes and edges. Each link carries the
   file and line where it was found, and each thing found in the code carries its own. A thing only
-  named by a link has none.
+  named by a link has none. A map with two or more units, such as modules or packages, that a
+  rutter lists is written as a cover at that path and files in `.periplus/map/`, one per unit. Every command reads the cover and its sheets as one map.
 - **Descriptions** say in plain words what a thing does. They live in
-  `.periplus/descriptions.yaml`, beside the map.
+  `.periplus/descriptions.yaml`, beside the map, and in any `.periplus/descriptions/<folder>.yaml`
+  files, merged with it.
 - **Skills** teach an AI agent to use the other four. `periplus skills install` copies them into
   `~/.claude/skills`.
 

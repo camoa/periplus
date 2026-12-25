@@ -399,5 +399,5 @@ def test_yields_to_leaves_the_map_as_it_was(tmp_path: Path) -> None:
     yard = ALL_TAKEN + "fn c hc tc\nfn x hx tx\n"
     _map(tmp_path, yard, output="listed.json", extra=BY_NAME + HIDDEN_X)
     _map(tmp_path, yard, output="yields.json", extra=YIELDS + HIDDEN_X)
-    assert b'"kind": "seen"' in (tmp_path / "yields.json").read_bytes()
+    assert b'"kind":"seen"' in (tmp_path / "yields.json").read_bytes()
     assert (tmp_path / "listed.json").read_bytes() == (tmp_path / "yields.json").read_bytes()

@@ -37,7 +37,7 @@ Several rules try one call, so a row is a gap only when no edge in the map sits 
 line. This lists the rows with no edge there:
 
 ```
-python3 -c 'import json; m = json.load(open(".periplus/map.json")); r = json.load(open(".periplus/map-report.json")); at = {(l["file"], l["line"]) for e in m["edges"] for l in e.get("locations", [])}; [print(s["file"], s["line"], s["rule"], s["reason"]) for s in r["skipped"] if (s["file"], s["line"]) not in at]'
+python3 ${CLAUDE_SKILL_DIR}/scripts/gap_read.py .periplus/map.json --skipped .periplus/map-report.json
 ```
 
 | Reason in the row | Means | Fix |
@@ -115,17 +115,37 @@ skill's Unknown boundaries section says.
 
 ## A name no file defines
 
-A `referenced` node is a name the code uses, with nothing in the map describing it. Use this
-before you propose a rule for one, such as a service the code asks for:
-`\Drupal::service('shop.missing_service')`. Search the whole code base for its definer, the
-folders the map skips included:
+A map holds the project's own code only. No rule reads the framework's files or a contributed
+module's: a rutter lists what they define, as boundary groups, and an edge to a listed name ends
+at a `boundary` node. So an `unresolved` service, hook or event, as `drupal.service::shop.mailer`,
+is a name the project's code uses that no project file declares and no pinned rutter lists. It
+means one of four things. Run `periplus show <id>` to see the rule and the line that name it,
+then search the whole code base for its definer, the folders the map skips included:
 
 ```
-$ grep -rn '^  shop.missing_service:' .
+$ grep -rn '^  shop.mailer:' .
 ```
 
-- No hit: a site fault. The code names a thing that does not exist, and no rule fixes it.
-- A hit outside the mapped folders: not a fault. Set `folders` when the map should read it.
-- A hit in a mapped file: a missing rule, for the shape at that line.
+For a hook, search `function hook_<name>(` in the `*.api.php` files; for an event, the text or
+the constant the code names.
 
-The same search for `shop.item_loader` prints `web/modules/custom/shop/shop.services.yml:2`.
+- The framework defines it, as Drupal core: a missing list entry in the framework's rutter, such
+  as `drupal_basic`. The fix belongs in the bundled rutter: draft the upstream issue, as the
+  rutter skill says.
+- A contributed module defines it, and `periplus status` shows a bundled rutter for that module:
+  pin the rutter when it is not pinned. When it is pinned, the name is a missing list entry in
+  it, often from a newer module release: an upstream issue for that rutter.
+- A contributed module with no rutter defines it: a missing rutter. Group the unresolved names by
+  the module that defines them; the module with the most is the next add-on rutter to write. It
+  lists the module's names, read once from its source, as the rutter skill shows.
+- The project's own mapped code defines it: a rule bug. The rule that should find the definer
+  misses its shape, or the rule that names it misreads the id; check `near_misses`.
+
+No hit anywhere: a site fault. The code names a thing that does not exist, and no rule fixes it.
+An unresolved hook that a `named_like_hook` edge reaches, marked `[hook by name only]`, may also
+be a helper function that only looks like a hook: then nothing is missing.
+
+A `referenced` node is a name the code uses, with no rule to say what it is, such as a class of a
+vendor package. Search for its definer the same way. A hit outside the mapped folders: not a
+fault; set `folders` when the map should read it, or list the name in a rutter. A hit in a
+mapped file: a missing rule, for the shape at that line.

@@ -51,7 +51,8 @@ What they learn is kept as rules and descriptions.
 - **Rutters** hold the knowledge of one stack, such as PHP, Drupal or Laravel, as small YAML
   rules. Each rule finds one thing, and rules build on what other rules found. File names and
   settings call a rutter a *pack*: it lives in a folder named `<pack>@<version>`.
-- **The map** is one JSON file of nodes and edges. Each link carries the file and line where it
+- **The map** is JSON: nodes and edges, in one file, or in a cover and one file per unit when the
+  map has two or more units. Each link carries the file and line where it
   was found, and each thing found in the code carries its own. A thing only named by a link has
   none. A reference a rule found and could not resolve, or that is decided at run time, is in the
   map and marked. A thing or link that no rule looks for is not in the map, and nothing marks its
@@ -257,7 +258,7 @@ version. A pin such as `drupal_basic@latest` follows the installed version inste
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.6.0
+  - drupal_basic@0.6.1
 folders:
   config: ./config/default
 ```
@@ -265,7 +266,7 @@ folders:
 The `folders` line moves the config folder from `drupal_basic`'s default, `./config/sync`. Leave
 it out when your site uses the default.
 
-In a Drupal project, `periplus init` pins `drupal_basic@0.6.0` when `composer.json` names
+In a Drupal project, `periplus init` pins `drupal_basic@0.6.1` when `composer.json` names
 `drupal/core` or `web/core/lib/Drupal.php` exists. It also pins it for a module, theme or install
 profile with its `*.info.yml` file at the root, which is mapped from the folder that holds it, as
 [Questions and answers](docs/faq.md#how-do-i-map-a-drupal-module-that-is-its-own-repository)
@@ -303,7 +304,9 @@ periplus map
 
 `periplus map` writes the map to `.periplus/map.json`, where the other commands look for it.
 Beside it, it writes `.periplus/map.inputs.json`, the record that `periplus fresh` reads to say
-whether the map still matches the code; commit both. It also prints a run report. It names each rule and how often it fired, and the files
+whether the map still matches the code; commit both. A map with two or more units, such as
+modules or packages, is written as a cover at `.periplus/map.json` and one file per unit in
+`.periplus/map/`; commit that folder too ([A map in sheets](docs/settings-and-exit-codes.md#a-map-in-sheets)). It also prints a run report. It names each rule and how often it fired, and the files
 no rule read. A pinned rutter that selected no file is listed first, under `Packs that selected no
 file`, with the folders it looked in. Exit 33 means no rutter selected any file: `map` writes no
 map, leaves an existing one as it was, and asks you to declare where the code is under `folders`
@@ -341,8 +344,8 @@ How the work changes:
 The map helps as much as its rutters hold, and each rule you add makes it help more. Installing
 Periplus alone is not enough.
 
-The map is one file you commit, with the inputs record beside it that `periplus fresh` reads.
-Nothing serves it.
+The map is one file you commit, or a cover and the files of its units, with the inputs record
+beside it that `periplus fresh` reads. Nothing serves it.
 [`docs/principles.md`](docs/principles.md) gives the reasons for this design: why a new mapper,
 and why rutters and not built-in support for each stack. The table compares Periplus with the
 kinds of tool that page describes.
@@ -350,13 +353,14 @@ kinds of tool that page describes.
 | | Periplus | A source indexer | A server-backed tool | An AI summary |
 |---|---|---|---|---|
 | Framework configuration and templates | Read by rutter rules, as the source files are | Little or nothing | Little or nothing | What the model happens to read |
-| What you get | One JSON file to commit, compare and review | An index for the tool's own queries | A database behind a server or viewer | Ranked text made for one prompt, never saved |
+| What you get | A JSON map to commit, compare and review | An index for the tool's own queries | A database behind a server or viewer | Ranked text made for one prompt, never saved |
 | What it needs to run | The command line | The tool | A database, a server or a viewer | A model |
 | A new stack | A new rutter | Code in the tool | Code in the tool | A new prompt |
 
 ## What the map holds
 
-The map is one JSON file, `.periplus/map.json`. Its nodes are the things the rutters found, and its
+The map is one JSON file, `.periplus/map.json`, or for a map with two or more units a cover there
+and sheets in `.periplus/map/`, which every command reads as one map. Its nodes are the things the rutters found, and its
 edges are the links between them. Each edge carries the file and line where it was found, and
 each node found in the code carries its own. A node only named by an edge has none. Each carries
 the rutter and rule that found it, and the rule's declared confidence: `declared`, `inferred` or
@@ -370,8 +374,8 @@ The engine writes five states:
   call site whose target is built at run time. The node records why.
 - `unresolved`: a rule looked for a name inside the mapped code and no rule maps it. The node
   records what was searched.
-- `referenced`: a file names the thing, but no rule read where it is defined. Drupal core is an
-  example when only custom code is mapped.
+- `referenced`: a file names the thing, but no rule read where it is defined. An entity type
+  Drupal core declares, such as `node`, is an example: core's code is not mapped.
 
 An unresolved node from a map of a Drupal site, shortened: a method calls `my_module_format()`,
 which no mapped file declares.
@@ -631,7 +635,7 @@ periplus init                      # create .periplus/ and a settings file, pinn
 periplus status                    # report the settings, where each value came from, and the pack search path
 periplus spec [PACK] [--summary]   # print the rutter contract, and what one rutter declares and inherits
 periplus validate PACK             # check one rutter against the schemas and what map refuses it for
-periplus update                    # move each pin to the installed version of that rutter
+periplus update                    # move each pin to the installed version, then check the project's own rutters
 periplus map                       # map this project and write .periplus/map.json, with a run report
 periplus check-map                 # check every node and edge of the map against the map schema
 periplus fresh                     # say whether the map still matches the code, settings, rutters and tool
@@ -641,7 +645,9 @@ periplus upgrade [--check]         # upgrade Periplus from PyPI and refresh the 
 ```
 
 `periplus validate` takes a bare `name`, or `name@version` to pick one of several copies.
-`periplus update` leaves project-local and unknown pins as they are. Every command but `init`, `skills`,
+`periplus update` leaves project-local and unknown pins as they are, then loads each project-local
+rutter as `validate` does and prints `checked <pin>: loads` or each problem with its code; it exits
+with the lowest problem code. Every command but `init`, `skills`,
 `grammars`, `upgrade` and `export` takes `--format json`. `periplus upgrade` and the grammar install reach the
 network. `map`, `validate`, `init` and `update` install a missing grammar unless `PERIPLUS_NO_INSTALL=1`,
 or `--no-install` on `map`, `validate` and `update`, turns it off; `update` installs only when it moves a pin, and `upgrade`
@@ -710,7 +716,7 @@ not map yet.
   nothing stops it.
 - **An unresolved end takes its first candidate type.** For example, `pathlib.Path` becomes a
   `python.function`. The map states a type it cannot know.
-- **One JSON file, and every run is a full run.** There is no split map and no incremental run.
+- **Every run is a full run.** There is no incremental run.
 
 ## License
 

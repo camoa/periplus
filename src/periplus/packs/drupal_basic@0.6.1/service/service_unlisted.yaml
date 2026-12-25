@@ -1,0 +1,68 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A service id that no services file of the project declares and no table of the rutter lists,
+# marked unresolved where a text rule found it. The text rules that read X::class
+# (call/service_class_constant.yaml, service/service_autowire.yaml) and a service provider's calls
+# on $container (service/service_provider.yaml) end their edge at the service as this_node, which
+# takes no on_miss, so the end stays referenced. Each rule here walks one of those edges and emits
+# the same edge again, at its place, with on_miss: unresolved. The two edges merge, and the mark
+# beats referenced: an id a services file declares stays mapped, and one a table or a boundary
+# group lists stays a boundary node. The file rules' edges stay, so the rules that follow them
+# still reach the service.
+#
+# Only an id with a backslash, a class name, is walked for uses_service and
+# autowire_names_service: a quoted id there already carries the mark (call/call.yaml,
+# service/service_autowire.yaml).
+
+rules:
+- rule: service_by_class_constant_unlisted
+  reads: map
+  match:
+    node_type: php.callable
+    follow:
+    - {edge: uses_service}
+    - {place: edge}
+    - &class_id {id_matches: '^drupal\.service::(?<svc>[^\\]*\\.+)$'}
+    - &not_declared {not: [{edge: in_services_file}]}
+    - &not_core_service {not: [{in_table: {table: core_service_class, capture: svc}}]}
+    - &not_core_alias {not: [{in_table: {table: core_service_alias, capture: svc}}]}
+  emits: [{edge: {kind: uses_service, from: this_node, to: {template: '{svc}', types: [drupal.service], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: autowire_class_constant_unlisted_on_property
+  reads: map
+  match:
+    node_type: php.property
+    follow: [{edge: autowire_names_service}, {place: edge}, *class_id, *not_declared, *not_core_service, *not_core_alias]
+  emits: [{edge: {kind: autowire_names_service, from: this_node, to: {template: '{svc}', types: [drupal.service], on_miss: unresolved}}}]
+  confidence: inferred
+
+# A plain parameter is no mapped node, so the walk starts at its constructor_parameter and comes
+# back to it.
+- rule: autowire_class_constant_unlisted_on_parameter
+  reads: map
+  match:
+    node_type: drupal.constructor_parameter
+    where: [{id_matches: '^drupal\.constructor_parameter::(?<class>[^:]+)::[^:]+::\$(?<param>\w+)::'}]
+    follow:
+    - &parameter {node: 'php.parameter::{class}::${param}'}
+    - {edge: autowire_names_service}
+    - {place: edge}
+    - *class_id
+    - *not_declared
+    - *not_core_service
+    - *not_core_alias
+    - *parameter
+  emits: [{edge: {kind: autowire_names_service, from: matched_node, to: {template: '{svc}', types: [drupal.service], on_miss: unresolved}}}]
+  confidence: inferred
+
+- &provider_row
+  rule: provider_removes_unlisted_service
+  reads: map
+  match:
+    node_type: php.method
+    follow: [{edge: removes_service}, {place: edge}, &any_id {id_matches: '^drupal\.service::(?<svc>.+)$'}, *not_declared, *not_core_service, *not_core_alias]
+  emits: [{edge: {kind: removes_service, from: this_node, to: {template: '{svc}', types: [drupal.service], on_miss: unresolved}}}]
+  confidence: declared
+- {<<: *provider_row, rule: provider_reads_unlisted_service_definition, match: {node_type: php.method, follow: [{edge: reads_service_definition}, {place: edge}, *any_id, *not_declared, *not_core_service, *not_core_alias]}, emits: [{edge: {kind: reads_service_definition, from: this_node, to: {template: '{svc}', types: [drupal.service], on_miss: unresolved}}}]}
+- {<<: *provider_row, rule: provider_checks_unlisted_service, match: {node_type: php.method, follow: [{edge: checks_service}, {place: edge}, *any_id, *not_declared, *not_core_service, *not_core_alias]}, emits: [{edge: {kind: checks_service, from: this_node, to: {template: '{svc}', types: [drupal.service], on_miss: unresolved}}}]}

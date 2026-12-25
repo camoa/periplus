@@ -1,0 +1,83 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The node types this pack declares. A module, a class, a function or method and a name outside
+# the map share the py namespace only where Python's own names cannot clash: a class has its own,
+# py.class, and so does a variable, so a module and a class or variable of one dotted name stay
+# two nodes.
+# A module's folder, so a package, is a unit: a split map keeps each package's nodes apart.
+units: [py.module]
+
+node_types:
+
+- name: py.name
+  description: "any Python module, class, function, method, variable, or name outside the map; abstract, so no node has this type itself"
+  abstract: true
+
+- name: py.module
+  description: "a Python module, one .py file, named by its dotted path; a package is its __init__.py"
+  parent: py.name
+  id_namespace: py
+
+- name: py.class
+  description: "a Python class, named by its module and its own name; a class nested in a class, function or method is named under what holds it"
+  parent: py.name
+  id_namespace: py.class
+
+- name: py.function
+  description: "a Python function at module level, or nested in a module-level function, async ones too"
+  parent: py.name
+  id_namespace: py
+
+- name: py.method
+  description: "a function defined in a class body, named by its class; a static, class or property method too, marked by the role attribute"
+  parent: py.name
+  id_namespace: py
+
+- name: py.variable
+  description: "a name a module or a class body assigns, as x = 1 or x: int = 1"
+  parent: py.name
+  id_namespace: py.variable
+
+- name: py.constant
+  description: "a module or class variable named in two or more capitals, as MAX_SIZE = 10; a constant by naming convention"
+  parent: py.variable
+
+- name: py.external
+  description: "a name the code imports or uses that no mapped file defines: a module, class or function of a library, or one the rules do not read"
+  parent: py.name
+  id_namespace: py
+
+- name: py.call_site
+  description: "a call as written in one module, as self.save or os.path.join, kept so a call no rule joins to its target still shows"
+  id_namespace: py.call_site
+
+# Internal: the steps the map rules in uses/ join.
+- name: py.ref
+  description: "internal: a name as written where a base, decorator, exception or annotation names it, joined by the map rules in uses/"
+  id_namespace: py.ref
+  internal: true
+
+- name: py.binding
+  description: "internal: a name an import statement binds in one module, <module>:<name>"
+  id_namespace: py.binding
+  internal: true
+
+- name: py.class_scope
+  description: "internal: a class as the scope its methods' self and cls calls are joined in, one per py.class"
+  id_namespace: py.class_scope
+  internal: true
+
+- name: py.classmethod
+  description: "internal: a method decorated @classmethod, under the method's own name, so its cls() joins its class"
+  id_namespace: py.classmethod
+  internal: true
+
+- name: py.self_attribute
+  description: "internal: an instance attribute a method assigns, self.x = ..., under the method's own name, <method>.<x>"
+  id_namespace: py.self_attribute
+  internal: true
+
+- name: py.attribute_value
+  description: "internal: a name an instance attribute is assigned, self.x = name, by that name"
+  id_namespace: py.attribute_value
+  internal: true

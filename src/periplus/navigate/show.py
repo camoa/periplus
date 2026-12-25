@@ -54,6 +54,7 @@ __all__ = [
     "descriptions_path",
     "listed",
     "node_descriptions",
+    "read_description_files",
     "read_descriptions",
     "render_json",
     "render_text",
@@ -65,6 +66,8 @@ __all__ = [
 #: ``.periplus/descriptions.yaml``, found by walking up from the map file's folder, or the one
 #: beside the map file when no project is found.
 DESCRIPTIONS = "descriptions.yaml"
+#: Beside ``DESCRIPTIONS``: more descriptions files, ``<folder>.yaml`` each, merged with it.
+DESCRIPTIONS_FOLDER = "descriptions"
 #: Below the package, one segment each: ``joinpath`` need not accept a separator.
 _DESCRIPTIONS_SCHEMA = ("contract", "schema", "descriptions.schema.json")
 
@@ -309,19 +312,50 @@ def _shown(rows: list[EdgeRow], limit: int, lines: SourceLines) -> Listing[EdgeR
 
 
 def _descriptions(map_file: Path) -> tuple[Mapping[str, Any], tuple[Problem, ...]]:
-    """The project's descriptions file: empty when absent, a problem when unreadable.
+    """The project's descriptions, merged from its files: empty when there are none, a problem
+    when one is unreadable or two hold an entry under one key."""
+    read, problems = _read_files(map_file)
+    if problems:
+        return {}, problems
+    return _merged(read)
 
-    Found as ``descriptions_path`` finds it. A top-level key the schema does not name stays in the
-    document, so ``stamp`` writes it back, and one line on standard error names it.
-    """
+
+def _read_files(
+    map_file: Path,
+) -> tuple[tuple[tuple[Path, Mapping[str, Any]], ...], tuple[Problem, ...]]:
+    """Each descriptions file of ``map_file`` and its document, and a problem for each that is
+    unreadable: ``descriptions_path`` first, then, for a map in a project, each ``.yaml`` file in
+    the ``descriptions`` folder beside the project's descriptions file, in path order."""
     path = descriptions_path(map_file)
-    if not path.is_file():
-        return {}, ()
+    folder = path.parent / DESCRIPTIONS_FOLDER
+    paths = [path] if path.is_file() else []
+    if find_project_root(map_file.absolute().parent) is not None and folder.is_dir():
+        paths += sorted(
+            (p for p in folder.rglob("*.yaml") if p.is_file()),
+            key=lambda p: p.relative_to(folder).as_posix(),
+        )
+    read: list[tuple[Path, Mapping[str, Any]]] = []
+    problems: list[Problem] = []
+    for each in paths:
+        document, problem = _read_one(each)
+        if problem is None:
+            read.append((each, document))
+        else:
+            problems.append(problem)
+    return tuple(read), tuple(problems)
+
+
+def _read_one(path: Path) -> tuple[Mapping[str, Any], Problem | None]:
+    """One descriptions file, or the problem that makes it unreadable.
+
+    A top-level key the schema does not name stays in the document, so ``stamp`` writes it back,
+    and one line on standard error names it.
+    """
     try:
         document = load(path.read_text(encoding="utf-8"))
     except (YAMLError, OSError, UnicodeDecodeError) as error:
         detail = {"path": str(path), "detail": str(error)}
-        return {}, (Problem(ExitCode.NOT_A_MAP, f"{path} is not readable YAML", detail),)
+        return {}, Problem(ExitCode.NOT_A_MAP, f"{path} is not readable YAML", detail)
     node = files("periplus")
     for segment in _DESCRIPTIONS_SCHEMA:
         node = node / segment
@@ -330,9 +364,43 @@ def _descriptions(map_file: Path) -> tuple[Mapping[str, Any], tuple[Problem, ...
     if invalid is None:
         for key in sorted(str(k) for k in document if k not in schema["properties"]):
             sys.stderr.write(f"periplus: warning: {path}: ignored the top-level key {key!r}\n")
-        return document, ()
+        return document, None
     message = f"{path} does not match the descriptions schema: {invalid.message}"
-    return {}, (Problem(ExitCode.NOT_A_MAP, message, {"path": str(path)}),)
+    return {}, Problem(ExitCode.NOT_A_MAP, message, {"path": str(path)})
+
+
+def _merged(
+    read: tuple[tuple[Path, Mapping[str, Any]], ...],
+) -> tuple[Mapping[str, Any], tuple[Problem, ...]]:
+    """One document from ``read``: ``nodes`` and ``terms`` joined, ``edges`` in file order; the
+    first file's document unchanged when it is the only one."""
+    if len(read) <= 1:
+        return (read[0][1] if read else {}), ()
+    problems = _held_twice(read)
+    if problems:
+        return {}, problems
+    merged: dict[str, Any] = dict(read[0][1])
+    for _, document in read[1:]:
+        for key in ("nodes", "terms"):
+            if document.get(key):
+                merged[key] = {**(merged.get(key) or {}), **document[key]}
+        if document.get("edges"):
+            merged["edges"] = [*(merged.get("edges") or []), *document["edges"]]
+    return merged, ()
+
+
+def _held_twice(read: tuple[tuple[Path, Mapping[str, Any]], ...]) -> tuple[Problem, ...]:
+    """A problem for each node entry or term a file of ``read`` holds that an earlier file holds."""
+    held: dict[tuple[str, str], Path] = {}
+    problems: list[Problem] = []
+    for path, document in read:
+        for key, label in (("nodes", "node entry"), ("terms", "term")):
+            for name in document.get(key) or {}:
+                other = held.setdefault((key, name), path)
+                if other != path:
+                    message = f"{path}: the {label} {name} is also in {other}"
+                    problems.append(Problem(ExitCode.NOT_A_MAP, message, {"path": str(path)}))
+    return tuple(problems)
 
 
 def descriptions_path(map_file: Path) -> Path:
@@ -351,6 +419,16 @@ def read_descriptions(
     problems."""
     map_file = _locate(start, map_path)
     return (descriptions_path(map_file), *_descriptions(map_file))
+
+
+def read_description_files(
+    start: Path, map_path: Path | None
+) -> tuple[tuple[tuple[Path, Mapping[str, Any]], ...], Mapping[str, Any], tuple[Problem, ...]]:
+    """Each descriptions file and its own document, the merged document, and the problems."""
+    read, problems = _read_files(_locate(start, map_path))
+    if problems:
+        return read, {}, problems
+    return (read, *_merged(read))
 
 
 def node_descriptions(

@@ -1003,5 +1003,21 @@ def hierarchy(
 
 
 def render(document: Mapping[str, object]) -> str:
-    """The canonical text: sorted keys, two-space indent, ASCII, one trailing LF."""
-    return json.dumps(document, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    """The canonical text: sorted keys, ASCII, no indentation, one trailing LF, and one member per
+    line at the top two levels, so each node, edge or cover row is one line."""
+
+    def compact(value: object) -> str:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+    def member(value: object) -> str:
+        if isinstance(value, Mapping) and value:
+            rows = [f"{compact(key)}:{compact(value[key])}" for key in sorted(value)]
+            return "{\n" + ",\n".join(rows) + "\n}"
+        if isinstance(value, (list, tuple)) and value:
+            return "[\n" + ",\n".join(compact(item) for item in value) + "\n]"
+        return compact(value)
+
+    if not document:
+        return "{}\n"
+    rows = [f"{compact(key)}:{member(document[key])}" for key in sorted(document)]
+    return "{\n" + ",\n".join(rows) + "\n}\n"

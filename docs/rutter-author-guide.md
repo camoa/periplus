@@ -231,8 +231,7 @@ its own: `<distribution>-<version>` under `grammars` in the user cache folder, o
 used first. Two projects that pin two versions of one grammar each get their own.
 
 `periplus map` and `periplus validate` install a missing grammar before they read a file, and
-print one line for each. So do `periplus init`, `periplus update` when it moves a pin, and
-`periplus upgrade` run in a project. `periplus grammars install` installs every grammar the
+print one line for each. So do `periplus init`, `periplus update` when it moves a pin, and `periplus upgrade` run in a project. `periplus grammars install` installs every grammar the
 project's pinned rutters need, and says so when all are present. Each install takes the wheel
 PyPI holds for this machine at the pinned version, and checks it against the SHA-256 PyPI lists.
 The bundled rutters get their grammars the same way.
@@ -290,7 +289,7 @@ accepted:
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.1.0
+  - go_basic@0.1.1
   - gox@0.0.1
 values:
   go_module: example.com/app
@@ -411,9 +410,10 @@ exists under `folders` in the settings, and prints what it chose. A folder whose
 candidates all miss is printed as `unplaced`. A candidate outside the project is never chosen.
 Only `init` reads this key; `periplus map` reads the settings it wrote.
 
-`optional_folders` lists folders a project may lack, such as one holding outside code read for
-names only: `optional_folders: [contrib_module, contrib_theme, core]` in `drupal_basic`. Such a folder
-that `init` finds nowhere is printed as `optional`, with no advice to declare it. `periplus map`
+`optional_folders` lists folders a project may lack, such as one no rule reads and a settings file
+may still name: `optional_folders: [contrib_module, contrib_theme, core]` in `drupal_basic`. `init`
+places only the folders `folder_candidates` names, so it does not place these three. An optional
+folder that `init` places and finds nowhere is printed as `optional`, with no advice to declare it. `periplus map`
 reads it as empty and leaves it out of a rutter's row under Packs that selected no file; a rutter
 whose rules reach only absent optional folders gets no row.
 
@@ -456,6 +456,71 @@ this way under `added_folders`, with each rutter's value and the value used, sin
 `base` then read both. Two rutters with no such rutter below both, which may mean different things
 by one name, still stop `periplus map` with exit 18: `folder source has different values in the
 loaded packs: ...`.
+
+## Units: how the map is split
+
+A map with two or more units is written as a cover at `.periplus/map.json` and one sheet per unit
+under `.periplus/map/` ([A map in sheets](settings-and-exit-codes.md#a-map-in-sheets)); with fewer,
+it is one file. A rutter says where one part of the project ends with `units`, a top-level key of
+any pack file that lists node types:
+
+```yaml
+# drupal_basic module/module.yaml
+units: [drupal.module]
+```
+
+The folder of each location of each mapped node of a listed type, or of a type below it, is a
+unit folder. A file belongs to the nearest unit folder at or above it, so a submodule or a test
+module in its own folder is a unit of its own, with its own sheet. Files outside every unit are
+one sheet per folder, holding that folder's own files. There is no size limit. Units add no node
+or edge, so the map's content is the same with or without them.
+
+The bundled rutters list `drupal.module` and `drupal.theme` (`drupal_basic`), `wp.plugin` and
+`wp.theme` (`wordpress_basic`), `go.package` (`go_basic`) and `py.module` (`python_basic`).
+
+A rutter may list a type it declares or one a rutter it depends on declares, so a project's own
+rutter or a third party's lists units exactly as a bundled one does. The project below is the Go
+module of demo step `98c`: packages at the root, `util`, `internal/deep` and `api/v1`. Its own
+rutter depends on `go_basic` and names that rutter's `go.package`. `go_basic@0.1.1` already lists
+`go.package`, and a type listed twice counts once, so this rutter changes nothing here; it shows
+the form a rutter uses for a type its dependency declares and does not list.
+
+```yaml
+# .periplus/packs/app@0.0.1/pack.yaml
+pack: app
+version: 0.0.1
+depends: [go_basic]
+# .periplus/packs/app@0.0.1/rules/units.yaml
+units: [go.package]
+# .periplus/settings.yml
+periplus_version: 0
+packs:
+  - go_basic@0.1.1
+  - app@0.0.1
+values:
+  go_module: example.com/app
+```
+
+`periplus validate app` reports `Problems: none`. `periplus map` maps 32 nodes and 40 edges. The
+map holds four packages, so it is written as a cover of 3,555 bytes and five sheets:
+
+```
+.periplus/map/@root.json          12,485 bytes  the root package, 14 nodes, 35 edges
+.periplus/map/@unlocated.json      4,180 bytes  nodes with no location, 11 nodes
+.periplus/map/api/v1.json            775 bytes  package api/v1, 2 nodes, 1 edge
+.periplus/map/internal/deep.json     825 bytes  package internal/deep, 2 nodes, 1 edge
+.periplus/map/util.json            1,522 bytes  package util, 3 nodes, 3 edges
+```
+
+`periplus map --output one.json` writes the same map as one file of 22,381 bytes.
+
+An edge lives in the sheet of the node it leaves: `main` calls `util.Help`, and that edge is in
+`@root.json`. `periplus check-map` prints `... matches the map schema`. A name that neither the
+rutter nor a rutter it depends on declares stops `validate` and `map` with exit 19:
+
+```
+app/rules/units.yaml: units lists no.such, which neither app nor a pack it depends on declares
+```
 
 ## One rule of each shape
 
@@ -794,12 +859,12 @@ state `unresolved`, counted in `counts.nodes_by_state`.
 
 ### Measure what a new rule added
 
-Keep a copy of the map from before the rule, map again, and compare the two by rule. `diff
---by-rule` lists each change under the rule that made it, so a rule that added too much, or
+Keep a copy of the map from before the rule with `periplus single`, map again, and compare the
+two by rule. `single` writes any map, one file or split, as one file. `diff --by-rule` lists each change under the rule that made it, so a rule that added too much, or
 nothing, shows at once:
 
 ```
-$ cp .periplus/map.json before.map.json
+$ periplus single --out before.map.json
 $ periplus map
 $ periplus diff before.map.json .periplus/map.json --by-rule
 periplus diff

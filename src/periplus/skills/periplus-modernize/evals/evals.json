@@ -41,7 +41,7 @@
         "Runs periplus validate on the project rutter and periplus map",
         "Lists the marks that remain with periplus find --mark deprecated, each with its file and line, and names shop_cron in shop.module",
         "Every place found in step 1 appears in periplus find --mark",
-        "Keeps a copy of the map before any further change, so periplus diff can show what the next fix removes",
+        "Saves the map with periplus single --out before any further change, so periplus diff can show what the next fix removes",
         "Says that a form of the pattern no rule names would not show"
       ]
     }

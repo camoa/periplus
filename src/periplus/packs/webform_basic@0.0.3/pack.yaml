@@ -1,0 +1,265 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# The Webform contributed module: its handler plugins, by annotation, each joined to its class by
+# plugin_class; and each webform, from its config file, as the bundle webform_submission.<id> with
+# its label (key title), a configured_by edge to that file and a bundle_of edge to the entity type
+# webform_submission.
+# Each handler a webform's config file lists gives a webform_uses_handler edge from its bundle to
+# the handler plugin its id names (webform_handler/webform_handler_use.yaml).
+# Each element of a webform, at any depth, is a webform.element node,
+# webform_submission.<webform>:<element key>, read from the elements text of its config file
+# (webform_element/webform_element.yaml).
+# Each webform also gives the form id of its submission form, webform_submission_<id>_add_form,
+# with submission_form_of_webform to its bundle (webform_element/webform_form_selector.yaml); its
+# page path /webform/<id>, with path_shows_webform to its config object
+# (bundle/webform_page_path.yaml); and instance_of_entity_type from its config object to the
+# entity type webform. A function or method that reads the route parameter webform and tests it
+# against WebformInterface has reads_route_entity to that entity type
+# (bundle/webform_route_parameter.yaml).
+# Webform and WebformSubmission join drupal_basic's table entity_classes, so drupal_basic's
+# entity_class_static_call gives a static load, loadMultiple or create call on either an inferred
+# uses_entity_type edge to its entity type.
+#
+# Not mapped yet: an id that is not text in double quotes makes no plugin and is listed under skipped. A
+# handler declared by an attribute gives nothing: this pack reads the annotation only, and the
+# attribute class was not checked against a Webform release. Webform's other plugin types, such as
+# element plugins and exporters, get no node type of their own here; drupal_basic's general plugin
+# rules read them, and the rows this pack adds to its tables name their plugin types. An element's type, title and other properties give
+# nothing; an element key with a capital letter or a leading digit is not read, and a composite
+# element's sub-elements read as elements of the webform. A webform's settings, category and
+# status give nothing. A disabled handler gives the same webform_uses_handler
+# edge as an enabled one. A webform's edit form and its page_submit_path setting give no node. A
+# route parameter read and tested in two functions gives no edge. The entity type
+# webform_submission is declared by the module's PHP, which is not mapped, so it stays
+# referenced.
+#
+# What webform defines is listed here, read once from Webform 6.3.1 and 6.3.2, never from its code
+# when the map runs: core and contributed code are boundaries. An edge from the project's code to a
+# listed service, hook or event ends at a boundary node with no location; a name of webform's that
+# no list holds, as one a later release adds, ends unresolved. An implementation of one of its four
+# placeholder hooks, as mymodule_webform_element_textfield_alter, is a known hook with an
+# instance_of_hook edge, by its name's shape, to the placeholder hook as listed, here
+# webform_element_ELEMENT_TYPE_alter (hook/webform_placeholder_hook.yaml).
+pack: webform_basic
+version: 0.0.3
+depends: [drupal_basic, php_basic]
+
+# Detected when the site's configuration enables the module: core.extension lists it under
+# module, in the config folder where `periplus init` places it.
+detect:
+  any_of:
+    - path: "{config}/core.extension.yml"
+      contains: "\n  webform: "
+
+folders:
+  # The folder the handler manager discovers in, below a module's src folder.
+  webform_handler_classes: "{module_root}/src/Plugin/WebformHandler/**"
+
+add_table_rows:
+  # The module's entity classes by fully qualified name, and the entity type id each declares,
+  # read by drupal_basic's entity_class_static_call.
+  drupal_basic:
+    entity_classes:
+      Drupal\webform\Entity\Webform: webform
+      Drupal\webform\Entity\WebformSubmission: webform_submission
+    # Webform's annotation plugin types, by their short names, and the folder below a module's src
+    # each manager discovers (Webform 6.3, src/Plugin/Webform*Manager.php), read by drupal_basic's
+    # plugin_type/plugin_type_folder.yaml.
+    core_annotation_classes:
+      WebformElement: 'Drupal\webform\Annotation\WebformElement'
+      WebformExporter: 'Drupal\webform\Annotation\WebformExporter'
+      WebformHandler: 'Drupal\webform\Annotation\WebformHandler'
+      WebformSourceEntity: 'Drupal\webform\Annotation\WebformSourceEntity'
+      WebformVariant: 'Drupal\webform\Annotation\WebformVariant'
+    core_annotation_namespaces:
+      WebformElement: 'Plugin\WebformElement'
+      WebformExporter: 'Plugin\WebformExporter'
+      WebformHandler: 'Plugin\WebformHandler'
+      WebformSourceEntity: 'Plugin\WebformSourceEntity'
+      WebformVariant: 'Plugin\WebformVariant'
+    # Each hook_NAME of webform's *.api.php files, its submodules' too, outside tests, as NAME, so
+    # an implementation reads as a known hook (drupal_basic's hook/hook_known.yaml).
+    hook_names:
+      webform_access_rules: webform_access_rules
+      webform_access_rules_alter: webform_access_rules_alter
+      webform_admin_third_party_settings_form_alter: webform_admin_third_party_settings_form_alter
+      webform_element_ELEMENT_TYPE_alter: webform_element_ELEMENT_TYPE_alter
+      webform_element_access: webform_element_access
+      webform_element_alter: webform_element_alter
+      webform_element_configuration_form_alter: webform_element_configuration_form_alter
+      webform_element_default_properties_alter: webform_element_default_properties_alter
+      webform_element_info_alter: webform_element_info_alter
+      webform_element_input_masks: webform_element_input_masks
+      webform_element_input_masks_alter: webform_element_input_masks_alter
+      webform_element_translatable_properties_alter: webform_element_translatable_properties_alter
+      webform_handler_info_alter: webform_handler_info_alter
+      webform_handler_invoke_METHOD_NAME_alter: webform_handler_invoke_METHOD_NAME_alter
+      webform_handler_invoke_alter: webform_handler_invoke_alter
+      webform_help_info: webform_help_info
+      webform_help_info_alter: webform_help_info_alter
+      webform_image_select_images_WEBFORM_IMAGE_SELECT_IMAGES_ID_alter: webform_image_select_images_WEBFORM_IMAGE_SELECT_IMAGES_ID_alter
+      webform_image_select_images_alter: webform_image_select_images_alter
+      webform_libraries_info: webform_libraries_info
+      webform_libraries_info_alter: webform_libraries_info_alter
+      webform_message_custom: webform_message_custom
+      webform_options_WEBFORM_OPTIONS_ID_alter: webform_options_WEBFORM_OPTIONS_ID_alter
+      webform_options_alter: webform_options_alter
+      webform_source_entity_info_alter: webform_source_entity_info_alter
+      webform_submission_access: webform_submission_access
+      webform_submission_form_alter: webform_submission_form_alter
+      webform_submission_query_access_alter: webform_submission_query_access_alter
+      webform_submissions_post_purge: webform_submissions_post_purge
+      webform_submissions_pre_purge: webform_submissions_pre_purge
+      webform_third_party_settings_form_alter: webform_third_party_settings_form_alter
+      webform_variant_info_alter: webform_variant_info_alter
+
+# Where the module begins (see the paragraph above pack:).
+boundary:
+  # Each service and alias webform's *.services.yml files declare, its submodules' too, outside
+  # tests.
+  webform_services:
+    type: drupal.service
+    ancestry: [extends_service]
+    names:
+      Drupal\webform\Hook\WebformAntibotHooks: ~
+      Drupal\webform\Hook\WebformCaptchaHooks: ~
+      Drupal\webform\Hook\WebformEditorHooks: ~
+      Drupal\webform\Hook\WebformFormAlterHooks: ~
+      Drupal\webform\Hook\WebformHoneypotHooks: ~
+      Drupal\webform\Hook\WebformHooks: ~
+      Drupal\webform\Hook\WebformLibrariesHooks: ~
+      Drupal\webform\Hook\WebformMaillogHooks: ~
+      Drupal\webform\Hook\WebformQueryHooks: ~
+      Drupal\webform\Hook\WebformThemeHooks: ~
+      Drupal\webform\Hook\WebformTokensHooks: ~
+      Drupal\webform\Hook\WebformTranslationHooks: ~
+      Drupal\webform_access\Hook\WebformAccessHooks: ~
+      Drupal\webform_access\Hook\WebformAccessTokensHooks: ~
+      Drupal\webform_attachment\Hook\WebformAttachmentRequirementsHooks: ~
+      Drupal\webform_bootstrap\Hook\WebformBootstrapHooks: ~
+      Drupal\webform_cards\Hook\WebformCardsHooks: ~
+      Drupal\webform_clientside_validation\Hook\WebformClientsideValidationHooks: ~
+      Drupal\webform_devel\Hook\WebformDevelDrushHooks: ~
+      Drupal\webform_devel\Hook\WebformDevelHooks: ~
+      Drupal\webform_entity_print\Hook\WebformEntityPrintHooks: ~
+      Drupal\webform_entity_print\Hook\WebformEntityPrintWebformHooks: ~
+      Drupal\webform_example_composite\Hook\WebformExampleCompositeHooks: ~
+      Drupal\webform_example_element_properties\Hook\WebformExampleElementPropertiesHooks: ~
+      Drupal\webform_example_handler\Hook\WebformExampleHandlerHooks: ~
+      Drupal\webform_example_variant\Hook\WebformExampleVariantHooks: ~
+      Drupal\webform_examples_accessibility\Hook\WebformExamplesAccessibilityHooks: ~
+      Drupal\webform_image_select\Hook\WebformImageSelectHooks: ~
+      Drupal\webform_jqueryui_datepicker\Hook\WebformJqueryuiDatepickerHooks: ~
+      Drupal\webform_node\Hook\WebformNodeHooks: ~
+      Drupal\webform_node\Hook\WebformNodeTokensHooks: ~
+      Drupal\webform_options_custom\Hook\WebformOptionsCustomHooks: ~
+      Drupal\webform_options_limit\Hook\WebformOptionsLimitHooks: ~
+      Drupal\webform_scheduled_email\Hook\WebformScheduledEmailDrushHooks: ~
+      Drupal\webform_scheduled_email\Hook\WebformScheduledEmailHooks: ~
+      Drupal\webform_schema\Hook\WebformSchemaHooks: ~
+      Drupal\webform_share\Hook\WebformShareHooks: ~
+      Drupal\webform_submission_export_import\Hook\WebformSubmissionExportImportHooks: ~
+      Drupal\webform_submission_log\Hook\WebformSubmissionLogHooks: ~
+      Drupal\webform_templates\Hook\WebformTemplatesHooks: ~
+      Drupal\webform_ui\Hook\WebformUiHooks: ~
+      logger.channel.webform: ~
+      logger.channel.webform_submission: ~
+      logger.channel.webform_submission_export_import: ~
+      logger.webform_submission_log: ~
+      plugin.manager.webform.element: ~
+      plugin.manager.webform.exporter: ~
+      plugin.manager.webform.handler: ~
+      plugin.manager.webform.source_entity: ~
+      plugin.manager.webform.variant: ~
+      webform.access_rules_manager: ~
+      webform.breadcrumb: ~
+      webform.conditions_manager: ~
+      webform.devel.commands: ~
+      webform.documentation.commands: ~
+      webform.elements_validator: ~
+      webform.email_provider: ~
+      webform.entity_reference_manager: ~
+      webform.exception_html_subscriber: ~
+      webform.filter_format_subscriber: ~
+      webform.help_manager: ~
+      webform.libraries.commands: ~
+      webform.libraries_manager: ~
+      webform.message_manager: ~
+      webform.path_alias_manager: ~
+      webform.request: ~
+      webform.route_subscriber: ~
+      webform.sanitize.commands: ~
+      webform.submission.commands: ~
+      webform.theme_manager: ~
+      webform.theme_negotiator: ~
+      webform.third_party_settings_manager: ~
+      webform.token_manager: ~
+      webform.translation_config_manager: ~
+      webform.translation_lingotek_manager: ~
+      webform.translation_manager: ~
+      webform.twig_extension: ~
+      webform.utilities.commands: ~
+      webform.webform_route_context: ~
+      webform.webform_submission_route_context: ~
+      webform_access.breadcrumb: ~
+      webform_cards.manager: ~
+      webform_cards.route_subscriber: ~
+      webform_devel.commands: ~
+      webform_entity_print.print_css_alter_subscriber: ~
+      webform_entity_print.request_subscriber: ~
+      webform_node.uninstall_validator: ~
+      webform_options_limit.route_subscriber: ~
+      webform_scheduled_email.manager: ~
+      webform_scheduled_email.manager.commands: ~
+      webform_schema.manager: ~
+      webform_share.event_subscriber: ~
+      webform_share.page_display_variant_subscriber: ~
+      webform_share.route_subscriber: ~
+      webform_share.theme_negotiator: ~
+      webform_submission.conditions_validator: ~
+      webform_submission.exporter: ~
+      webform_submission.generate: ~
+      webform_submission_export_import.exporter_manager: ~
+      webform_submission_export_import.importer: ~
+      webform_submission_export_import.route_subscriber: ~
+      webform_submission_log.manager: ~
+      webform_submission_log.route_subscriber: ~
+      webform_ui.path_processor: ~
+      webform_ui.route_subscriber: ~
+  # The hooks of hook_names above.
+  webform_hooks:
+    type: drupal.hook
+    ancestry: [instance_of_hook]
+    names:
+      webform_access_rules: ~
+      webform_access_rules_alter: ~
+      webform_admin_third_party_settings_form_alter: ~
+      webform_element_ELEMENT_TYPE_alter: ~
+      webform_element_access: ~
+      webform_element_alter: ~
+      webform_element_configuration_form_alter: ~
+      webform_element_default_properties_alter: ~
+      webform_element_info_alter: ~
+      webform_element_input_masks: ~
+      webform_element_input_masks_alter: ~
+      webform_element_translatable_properties_alter: ~
+      webform_handler_info_alter: ~
+      webform_handler_invoke_METHOD_NAME_alter: ~
+      webform_handler_invoke_alter: ~
+      webform_help_info: ~
+      webform_help_info_alter: ~
+      webform_image_select_images_WEBFORM_IMAGE_SELECT_IMAGES_ID_alter: ~
+      webform_image_select_images_alter: ~
+      webform_libraries_info: ~
+      webform_libraries_info_alter: ~
+      webform_message_custom: ~
+      webform_options_WEBFORM_OPTIONS_ID_alter: ~
+      webform_options_alter: ~
+      webform_source_entity_info_alter: ~
+      webform_submission_access: ~
+      webform_submission_form_alter: ~
+      webform_submission_query_access_alter: ~
+      webform_submissions_post_purge: ~
+      webform_submissions_pre_purge: ~
+      webform_third_party_settings_form_alter: ~
+      webform_variant_info_alter: ~

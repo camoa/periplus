@@ -1,0 +1,223 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# What it maps, and what it does not map yet.
+# The basic Go pack maps each package, under its import path, and in it every package-level
+# function, constant and variable, every struct, interface, named type and alias, and every method
+# under its receiver type, with a receiver attribute of pointer or value. Each of these has a
+# go_in_package edge to its package. A package has a go_imports edge to each package its files
+# import, aliased, dot and blank imports too, with the written name in the alias attribute. A
+# struct has go_has_field edges to its named fields, each with a go_field_type edge to its type,
+# and go_embeds edges to the types it embeds. An interface has go_has_method edges to the methods
+# of its method set and go_embeds edges to the interfaces it embeds. A receiver type has
+# go_has_method edges to its methods. A named type or alias has a go_underlying or go_aliases edge
+# to the type it is declared from. A generic type or function has go_has_type_parameter edges to
+# its type parameters. A function literal has a go_literal_in edge to the function or method
+# around it.
+# It maps a call written f(x) to the function or type of that name in the caller's package,
+# pkg.F(x) to F under the import path pkg binds, and c.M() in a method whose receiver is c to M on
+# the receiver type, else on the nearest struct it embeds that declares M, inferred. A call into a
+# package outside the project, fmt.Println() or cobra.Execute() after
+# "github.com/spf13/cobra/v2", is an unresolved function named by the import path and the
+# function: fmt.Println, github.com/spf13/cobra/v2.Execute. A go or defer statement's call is a
+# go_calls edge like any other. The calls in a function literal count for the function around it.
+# A call x.M() on a parameter, a var-declared or := local, a field of the receiver, a package-level
+# variable or a local holding what a function returns goes to M on the type the code writes for x,
+# else on the nearest mapped struct it embeds that declares M, else on the interface's method,
+# inferred; a type outside the map gives an unresolved <type>.M. A call of a local function
+# variable or a parameter, fn(), is a go_calls edge to a go.func_value, an unknown boundary named
+# by the function and the line, or, when the local holds one function literal, to that literal
+# alone; a conversion to a predeclared type, string(b), is never such a call. A package-level
+# variable with a value holds the calls and function literals in it, and a package-level constant
+# the conversions in its value. Each pattern of a //go:embed directive above a package-level var
+# is a go.embed, below the folder of its file, with a go_embedded_in edge to the variable.
+# A call on a parameter of a function literal, ctx.Request() in return func(ctx echo.Context)
+# error {...}, in a function or in a package-level variable's value, is typed as a call on a
+# function's parameter is (rules/literal_calls.yaml). A call
+# through a field of the receiver whose type is outside the map, w.db.View() with db *bolt.DB,
+# goes to the unresolved <type>.M. A call on a := local whose type no rule reads, sess.Close()
+# after sess := db.NewSession(), is a go_calls edge to a go.value_method, an unknown boundary
+# named by the function, the line, the local and the method (rules/untyped_calls.yaml).
+# err.Error() on a value named err or ending in Err whose type no rule reads is a go_calls edge,
+# mentioned, to the boundary node error.Error, the predeclared error interface's method
+# (rules/error_calls.yaml). A function used as a value, an argument f(Handler), an element of a
+# composite literal, template.FuncMap{"md5": Md5}, or the right side of an assignment or a
+# declaration, is a go_references edge to that function of the package, or pkg.F of an import,
+# when the map holds it (rules/value_refs.yaml). A receiver call of a method the receiver type
+# gets from a type outside the map it embeds, m.Bounds() with *image.Paletted embedded, goes to
+# the unresolved method of that type, image.Paletted.Bounds. A struct field's tag, as written
+# between its backquotes, is the field's go_tag attribute. A file's //go:build line is a
+# go.build_constraint at that line, with its expression as the go_build attribute, read from the
+# file as text (rules/build_constraints.yaml).
+# Not mapped yet:
+# - A call on a value is typed only from what the code writes: a parameter's or a var's type, a
+#   composite literal, pkg.T{} or &T{}, or the first result type of the function a := calls. A
+#   := local typed by an expression, x := a.B() or x := m[k], gives its calls a go.value_method
+#   unknown boundary, not the real method; a value of another form, as a range variable, makes no
+#   edge and is listed under skipped. A chained call, s.Self().Serve(), is skipped as not a written
+#   name; its inner call is a call of its own.
+# - A call through a field of a package-level variable or a field chain, cache.mu.Lock() or
+#   a.b.c.M(), makes no edge; a field of a struct type no declaration names, var v struct{...},
+#   makes no node.
+# - err.Error() is read by the name: a value named err whose type is a struct with its own Error
+#   still goes to error.Error, and another name, as e.Error() on an untyped e, makes no edge.
+# - A function used as a value is read only alone or as pkg.F: a method value, h.Serve, a function
+#   returned, return Handler, and a package-level variable or constant used as a value give no
+#   go_references edge, nor does an import under an alias.
+# - A call pkg.V.M() on a variable whose type is outside the map, as var C = &http.Client{}, goes
+#   to the unresolved <type>.M and keeps the unresolved function <path>.V.M beside it.
+# - A local is matched to its call by name inside the function, not by scope or order: a name
+#   declared twice with two types gives no edge, and a := typed local beside a package of that name
+#   gives none either.
+# - A mapped type with no method of that name, nor an embedded struct that declares it, gives no
+#   edge for the call. Embedding is walked through mapped structs only.
+# - A receiver call to a method promoted from a type outside the map ends at the unresolved method
+#   of each type outside the map the receiver type embeds, one edge for each when it embeds two. A
+#   receiver call of a struct field that holds a function, c.handler(), makes no edge. Embedding
+#   is walked through mapped structs only. A call x.M() on a value other than the receiver whose
+#   method comes from an embedded type outside the map makes no edge.
+# - Structural interface satisfaction: no edge says that a type implements an interface, since Go
+#   writes nothing that states it.
+# - A field's type, a named type's type and an alias's target give an edge only when written as a
+#   name, *T, []T, [N]T or pkg.T, with or without type arguments. A predeclared type such as
+#   string or error, a type parameter of the struct, and a map, func or chan type give none. An
+#   unresolved end of a field type, an embedded type or a declared-from type is typed go.struct,
+#   the first candidate, even when it names an interface, as net/http.Handler.
+# - Two field declarations on one line, A int; Base, are read as one for embedding: the embedded
+#   Base makes no go_embeds edge.
+# - A union of types in an interface, ~int | float64, gives no go_embeds edge; a union whose first
+#   type is pkg.T gives one to that type.
+# - A generic named type's type parameters are read one per declaration in the list, by its first
+#   name: type Set[K, V any] map[K]V gives Set[K] only.
+# - A function literal is named by its file and line, so two literals on one line are one node.
+# - No rutter covers xorm.io/xorm, a struct with TableName() or xorm tags as a table and a
+#   Session's Insert, Get, Find and Delete as its reads and writes, nor github.com/robfig/cron,
+#   each AddFunc(spec, fn) as a job with its schedule and handler.
+# - A //go:embed directive inside var ( ... ) is not read, nor which files a pattern reaches; a
+#   pattern in quotes is cut at each space.
+# - A constant or a variable declared inside a function makes no node. The blank name _ makes none.
+# - A method expression, util.T.M(t), is an unresolved function example.com/app/util.T.M, beside
+#   the mapped method of that name, with no edge to the method.
+# - A generic call with type arguments, util.G[int](1), makes no edge and is not listed as skipped.
+# - A package-level variable declared with a list of names, var a, b = f(), g(), holds the calls
+#   of all its values under its first name.
+# - An import binds its alias, else the last segment of its path less a trailing /vN, N 2 or more,
+#   or .vN: "gopkg.in/yaml.v3" binds yaml, "k8s.io/api/core/v1" binds v1. A package whose name
+#   differs, package other in folder naming, needs an alias: other.Thing() without one is
+#   skipped, and no edge reaches the mapped Thing.
+# - A blank or a dot import binds nothing: after . "unicode", unicode.IsUpper() is skipped as no
+#   step holds. A bare call of a name a dot import brings in, ToUpper(s), shows as an unresolved
+#   <package>.ToUpper in the caller's package.
+# - An edge's occurrences counts lines: two calls of one target on one line count once.
+# - A call of a function value that is not a bare name, h.fn() on a field, ends on the field's
+#   type as a method call would, or is skipped.
+# - A conversion to a named type outside the project shows as an unresolved function.
+# - A call of a project function named like a Go builtin or predeclared type, such as min, max or
+#   len, makes no edge. Those names are skipped before any lookup.
+# - A type declared inside a function gets a package-level id, as if declared at the top. Two
+#   functions that each declare a type T give one node T holding both locations; so do their
+#   fields.
+# - Build constraints are not applied: every platform file is mapped. Plat declared in a_linux.go
+#   and a_windows.go of one package is one node holding both locations, with no problem reported;
+#   the go.build_constraint of each file names its //go:build expression. A variable declared with
+#   two types in two such files gives its calls no edge.
+# - Test files (*_test.go) are not read, nor folders named testdata or vendor. So vendored
+#   dependencies are not mapped.
+# - A folder or a .go file whose name starts with _ or a dot is not read. Go still builds such a
+#   folder when another package imports it by path, so a call into it, hid.Secret() after
+#   hid "example.com/app/_hidden", ends at an unresolved example.com/app/_hidden.Secret.
+# - A nested module, a folder with its own go.mod, is mapped under the outer module as
+#   <module>/<folder>, which is not its real import path.
+# The module path is not read from go.mod. Give it in the project settings as values.go_module,
+# such as go_module: github.com/spf13/cobra, and run periplus at the module's root. Without it,
+# periplus map exits 26 and writes no map, with "the rutter go_basic reads the settings value
+# go_module, which the project settings do not give". If the module sits in
+# a subfolder of the project, that folder's name becomes part of every package path: name the
+# folder as the module path's last segment and set values.go_module to the path without it, or
+# move the settings to the module's root.
+# Every node type starts with go. and every edge kind with go_, the folder is go_source and the
+# value go_module, so the names clash with no other bundled rutter's and go_basic loads beside
+# every one of them.
+# periplus map installs the pinned grammar when it is missing. With another version installed, it
+# exits 28 with "pins tree-sitter-go 0.25.0, and the version found is <that version>".
+pack: go_basic
+version: 0.1.1
+depends: []
+
+# Detected by the go.mod at the project folder.
+detect:
+  any_of:
+    - path: go.mod
+
+values:
+  go_module: The Go module path, as the module line of go.mod gives it.
+# The method of Go's predeclared error interface, which no file declares (rules/error_calls.yaml).
+boundary:
+  go_predeclared:
+    type: go.interface_method
+    ancestry: [go_calls]
+    names:
+      error.Error: ~
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: go
+  grammar_version: "0.25.0"
+# The whole project at any depth. The project root is the Go module's root.
+folders:
+  go_source: ./**
+files:
+  # A _test.go file is test code, often a second package, a testdata folder holds fixtures, a
+  # vendor folder holds dependencies. The go tool ignores a .go file whose name starts with _ or
+  # a dot, and ./... skips such a folder, though Go builds one a package imports by path.
+  exclude: ['**/*_test.go', '**/testdata/**', '**/vendor/**', '**/_*/**', '**/.*/**', '**/_*.go', '**/.*.go']
+  types:
+    go:
+      endings: [go]
+      reader: tree
+      path_values:
+        # The import path of a file's package: the module path from the settings, then the
+        # file's folder below the module root. main.go is <module>, doc/md_docs.go <module>/doc.
+        pkg: &pkg
+          pattern: '^(?<file>.+)$'
+          template: '{go_module}/{file}'
+          normalize:
+          - {replace: '/[^/]+$', with: ''}
+        # The file's path below the module root, which names a function literal and the internal
+        # nodes keyed by a line.
+        go_file: &go_file
+          pattern: '^(?<file>.+)$'
+          template: '{file}'
+    # The same files read as text, for a //go:build line, which the node of a tree rule cannot sit at.
+    go_text:
+      endings: [go]
+      reader: text
+      path_values:
+        pkg: *pkg
+        go_file: *go_file
+identity:
+  # A comment is a comment node; a run of // lines, as a doc comment or a //go:embed directive
+  # above a declaration, is read as one docblock (rules/embeds.yaml).
+  comment: comment
+  comment_run: '^//'
+  # A full name is the package's import path, a dot, and the declared name.
+  qualified_name:
+    parts: [namespace, declared_name]
+    separator: "."
+  namespace:
+    path_value: pkg
+  # A call's name is written when it is an identifier, f(), or a selector of identifiers,
+  # x.f(). interpreted_string_literal_content is an import's path. A type's name is written when
+  # it is a type_identifier, T, or a qualified_type, pkg.T.
+  written_names: [identifier, selector_expression, field_identifier, interpreted_string_literal_content,
+    type_identifier, qualified_type]
+  # f() is in the file's own package, even when f is also an import's bound name: in Go a bare
+  # name in a call is never a package. x.f() takes the import path x binds. A dotted name whose
+  # first segment no import binds, as a method on a value, has no step that holds.
+  resolve:
+  - prefix_bare_with: namespace
+  - bound_first_segment
+  # A call's arguments are the named children of its arguments field, by position. Its text
+  # literals are an interpreted and a raw string, each with its own node of text.
+  call_arguments: arguments
+  call_literals: [interpreted_string_literal, raw_string_literal]
+  call_literal_content: [interpreted_string_literal_content, raw_string_literal_content]

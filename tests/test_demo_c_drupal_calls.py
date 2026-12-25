@@ -166,7 +166,7 @@ def mapped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Ma
     root = tmp_path_factory.mktemp("drupal_calls")
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.0\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
     )
     for name, text in FILES.items():
         path = root / MODULE / name
@@ -354,16 +354,16 @@ def test_an_explicit_name_gives_declared_and_a_name_read_from_the_receiver_gives
     }
 
 
-def test_a_declared_name_ends_at_a_mapped_node_and_an_undeclared_one_at_a_referenced_node(
+def test_a_declared_name_ends_at_a_mapped_node_and_an_undeclared_one_at_a_marked_node(
     mapped: tuple[dict[str, Any], MapReport],
 ) -> None:
     document, _ = mapped
     nodes = {n["id"]: n for n in document["nodes"]}
     assert nodes["drupal.service::my_module.helper"]["state"] == "mapped"
+    assert nodes["drupal.service::path.current"]["state"] == "boundary"
+    assert nodes["drupal.service::entity_type.manager"]["state"] == "boundary"
+    assert nodes["drupal.service::dq.service"]["state"] == "unresolved"
     for referenced in (
-        "drupal.service::path.current",
-        "drupal.service::entity_type.manager",
-        "drupal.service::dq.service",
         "drupal.entity_type::node",
         "drupal.entity_type::dq_query",
         "drupal.entity_type::dq_storage",

@@ -80,7 +80,8 @@ slice read with `--map` is the map.
    file, while it is open. Before each thing's code, read `periplus show ID`: the entries under
    its links say what the things it calls do. When a thing in the open file calls one that
    has no entry yet, describe that one first, then come back.
-5. Write each entry into `.periplus/descriptions.yaml` as soon as it is written, so
+5. Write each entry into `.periplus/descriptions.yaml`, or into its folder file when the map is
+   split, as [The file](#the-file) says, as soon as it is written, so
    `periplus show` prints it for the next thing. An entry held back to the end helps no caller.
 6. Then the things of the set that no entrance reaches, such as config, templates and separate
    pieces, file by file. `periplus undescribed` names what is left.
@@ -147,6 +148,11 @@ name to its `text`, its `words`, optional `old` names, the node `ids` it names, 
 `kind`, `to`, so a new pass adds lines without moving old ones. The exact shape is in
 [the descriptions schema](https://github.com/camoa/periplus/blob/v0.15.0/src/periplus/contract/schema/descriptions.schema.json).
 
+- When the map is written as a cover and sheets (a `.periplus/map/` folder is beside
+  `.periplus/map.json`), write each new entry to `.periplus/descriptions/<folder>.yaml`, where `<folder>` is the folder of the entry's `file`:
+  `@root` for a file at the project root, and a tilde added to a folder segment that ends in
+  `.yaml` or a tilde, or starts with `@`. Every command reads both. Leave old entries where they
+  are, and never put one id in two files.
 - Quote a `text` that holds `: ` or ` #`; unquoted, YAML misreads it.
 - Write ids with single backslashes, as `--ids` prints them. Text rows and raw JSON print each
   backslash twice.

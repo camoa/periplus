@@ -20,6 +20,11 @@ How sure a rule is, declared on the rule and never decided at run time. `declare
 states the thing. `inferred`: the rule relies on a convention, such as a naming pattern.
 `mentioned`: the rule links two things only because a name is written as text.
 
+### cover
+
+The file at `.periplus/map.json` when the map holds two or more units. It holds the map's header
+and lists its sheets, each with a digest. Every command reads a cover and its sheets as one map.
+
 ### coverage
 
 What the loaded rutters look for. Periplus gives no single coverage number. The map report
@@ -28,7 +33,8 @@ names the files that no rule read, and each pinned rutter that selected no file.
 ### description
 
 A sentence or two in plain words that says what one thing does. Descriptions live in
-`.periplus/descriptions.yaml`, beside the map. `periplus find` searches them, and command rows
+`.periplus/descriptions.yaml`, beside the map, and in any `.periplus/descriptions/<folder>.yaml`
+files, merged with it. `periplus find` searches them, and command rows
 print them after `#`. Use the words that set a thing apart, and do not name the other meaning:
 `periplus find` matches every word.
 
@@ -86,7 +92,7 @@ to the topic.
 
 The JSON file that `periplus map` writes, `.periplus/map.json`. It holds the nodes and edges
 that the rules found. The same code, settings and rutters, on the same version of Periplus, give
-the same map, byte for byte.
+the same map, byte for byte. A map with two or more units is written as a cover and sheets.
 
 ### node
 
@@ -122,6 +128,11 @@ A thing that code writes and other code reads, such as a variable handed to a te
 config value or a global. Writers and readers both point at it, so a walk off ends there and does not reach the readers.
 `periplus show THING` lists every reader and writer.
 
+### sheet
+
+One file of a map written as a cover and sheets, under `.periplus/map/`. It holds the nodes of
+one unit, one folder's own files, or the nodes with no location, and the edges that leave them. A slice is a different thing.
+
 ### skill
 
 A folder of instructions that tells an AI agent how to use Periplus for one kind of work.
@@ -152,6 +163,12 @@ run time. `unresolved`: a rule searched the mapped code for the name and found n
 What a word of the project means, and the things it names, written under `terms:` in the
 descriptions file. `periplus find` prints the terms its words match, each meaning of a word.
 
+### unit
+
+One part of a project that a rutter's `units` key names by a node type, such as a Drupal module
+or a Go package. Its folder is the folder of that node's file. A map with two or more units gets
+one sheet per unit.
+
 ### walk
 
 Following edges by their cause, hop by hop. The walk off lists what a thing sets off, and the
@@ -166,7 +183,8 @@ you judge.
 
 **A reference and a definition.** A `referenced` node is a name that a file uses, while no rule
 read the place that defines it. A `mapped` node is one whose definition a rule found. A
-reference to code outside the mapped folders, such as a framework's own code, stays `referenced`.
+reference to code outside the mapped folders, such as a framework's own code, is `boundary`
+when a rutter lists the name, and `referenced` when none does.
 
 **A description and a fact in the map.** A rule makes each fact in the map, and it gives the
 same fact on every run. A person or an agent writes a description, in its own file,

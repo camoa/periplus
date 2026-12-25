@@ -63,6 +63,7 @@ you want several answers about the same items at once.
 | `periplus minus MAP MAP...` | What does the first map file hold that no other does? |
 | `periplus diff OLD NEW` | Which things and edges were added, removed and changed from one map to another? |
 | `periplus export --format F` | Print the map as GraphML, DOT or Mermaid. |
+| `periplus single` | Print the map as one map file, a cover read with its sheets. |
 
 **Descriptions.**
 
@@ -83,11 +84,13 @@ Six commands write a file: `stamp` writes the descriptions file; `extract` write
 ## What every command shares
 
 **The map.** `--map PATH` names the map file. Without it, a command reads `.periplus/map.json`
-under the project root, found by walking up from the working directory. A slice or any other map
+under the project root, found by walking up from the working directory. A split map is read as
+one map: the cover at `.periplus/map.json` with its files in `.periplus/map/`. A slice or any other map
 file that `slice --out`, `extract`, `join`, `common` or `minus` writes is a map too: every
 command that takes `--map` reads it. `join`, `common`, `minus` and `diff` take map files as
 their arguments instead. `--out` creates the missing folders of its path. Do not give `--out` the
-path of the map you read: the new file would replace it. Save map files under `.periplus/`, as
+path of the map you read: the new file would replace it. `--out` refuses any path under
+`.periplus/map/` with exit 27. Save map files under `.periplus/`, as
 `--out .periplus/items.map.json`: `fresh` reads no file there. Saved elsewhere in the project, a
 map file that a rule's file pattern matches, such as one for `*.json`, counts as a file added, so
 `fresh` exits 34.
@@ -590,6 +593,16 @@ node and its edges. A top-level key the schema does not name is not refused, by 
 other command: one line on standard error names it, and the rest of the file loads, so a file
 written for a newer Periplus still works.
 
+The descriptions may be split into more files. Each `.yaml` file under `.periplus/descriptions/`,
+beside `descriptions.yaml`, is read too, in path order, and merged with it: node entries and terms
+by key, edge entries in file order. A node entry or term in two files is a problem with exit 30
+that names both files. Every command that reads the descriptions reads the merged entries. A file
+is named for the folder of its entries' own `file`: `.periplus/descriptions/src/Mail.yaml` holds
+the entries for `src/Mail/Reminder.php`, and `@root.yaml` those for files at the project root. A
+folder segment that ends in `.yaml` or `~`, or starts with `@`, gets a `~` added. No command checks
+the name or moves an entry between files; the name tells a writer where an entry goes. A map
+outside any project reads only the `descriptions.yaml` beside it, never a folder.
+
 ### neighbors
 
 ```
@@ -1035,7 +1048,8 @@ equal, is `reassigned` under the old rules and the new, and its row ends with
 `pack`, `rule`, and `things` and `edges`, each with `added`, `removed`, `changed` and
 `reassigned`, whose items also hold `provenance` with the `old` and `new` rows.
 
-Between two builds of one project, it is the change a pull request makes to the map. Between the
+Between two builds of one project, it is the change a pull request makes to the map. Save the
+earlier map with `periplus single --out FILE` first; never copy `.periplus/map.json` by hand. Between the
 whole map and a slice, it is what the slice leaves out.
 
 ### export
@@ -1057,6 +1071,22 @@ characters. `--report json` writes them to standard error as one JSON document i
 periplus export --format dot --map foo.map.json > foo.dot
 ```
 
+### single
+
+```
+periplus single [--map PATH] [--out FILE]
+```
+
+Prints the map as one map file to standard output: the bytes `periplus map --output` writes. A
+map written as a cover and sheets is read with its sheets, so a script that reads a map as JSON
+can read either form through it. It refuses what every command refuses: a sheet that does not
+match its digest is exit 30. `--out FILE` writes the file instead and prints `wrote FILE`; it
+refuses the map being read, a sheet of it, and any path under `.periplus/map/` with exit 27.
+
+```
+periplus single > whole.json
+```
+
 ## Descriptions
 
 ### undescribed
@@ -1065,7 +1095,7 @@ periplus export --format dot --map foo.map.json > foo.dot
 periplus undescribed [ID...] [--by file|type|container] [--parts-too] [--ids] [--map PATH] [--format text|json]
 ```
 
-Counts the main things that `.periplus/descriptions.yaml` has no entry for under `nodes`: in the
+Counts the main things that the descriptions have no entry for under `nodes`: in the
 whole map, or among the `ID`s. Entries under `edges` do not count. The first line says `described N of M main things`. A main thing is
 what the `periplus-describe` skill describes, and the rule uses the map alone:
 
@@ -1118,7 +1148,8 @@ callee before its callers. In JSON: `command`, `things` (each a row with `loop`,
 periplus stamp [--all] [--map PATH] [--format text|json]
 ```
 
-Writes into each node entry of `.periplus/descriptions.yaml` that has none a `fingerprint`: the
+Writes into each node entry of `.periplus/descriptions.yaml`, and of each file under
+`.periplus/descriptions/`, that has none a `fingerprint`: the
 first 16 hex digits of the SHA-256 of the code the entry describes. That code runs from the node's
 first location to the line before the next mapped thing of the same file, on a later line, that
 the node does not hold, as `at` reads holding; or to the end of the file. Blank lines at its end
@@ -1129,7 +1160,7 @@ are left out. So a method's code ends where the next method starts, and a class 
 replaces the value of the entry's `fingerprint`. No other byte of the file changes: comments, order,
 quoting and line endings stay. An entry written inline, `{text: ...}`, an entry whose node the map
 does not hold, and one whose code cannot be read are skipped and listed with why. If the file read
-back would differ in anything but the fingerprints, nothing is written and it exits 30; a file
+back would differ in anything but the fingerprints, no file is written and it exits 30; a file
 that cannot be written exits 27. Run `periplus map` first, so the lines are the code's. The map
 never reads the descriptions file, so its bytes do not depend on it, and a file without
 fingerprints loads as before. Edge entries are not stamped. In JSON: `command`, `found` (false

@@ -19,7 +19,7 @@ own rutter `myproject`, planted under [Where a rule belongs](#where-a-rule-belon
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.6.0
+  - drupal_basic@0.6.1
   - js_basic@0.0.3
   - drupal_js_basic@0.3.0
   - myproject@0.0.1
@@ -117,7 +117,8 @@ Map:
   internal: 22 nodes and 13 edges left out
 
 Boundaries:
-  total 0
+  total 1
+  drupal.hook::preprocess_HOOK 1
 
 Unknown boundaries:
   total 0
@@ -145,7 +146,7 @@ Files that did not parse cleanly:
   none
 
 Packs:
-  drupal_basic 0.6.0
+  drupal_basic 0.6.1
   drupal_js_basic 0.3.0
   js_basic 0.0.3
   myproject 0.0.1
@@ -603,7 +604,7 @@ second project, `joined-only`, beside the planted one, holds one script with onl
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.6.0
+  - drupal_basic@0.6.1
   - js_basic@0.0.3
   - drupal_js_basic@0.3.0
 ```
@@ -663,7 +664,7 @@ Files that did not parse cleanly:
   none
 
 Packs:
-  drupal_basic 0.6.0
+  drupal_basic 0.6.1
   drupal_js_basic 0.3.0
   js_basic 0.0.3
   php_basic 0.5.1
@@ -733,7 +734,8 @@ Map:
   internal: 22 nodes and 13 edges left out
 
 Boundaries:
-  total 0
+  total 1
+  drupal.hook::preprocess_HOOK 1
 
 Unknown boundaries:
   total 0
@@ -761,7 +763,7 @@ Files that did not parse cleanly:
   none
 
 Packs:
-  drupal_basic 0.6.0
+  drupal_basic 0.6.1
   drupal_js_basic 0.3.0
   js_basic 0.0.3
   myproject 0.0.1

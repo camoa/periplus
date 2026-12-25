@@ -1,0 +1,74 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# The migrate_plus contributed module, beside core's migrations that drupal_basic reads from a
+# module's migrations folder (migration/migration.yaml):
+# - each migration kept as configuration, migrate_plus.migration.<id>, in the config folders, as
+#   drupal_basic's drupal.migration <id>, with a migration_kept_in_config edge to its config
+#   object and the same plugin, entity type, configuration, dependency and tag edges a migrations
+#   file gives (migration/migration_config.yaml);
+# - each migration group, migrate_plus.migration_group.<id>, as a migrate_plus.migration_group
+#   node with a group_kept_in_config edge to its config object, and the group each migration
+#   names under migration_group, in a config file or a migrations file, as migration_in_group
+#   (migration/migration_group.yaml).
+# - each @DataFetcher, @DataParser or @Authentication plugin below the folder migrate_plus's
+#   manager of that type discovers, as plugin_of_type to that type, by the table rows at the end of
+#   this file, which drupal_basic's plugin_type/plugin_type_folder.yaml reads.
+#
+# Not mapped yet:
+# - A group's shared_configuration, which its migrations inherit, gives nothing: a migration's
+#   edges come from its own file only.
+# - The migration id is read from the file name, not from the id key.
+#
+# What migrate_plus defines is listed here, read once from Migrate Plus 6.0.10, never from its code
+# when the map runs: core and contributed code are boundaries. An edge from the project's code to a
+# listed service, hook or event ends at a boundary node with no location; a name of migrate_plus's
+# that no list holds, as one a later release adds, ends unresolved.
+pack: migrate_plus_basic
+version: 0.0.3
+depends: [drupal_basic]
+
+# Detected when the project requires the module, or the site's configuration enables it.
+detect:
+  any_of:
+    - path: composer.json
+      contains: "drupal/migrate_plus"
+    - path: "{config}/core.extension.yml"
+      contains: "\n  migrate_plus: "
+
+# migrate_plus's annotation plugin types, by their short names, and the folder below a module's src
+# each manager discovers.
+add_table_rows:
+  drupal_basic:
+    core_annotation_classes:
+      Authentication: 'Drupal\migrate_plus\Annotation\Authentication'
+      DataFetcher: 'Drupal\migrate_plus\Annotation\DataFetcher'
+      DataParser: 'Drupal\migrate_plus\Annotation\DataParser'
+    core_annotation_namespaces:
+      Authentication: 'Plugin\migrate_plus\authentication'
+      DataFetcher: 'Plugin\migrate_plus\data_fetcher'
+      DataParser: 'Plugin\migrate_plus\data_parser'
+    # Each event name a constant of migrate_plus's, or a submodule's, *Events class holds, or an
+    # event class's EVENT_NAME, and that constant, so a listener tag's or a registration's text
+    # meets the event a subscriber names by the constant (drupal_basic's core_event_names).
+    core_event_names:
+      migrate_plus.missing_source_item: 'Drupal\migrate_plus\Event\MigrateEvents::MISSING_SOURCE_ITEM'
+      migrate_plus.prepare_row: 'Drupal\migrate_plus\Event\MigrateEvents::PREPARE_ROW'
+
+# Where the module begins (see the paragraph above pack:).
+boundary:
+  # Each service and alias migrate_plus's *.services.yml files declare, its submodules' too, outside
+  # tests.
+  migrate_plus_services:
+    type: drupal.service
+    ancestry: [extends_service]
+    names:
+      plugin.manager.migrate_plus.authentication: ~
+      plugin.manager.migrate_plus.data_fetcher: ~
+      plugin.manager.migrate_plus.data_parser: ~
+  # The event constants of core_event_names above.
+  migrate_plus_events:
+    type: drupal.event
+    ancestry: [names_event]
+    names:
+      'Drupal\migrate_plus\Event\MigrateEvents::MISSING_SOURCE_ITEM': ~
+      'Drupal\migrate_plus\Event\MigrateEvents::PREPARE_ROW': ~

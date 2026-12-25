@@ -254,6 +254,7 @@ def test_write_document_checks_the_schema_then_writes_the_file_wo1(tmp_path: Pat
 def test_the_map_file_is_unchanged_by_the_shared_counts_and_write_functions_wo1(
     tmp_path: Path,
 ) -> None:
+    from periplus.engine.emit import render
     from periplus.map import run
     from periplus.preflight import check_runtime_dependencies
 
@@ -278,9 +279,7 @@ def test_the_map_file_is_unchanged_by_the_shared_counts_and_write_functions_wo1(
     assert report.problems == ()
     raw = (root / "map.json").read_bytes()
     document = json.loads(raw)
-    assert raw == (json.dumps(document, sort_keys=True, indent=2, ensure_ascii=True) + "\n").encode(
-        "utf-8"
-    )
+    assert raw == render(document).encode("utf-8")
     assert isinstance(document["generated_by"], str) and document["generated_by"]
     provenance = {"confidence": "declared", "pack": "php_basic"}
     location = [{"file": "src/Greeter.php", "line": 3}]

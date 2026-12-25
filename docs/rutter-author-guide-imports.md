@@ -189,7 +189,7 @@ call_literal_content: [string_content]
 
 `go_basic` has no wrapper, and two literals, each with its own node of text:
 
-```yaml go_basic@0.1.0/pack.yaml
+```yaml go_basic@0.1.1/pack.yaml
 # A call's arguments are the named children of its arguments field, by position. Its text
 # literals are an interpreted and a raw string, each with its own node of text.
 call_arguments: arguments

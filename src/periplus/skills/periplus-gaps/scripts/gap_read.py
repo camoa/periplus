@@ -1,4 +1,8 @@
-"""Print the gap report of a Periplus map. Run it from the project root on .periplus/map.json."""
+"""Print the gap report of a Periplus map. Run it from the project root on .periplus/map.json.
+
+With ``--skipped REPORT_FILE``, it prints instead each skipped row of a JSON map report that no edge
+sits at.
+"""
 
 from __future__ import annotations
 
@@ -6,9 +10,10 @@ import io
 import json
 import re
 import string
+import subprocess
 import sys
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import Any, TypedDict, cast
 
 
 class Location(TypedDict):
@@ -467,14 +472,34 @@ class GapReport:
             print(f"{n['id']}  {place['file']}:{place['line']}  {rule}")
 
 
+def _read(path: Path) -> Any:
+    """The JSON at ``path``. A cover, written for a map with two or more units, is read through
+    ``periplus single``, which prints the one map it and its sheets hold."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or "periplus_cover_version" not in data:
+        return data
+    try:
+        done = subprocess.run(  # noqa: S603 - a fixed command; the path is an argument
+            ["periplus", "single", "--map", str(path)],  # noqa: S607 - the skills need it on PATH
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+    except OSError as error:
+        raise ValueError(f"periplus single cannot run: {error}") from error
+    if done.returncode != 0:
+        raise ValueError(done.stderr.strip() or f"periplus single exited {done.returncode}")
+    return json.loads(done.stdout)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if len(args) != 1:
-        print("usage: gap_read.py MAP_FILE", file=sys.stderr)
+    if len(args) not in (1, 3) or args[1:2] not in ([], ["--skipped"]):
+        print("usage: gap_read.py MAP_FILE [--skipped REPORT_FILE]", file=sys.stderr)
         return 2
     try:
-        with Path(args[0]).open(encoding="utf-8") as f:
-            m = json.load(f)
+        m = _read(Path(args[0]))
     except (OSError, ValueError) as e:
         print(f"cannot read {args[0]}: {e}", file=sys.stderr)
         return 2
@@ -483,12 +508,28 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8")
+    if len(args) == 3:
+        return print_skipped(cast(MapFile, m), args[2])
     report = GapReport(cast(MapFile, m))
     report.print_resolution()
     report.print_detail()
     report.print_site_faults()
     report.print_unknown_boundaries()
     report.print_plain()
+    return 0
+
+
+def print_skipped(m: MapFile, report_file: str) -> int:
+    """Print each row of the map report's ``skipped`` list with no edge at its file and line."""
+    try:
+        r = json.loads(Path(report_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"cannot read {report_file}: {e}", file=sys.stderr)
+        return 2
+    at = {(loc["file"], loc["line"]) for e in m["edges"] for loc in e.get("locations", [])}
+    for s in r["skipped"]:
+        if (s["file"], s["line"]) not in at:
+            print(s["file"], s["line"], s["rule"], s["reason"])
     return 0
 
 

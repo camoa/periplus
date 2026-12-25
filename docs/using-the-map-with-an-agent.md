@@ -218,13 +218,16 @@ question uses them.
 
 ## Working as a team
 
-The map is one JSON file that you commit, compare and review. The same code, settings and
+The map is one JSON file, or a cover and the files of its units, that you commit, compare and
+review. The same code, settings and
 rutters, on the same version of Periplus, give the same map, byte for byte. Commit the inputs
 record beside it, `.periplus/map.inputs.json`, too, so that `periplus fresh` can tell in any clone
 whether the map still matches the code. Between two builds, `periplus diff OLD NEW` lists the change a pull request
-makes to the map: the things and links added, removed and changed.
+makes to the map: the things and links added, removed and changed. Save the earlier map with
+`periplus single --out FILE`.
 
-The descriptions sit in their own file beside the map, `.periplus/descriptions.yaml`. Each entry
+The descriptions sit in their own file beside the map, `.periplus/descriptions.yaml`, or in
+folder files under `.periplus/descriptions/` when the map is split. Each entry
 carries a fingerprint of the code it describes, so `periplus stale` lists the entries whose code
 changed. A project's own rules live in `.periplus/packs`. Together these hold what the team has
 learned about the code, in files the next person and the next session read.
@@ -258,6 +261,9 @@ line to the request:
 ```
 Read the map only through the periplus skills and commands.
 ```
+
+A split map's `.periplus/map.json` is only a cover. When an agent or a script must read the whole
+map as text, give it the output of `periplus single`.
 
 Do not tell the agent to stop reading files or searching code. Describing a thing needs its code,
 and the map skill reads code to confirm a line or where the map has no answer.

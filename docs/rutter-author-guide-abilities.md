@@ -410,7 +410,7 @@ read. This rutter extends `go_basic` and links each function to the fields of `c
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.1.0
+  - go_basic@0.1.1
   - kit@0.0.1
 values:
   go_module: example.com/app
@@ -1646,7 +1646,7 @@ same grammar
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.1.0
+  - go_basic@0.1.1
   - routes@0.0.1
 values:
   go_module: example.com/app
@@ -1734,7 +1734,7 @@ This section is not a worked example. Its block is copied from the Drupal pack's
 constant, `getStorage(MyType::ENTITY_TYPE)`, declared once as text. Two keys of the manifest's
 `grammar` block let the argument read it:
 
-```yaml drupal_basic@0.6.0/pack.yaml
+```yaml drupal_basic@0.6.1/pack.yaml
 # A call argument written MyType::ENTITY_TYPE, self::X or static::X stands for the text that
 # constant is declared with, when a mapped file declares it as one text literal. A constant read
 # as parent::X, of core, of contrib, or declared by an expression gives the row "argument N is a

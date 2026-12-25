@@ -26,7 +26,7 @@ from test_validate import (
 
 from periplus.errors import ExitCode
 
-SOURCE = "drush_basic@0.1.1"
+SOURCE = "drush_basic@0.1.2"
 RULE_FILE = Path("command") / "command_docblock.yaml"
 TEXT_RULE_FILE = Path("command") / "command_text.yaml"
 TEXT_RULE = r"""$schema: "https://periplus.dev/schema/0/pack-file.schema.json"

@@ -1,0 +1,349 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# The ECA contributed module (Events - Conditions - Actions). Each ECA model's config file,
+# eca.eca.<id>, is an eca.model on its config node, with its label (model/eca_model.yaml), and:
+# - an edge to the plugin of each event, condition and action it holds, by plugin id: an event
+#   plugin is a drupal.eca_event, a condition plugin a drupal.eca_condition, and an action plugin
+#   drupal_basic's drupal.action_plugin, since ECA's actions are core action plugins. A plugin of
+#   ECA or another module, outside the mapped code, ends at a referenced node; a custom module's
+#   plugin ends at the plugin this pack or drupal_basic maps (model/eca_model_plugin.yaml);
+# - each event, gateway and action as an eca.model_entry, eca.eca.<id>:<entry id>, with an edge to
+#   its model and one to each entry its successors name (model/eca_model_entry.yaml);
+# - the field storages its conditions and actions name, through drupal_basic's field-name hub
+#   (model/eca_model_field.yaml): the storage on an entity type the model names, else the one
+#   storage of that name, else the drupal.shared_field_name of a name storages on two or more
+#   entity types share; the roles its actions name by rid and its conditions by role,
+#   through drupal_basic's role-name hub (model/eca_model_role.yaml); and the bundle or entity
+#   type an event or an action names (model/eca_model_entity_type.yaml);
+# - the event each event plugin reacts to, from the table eca_event_names below, as an edge to
+#   drupal_basic's drupal.event, where a custom subscriber's subscribed_by edge starts too
+#   (event/eca_event_name.yaml).
+# A custom module's event plugins, below src/Plugin/ECA/Event, and condition plugins, below
+# src/Plugin/ECA/Condition, declared by the EcaEvent or EcaCondition annotation or attribute, are
+# plugins joined to their class by plugin_class. A model's event plugin id written
+# <base>:<derivative> also links to the mapped plugin <base> (event/eca_event_derivative.yaml).
+#
+# Not mapped yet:
+# - A model's modeller data, eca.model.<id>, stays a plain config object.
+# - A successor's condition gives no edge, nor does a gateway's type. An entry does not link to
+#   its plugin; the plugin edges start at the model.
+# - The table eca_event_names holds the event plugins of ECA 2.1's eca_content, eca_config and
+#   eca_user; salesforce_eca_basic adds salesforce_eca 1.0's. Any other event plugin id gives no
+#   event edge and lists a skipped row: no resolution step holds. A rutter that knows one adds a
+#   row under add_table_rows. The table is read on each line plugin: <id> of the model whose id holds a
+#   colon, so a condition or action plugin id with a colon lists the same skipped row.
+# - A value is read only under the keys named in each rule file. A field name reads up to its first
+#   character that is not a lowercase letter, digit or underscore, so field_x.value names field_x
+#   and a token names nothing. A role list gives nothing. A type value of one word, such as a
+#   comparison's value, gives nothing, and a two-word value under another plugin reads as an
+#   entity type and a bundle.
+# - A custom action plugin is drupal_basic's, by its Action annotation or attribute. A custom
+#   event or condition plugin whose id is not a text literal, or in an annotation not text in
+#   double quotes, makes no plugin and is listed under skipped. A derived action or condition
+#   plugin id does not link to its base plugin.
+#
+# The path value eca_model is declared on yaml_basic's type yml, so the entry rules match filetype
+# yml; a type of another name that claims the ending yml as data is refused.
+#
+# What eca defines is listed here, read once from ECA 3.1.10, never from its code when the map runs:
+# core and contributed code are boundaries. An edge from the project's code to a listed service,
+# hook or event ends at a boundary node with no location; a name of eca's that no list holds, as one
+# a later release adds, ends unresolved.
+pack: eca_basic
+version: 0.0.3
+depends: [drupal_basic, php_basic]
+
+# Detected when the site's configuration enables the module: core.extension lists it under
+# module, in the config folder where `periplus init` places it.
+detect:
+  any_of:
+    - path: "{config}/core.extension.yml"
+      contains: "\n  eca: "
+
+files:
+  types:
+    # yaml_basic's type yml, given the path value eca_model: the config name of an ECA model's
+    # file, eca.eca.<id>, which an entry's id and edges name (model/eca_model_entry.yaml).
+    yml:
+      endings: [yml]
+      reader: data
+      format: yaml
+      path_values:
+        eca_model:
+          pattern: '^(?:.*/)?(?<name>eca\.eca\.[^/]+)\.yml$'
+          template: '{name}'
+
+folders:
+  # The folders ECA's event and condition plugin managers discover in, below a module's src folder.
+  eca_event_classes: "{module_root}/src/Plugin/ECA/Event/**"
+  eca_condition_classes: "{module_root}/src/Plugin/ECA/Condition/**"
+
+tables:
+  # Each event plugin id, <plugin>:<derivative>, and the class constant that holds the event name
+  # its definition gives as event_name, as drupal_basic names an event: ECA 2.1's eca_content,
+  # eca_config and eca_user. salesforce_eca_basic adds salesforce_eca's.
+  eca_event_names:
+    'content_entity:bundlecreate': Drupal\eca_content\Event\ContentEntityEvents::BUNDLECREATE
+    'content_entity:bundledelete': Drupal\eca_content\Event\ContentEntityEvents::BUNDLEDELETE
+    'content_entity:create': Drupal\eca_content\Event\ContentEntityEvents::CREATE
+    'content_entity:custom': Drupal\eca_content\Event\ContentEntityEvents::CUSTOM
+    'content_entity:delete': Drupal\eca_content\Event\ContentEntityEvents::DELETE
+    'content_entity:fieldvaluesinit': Drupal\eca_content\Event\ContentEntityEvents::FIELDVALUESINIT
+    'content_entity:insert': Drupal\eca_content\Event\ContentEntityEvents::INSERT
+    'content_entity:load': Drupal\eca_content\Event\ContentEntityEvents::LOAD
+    'content_entity:options_selection': Drupal\eca_content\Event\ContentEntityEvents::OPTIONS_SELECTION
+    'content_entity:predelete': Drupal\eca_content\Event\ContentEntityEvents::PREDELETE
+    'content_entity:prepareform': Drupal\eca_content\Event\ContentEntityEvents::PREPAREFORM
+    'content_entity:prepareview': Drupal\eca_content\Event\ContentEntityEvents::PREPAREVIEW
+    'content_entity:preload': Drupal\eca_content\Event\ContentEntityEvents::PRELOAD
+    'content_entity:presave': Drupal\eca_content\Event\ContentEntityEvents::PRESAVE
+    'content_entity:reference_selection': Drupal\eca_content\Event\ContentEntityEvents::REFERENCE_SELECTION
+    'content_entity:revisioncreate': Drupal\eca_content\Event\ContentEntityEvents::REVISIONCREATE
+    'content_entity:revisiondelete': Drupal\eca_content\Event\ContentEntityEvents::REVISIONDELETE
+    'content_entity:storageload': Drupal\eca_content\Event\ContentEntityEvents::STORAGELOAD
+    'content_entity:translationcreate': Drupal\eca_content\Event\ContentEntityEvents::TRANSLATIONCREATE
+    'content_entity:translationdelete': Drupal\eca_content\Event\ContentEntityEvents::TRANSLATIONDELETE
+    'content_entity:translationinsert': Drupal\eca_content\Event\ContentEntityEvents::TRANSLATIONINSERT
+    'content_entity:update': Drupal\eca_content\Event\ContentEntityEvents::UPDATE
+    'content_entity:validate': Drupal\eca_content\Event\ContentEntityEvents::VALIDATE
+    'content_entity:view': Drupal\eca_content\Event\ContentEntityEvents::VIEW
+    'content_entity:viewmodealter': Drupal\eca_content\Event\ContentEntityEvents::VIEWMODEALTER
+    'config:collection_info': Drupal\Core\Config\ConfigCollectionEvents::COLLECTION_INFO
+    'config:delete': Drupal\Core\Config\ConfigEvents::DELETE
+    'config:import': Drupal\Core\Config\ConfigEvents::IMPORT
+    'config:import_missing_content': Drupal\Core\Config\ConfigEvents::IMPORT_MISSING_CONTENT
+    'config:import_validate': Drupal\Core\Config\ConfigEvents::IMPORT_VALIDATE
+    'config:rename': Drupal\Core\Config\ConfigEvents::RENAME
+    'config:save': Drupal\Core\Config\ConfigEvents::SAVE
+    'user:cancel': Drupal\eca_user\Event\UserEvents::CANCEL
+    'user:floodblockip': Drupal\user\Event\UserEvents::FLOOD_BLOCKED_IP
+    'user:floodblockuser': Drupal\user\Event\UserEvents::FLOOD_BLOCKED_USER
+    'user:login': Drupal\eca_user\Event\UserEvents::LOGIN
+    'user:logout': Drupal\eca_user\Event\UserEvents::LOGOUT
+    'user:set_user': Drupal\Core\Session\AccountEvents::SET_USER
+
+add_table_rows:
+  drupal_basic:
+    # Each event name a constant of eca's, or a submodule's, *Events class holds, or an event
+    # class's EVENT_NAME, and that constant, so a listener tag's or a registration's text meets the
+    # event a subscriber names by the constant (drupal_basic's core_event_names).
+    core_event_names:
+      eca.content_entity.bundlecreate: 'Drupal\eca_content\Event\ContentEntityEvents::BUNDLECREATE'
+      eca.content_entity.bundledelete: 'Drupal\eca_content\Event\ContentEntityEvents::BUNDLEDELETE'
+      eca.content_entity.create: 'Drupal\eca_content\Event\ContentEntityEvents::CREATE'
+      eca.content_entity.custom: 'Drupal\eca_content\Event\ContentEntityEvents::CUSTOM'
+      eca.content_entity.delete: 'Drupal\eca_content\Event\ContentEntityEvents::DELETE'
+      eca.content_entity.fieldvaluesinit: 'Drupal\eca_content\Event\ContentEntityEvents::FIELDVALUESINIT'
+      eca.content_entity.insert: 'Drupal\eca_content\Event\ContentEntityEvents::INSERT'
+      eca.content_entity.load: 'Drupal\eca_content\Event\ContentEntityEvents::LOAD'
+      eca.content_entity.options_selection: 'Drupal\eca_content\Event\ContentEntityEvents::OPTIONS_SELECTION'
+      eca.content_entity.predelete: 'Drupal\eca_content\Event\ContentEntityEvents::PREDELETE'
+      eca.content_entity.preload: 'Drupal\eca_content\Event\ContentEntityEvents::PRELOAD'
+      eca.content_entity.prepareform: 'Drupal\eca_content\Event\ContentEntityEvents::PREPAREFORM'
+      eca.content_entity.prepareview: 'Drupal\eca_content\Event\ContentEntityEvents::PREPAREVIEW'
+      eca.content_entity.presave: 'Drupal\eca_content\Event\ContentEntityEvents::PRESAVE'
+      eca.content_entity.reference_selection: 'Drupal\eca_content\Event\ContentEntityEvents::REFERENCE_SELECTION'
+      eca.content_entity.revisioncreate: 'Drupal\eca_content\Event\ContentEntityEvents::REVISIONCREATE'
+      eca.content_entity.revisiondelete: 'Drupal\eca_content\Event\ContentEntityEvents::REVISIONDELETE'
+      eca.content_entity.storageload: 'Drupal\eca_content\Event\ContentEntityEvents::STORAGELOAD'
+      eca.content_entity.translationcreate: 'Drupal\eca_content\Event\ContentEntityEvents::TRANSLATIONCREATE'
+      eca.content_entity.translationdelete: 'Drupal\eca_content\Event\ContentEntityEvents::TRANSLATIONDELETE'
+      eca.content_entity.translationinsert: 'Drupal\eca_content\Event\ContentEntityEvents::TRANSLATIONINSERT'
+      eca.content_entity.update: 'Drupal\eca_content\Event\ContentEntityEvents::UPDATE'
+      eca.content_entity.validate: 'Drupal\eca_content\Event\ContentEntityEvents::VALIDATE'
+      eca.content_entity.view: 'Drupal\eca_content\Event\ContentEntityEvents::VIEW'
+      eca.content_entity.view_mode_alter: 'Drupal\eca_content\Event\ContentEntityEvents::VIEWMODEALTER'
+      eca.execution.action.after: 'Drupal\eca\EcaEvents::AFTER_ACTION_EXECUTION'
+      eca.execution.action.before: 'Drupal\eca\EcaEvents::BEFORE_ACTION_EXECUTION'
+      eca.execution.initial.after: 'Drupal\eca\EcaEvents::AFTER_INITIAL_EXECUTION'
+      eca.execution.initial.before: 'Drupal\eca\EcaEvents::BEFORE_INITIAL_EXECUTION'
+      eca.form.after_build: 'Drupal\eca_form\Event\FormEvents::AFTER_BUILD'
+      eca.form.build: 'Drupal\eca_form\Event\FormEvents::BUILD'
+      eca.form.ief_build: 'Drupal\eca_form\Event\FormEvents::IEF_BUILD'
+      eca.form.process: 'Drupal\eca_form\Event\FormEvents::PROCESS'
+      eca.form.submit: 'Drupal\eca_form\Event\FormEvents::SUBMIT'
+      eca.form.validate: 'Drupal\eca_form\Event\FormEvents::VALIDATE'
+      eca.user.cancel: 'Drupal\eca_user\Event\UserEvents::CANCEL'
+      eca.user.login: 'Drupal\eca_user\Event\UserEvents::LOGIN'
+      eca.user.logout: 'Drupal\eca_user\Event\UserEvents::LOGOUT'
+      eca_access.create: 'Drupal\eca_access\AccessEvents::CREATE'
+      eca_access.entity: 'Drupal\eca_access\AccessEvents::ENTITY'
+      eca_access.field: 'Drupal\eca_access\AccessEvents::FIELD'
+      eca_base.cron: 'Drupal\eca_base\BaseEvents::CRON'
+      eca_base.custom: 'Drupal\eca_base\BaseEvents::CUSTOM'
+      eca_base.token: 'Drupal\eca\EcaEvents::TOKEN'
+      eca_endpoint.access: 'Drupal\eca_endpoint\EndpointEvents::ACCESS'
+      eca_endpoint.response: 'Drupal\eca_endpoint\EndpointEvents::RESPONSE'
+      eca_file.download: 'Drupal\eca_file\FileEvents::DOWNLOAD'
+      eca_language.negotiate: 'Drupal\eca_language\LanguageEvents::NEGOTIATE'
+      eca_log.message: 'Drupal\eca_log\LogEvents::MESSAGE'
+      eca_migrate.process: 'Drupal\eca_migrate\Event\EcaMigrateEvents::PROCESS'
+      eca_misc.exception: 'Drupal\eca_misc\Event\EcaExceptionEvent::EVENT_NAME'
+      eca_node_access.node_access_grants: 'Drupal\eca_node_access\NodeAccessEvents::GRANTS'
+      eca_node_access.node_access_records: 'Drupal\eca_node_access\NodeAccessEvents::NODE_ACCESS_RECORDS'
+      eca_queue.processing_task: 'Drupal\eca_queue\QueueEvents::PROCESSING_TASK'
+      eca_render.alter_link: 'Drupal\eca_render\RenderEvents::ALTER_LINK'
+      eca_render.block: 'Drupal\eca_render\RenderEvents::BLOCK'
+      eca_render.breakpoints_alter: 'Drupal\eca_render\RenderEvents::BREAKPOINTS_ALTER'
+      eca_render.contextual_links: 'Drupal\eca_render\RenderEvents::CONTEXTUAL_LINKS'
+      eca_render.entity: 'Drupal\eca_render\RenderEvents::ENTITY'
+      eca_render.entity_operations: 'Drupal\eca_render\RenderEvents::ENTITY_OPERATIONS'
+      eca_render.extra_field: 'Drupal\eca_render\RenderEvents::EXTRA_FIELD'
+      eca_render.lazy_element: 'Drupal\eca_render\RenderEvents::LAZY_ELEMENT'
+      eca_render.local_tasks: 'Drupal\eca_render\RenderEvents::LOCAL_TASKS'
+      eca_render.views_field: 'Drupal\eca_render\RenderEvents::VIEWS_FIELD'
+      eca_views.access: 'Drupal\eca_views\Event\ViewsEvents::ACCESS'
+      eca_views.post_build: 'Drupal\eca_views\Event\ViewsEvents::POSTBUILD'
+      eca_views.post_execute: 'Drupal\eca_views\Event\ViewsEvents::POSTEXECUTE'
+      eca_views.post_render: 'Drupal\eca_views\Event\ViewsEvents::POSTRENDER'
+      eca_views.pre_build: 'Drupal\eca_views\Event\ViewsEvents::PREBUILD'
+      eca_views.pre_execute: 'Drupal\eca_views\Event\ViewsEvents::PREEXECUTE'
+      eca_views.pre_render: 'Drupal\eca_views\Event\ViewsEvents::PRERENDER'
+      eca_views.pre_view: 'Drupal\eca_views\Event\ViewsEvents::PREVIEW'
+      eca_views.query_alter: 'Drupal\eca_views\Event\ViewsEvents::QUERYALTER'
+      eca_views.query_substitutions: 'Drupal\eca_views\Event\ViewsEvents::QUERYSUBSTITUTIONS'
+      eca_workflow.transition: 'Drupal\eca_workflow\WorkflowEvents::TRANSITION'
+
+# Where the module begins (see the paragraph above pack:).
+boundary:
+  # Each service and alias eca's *.services.yml files declare, its submodules' too, outside tests.
+  eca_services:
+    type: drupal.service
+    ancestry: [extends_service]
+    names:
+      Drupal\Core\Logger\LoggerChannelInterface: ~
+      Drupal\eca\EcaState: ~
+      Drupal\eca\Event\TriggerEvent: ~
+      Drupal\eca\PluginManager\Action: ~
+      Drupal\eca\PluginManager\Condition: ~
+      Drupal\eca\PluginManager\Event: ~
+      Drupal\eca\Service\Actions: ~
+      Drupal\eca\Service\Conditions: ~
+      Drupal\eca\Service\ContentEntityTypes: ~
+      Drupal\eca\Service\Events: ~
+      Drupal\eca\Token\TokenServices: ~
+      Drupal\eca_development\LibraryModelArtifacts: ~
+      Drupal\eca_endpoint\Controller\EndpointController: ~
+      Drupal\eca_form\Hook\TemplateFormHooks: ~
+      Drupal\eca_misc\PageTitleStore: ~
+      Symfony\Component\Serializer\Serializer: ~
+      cache.eca_chained: ~
+      cache.eca_default: ~
+      cache.eca_memory: ~
+      eca.configurable_logger_channel: ~
+      eca.dynamic_subscriber: ~
+      eca.execution.form_subscriber: ~
+      eca.execution.general_subscriber: ~
+      eca.execution.subscriber_parent: ~
+      eca.execution.switch_account_subscriber: ~
+      eca.execution.token_subscriber: ~
+      eca.processor: ~
+      eca.service.action: ~
+      eca.service.condition: ~
+      eca.service.content_entity_types: ~
+      eca.service.dependency_calculation: ~
+      eca.service.event: ~
+      eca.service.token: ~
+      eca.service.yaml_parser: ~
+      eca.state: ~
+      eca.token_browser: ~
+      eca.token_data.context: ~
+      eca.token_data.current_form: ~
+      eca.token_data.current_user: ~
+      eca.token_services: ~
+      eca.trigger_event: ~
+      eca_base.http_handler_stack: ~
+      eca_content.service.entity_loader: ~
+      eca_htmx.request_info: ~
+      eca_htmx.token_data.request: ~
+      eca_language.manager: ~
+      eca_misc.subscriber: ~
+      eca_render.serializer: ~
+      eca_ui.event_collector: ~
+      eca_user.account_switcher: ~
+      eca_views.access_checker: ~
+      logger.channel.eca: ~
+      logger.eca_log: ~
+      plugin.manager.eca.action: ~
+      plugin.manager.eca.condition: ~
+      plugin.manager.eca.event: ~
+  # The event constants of core_event_names above.
+  eca_events:
+    type: drupal.event
+    ancestry: [names_event]
+    names:
+      'Drupal\eca\EcaEvents::AFTER_ACTION_EXECUTION': ~
+      'Drupal\eca\EcaEvents::AFTER_INITIAL_EXECUTION': ~
+      'Drupal\eca\EcaEvents::BEFORE_ACTION_EXECUTION': ~
+      'Drupal\eca\EcaEvents::BEFORE_INITIAL_EXECUTION': ~
+      'Drupal\eca\EcaEvents::TOKEN': ~
+      'Drupal\eca_access\AccessEvents::CREATE': ~
+      'Drupal\eca_access\AccessEvents::ENTITY': ~
+      'Drupal\eca_access\AccessEvents::FIELD': ~
+      'Drupal\eca_base\BaseEvents::CRON': ~
+      'Drupal\eca_base\BaseEvents::CUSTOM': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::BUNDLECREATE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::BUNDLEDELETE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::CREATE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::CUSTOM': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::DELETE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::FIELDVALUESINIT': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::INSERT': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::LOAD': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::OPTIONS_SELECTION': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::PREDELETE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::PRELOAD': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::PREPAREFORM': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::PREPAREVIEW': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::PRESAVE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::REFERENCE_SELECTION': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::REVISIONCREATE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::REVISIONDELETE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::STORAGELOAD': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::TRANSLATIONCREATE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::TRANSLATIONDELETE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::TRANSLATIONINSERT': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::UPDATE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::VALIDATE': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::VIEW': ~
+      'Drupal\eca_content\Event\ContentEntityEvents::VIEWMODEALTER': ~
+      'Drupal\eca_endpoint\EndpointEvents::ACCESS': ~
+      'Drupal\eca_endpoint\EndpointEvents::RESPONSE': ~
+      'Drupal\eca_file\FileEvents::DOWNLOAD': ~
+      'Drupal\eca_form\Event\FormEvents::AFTER_BUILD': ~
+      'Drupal\eca_form\Event\FormEvents::BUILD': ~
+      'Drupal\eca_form\Event\FormEvents::IEF_BUILD': ~
+      'Drupal\eca_form\Event\FormEvents::PROCESS': ~
+      'Drupal\eca_form\Event\FormEvents::SUBMIT': ~
+      'Drupal\eca_form\Event\FormEvents::VALIDATE': ~
+      'Drupal\eca_language\LanguageEvents::NEGOTIATE': ~
+      'Drupal\eca_log\LogEvents::MESSAGE': ~
+      'Drupal\eca_migrate\Event\EcaMigrateEvents::PROCESS': ~
+      'Drupal\eca_misc\Event\EcaExceptionEvent::EVENT_NAME': ~
+      'Drupal\eca_node_access\NodeAccessEvents::GRANTS': ~
+      'Drupal\eca_node_access\NodeAccessEvents::NODE_ACCESS_RECORDS': ~
+      'Drupal\eca_queue\QueueEvents::PROCESSING_TASK': ~
+      'Drupal\eca_render\RenderEvents::ALTER_LINK': ~
+      'Drupal\eca_render\RenderEvents::BLOCK': ~
+      'Drupal\eca_render\RenderEvents::BREAKPOINTS_ALTER': ~
+      'Drupal\eca_render\RenderEvents::CONTEXTUAL_LINKS': ~
+      'Drupal\eca_render\RenderEvents::ENTITY': ~
+      'Drupal\eca_render\RenderEvents::ENTITY_OPERATIONS': ~
+      'Drupal\eca_render\RenderEvents::EXTRA_FIELD': ~
+      'Drupal\eca_render\RenderEvents::LAZY_ELEMENT': ~
+      'Drupal\eca_render\RenderEvents::LOCAL_TASKS': ~
+      'Drupal\eca_render\RenderEvents::VIEWS_FIELD': ~
+      'Drupal\eca_user\Event\UserEvents::CANCEL': ~
+      'Drupal\eca_user\Event\UserEvents::LOGIN': ~
+      'Drupal\eca_user\Event\UserEvents::LOGOUT': ~
+      'Drupal\eca_views\Event\ViewsEvents::ACCESS': ~
+      'Drupal\eca_views\Event\ViewsEvents::POSTBUILD': ~
+      'Drupal\eca_views\Event\ViewsEvents::POSTEXECUTE': ~
+      'Drupal\eca_views\Event\ViewsEvents::POSTRENDER': ~
+      'Drupal\eca_views\Event\ViewsEvents::PREBUILD': ~
+      'Drupal\eca_views\Event\ViewsEvents::PREEXECUTE': ~
+      'Drupal\eca_views\Event\ViewsEvents::PRERENDER': ~
+      'Drupal\eca_views\Event\ViewsEvents::PREVIEW': ~
+      'Drupal\eca_views\Event\ViewsEvents::QUERYALTER': ~
+      'Drupal\eca_views\Event\ViewsEvents::QUERYSUBSTITUTIONS': ~
+      'Drupal\eca_workflow\WorkflowEvents::TRANSITION': ~

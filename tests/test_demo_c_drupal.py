@@ -17,7 +17,7 @@ from periplus.errors import ExitCode
 from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
 
-DRUPAL = "  - drupal_basic@0.6.0\n"
+DRUPAL = "  - drupal_basic@0.6.1\n"
 MODULE = Path("web/modules/custom/my_module")
 
 
@@ -241,8 +241,9 @@ TABLE_PATH = str(MODULE / "src/Controller/ThingController.php")
 
 
 def test_a_shortcut_and_an_entity_class_end_at_the_names_the_tables_give(tmp_path: Path) -> None:
-    """Drupal::logger gives logger.factory and User::load gives user, both inferred and both
-    ends referenced, each at its call's line."""
+    """Drupal::logger gives logger.factory and User::load gives user, both inferred, each at its
+    call's line. logger.factory, a core service the rutter lists, ends at a boundary node; user ends
+    referenced."""
     _plant(tmp_path, {TABLE_PATH: TABLE_CONTROLLER})
     document, _ = _map(tmp_path)
     run_method = "php.method::Drupal\\my_module\\Controller\\ThingController::run"
@@ -272,7 +273,7 @@ def test_a_shortcut_and_an_entity_class_end_at_the_names_the_tables_give(tmp_pat
         ),
     }
     nodes = {n["id"]: n["state"] for n in document["nodes"]}
-    assert nodes["drupal.service::logger.factory"] == "referenced"
+    assert nodes["drupal.service::logger.factory"] == "boundary"
     assert nodes["drupal.entity_type::user"] == "referenced"
 
 
@@ -1338,7 +1339,8 @@ def test_an_event_is_subscribed_by_the_methods_its_keys_name_and_dispatched_by_t
     with a drupal.event_constant that names it; each key of getSubscribedEvents, in either form,
     joins its listener, and each dispatch its method, all inferred, at the key's line. A second
     constant of one statement is an event named by its text too. An outside event keeps its
-    constant's name; an own-class constant ends at a referenced event of its text; an array
+    constant's name, a boundary node for core's; an own-class constant ends at an unresolved event
+    of its text; an array
     outside getSubscribedEvents gives nothing; a class in the file's namespace joins in the map."""
     _plant(tmp_path, EVENTS)
     document, report = _map(tmp_path)
@@ -1357,9 +1359,9 @@ def test_an_event_is_subscribed_by_the_methods_its_keys_name_and_dispatched_by_t
         cancelled: "mapped",
         "drupal.event::my_module.paid": "mapped",
         "drupal.event::my_module.local": "mapped",
-        "drupal.event::my_module.mine": "referenced",
-        "drupal.event::my_module.sent": "referenced",
-        "drupal.event::Symfony\\Component\\HttpKernel\\KernelEvents::REQUEST": "referenced",
+        "drupal.event::my_module.mine": "unresolved",
+        "drupal.event::my_module.sent": "unresolved",
+        "drupal.event::Symfony\\Component\\HttpKernel\\KernelEvents::REQUEST": "boundary",
         constant + "Event\\OrderEvent::PLACED": "mapped",
         constant + "Event\\OrderEvent::CANCELLED": "mapped",
         constant + "Event\\OrderEvents::PAID": "mapped",
@@ -4797,7 +4799,7 @@ def test_a_service_built_by_a_factory_links_to_the_factory_and_its_method(tmp_pa
     }
     states = {n["id"]: n["state"] for n in document["nodes"]}
     assert states[method + "absent"] == "unresolved"
-    assert states["drupal.service::other.factory"] == "referenced"
+    assert states["drupal.service::other.factory"] == "unresolved"
 
 
 LINKS_FILES = {
@@ -6242,16 +6244,22 @@ class ShippedListener {
 }
 
 
-def test_a_contrib_constant_on_disk_names_the_event_of_its_text_and_nothing_else(
+def test_a_contrib_constant_on_disk_is_not_read_and_its_event_ends_unresolved(
     tmp_path: Path,
 ) -> None:
-    """A contributed module's constant in a file named *Event* at any depth of src, as src/Events,
-    and in a submodule, gives its text to a custom key, which meets a tag of that
-    text, and to a derived method; it makes no node of its own. A file of another name, and a
-    constant no file declares, keep the constant."""
+    """A contributed module's code is a boundary: its constants are not read, on disk or not. A
+    custom key, attribute or tag names the event by the constant or the text it writes, and an
+    event no mapped file declares and no rutter lists is unresolved. The map is the same whether
+    the contributed module's code is on disk or not."""
     _plant(tmp_path, CONTRIB_CONSTANTS)
     document, report = _map(tmp_path)
     assert _registrations(document) == {
+        (
+            "subscribed_by",
+            "Drupal\\contrib_mod\\Event\\ContribEvents::CLOSED",
+            "ContribSubscriber::onClosed",
+            "0",
+        ),
         (
             "subscribed_by",
             "Drupal\\contrib_mod\\Event\\ContribEvents::MISSING",
@@ -6260,38 +6268,45 @@ def test_a_contrib_constant_on_disk_names_the_event_of_its_text_and_nothing_else
         ),
         (
             "subscribed_by",
+            "Drupal\\contrib_mod\\Event\\ContribEvents::PLACED",
+            "ContribSubscriber::onPlaced",
+            "0",
+        ),
+        (
+            "subscribed_by",
+            "Drupal\\contrib_mod\\Event\\ContribEvents::SHIPPED",
+            "ShippedListener|ContribEvents::SHIPPED",
+            "0",
+        ),
+        (
+            "subscribed_by",
+            "Drupal\\contrib_mod\\Event\\Deep\\DeepEvents::DEEP",
+            "ContribSubscriber::onDeep",
+            "0",
+        ),
+        (
+            "subscribed_by",
+            "Drupal\\contrib_mod\\Events\\CropEvents::CROPPED",
+            "ContribSubscriber::onCropped",
+            "0",
+        ),
+        (
+            "subscribed_by",
             "Drupal\\contrib_mod\\Settings::NAME",
             "ContribSubscriber::onSettings",
             "0",
         ),
-        ("subscribed_by", "contrib_mod.closed", "ContribSubscriber::onClosed", "0"),
-        ("subscribed_by", "contrib_mod.cropped", "ContribSubscriber::onCropped", "0"),
-        ("subscribed_by", "contrib_mod.deep", "ContribSubscriber::onDeep", "0"),
+        ("subscribed_by", "Drupal\\sub_mod\\SubEvents::DONE", "ContribSubscriber::onDone", "0"),
         ("subscribed_by", "contrib_mod.placed", "ContribSubscriber::onPlaced", "0"),
-        ("subscribed_by", "contrib_mod.shipped", "ShippedListener::onContribModShipped", "0"),
-        ("subscribed_by", "sub_mod.done", "ContribSubscriber::onDone", "0"),
     }
-    # php_basic's own marks of the constants and classes the subscriber reads are left out.
-    contrib = {
-        n["id"]
-        for n in document["nodes"]
-        if ("contrib_mod\\" in n["id"] or "sub_mod\\" in n["id"])
-        and not n["id"].startswith(("php.type::", "php.class_constant::"))
-    }
-    assert contrib == {
-        "drupal.event::Drupal\\contrib_mod\\Event\\ContribEvents::MISSING",
-        "drupal.event::Drupal\\contrib_mod\\Settings::NAME",
-    }
+    events = {n["id"]: n["state"] for n in document["nodes"] if n["type"] == "drupal.event"}
+    assert len(events) == 9
+    assert set(events.values()) == {"unresolved"}
     gone = {k: v for k, v in CONTRIB_CONSTANTS.items() if "/contrib/" not in k}
     (tmp_path / "absent").mkdir()
     _plant(tmp_path / "absent", gone)
     absent, _ = _map(tmp_path / "absent")
-    assert (
-        "subscribed_by",
-        "Drupal\\contrib_mod\\Event\\ContribEvents::PLACED",
-        "ContribSubscriber::onPlaced",
-        "0",
-    ) in _registrations(absent)
+    assert absent == document
     assert report.skipped == ()
 
 

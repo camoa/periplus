@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The bundled Go pack. The project root is a Go module's root, with three packages:
 # example.com/app at the root, example.com/app/util, and example.com/app/internal/deep two down.
-# Its settings pin go_basic@0.1.0 and give values.go_module. The map exits 0 with no problems and
+# Its settings pin go_basic@0.1.1 and give values.go_module. The map exits 0 with no problems and
 # nothing not executed. Of functions, methods, structs and interfaces it holds exactly the function,
 # the method on a pointer receiver under its receiver type, the struct and the interface, each
 # under its package's import path, and of go_calls edges exactly those below. A plain call
@@ -90,7 +90,7 @@ mkdir -p "$site/testdata" "$site/vendor/github.com/x/y"
 printf 'package main\n\nfunc TestMain() {}\n' >"$site/main_test.go"
 printf 'package fixture\n\nfunc Fixture() {}\n' >"$site/testdata/f.go"
 printf 'package y\n\nfunc Vendored() {}\n' >"$site/vendor/github.com/x/y/z.go"
-printf 'periplus_version: 0\npacks:\n  - go_basic@0.1.0\nvalues:\n  go_module: example.com/app\n' \
+printf 'periplus_version: 0\npacks:\n  - go_basic@0.1.1\nvalues:\n  go_module: example.com/app\n' \
     >"$site/.periplus/settings.yml"
 
 (cd "$site" && "$PERIPLUS" map --output "$work/one.json" --format json >"$work/one-report.json")

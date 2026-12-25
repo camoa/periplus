@@ -5,8 +5,9 @@ The replies below come from a small project with a Drupal back end and a Next.js
 ## What changed between two maps: `periplus diff OLD NEW`
 
 When: the user asks what a change did to how things connect, between two commits, two branches
-or two releases. Build the second map to another path with `periplus map --output FILE`, or take
-the committed `.periplus/map.json` of the other commit. Both maps must be of one map version.
+or two releases. Build the second map to another path with `periplus map --output FILE`, or save
+the committed map of the other commit as one file: in a `git worktree` of that commit, run
+`periplus single --out FILE`. Both maps must be of one map version.
 `diff` compares things and edges by id, and lists each change.
 
 ```
@@ -67,3 +68,16 @@ flowchart LR
 ```
 
 `export` takes no `--format json`; `--report json` prints its warnings as JSON.
+
+## The map as one file: `periplus single`
+
+When: a script, another tool or you read the whole map as one JSON file, or you save a copy of
+it before a change. A map with two or more units is a cover at `.periplus/map.json` and files in
+`.periplus/map/`, so never copy or read those files by hand. `periplus single` prints the map as
+the one file `periplus map --output` writes; `--out FILE` writes it to FILE. A map in one file
+prints as it is. An `--out` under `.periplus/map/` exits 27.
+
+```
+$ periplus single --out .periplus/whole.json
+wrote .periplus/whole.json
+```

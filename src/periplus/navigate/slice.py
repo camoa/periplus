@@ -47,6 +47,7 @@ from periplus.navigate.mapfile import (
     as_text,
     load_document,
     map_flag,
+    out_problem,
     reading_fields,
 )
 from periplus.navigate.names import Names
@@ -357,11 +358,9 @@ def run(start: Path, options: SliceOptions) -> SliceReport:
     try:
         path, document = load_document(start, map_path)
         target = None if out is None else start / out
-        if target is not None and target.resolve() == path.resolve():
-            message = f"--out {target} is the map being read; choose another file"
-            return SliceReport(
-                problems=(Problem(ExitCode.OUTPUT_UNWRITABLE, message, {"path": str(target)}),)
-            )
+        refused = None if target is None else out_problem(target, path)
+        if refused is not None:
+            return SliceReport(problems=(refused,))
         with reading_fields(start, map_path):
             index = MapIndex(document, map_path)
             report = _piece(
@@ -372,23 +371,32 @@ def run(start: Path, options: SliceOptions) -> SliceReport:
             )
             if target is None or report.problems:
                 return report if printed else replace(report, printed=False)
-            cap = FILE_LIMIT if limit is None else limit
-            if not report.held:
-                message = "no node matches the words; nothing written"
-                return SliceReport(problems=(Problem(ExitCode.NODE_NOT_FOUND, message, {}),))
-            if cap and len(report.held) > cap:
-                message = f"the slice holds {len(report.held)} items, over the limit of {cap}"
-                return SliceReport(problems=(Problem(ExitCode.SLICE_TOO_LARGE, message, {}),))
-            kept = set(report.held)
-            nodes = [node for node in document["nodes"] if node["id"] in kept]
-            edges = [e for e in document["edges"] if e["from"] in kept and e["to"] in kept]
-            piece = sub_document(document, nodes, edges, index.parent)
+            piece = _kept_piece(document, index, report, FILE_LIMIT if limit is None else limit)
+            if isinstance(piece, Problem):
+                return SliceReport(problems=(piece,))
     except HarnessError as error:
         return SliceReport(printed=printed, problems=(error.problem(),))
     problems = write_document(piece, target)
     if problems:
         return SliceReport(problems=problems)
-    return SliceReport(str(target), len(nodes), len(edges), report.warnings)
+    return SliceReport(str(target), len(piece["nodes"]), len(piece["edges"]), report.warnings)
+
+
+def _kept_piece(
+    document: Mapping[str, Any], index: MapIndex, report: SliceReport, cap: int
+) -> dict[str, Any] | Problem:
+    """The map document of the items ``report`` holds and the edges among them, or the problem
+    when it holds none or more than ``cap``, a cap of 0 being none."""
+    if not report.held:
+        message = "no node matches the words; nothing written"
+        return Problem(ExitCode.NODE_NOT_FOUND, message, {})
+    if cap and len(report.held) > cap:
+        message = f"the slice holds {len(report.held)} items, over the limit of {cap}"
+        return Problem(ExitCode.SLICE_TOO_LARGE, message, {})
+    kept = set(report.held)
+    nodes = [node for node in document["nodes"] if node["id"] in kept]
+    edges = [e for e in document["edges"] if e["from"] in kept and e["to"] in kept]
+    return sub_document(document, nodes, edges, index.parent)
 
 
 def _under(nodes: Mapping[str, Any], prefixes: Collection[str]) -> set[str]:

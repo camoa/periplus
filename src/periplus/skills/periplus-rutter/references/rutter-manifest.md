@@ -21,6 +21,7 @@ declares it.
 | `values` | each settings value the rules name, with one sentence on what it holds |
 | `tables` | name tables rules look names up in |
 | `add_table_rows` | rows added to a table a rutter this one depends on owns |
+| `boundary` | groups of names where the framework begins, each with a `type`, `ancestry` and `names` |
 | `detect` | the signals that make `periplus init` pin this rutter |
 | `folder_candidates` | other places a project keeps a folder, for `init` |
 | `optional_folders` | folders a project may lack |
@@ -96,7 +97,7 @@ In a project with no settings, `periplus init` prints, among its lines:
   folder    pages = source, written to the settings; the default ./docs/** does not exist
 ```
 
-It pins `rst_pages@0.1.0`, beside `python_basic@0.1.1`, which `conf.py` also matches, and writes
+It pins `rst_pages@0.1.0`, beside `python_basic@0.1.2`, which `conf.py` also matches, and writes
 `pages: source` under `folders`. Then `periplus validate
 rst_pages` reports no problem, and `periplus map` writes the node `rst.page::source/index`. In a
 project that already has settings, add the pin to `packs` by hand.
@@ -236,3 +237,77 @@ A table in `pack.yaml` maps names to names, as `tables: {sorts: {red: shop.paint
 with `in_table` in `where` or as a follow step. A rutter that depends on the owner adds rows with
 `add_table_rows`, in place of copying the owner's rule; the owner's rules read them with no change.
 `periplus validate` reports rows that two pinned rutters add in conflict.
+
+## List what the framework defines
+
+A rutter never reads the framework's files, or a third-party module's, when the map runs. What
+the project's code uses of them, such as services, hooks and events, is written in the rutter.
+Read it once from the framework's source. A `boundary` group lists each name, a table holds each
+fact a join needs, and each edge to such a name carries `on_miss: unresolved`. A listed name is a
+boundary node; any other name no file declares is unresolved, so a missing entry shows.
+
+<!-- example framework-list: .periplus/packs/shopkit@0.1.0/pack.yaml -->
+```yaml
+pack: shopkit
+version: 0.1.0
+depends: [yaml_basic]
+folders:
+  app_config: ./config
+tables:
+  framework_service_class:
+    mailer: Shop\Mail\Mailer
+boundary:
+  framework_services:
+    type: shop.service
+    ancestry: [uses_service]
+    names:
+      mailer: ~
+```
+
+<!-- example framework-list: .periplus/packs/shopkit@0.1.0/rules/services.yaml -->
+```yaml
+node_types:
+- {name: shop.service, id_namespace: shop.service}
+- {name: shop.class, id_namespace: shop.class}
+edge_kinds:
+- {kind: uses_service, from: shop.service, to: shop.service, cause: from}
+- {kind: uses_class, from: shop.service, to: shop.class, cause: from}
+rules:
+- rule: service
+  reads: file
+  in: [app_config]
+  match: {file: services, filetype: yaml, each: 'services.*'}
+  id: {from: key}
+  emits: [{node: {type: shop.service}}]
+  confidence: declared
+- rule: service_uses
+  reads: file
+  in: [app_config]
+  match: {file: services, filetype: yaml, each: 'services.*'}
+  id: {from: key}
+  emits: [{edge: {kind: uses_service, from: this_node, to: {from: [{each: 'uses.*'}], template: '{key}', on_miss: unresolved}}}]
+  confidence: declared
+- rule: uses_framework_class
+  reads: map
+  match:
+    node_type: shop.service
+    follow:
+    - {edge: uses_service}
+    - {id_matches: '^shop\.service::(?<svc>.+)$'}
+    - {in_table: {table: framework_service_class, capture: svc, value: cls}}
+  emits: [{edge: {kind: uses_class, from: this_node, to: {template: '{cls}', types: [shop.class], on_miss: unresolved}}}]
+  confidence: inferred
+```
+
+<!-- example framework-list: config/services.yml -->
+```yaml
+services:
+  billing:
+    uses: [mailer, cache.redis]
+```
+
+Pinned beside `yaml_basic@0.1.0`, `periplus validate shopkit` reports no problem. The map holds
+`shop.service::mailer` in state `boundary` and `shop.service::cache.redis` unresolved, and
+`billing` gets `uses_class` to `Shop\Mail\Mailer`, unresolved, since the class is outside the map.
+A third-party module's names belong in that module's rutter, which adds rows to the framework
+rutter's tables with `add_table_rows`, as `webform_basic` does for `drupal_basic`.

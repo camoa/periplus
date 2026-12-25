@@ -188,6 +188,7 @@ EXECUTED_KEYS = frozenset(
         ),
         *(f"file.needs{k}" for k in ("", _KEY_TYPES, ".roles")),
         *("file.roles", "file.roles.*.name"),
+        "file.units",
         *(
             f"file.edge_kinds{k}"
             for k in ("", ".*.kind", _EACH_FROM, ".*.to", ".*.groups", ".*.realizes", ".*.cause")
@@ -859,7 +860,8 @@ class RuleSet:
     ``boundary`` holds, by node id, each listing of a name by a boundary group of a loaded pack,
     sorted by pack and group. ``attributes`` holds each declared attribute by name, and
     ``edge_attributes`` each declared edge attribute. ``within`` holds, for each pack, its name
-    and the name of every pack it depends on, directly or not.
+    and the name of every pack it depends on, directly or not. ``units`` holds each node type a
+    pack file lists under ``units``, once, sorted.
     """
 
     rules: tuple[Rule, ...]
@@ -874,6 +876,7 @@ class RuleSet:
     attributes: Mapping[str, Attribute] = field(default_factory=dict)
     edge_attributes: Mapping[str, EdgeAttribute] = field(default_factory=dict)
     within: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    units: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -893,6 +896,7 @@ class _Loading:
     sources: list[str] = field(default_factory=list)
     siblings: dict[str, list[Mapping[str, Any]]] = field(default_factory=dict)
     imports: dict[str, list[tuple[str, Mapping[str, Any]]]] = field(default_factory=dict)
+    units: set[str] = field(default_factory=set)
 
 
 def _read_rule_file(
@@ -915,6 +919,7 @@ def _read_rule_file(
     loading.imports.setdefault(name, []).extend(
         (f"{name}/{relative}", entry) for entry in document.get("imports", [])
     )
+    loading.units.update(document.get("units", []))
     for item in document.get("rules", []):
         loading.rules.append(_read_rule(name, item, tables))
         loading.items.append(item)
@@ -1199,6 +1204,7 @@ def load_rules(
         attributes=attributes,
         edge_attributes=edge_attributes,
         within={pack: frozenset(walk) for pack, walk in visible.items()},
+        units=tuple(sorted(loading.units)),
     )
 
 

@@ -29,7 +29,8 @@ See [principles](principles.md).
 
 ### Does it need a server or a database?
 
-No. The map is one JSON file in `.periplus/`. The commands read it, print an answer and stop.
+No. The map is one JSON file in `.periplus/`, or for a map with two or more units a cover and one
+file per unit. The commands read it, print an answer and stop.
 Nothing runs in the background. See [principles](principles.md).
 
 ### Which languages and frameworks does it read today?
@@ -51,8 +52,9 @@ holds. See [Using the map with an AI agent](using-the-map-with-an-agent.md#thing
 
 Run `periplus upgrade`. It asks PyPI for the newest version, finds how Periplus was installed, and
 runs the matching command. It also refreshes the skills in `~/.claude/skills` when they are
-installed. Then run `periplus update` in each project to move its rutter pins, and map again.
-Run in a project, both install the grammars its pinned rutters need. When the pins name rutter versions the new Periplus does not ship, `periplus upgrade` leaves them to `periplus update`. `periplus upgrade --check` says what it would run and changes nothing. See
+installed. Then run `periplus update` in each project to move its rutter pins and check its own
+rutters, and map again. Run in a project, `periplus upgrade` installs the grammars its pinned
+rutters need, and `periplus update` installs them when it moves a pin. When the pins name rutter versions the new Periplus does not ship, `periplus upgrade` leaves them to `periplus update`. `periplus upgrade --check` says what it would run and changes nothing. See
 [Install Periplus](../README.md#1-install-periplus).
 
 ### How does it know which rutters my project needs?
@@ -64,21 +66,18 @@ stack, its files are not in the map until someone writes one. See [Get started](
 
 ### Does the Drupal rutter read Drupal core and contributed modules?
 
-Partly. From core, `drupal_basic` reads only the `*.services.yml` files. From
-contributed modules, it reads their `*.services.yml` files, the hook names their `*.api.php`
-files define, and their event names. So a service your code injects, such as `config.factory`,
-is a mapped thing with its file. Core's and contributed modules' PHP is not read.
+No. A map holds your own code only, and no rule reads a file of core or of a contributed module.
+`drupal_basic` carries what core defines in its rules: each service and alias of core 10.6, 11.5
+and 12.0-dev with its class, each hook core documents, and each event name core and Symfony
+define. So a service your code injects, such as `config.factory`, a core hook only invoked, or an
+event your subscriber names, such as `KernelEvents::REQUEST`, is a boundary node with no location,
+and a call on a core service reaches the method of its class.
 
-It looks for core in the folder `core`, by default `web/core`. `periplus init` writes
-`docroot/core` or `core` when it finds one of those instead. Contributed modules are in the folder
-`contrib_module`, by default `web/modules/contrib`. When a site keeps them elsewhere, set both in
-`.periplus/settings.yml`:
-
-```yaml
-folders:
-  core: drupal/core
-  contrib_module: vendor-modules
-```
+A contributed module's services, hooks and events belong to that module's rutter: `webform_basic`,
+for one, lists Webform's. A name that neither your code declares nor a pinned rutter lists, such
+as a service of a module no rutter covers, is an unresolved node. That is a gap the map shows: a
+rutter can close it by listing the name. The map is the same whether core and contributed code
+are in the tree or not.
 
 ### How do I map a Drupal module that is its own repository?
 
@@ -327,7 +326,7 @@ does. See [Extending Periplus](extending-periplus.md).
 
 One rule, in one YAML file, in your project's own rutter under `.periplus/packs`. That rutter can
 build on a bundled one by naming it in `depends`, and the bundled rutter's files stay as
-installed. Pin it in `.periplus/settings.yml`, run `periplus validate`, then map again.
+installed. Pin it in `.periplus/settings.yml`, run `periplus validate <name>`, then map again.
 See [Writing a rutter](rutter-author-guide.md).
 
 ### When is it the engine's job?

@@ -15,6 +15,12 @@ ends the run before the file is touched.
 
 The file is read and written through ruamel's round-trip loader so its comments survive. That is
 the one thing the safe loader in ``settings.py`` cannot do.
+
+``check_own`` then loads each rutter the project root ships as ``periplus validate`` loads it, so
+a rule the installed engine refuses shows here and not first at ``periplus map``. Validate checks
+every pinned pack together; a problem whose detail names another pinned pack is that pack's, and is
+left out. A problem that names no pack, such as another pack's unreadable manifest, is kept: map
+refuses the project for it.
 """
 
 from __future__ import annotations
@@ -22,7 +28,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ruamel.yaml import YAML
@@ -38,8 +44,11 @@ from periplus.resolution import resolve
 __all__ = [
     "RENDERERS",
     "Change",
+    "Checked",
     "Kept",
     "UpdateReport",
+    "check_own",
+    "render_checked",
     "render_json",
     "render_text",
     "update_pins",
@@ -48,6 +57,8 @@ __all__ = [
 #: Where in the file the pin list sits, read off the text so the rewrite keeps the file's own
 #: indentation of ``- `` rather than imposing one.
 _FIRST_ITEM = re.compile(r"^packs:[^\n]*\n(?:[ \t]*(?:#[^\n]*)?\n)*?( *)- ", re.MULTILINE)
+
+_OWN = "shipped from the project's own packs"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +80,14 @@ class Kept:
 
 
 @dataclass(frozen=True, slots=True)
+class Checked:
+    """A project rutter loaded by the installed engine, and its problems; none when it loads."""
+
+    pin: str
+    problems: tuple[Problem, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class UpdateReport:
     changed: tuple[Change, ...]
     kept: tuple[Kept, ...]
@@ -76,11 +95,13 @@ class UpdateReport:
     #: Each duplicated pin's roots as separate names, because ``detail["roots"]`` joins them with
     #: ``, `` and a root name may hold that.
     duplicate_roots: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    checked: tuple[Checked, ...] = ()
 
     @property
     def exit_code(self) -> ExitCode:
-        """The lowest code among the problems, or ``OK`` when there were none."""
-        return min((problem.code for problem in self.problems), default=ExitCode.OK)
+        """The lowest code among the problems and the checked rutters' problems, or ``OK``."""
+        found = [*self.problems, *(p for c in self.checked for p in c.problems)]
+        return min((problem.code for problem in found), default=ExitCode.OK)
 
 
 def _pin_outcome(
@@ -101,8 +122,7 @@ def _pin_outcome(
     if name is None or not holders:
         return Kept(pin, "not shipped by any rutter on the search path")
     if holders[0][0] in ("project", "configured"):
-        where = "the project's own packs" if holders[0][0] == "project" else "a pack_paths root"
-        return Kept(pin, f"shipped from {where}")
+        return Kept(pin, _OWN if holders[0][0] == "project" else "shipped from a pack_paths root")
     if holders[0][1] == name.version:
         return Kept(pin, "already current")
     new = holders[0][1]
@@ -169,12 +189,65 @@ def update_pins(
     return UpdateReport(tuple(changed), tuple(kept), ())
 
 
+def check_own(
+    report: UpdateReport,
+    start: Path,
+    env: Mapping[str, str],
+    dependencies: tuple[DependencyStatus, ...],
+    install: bool,
+) -> UpdateReport:
+    """``report`` with each kept pin the project's own packs ship loaded as ``validate`` loads it,
+    ``install`` passed on to it.
+
+    ``PIN_UNMATCHED`` is left out, as ``update_pins`` leaves it out. Without ``install``, so is a
+    grammar mismatch of a grammar ``periplus map`` would install, since map installs it when
+    ``automatic`` allows.
+    """
+    # Imported here: `periplus.engine.check` imports `periplus.validate`.
+    from periplus.engine.check import schema_problem
+    from periplus.grammars import automatic, grammar_folder, missing, needed
+    from periplus.manifest import resolve_pack_order
+    from periplus.validate import validate
+
+    installable: set[tuple[str, str]] = set()
+    if not install and automatic(env):
+        resolution = resolve(start=start, env=env, dependencies=dependencies)
+        if not resolution.problems:
+            packs, _ = resolve_pack_order(resolution.packs, resolution.candidates)
+            installable = set(missing(needed(packs), grammar_folder(env)))
+
+    pinned = {kept.pin.partition("@")[0] for kept in report.kept}
+    pinned |= {change.name for change in report.changed}
+    checked = []
+    for kept in report.kept:
+        if kept.reason != _OWN:
+            continue
+        found = validate(
+            start=start, env=env, dependencies=dependencies, requested=kept.pin, install=install
+        )
+        name = kept.pin.partition("@")[0]
+        problems = [schema_problem(name, error) for error in found.errors] + [
+            problem
+            for problem in found.problems
+            if problem.code is not ExitCode.PIN_UNMATCHED
+            and problem.detail.get("pack", name) not in pinned - {name}
+            and not (
+                problem.code is ExitCode.GRAMMAR_MISMATCH
+                and (problem.detail.get("distribution"), problem.detail.get("pinned"))
+                in installable
+            )
+        ]
+        checked.append(Checked(kept.pin, tuple(problems)))
+    return replace(report, checked=tuple(checked))
+
+
 def _newer(change: Change) -> bool:
     return version_key(change.new) >= version_key(change.old)
 
 
 def render_text(report: UpdateReport) -> str:
-    """One line per changed pin as ``name: old -> new``, one per kept pin with its reason."""
+    """One line per changed pin as ``name: old -> new``, one per kept pin with its reason, then the
+    lines of ``render_checked``."""
     lines: list[str] = []
     for change in report.changed:
         line = f"{_escape(change.name)}: {_escape(change.old)} -> {_escape(change.new)}"
@@ -190,7 +263,18 @@ def render_text(report: UpdateReport) -> str:
             lines += [
                 f"  {_escape(root)}" for root in report.duplicate_roots[problem.detail["pin"]]
             ]
-    return "\n".join(lines) + "\n" if lines else ""
+    return ("\n".join(lines) + "\n" if lines else "") + render_checked(report)
+
+
+def render_checked(report: UpdateReport) -> str:
+    """One line per checked rutter that loads, one per problem of a rutter that does not."""
+    lines: list[str] = []
+    for checked in report.checked:
+        pin = _escape(checked.pin)
+        lines += [
+            f"checked {pin}: {int(p.code)}  {_escape(p.message)}" for p in checked.problems
+        ] or [f"checked {pin}: loads"]
+    return "".join(f"{line}\n" for line in lines)
 
 
 def render_json(report: UpdateReport) -> str:
@@ -208,6 +292,10 @@ def render_json(report: UpdateReport) -> str:
         ],
         "kept": [{"pin": kept.pin, "reason": kept.reason} for kept in report.kept],
         "problems": [_json_problem(p) for p in report.problems],
+        "checked": [
+            {"pin": c.pin, "problems": [_json_problem(p) for p in c.problems]}
+            for c in report.checked
+        ],
     }
     return json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
 

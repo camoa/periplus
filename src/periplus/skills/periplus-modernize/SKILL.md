@@ -83,11 +83,11 @@ gives the shape with a complete example.
    For the features that reach marked code, save the set and list its entrances:
 
 ```
-periplus find --mark deprecated --ids | periplus affected - --depth all --limit 0 --ids | periplus extract - --out deprecated.json
+periplus find --mark deprecated --ids | periplus affected - --depth all --limit 0 --ids | periplus extract - --out .periplus/deprecated.json
 periplus find --mark deprecated --ids | periplus affected - --depth all --limit 0 --ids | periplus depth - --entrances
 ```
 
-   Ask the slice with `--map deprecated.json`, as `periplus find --type drupal.route --map deprecated.json`.
+   Ask the slice with `--map .periplus/deprecated.json`, as `periplus find --type drupal.route --map .periplus/deprecated.json`.
 
 6. **Plan by reach, not by line.** Group the marked code by what it shares: a class, a service,
    an entrance. To rank the patterns by reach, then list the files that use one pattern:
@@ -104,8 +104,9 @@ periplus affected PATTERN --depth 1 --ids | periplus files -
    fix pays. Where a bad practice is a security matter, ask a person to check the code before
    you report a fault. For each group, say what changes together, in what order, and what to test. Read the code at each
    line before you propose a change.
-7. **Map again after the fix.** Copy `.periplus/map.json` first. After the change, run
-   `periplus map`, then `periplus diff OLD NEW`. The edge to the pattern is gone where the code
+7. **Map again after the fix.** Before the change, save the map as one file outside the project:
+   `periplus single --out /tmp/periplus/<project-folder>/before.json`. After the change, run
+   `periplus map`, then `periplus diff /tmp/periplus/<project-folder>/before.json .periplus/map.json`. The edge to the pattern is gone where the code
    changed. Read every other edge the diff removes: a fix can break a link, or hide one.
 
 ## Find the shape for your stack

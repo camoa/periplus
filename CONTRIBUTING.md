@@ -23,7 +23,9 @@ from real projects. A rutter change holds to the way every rutter maps a stack:
   boundary node.
 - **The framework's code is read, not mapped.** Read it to learn what it exposes to a project:
   its registration calls, attributes, hooks, events, configuration keys and template functions.
-  Write rules for those shapes, as `drupal_basic` does for what Drupal core declares.
+  Write rules for those shapes, and list the names it defines in the rutter, as boundary groups
+  and tables, as `drupal_basic` lists Drupal core's services, hooks and events. No rule reads
+  the framework's files when a map is built.
 
 A bundled rutter lives in `src/periplus/packs/<pack>@<version>/`. The folder name gives the
 rutter's name and its exact version. The `pack` and `version` keys in its `pack.yaml` give the
@@ -38,7 +40,7 @@ A pull request for a rutter contains:
 
 - The rutter folder, with `pack.yaml` and its pack files.
 - A list of known gaps at the top of `pack.yaml`, as comments. `laravel_basic@0.1.1/pack.yaml`
-  and `go_basic@0.1.0/pack.yaml` show the form.
+  and `go_basic@0.1.1/pack.yaml` show the form.
 - In-process pytest tests of the rutter's rule shapes. Each test plants a small project and maps it
   by calling the code in the test process, not by running the `periplus` program or a script.
 - When the rutter adds a stack family, one acceptance script in `scripts/demo.d` that maps a small
@@ -50,7 +52,8 @@ A pull request for a rutter contains:
 A rutter that adds to a list another rutter owns adds rows to that rutter's table through
 `add_table_rows`, rather than copying its rule. A bundled rutter that changes gets a new version:
 rename its folder and move every pin to the new version. A change to rules alone is a patch
-version. `periplus update` moves a project's pins to the versions installed.
+version. `periplus update` moves a project's pins to the versions installed, then checks the
+project's own rutters.
 
 Run `periplus validate <pack>` before you open the pull request. A rutter that does not validate
 stops the map.

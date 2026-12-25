@@ -1,0 +1,176 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# The AI contributed module: its agent plugins and its function call plugins, by attribute, each
+# joined to its class by plugin_class. Moved out of drupal_basic 0.2.0, which held them against
+# the rule that a contributed module gets its own pack.
+#
+# Not mapped yet: an id that is not a text literal makes no plugin and is listed under skipped.
+#
+# What ai defines is listed here, read once from AI 1.5.3, never from its code when the map runs:
+# core and contributed code are boundaries. An edge from the project's code to a listed service,
+# hook or event ends at a boundary node with no location; a name of ai's that no list holds, as one
+# a later release adds, ends unresolved.
+pack: ai_basic
+version: 0.0.2
+depends: [drupal_basic, php_basic]
+
+# Detected when the site's configuration enables the module: core.extension lists it under
+# module, in the config folder where `periplus init` places it.
+detect:
+  any_of:
+    - path: "{config}/core.extension.yml"
+      contains: "\n  ai: "
+
+folders:
+  # The folders the two plugin managers discover in, below a module's src folder.
+  ai_agent_classes: "{module_root}/src/Plugin/AiAgent/**"
+  ai_function_call_classes: "{module_root}/src/Plugin/AiFunctionCall/**"
+
+add_table_rows:
+  drupal_basic:
+    # Each hook_NAME of ai's *.api.php files, its submodules' too, outside tests, as NAME, so an
+    # implementation reads as a known hook (drupal_basic's hook/hook_known.yaml).
+    hook_names:
+      ai_search_boost_results_alter: ai_search_boost_results_alter
+      deepchat_buttons_alter: deepchat_buttons_alter
+      deepchat_prepend_message: deepchat_prepend_message
+      deepchat_settings: deepchat_settings
+    # Each event name a constant of ai's, or a submodule's, *Events class holds, or an event class's
+    # EVENT_NAME, and that constant, so a listener tag's or a registration's text meets the event a
+    # subscriber names by the constant (drupal_basic's core_event_names).
+    core_event_names:
+      ai.post_generate_response: 'Drupal\ai\Event\PostGenerateResponseEvent::EVENT_NAME'
+      ai.post_streaming_response: 'Drupal\ai\Event\PostStreamingResponseEvent::EVENT_NAME'
+      ai.pre_generate_response: 'Drupal\ai\Event\PreGenerateResponseEvent::EVENT_NAME'
+      ai.provider_disabled: 'Drupal\ai\Event\ProviderDisabledEvent::EVENT_NAME'
+      ai_assistant.change_assistant_message: 'Drupal\ai_assistant_api\Event\AiAssistantSystemRoleEvent::EVENT_NAME'
+      ai_assistant.change_preprompt_message: 'Drupal\ai_assistant_api\Event\PrepromptSystemRoleEvent::EVENT_NAME'
+      ai_assistant.pass_context_to_agent: 'Drupal\ai_assistant_api\Event\AiAssistantPassContextToAgentEvent::EVENT_NAME'
+      ai_automator.automator_config: 'Drupal\ai_automators\Event\AutomatorConfigEvent::EVENT_NAME'
+      ai_automator.change_value: 'Drupal\ai_automators\Event\ValuesChangeEvent::EVENT_NAME'
+      ai_automator.process_field: 'Drupal\ai_automators\Event\ProcessFieldEvent::EVENT_NAME'
+      ai_automator.rule_is_allowed: 'Drupal\ai_automators\Event\RuleIsAllowedEvent::EVENT_NAME'
+      ai_automator.should_process_field: 'Drupal\ai_automators\Event\ShouldProcessFieldEvent::EVENT_NAME'
+      ai_automator.verbose_information: 'Drupal\ai_automators\Event\VerboseInformationEvent::EVENT_NAME'
+
+# Where the module begins (see the paragraph above pack:).
+boundary:
+  # Each service and alias ai's *.services.yml files declare, its submodules' too, outside tests.
+  ai_services:
+    type: drupal.service
+    ancestry: [extends_service]
+    names:
+      Drupal\ai\EventSubscriber\GlobalGuardrailsEventSubscriber: ~
+      Drupal\ai\EventSubscriber\GuardrailsEventSubscriber: ~
+      Drupal\ai\Guardrail\AiGuardrailHelper: ~
+      Drupal\ai\Guardrail\AiGuardrailPluginManager: ~
+      Drupal\ai\Guardrail\AiGuardrailRepository: ~
+      Drupal\ai\Hook\FormElement: ~
+      Drupal\ai\Hook\HtmlToMarkdown: ~
+      Drupal\ai\PluginManager\ChatMemoryPluginManager: ~
+      Drupal\ai\PluginManager\ChatProcessorPluginManager: ~
+      Drupal\ai\Service\AiValidator: ~
+      Drupal\ai\Service\AiValidatorInterface: ~
+      Drupal\ai\Service\CommonMarkConverterFactoryInterface: ~
+      Drupal\ai\Service\HtmlToMarkdown\HtmlToMarkdownConverterInterface: ~
+      Drupal\ai_api_explorer\Hook\AiApiExplorer: ~
+      Drupal\ai_automators\Hook\AiAutomatorsHooks: ~
+      Drupal\ai_chatbot\Hook\ChatbotHooks: ~
+      Drupal\ai_ckeditor\Hook\AiCKEditorHooks: ~
+      Drupal\ai_observability\EventSubscriber\AiLoggingEventSubscriber: ~
+      League\CommonMark\CommonMarkConverter: ~
+      access_check.ai_api_explorer.ai_api_explorer_access: ~
+      access_check.ai_automators.automator_advanced: ~
+      ai.breadcrumb.ai_model_settings_breadcrumbs: ~
+      ai.commonmark_converter: ~
+      ai.commonmark_converter_factory: ~
+      ai.context_definition_normalizer: ~
+      ai.exception_event_subscriber: ~
+      ai.file_manager: ~
+      ai.form_helper: ~
+      ai.function_call_form_helper: ~
+      ai.guardrail_helper: ~
+      ai.hostname_filter_service: ~
+      ai.html_to_markdown_converter: ~
+      ai.pre_request_subscriber: ~
+      ai.prompt_code_block_extractor: ~
+      ai.prompt_json_decode: ~
+      ai.prompt_manager: ~
+      ai.prompt_subform: ~
+      ai.provider: ~
+      ai.text_chunker: ~
+      ai.tokenizer: ~
+      ai.tools_library.ui_builder: ~
+      ai.validator: ~
+      ai.vdb_provider: ~
+      ai_api_explorer.helper: ~
+      ai_api_explorer.output_files: ~
+      ai_api_explorer.route_subscriber: ~
+      ai_assistant_api.action_plugin.manager: ~
+      ai_assistant_api.agent_runner: ~
+      ai_assistant_api.assistant_message_builder: ~
+      ai_assistant_api.pass_context_to_agent_subscriber: ~
+      ai_assistant_api.runner: ~
+      ai_assistant_api.tempstore.private: ~
+      ai_automator.automate: ~
+      ai_automator.entity_modifier: ~
+      ai_automator.fallback_user: ~
+      ai_automator.field_config: ~
+      ai_automator.field_rules: ~
+      ai_automator.prompt_helper: ~
+      ai_automator.rich_text_image_description: ~
+      ai_automator.rule_helper.file: ~
+      ai_automator.rule_helper.general: ~
+      ai_automator.rule_helper.rich_text_image: ~
+      ai_automator.rule_runner: ~
+      ai_automator.status_field: ~
+      ai_automators.cleanup: ~
+      ai_chatbot.buttons: ~
+      ai_ckeditor.param_converter: ~
+      ai_search.embedding_strategy: ~
+      ai_search.event_subscriber.new_server: ~
+      ai_search.event_subscriber.solr_boost_by_ai_search: ~
+      ai_search.results_cache_variation: ~
+      ai_tools_library.opener.form_element: ~
+      cache.ai: ~
+      cache.ai_assistant_api: ~
+      cache_context.ai_providers: ~
+      logger.channel.ai_observability: ~
+      plugin.manager.ai.chat_memory: ~
+      plugin.manager.ai.chat_processor: ~
+      plugin.manager.ai.function_calls: ~
+      plugin.manager.ai.function_groups: ~
+      plugin.manager.ai.short_term_memory: ~
+      plugin.manager.ai_api_explorer: ~
+      plugin.manager.ai_automator: ~
+      plugin.manager.ai_ckeditor: ~
+      plugin.manager.ai_data_type_converter: ~
+      plugin.manager.ai_guardrail: ~
+      plugin.manager.ai_processor: ~
+  # The hooks of hook_names above.
+  ai_hooks:
+    type: drupal.hook
+    ancestry: [instance_of_hook]
+    names:
+      ai_search_boost_results_alter: ~
+      deepchat_buttons_alter: ~
+      deepchat_prepend_message: ~
+      deepchat_settings: ~
+  # The event constants of core_event_names above.
+  ai_events:
+    type: drupal.event
+    ancestry: [names_event]
+    names:
+      'Drupal\ai\Event\PostGenerateResponseEvent::EVENT_NAME': ~
+      'Drupal\ai\Event\PostStreamingResponseEvent::EVENT_NAME': ~
+      'Drupal\ai\Event\PreGenerateResponseEvent::EVENT_NAME': ~
+      'Drupal\ai\Event\ProviderDisabledEvent::EVENT_NAME': ~
+      'Drupal\ai_assistant_api\Event\AiAssistantPassContextToAgentEvent::EVENT_NAME': ~
+      'Drupal\ai_assistant_api\Event\AiAssistantSystemRoleEvent::EVENT_NAME': ~
+      'Drupal\ai_assistant_api\Event\PrepromptSystemRoleEvent::EVENT_NAME': ~
+      'Drupal\ai_automators\Event\AutomatorConfigEvent::EVENT_NAME': ~
+      'Drupal\ai_automators\Event\ProcessFieldEvent::EVENT_NAME': ~
+      'Drupal\ai_automators\Event\RuleIsAllowedEvent::EVENT_NAME': ~
+      'Drupal\ai_automators\Event\ShouldProcessFieldEvent::EVENT_NAME': ~
+      'Drupal\ai_automators\Event\ValuesChangeEvent::EVENT_NAME': ~
+      'Drupal\ai_automators\Event\VerboseInformationEvent::EVENT_NAME': ~

@@ -68,7 +68,8 @@ classes.
    the ids printed under Site faults; they are site faults, not missing rules. Decide
    whether a rule would resolve it: name the shape the rule would match and the node or edge it
    would emit.
-6. Open `.periplus/descriptions.yaml`, the file the map skill describes. Count every node id in the
+6. Open `.periplus/descriptions.yaml` and each file in `.periplus/descriptions/`, the files the
+   describe skill writes. Count every node id in the
    list `periplus find --limit 0 --no-edges --ids` prints, whichever its state, with no descriptions entry under `nodes` as a description gap to fill; a file with no `nodes` key
    holds zero entries.
 7. Report the gaps grouped by the rule that would close them: one entry per rule, with the count
@@ -144,9 +145,10 @@ place that should define the name is itself in the mapped code.
   may override a hook core declares. A hook_theme that builds its keys at run time, as in a loop,
   prints here too: read it before calling the hook a fault.
 
-A `referenced` name that no file defines, such as a service no services file declares, is a site
+An `unresolved` service, hook or event, one no project file declares and no pinned rutter lists,
+is a missing list entry, a missing rutter for the module that defines it, a rule bug, or a site
 fault the program does not print. Before you propose a rule for one, read gap-signals, A name no
-file defines.
+file defines: it says how to tell which.
 
 A script a libraries file names and the disk lacks is not printed: the map holds a referenced
 script node both for a missing file and for one outside the mapped folders.

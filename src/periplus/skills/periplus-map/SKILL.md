@@ -90,6 +90,7 @@ sets and map files:
   minus        count or write the things in the first map and in no other, and the edges among them
   diff         list the things and edges added, removed and changed from one map to another
   export       print the map as GraphML, DOT or Mermaid
+  single       print the map as one map file
 
 descriptions:
   undescribed  count the main things with no description, by file, type or container
@@ -114,7 +115,7 @@ Each reference below says when to use an option, with one command and its reply:
 | the map's words, `find` options, every link of one thing and the code that realizes it, what a container holds | [look-up](references/look-up.md) |
 | a walk deeper, by one kind, with what a thing only points at, or across stacks; what only some ids set off | [walks](references/walks.md) |
 | a slice by folder, by type or with its tests; slices combined | [slices-and-sets](references/slices-and-sets.md) |
-| what changed between two maps; a drawing of a slice | [compare-and-export](references/compare-and-export.md) |
+| what changed between two maps; a drawing of a slice; the whole map as one file, for a script or a copy | [compare-and-export](references/compare-and-export.md) |
 | everything that takes part in a feature | [find-a-feature](references/find-a-feature.md) |
 | the code, where the map has no answer | [code-search](references/code-search.md) |
 

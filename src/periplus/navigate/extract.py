@@ -10,7 +10,13 @@ from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.map import write_document
 from periplus.navigate.ids import resolve_all
 from periplus.navigate.listing import problem_lines
-from periplus.navigate.mapfile import MapIndex, as_json, load_document, reading_fields
+from periplus.navigate.mapfile import (
+    MapIndex,
+    as_json,
+    load_document,
+    out_problem,
+    reading_fields,
+)
 from periplus.navigate.sets import sub_document
 from periplus.report import _escape, _json_problem, amount
 
@@ -39,10 +45,9 @@ def run(start: Path, ids: Sequence[str], out: Path, map_path: Path | None) -> Ex
     try:
         path, document = load_document(start, map_path)
         target = start / out
-        if target.resolve() == path.resolve():
-            message = f"--out {target} is the map being read; choose another file"
-            problem = Problem(ExitCode.OUTPUT_UNWRITABLE, message, {"path": str(target)})
-            return ExtractReport(problems=(problem,))
+        refused = out_problem(target, path)
+        if refused is not None:
+            return ExtractReport(problems=(refused,))
         with reading_fields(start, map_path):
             index = MapIndex(document, map_path)
             found, notes = resolve_all(index, ids)

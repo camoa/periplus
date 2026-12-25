@@ -25,7 +25,7 @@ drupal.route::shop.order
 ```
 
 `--depth 0` keeps the starts and their members. Then walk from them:
-`periplus slice shop --type drupal.route --direction off --depth all --out routes.map.json`.
+`periplus slice shop --type drupal.route --direction off --depth all --out .periplus/routes.map.json`.
 
 ## How far it walks
 
@@ -73,6 +73,7 @@ map it reads.
 ## Where to save a map file
 
 Save every map file under `.periplus/`, beside `map.json`. `periplus fresh` reads no file there.
+Never save one in `.periplus/map/`: that folder belongs to Periplus, and an `--out` there exits 27.
 A map file saved elsewhere in the project counts as a file added:
 
 ```

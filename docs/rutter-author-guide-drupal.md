@@ -105,7 +105,7 @@ contrib. `custom_module` is `./web/modules/custom`; `module_root` is each folder
 below it. Each plugin kind reads its own folder below a module's `src`: `block_plugin_classes` is
 `{module_root}/src/Plugin/Block/**`. A class outside that folder is not a plugin.
 
-```yaml drupal_basic@0.6.0/pack.yaml
+```yaml drupal_basic@0.6.1/pack.yaml
 # php_basic's source, narrowed to the custom modules and themes at any depth.
 source:
 - "{custom_module}/**"
@@ -117,7 +117,7 @@ source:
 An attribute rule matches a PHP attribute by its class name, on a class. `must_be` refuses a
 constant id, which goes under `skipped`.
 
-```yaml drupal_basic@0.6.0/block_plugin/block_plugin_attribute.yaml
+```yaml drupal_basic@0.6.1/block_plugin/block_plugin_attribute.yaml
 - rule: block_plugin_from_attribute
   reads: file
   in:
@@ -138,7 +138,7 @@ differs from the attribute rule in its match and id: it takes the id from the `i
 records `admin_label` on the node. Probe `annotation_key` before reading a docblock key as text on
 the guess that the grammar cannot reach it.
 
-```yaml drupal_basic@0.6.0/block_plugin/block_plugin_annotation.yaml
+```yaml drupal_basic@0.6.1/block_plugin/block_plugin_annotation.yaml
 match:
   annotation: Block
   filetype: php
@@ -150,20 +150,19 @@ id:
   must_be: string_literal
 ```
 
-A data rule reads a YAML file as data. `services_source` adds the `*.services.yml` files of core
-and contributed modules to the custom ones. `each` fires once per key under `services`. `where` lists
+A data rule reads a YAML file as data, here the custom modules' `*.services.yml` files. `each`
+fires once per key under `services`. `where` lists
 conditions that must all hold: `id_matches` tests that key against a pattern, here no leading
 underscore, and `key` tests a value below it, here that `alias` is set. `id` with `from: key` takes
 the key itself, the service's name. YAML read as text to reshape a value, or to take a list's first
 and second item, misreads this: `route_definition.yaml` reshapes a key's value with `pattern` and
 `template`, and `each` walks every item.
 
-```yaml drupal_basic@0.6.0/service/service_definition.yaml
+```yaml drupal_basic@0.6.1/service/service_definition.yaml
 - rule: service_alias_from_services_file
   reads: file
   in:
   - module_root
-  - services_source
   match:
     file: '*.services'
     filetype: yaml
@@ -181,6 +180,88 @@ and second item, misreads this: `route_definition.yaml` reshapes a key's value w
   confidence: declared
 ```
 
+## What the framework defines, written in the rutter
+
+A map holds the project's own code, and no rule reads a file of the framework. What the
+framework defines, and the project's code uses, is written in the rutter itself. `drupal_basic`
+lists each service and alias of Drupal core twice in its `pack.yaml`. A `boundary` group names
+each id, so an edge from the project's code to a listed id ends at a boundary node with no
+location. Tables give each service its class and each alias the service it names, for the map
+rules that join a call to a method. Each edge to a service id carries `on_miss: unresolved`.
+Boundary beats unresolved, so an id the rutter lists is a boundary node, and any other id no
+services file declares is unresolved:
+
+```yaml drupal_basic@0.6.1/pack.yaml
+tables:
+  core_service_class:
+    config.factory: Drupal\Core\Config\ConfigFactory
+  core_service_alias:
+    Drupal\Core\Config\ConfigFactoryInterface: config.factory
+boundary:
+  core_services:
+    type: drupal.service
+    ancestry: [extends_service]
+    names:
+      config.factory: ~
+      Drupal\Core\Config\ConfigFactoryInterface: ~
+```
+
+A map rule reads a table with `in_table`. It reads the table only when no services file of the
+project declares the id, so a custom service under a core id keeps its own class:
+
+```yaml drupal_basic@0.6.1/service/service_chain_calls.yaml
+- rule: calls_through_core_service_chain
+  reads: map
+  match:
+    node_type: php.call_site
+    where: [{id_matches: '^php\.call_site::(?<site>.+::(?:\\?Drupal::service|\$container->get|\$this->container->get)\(\s*[''"](?<service>[\w.-]+)[''"]\s*\)\??->(?<method>\w+))$'}]
+    follow:
+    - not: [{node: 'drupal.service::{service}'}, {edge: in_services_file}]
+    - in_table: {table: core_service_class, capture: service, value: declarer}
+    - edge: call_site_in
+  emits: [{edge: {kind: calls, from: matched_node, to: {template: '{declarer}::{method}', types: [php.method], on_miss: unresolved}}}]
+  confidence: inferred
+```
+
+The excerpts show one row of each table; the rutter lists 1,364 ids. Core's hooks and event names
+are listed the same way: the tables `hook_names` and `core_event_names`, and the boundary groups
+`core_hooks` and `core_events`. Each edge to an event, and the `named_like_hook` edge of a
+function only named like a hook, carries `on_miss: unresolved`.
+
+Some text rules name the service as `this_node`, the node their id gives, and such an end takes
+no `on_miss`. They read `X::class` in `\Drupal::service()` or an `#[Autowire]` attribute, and a
+service provider's calls on `$container`. An id they name that nothing declares would stay
+`referenced`. `service/service_unlisted.yaml` walks each such edge with `place: edge`, keeps an
+id no services file declares and no table lists, and emits the same edge again with
+`on_miss: unresolved`. The two edges merge, and the mark beats `referenced`. An id a services file
+declares stays mapped, and one a table lists stays a boundary node.
+
+What a contributed module defines belongs to that module's rutter, written the same way and read
+once from the module's source, never from its files when the map runs. `webform_basic` adds
+Webform's hooks to `hook_names` and lists its services and hooks in groups of its own:
+
+```yaml webform_basic@0.0.3/pack.yaml
+add_table_rows:
+  drupal_basic:
+    hook_names:
+      webform_element_access: webform_element_access
+boundary:
+  webform_services:
+    type: drupal.service
+    ancestry: [extends_service]
+    names:
+      webform.request: ~
+  webform_hooks:
+    type: drupal.hook
+    ancestry: [instance_of_hook]
+    names:
+      webform_element_access: ~
+```
+
+`salesforce_basic` adds its event names to `core_event_names` and lists each constant in a
+`drupal.event` group. A module with no rutter, or a name its rutter does not list, ends
+unresolved: the gap shows in the map.
+
 ## A rule read on one ending
 
 `drupal_basic` claims the endings module, install, inc, theme, profile and engine for PHP. `match.ending`
@@ -188,7 +269,7 @@ narrows a rule to the files of one ending, or of any in a list, written without 
 `ending`, every file the type claims passes. The rule for a theme's include files reads `.inc` and
 `.theme` files. The theme's own `.theme` file has no `theme_name`, so there it leaves one skipped row:
 
-```yaml drupal_basic@0.6.0/hook/hook_theme_include.yaml
+```yaml drupal_basic@0.6.1/hook/hook_theme_include.yaml
 - rule: hook_from_theme_include
   reads: file
   in:
@@ -241,7 +322,7 @@ meet at one node. A third party gets the same links from a project-local pack
 
 ## Configuration owners, theme hooks, stylesheets, forms, entity hooks and paths
 
-Each relation below is an edge kind `drupal_basic@0.6.0` or `drupal_js_basic@0.3.0` declares.
+Each relation below is an edge kind `drupal_basic@0.6.1` or `drupal_js_basic@0.3.0` declares.
 The pack's `pack.yaml` lists what each one misses and where it is wrong. The list is partial:
 `drupal_basic` also maps plugin types and their managers (`plugin_of_type`,
 `manages_plugin_type`), entity handlers (`has_access_handler` and its siblings), constraint
@@ -325,19 +406,23 @@ two calls share holds each place's value under `differs`.
   hook a function's name gives is known when the table `hook_names` lists it, every hook of
   core's `*.api.php` files; when it fits one of core's placeholder forms, such as
   `form_FORM_ID_alter`, with `ENTITY_TYPE` bound to an entity type the table `entity_type_ids`
-  lists or the map holds; when a custom or contributed `*.api.php` file defines it, a name with a
+  lists or the map holds; when a custom `*.api.php` file defines it, a name with a
   placeholder in capitals, such as `hook_mymodule_TYPE_alter`, read as a pattern; when custom
   code invokes or alters it by a quoted name, the deprecated and Drupal 7 forms included; or when
-  a Hook attribute names it. Contributed modules and themes are read from the optional folders
-  `contrib_module` and `contrib_theme`, for those hook names only, so a contributed module's hook
-  is known from its `*.api.php` file only when its code is on disk there. The map also knows a
+  a Hook attribute names it. A contributed module's code is never read: its hooks are known when
+  its rutter adds them to `hook_names`, as `webform_basic` adds Webform's. The map also knows a
   hook that an `invokes_hook`, `registers_alter_hook` or `documents_hook` edge reaches, and one
   that a function's docblock names as `Implements hook_NAME().` Any other hook is no hook node:
   the rule `hook_by_name_only` takes back its `implements_hook` edges, and the map rule
-  `function_named_like_hook` gives each function a `named_like_hook` edge to a referenced hook,
-  confidence `mentioned`, and writes `hook_known: no` on the function. A rutter for a
-  tool whose hooks no project keeps on disk adds them to `hook_names` under `add_table_rows`, as
-  `drush_basic` adds `deploy_NAME`.
+  `function_named_like_hook` gives each function a `named_like_hook` edge to an unresolved hook,
+  confidence `mentioned`, and writes `hook_known: no` on the function. A rutter for a contributed
+  module or a tool adds its hooks to `hook_names` under `add_table_rows`, as `drush_basic` adds
+  `deploy_NAME`. A placeholder hook it lists as written, as `webform_element_ELEMENT_TYPE_alter`,
+  equals no implementation's name, so the rutter adds two small rules of its own
+  (`webform_basic`'s `hook/webform_placeholder_hook.yaml`): a text rule that gives the internal
+  `drupal.hook_name` `webform_element_|_alter` at each function of that shape, the name a custom
+  `*.api.php` file's pattern gives, and a map rule that links each hook of the shape to the listed
+  hook by `instance_of_hook`.
 - `drupal.manager_call`, a node for each `getStorage`, `getViewBuilder`, `getListBuilder`,
   `getFormObject` or `getAccessControlHandler` call on a property of `$this`, whose id carries the
   call's argument text, as `Drupal\mymod\Typed::run::$this->etm->getStorage('node')`;
@@ -392,9 +477,9 @@ two calls share holds each place's value under `differs`.
   through a class that
   inherits it is the declaring class's, found by walking `inherits` and `implements` from the
   class the key names, and a text is read as PHP reads the literal, so `'A\B'` and `'A\\B'` both
-  hold `A\B`. A contributed module's constants are read for their text only, from a file whose
-  name holds `Event` at any depth of its `src` folder, the folder `contrib_event_source`, when
-  `contrib_module` is on disk. Each listener of a list of lists,
+  hold `A\B`. A contributed module's constants are not read: a key names its event by the
+  constant, a boundary node when the module's rutter lists it and unresolved when none does. Each
+  listener of a list of lists,
   `X::NAME => [['a', 10], ['b']]`, is read inside the span `listener_list`. A method named
   `on<status>` or `on<digit>xx` of a class that descends from `HttpExceptionSubscriberBase` gets
   an inferred `subscribed_by` edge from `KernelEvents::EXCEPTION`, read from its name, holding
