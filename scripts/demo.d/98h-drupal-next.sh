@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The bundled Drupal rutters drupal_more@0.1.2 and drupal_next@0.1.2, pinned with their
+# The bundled Drupal rutters drupal_more@0.1.2 and drupal_next@0.1.3, pinned with their
 # dependencies. A module holds an entity class whose annotation names a storage handler and whose
 # baseFieldDefinitions declares one field, and a class calling ->hasPermission('view content').
 # The site config holds a Next.js site and a per-bundle Next.js config for node.article, and a
@@ -88,12 +88,12 @@ periplus_version: 0
 packs:
   - drupal_basic@0.6.1
   - php_basic@0.5.1
-  - advancedqueue_basic@0.0.2
+  - advancedqueue_basic@0.0.3
   - typescript@0.3.0
   - react@0.2.0
   - nextjs@0.2.2
   - drupal_more@0.1.2
-  - drupal_next@0.1.2
+  - drupal_next@0.1.3
 values:
   typescript_alias_root: frontend
 YML

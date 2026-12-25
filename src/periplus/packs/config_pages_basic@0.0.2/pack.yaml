@@ -1,0 +1,55 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# The Config Pages contributed module: each config page type, from its config file, as the bundle
+# config_pages.<id> with its label, a configured_by edge to that file and a bundle_of edge to the
+# entity type config_pages.
+#
+# Not mapped yet: a type's context, menu and token settings give nothing. The entity type config_pages
+# is declared by the module's PHP, which is not mapped, so it stays referenced.
+#
+# What config_pages defines is listed here, read once from Config Pages 4.0.2, never from its code
+# when the map runs: core and contributed code are boundaries. An edge from the project's code to a
+# listed service or hook ends at a boundary node with no location; a name of config_pages's that no
+# list holds, as one a later release adds, ends unresolved.
+pack: config_pages_basic
+version: 0.0.2
+depends: [drupal_basic]
+
+# Detected when the site's configuration enables the module: core.extension lists it under
+# module, in the config folder where `periplus init` places it.
+detect:
+  any_of:
+    - path: "{config}/core.extension.yml"
+      contains: "\n  config_pages: "
+
+add_table_rows:
+  drupal_basic:
+    # config_pages has no *.api.php file. Each hook its code invokes by a written name,
+    # alterInfo('x') or alter('x') as x_alter, so an implementation reads as a known hook
+    # (drupal_basic's hook/hook_known.yaml).
+    hook_names:
+      config_pages_contexts_info_alter: config_pages_contexts_info_alter
+      config_pages_functions_alter: config_pages_functions_alter
+
+# Where the module begins (see the paragraph above pack:).
+boundary:
+  # Each service and alias config_pages's *.services.yml files declare, its submodules' too, outside tests.
+  config_pages_services:
+    type: drupal.service
+    ancestry: [extends_service]
+    names:
+      Drupal\config_pages\Hook\ConfigPagesHooks: ~
+      Drupal\config_pages\Hook\ConfigPagesTokensHooks: ~
+      config_pages.commands: ~
+      config_pages.config_pages_get_value: ~
+      config_pages.config_pages_set_value: ~
+      config_pages.loader: ~
+      config_pages.twig_extension: ~
+      plugin.manager.config_pages_context: ~
+  # The hooks of hook_names above.
+  config_pages_hooks:
+    type: drupal.hook
+    ancestry: [instance_of_hook]
+    names:
+      config_pages_contexts_info_alter: ~
+      config_pages_functions_alter: ~

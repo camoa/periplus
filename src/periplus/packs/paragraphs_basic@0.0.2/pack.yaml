@@ -1,0 +1,77 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# The Paragraphs contributed module: each paragraph type, from its config file, as the bundle
+# paragraph.<id> with its label, a configured_by edge to that file and a bundle_of edge to the
+# entity type paragraph.
+# Paragraph and ParagraphsType join drupal_basic's table entity_classes, so drupal_basic's
+# entity_class_static_call gives a static load, loadMultiple or create call on either an inferred
+# uses_entity_type edge to its entity type. The variable paragraph and the theme hook paragraph
+# join drupal_basic's tables twig_entity_variables and template_entity_hooks, so paragraph.field_x
+# in any template, and content.field_x in paragraph--<bundle>.html.twig, read a paragraph field.
+#
+# Not mapped yet: a paragraph type's behavior plugins, icon and description give nothing. The entity
+# type paragraph is declared by the module's PHP, which is not mapped, so it stays referenced. A
+# field's allowed paragraph types give no edge.
+#
+# What paragraphs defines is listed here, read once from Paragraphs' branch 8.x-1.x at commit
+# f3319e4, after 8.x-1.23, never from its code when the map runs: core and contributed code are
+# boundaries. An edge from the project's code to a listed service or hook ends at a boundary node
+# with no location; a name of paragraphs' that no list holds, as one a later release adds, ends
+# unresolved.
+pack: paragraphs_basic
+version: 0.0.2
+depends: [drupal_basic]
+
+# Detected when the site's configuration enables the module: core.extension lists it under
+# module, in the config folder where `periplus init` places it.
+detect:
+  any_of:
+    - path: "{config}/core.extension.yml"
+      contains: "\n  paragraphs: "
+
+add_table_rows:
+  # The module's entity classes by fully qualified name, and the entity type id each declares,
+  # read by drupal_basic's entity_class_static_call.
+  drupal_basic:
+    entity_classes:
+      Drupal\paragraphs\Entity\Paragraph: paragraph
+      Drupal\paragraphs\Entity\ParagraphsType: paragraphs_type
+    # The variable paragraph.html.twig is given its paragraph in, and the theme hook its
+    # suggestions start with, read by drupal_basic's field/field_access.yaml.
+    twig_entity_variables:
+      paragraph: entity.paragraph
+    template_entity_hooks:
+      paragraph: entity.paragraph
+    # Each hook_NAME of paragraphs' *.api.php files, its submodules' too, outside tests, as NAME,
+    # and each hook its code invokes by a written name, alterInfo('x') or alter('x') as x_alter, so
+    # an implementation reads as a known hook (drupal_basic's hook/hook_known.yaml).
+    hook_names:
+      paragraphs_behavior_info_alter: paragraphs_behavior_info_alter
+      paragraphs_conversion_alter: paragraphs_conversion_alter
+      paragraphs_conversion_info_alter: paragraphs_conversion_info_alter
+      paragraphs_widget_actions_alter: paragraphs_widget_actions_alter
+
+# Where the module begins (see the paragraph above pack:).
+boundary:
+  # Each service and alias paragraphs' *.services.yml files declare, its submodules' too, outside tests.
+  paragraphs_services:
+    type: drupal.service
+    ancestry: [extends_service]
+    names:
+      Drupal\paragraphs\Hook\ParagraphsHooks: ~
+      Drupal\paragraphs\Hook\ParagraphsThemeHooks: ~
+      Drupal\paragraphs_demo\Hook\ParagraphsDemoHooks: ~
+      Drupal\paragraphs_library\Hook\ParagraphsLibraryHooks: ~
+      Drupal\paragraphs_type_permissions\Hook\ParagraphsTypePermissionsHooks: ~
+      paragraphs_type.uuid_lookup: ~
+      plugin.manager.paragraphs.behavior: ~
+      plugin.manager.paragraphs.conversion: ~
+  # The hooks of hook_names above.
+  paragraphs_hooks:
+    type: drupal.hook
+    ancestry: [instance_of_hook]
+    names:
+      paragraphs_behavior_info_alter: ~
+      paragraphs_conversion_alter: ~
+      paragraphs_conversion_info_alter: ~
+      paragraphs_widget_actions_alter: ~

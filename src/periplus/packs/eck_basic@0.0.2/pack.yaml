@@ -18,8 +18,13 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #
 # The path value eck_entity_type is declared on yaml_basic's type yml, so the bundle rules match
 # filetype yml; a type of another name that claims the ending yml is refused.
+#
+# What eck defines is listed here, read once from ECK's branch 2.x at commit cf217e3, after 2.2.0,
+# never from its code when the map runs: core and contributed code are boundaries. An edge from the
+# project's code to a listed service ends at a boundary node with no location; a name of eck's that
+# no list holds, as one a later release adds, ends unresolved.
 pack: eck_basic
-version: 0.0.1
+version: 0.0.2
 depends: [drupal_basic]
 
 # Detected when the site's configuration enables the module: core.extension lists it under
@@ -46,3 +51,16 @@ add_table_rows:
   drupal_basic:
     entity_classes:
       Drupal\eck\Entity\EckEntityType: eck_entity_type
+
+# Where the module begins (see the paragraph above pack:).
+boundary:
+  # Each service and alias eck's *.services.yml files declare, its submodules' too, outside tests.
+  eck_services:
+    type: drupal.service
+    ancestry: [extends_service]
+    names:
+      Drupal\eck\Hook\EckHooks: ~
+      access_check.eck_entity.add: ~
+      eck.admin_path.route_subscriber: ~
+      eck.entity.entity_update_service: ~
+      eck.entity_type.bundle.info: ~

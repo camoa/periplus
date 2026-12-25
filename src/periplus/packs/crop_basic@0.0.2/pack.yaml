@@ -1,0 +1,63 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# The Crop API contributed module: each crop type, from its config file, as the bundle crop.<id>
+# with its label, a configured_by edge to that file and a bundle_of edge to the entity type crop.
+#
+# Not mapped yet: a crop type's aspect ratio and size limits give nothing, and an image style's crop
+# effect gives no edge to the crop type it names. The entity type crop is declared by the module's
+# PHP, which is not mapped, so it stays referenced.
+#
+# What crop defines is listed here, read once from Crop API 8.x-2.7, never from its code when the
+# map runs: core and contributed code are boundaries. An edge from the project's code to a listed
+# service, hook or event ends at a boundary node with no location; a name of crop's that no list
+# holds, as one a later release adds, ends unresolved.
+pack: crop_basic
+version: 0.0.2
+depends: [drupal_basic]
+
+# Detected when the site's configuration enables the module: core.extension lists it under
+# module, in the config folder where `periplus init` places it.
+detect:
+  any_of:
+    - path: "{config}/core.extension.yml"
+      contains: "\n  crop: "
+
+add_table_rows:
+  drupal_basic:
+    # Each hook_NAME of crop's *.api.php files, its submodules' too, outside tests, as NAME, and
+    # each hook its code invokes by a written name, alterInfo('x') or alter('x') as x_alter, so an
+    # implementation reads as a known hook (drupal_basic's hook/hook_known.yaml).
+    hook_names:
+      crop_entity_provider_info_alter: crop_entity_provider_info_alter
+    # Each event name a constant of crop's *Events class holds, and that constant, so a listener
+    # tag's or a registration's text meets the event a subscriber names by the constant
+    # (drupal_basic's core_event_names).
+    core_event_names:
+      crop.automatic_crop: 'Drupal\crop\Events\Events::AUTOMATIC_CROP'
+      crop.automatic_crop_providers: 'Drupal\crop\Events\Events::AUTOMATIC_CROP_PROVIDERS'
+
+# Where the module begins (see the paragraph above pack:).
+boundary:
+  # Each service and alias crop's *.services.yml files declare, its submodules' too, outside tests.
+  crop_services:
+    type: drupal.service
+    ancestry: [extends_service]
+    names:
+      Drupal\crop\Hook\CropFileHooks: ~
+      Drupal\crop\Hook\CropFormHooks: ~
+      Drupal\crop\Hook\CropHelpHooks: ~
+      Drupal\crop\Hook\CropThemeHooks: ~
+      plugin.manager.crop.entity_provider: ~
+  # The hooks of hook_names above.
+  crop_hooks:
+    type: drupal.hook
+    ancestry: [instance_of_hook]
+    names:
+      crop_entity_provider_info_alter: ~
+  # The event constants of core_event_names above.
+  crop_events:
+    type: drupal.event
+    ancestry: [names_event]
+    names:
+      'Drupal\crop\Events\Events::AUTOMATIC_CROP': ~
+      'Drupal\crop\Events\Events::AUTOMATIC_CROP_PROVIDERS': ~

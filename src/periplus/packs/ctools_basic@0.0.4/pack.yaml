@@ -31,11 +31,10 @@ $schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
 #
 # What ctools defines is listed here, read once from ctools 4.1.1 and 4.1.2, never from its code
 # when the map runs: core and contributed code are boundaries. An edge from the project's code to a
-# listed service or event ends at a boundary node with no location; a name of ctools' that no list
-# holds, as one a later release adds, ends unresolved. ctools' hooks are not listed, so a function
-# named for one, with no docblock or Hook attribute that names it, reads as a hook by name only.
+# listed service, hook or event ends at a boundary node with no location; a name of ctools' that no
+# list holds, as one a later release adds, ends unresolved.
 pack: ctools_basic
-version: 0.0.3
+version: 0.0.4
 depends: [drupal_basic]
 
 # Detected when the project requires the module, or the site's configuration enables it.
@@ -77,7 +76,7 @@ boundary:
       ctools.wizard.form: ~
       ctools.wizard_enhancer: ~
       plugin.manager.ctools.relationship: ~
-  # The event constants of core_event_names above.
+  # The event constants of core_event_names below.
   ctools_events:
     type: drupal.event
     ancestry: [names_event]
@@ -85,6 +84,13 @@ boundary:
       'Drupal\ctools\Event\BlockVariantEvents::ADD_BLOCK': ~
       'Drupal\ctools\Event\BlockVariantEvents::DELETE_BLOCK': ~
       'Drupal\ctools\Event\BlockVariantEvents::UPDATE_BLOCK': ~
+      'Drupal\ctools\Wizard\FormWizardInterface::LOAD_VALUES': ~
+  # The hook of hook_names below.
+  ctools_hooks:
+    type: drupal.hook
+    ancestry: [instance_of_hook]
+    names:
+      ctools_relationship_info_alter: ~
 
 # ctools' annotation plugin type, by its short name, and the folder below a module's src its
 # manager discovers: a @Relationship plugin there is of ctools' Relationship type, also in a map
@@ -95,10 +101,17 @@ add_table_rows:
       Relationship: 'Drupal\ctools\Annotation\Relationship'
     core_annotation_namespaces:
       Relationship: 'Plugin\Relationship'
+    # ctools has no *.api.php file. The one hook its code invokes by a written name,
+    # alterInfo('ctools_relationship_info') in its relationship plugin manager, so an implementation
+    # reads as a known hook (drupal_basic's hook/hook_known.yaml).
+    hook_names:
+      ctools_relationship_info_alter: ctools_relationship_info_alter
     # Each event name a constant of ctools', or a submodule's, *Events class holds, or an event
-    # class's EVENT_NAME, and that constant, so a listener tag's or a registration's text meets the
-    # event a subscriber names by the constant (drupal_basic's core_event_names).
+    # class's EVENT_NAME, and that constant, and the name its wizards dispatch by
+    # FormWizardInterface::LOAD_VALUES, so a listener tag's or a registration's text meets the event
+    # a subscriber names by the constant (drupal_basic's core_event_names).
     core_event_names:
       block.add: 'Drupal\ctools\Event\BlockVariantEvents::ADD_BLOCK'
       block.delete: 'Drupal\ctools\Event\BlockVariantEvents::DELETE_BLOCK'
       block.update: 'Drupal\ctools\Event\BlockVariantEvents::UPDATE_BLOCK'
+      wizard.load: 'Drupal\ctools\Wizard\FormWizardInterface::LOAD_VALUES'

@@ -56,8 +56,9 @@ Pin one of these beside `drupal_basic` when the site uses the contributed module
 `advancedqueue_basic`, `ai_basic`, `config_pages_basic`, `crop_basic`, `ctools_basic`,
 `drush_basic`, `eca_basic`, `eck_basic`, `migrate_plus_basic`, `paragraphs_basic`,
 `profile_basic`, `salesforce_basic`, `salesforce_eca_basic`, `twig_tweak_basic`,
-`webform_basic`. A service, hook or event of a module that no pinned rutter lists ends
-unresolved.
+`webform_basic`. Each lists the services, hooks and event names its module defines, so the
+project's code reaches them as boundary nodes. A service, hook or event of a module that no
+pinned rutter lists ends unresolved.
 
 ## Other frameworks
 

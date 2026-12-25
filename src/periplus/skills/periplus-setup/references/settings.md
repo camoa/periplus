@@ -10,7 +10,7 @@ folder, such as `~/.config/periplus/settings.yml`, is read too; `periplus status
 | Key | Set it when | Example |
 |---|---|---|
 | `periplus_version` | Always; `init` writes it. | `periplus_version: 0` |
-| `packs` | Always: the rutters this project loads, each as `name@version`, or as `name@latest` to load the highest version in the first folder of the search path that holds the rutter: the project's `.periplus/packs`, then the user configuration folder, then the bundled rutters, then `pack_paths`. Prefer exact pins when several people map the project, since `latest` loads what each person has installed; `periplus fresh` names a rutter whose version differs from the map. A rutter's dependencies load with it, so pin only the one you want. | `packs: [drupal_next@0.1.2]` |
+| `packs` | Always: the rutters this project loads, each as `name@version`, or as `name@latest` to load the highest version in the first folder of the search path that holds the rutter: the project's `.periplus/packs`, then the user configuration folder, then the bundled rutters, then `pack_paths`. Prefer exact pins when several people map the project, since `latest` loads what each person has installed; `periplus fresh` names a rutter whose version differs from the map. A rutter's dependencies load with it, so pin only the one you want. | `packs: [drupal_next@0.1.3]` |
 | `folders` | The code is not where a rutter's default says. `init` writes the folders it found elsewhere. | `folders: {custom_module: modules/custom}` |
 | `values` | A rutter needs text it cannot find, such as Go's `go_module` or `typescript_alias_root`. The map stops at exit 26 and names the value. | `values: {typescript_alias_root: frontend/src}` |
 | `exclude` | Files are not the project's code: generated output, vendored copies, build folders. | `exclude: ['web/sites/*/files/**']` |
@@ -73,7 +73,7 @@ prints, among other parts:
 ```
 Effective settings:
   periplus_version       0  [project /path/to/project/.periplus/settings.yml]
-  packs                  drupal_next@0.1.2  [project /path/to/project/.periplus/settings.yml]
+  packs                  drupal_next@0.1.3  [project /path/to/project/.periplus/settings.yml]
   pack_paths             not declared
   folders                none declared
   extensions             none declared

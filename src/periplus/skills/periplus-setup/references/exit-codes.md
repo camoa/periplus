@@ -41,10 +41,10 @@ with a pin of a version that is not installed ends:
 
 ```
 Problems:
-  5 no pack directory is named 'drupal_next@0.1.1' on the pack search path
+  5 no pack directory is named 'drupal_next@0.1.2' on the pack search path
 ```
 
-and `periplus update` then prints `drupal_next: 0.1.1 -> 0.1.2`. A `name@latest` pin of a rutter
+and `periplus update` then prints `drupal_next: 0.1.2 -> 0.1.3`. A `name@latest` pin of a rutter
 that is not installed ends:
 
 ```
