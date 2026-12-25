@@ -425,11 +425,23 @@ class GapReport:
             pack = next((p for p in names if p == g or p.startswith(g + "_")), "none")
             print(f"{g}  {len(leaning[g])}  rutter: {pack}")
 
+    def print_unresolved(self) -> None:
+        """Print the unresolved nodes by type, then by the lead of the name: who would own them."""
+        groups: dict[tuple[str, str], int] = {}
+        for n in self.gaps:
+            if n["state"] == "unresolved":
+                nm = name(n["id"])
+                lead = module_of(nm) or re.split(r"[._\\]", nm, maxsplit=1)[0]
+                groups[n["type"], lead] = groups.get((n["type"], lead), 0) + 1
+        for (t, lead), count in sorted(groups.items(), key=lambda g: (g[0][0], -g[1], g[0][1])):
+            print(f"unresolved  {t}  {lead}  {count}")
+
     def print_detail(self) -> None:
         print("Detail gaps")
         self.print_rule_groups()
         self.print_type_tree()
         self.print_leaning()
+        self.print_unresolved()
 
     def print_site_faults(self) -> None:
         print("Site faults")

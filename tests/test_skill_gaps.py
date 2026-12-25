@@ -250,6 +250,33 @@ def test_detail_gaps_rank_referenced_modules_by_distinct_leaning_nodes_and_pack_
     ], modules
 
 
+def test_detail_gaps_group_unresolved_nodes_by_type_then_the_lead_of_the_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    names = {
+        "drupal.service": ("shop.mailer", "shop.loader", "pay.gate"),
+        "drupal.hook": ("shop_item_alter", "pay_done", "pay_failed", "cron"),
+        "drupal.event": ("Drupal\\pay\\Event\\Paid", "Acme\\Bus\\Sent"),
+    }
+    nodes = [
+        _node(f"{t}::{n}", t, "unresolved", "ref", "drupal", None)
+        for t, found in names.items()
+        for n in found
+    ]
+    nodes.append(_node("drupal.service::shop.known", "drupal.service", "referenced", file=None))
+    out = _run_gap_read(_write_map(tmp_path / "map.json", nodes), capsys)
+    lines = [_fields(x) for x in _section(out, "Detail gaps") if x.startswith("unresolved  ")]
+    assert lines == [
+        ["unresolved", "drupal.event", "Acme", "1"],
+        ["unresolved", "drupal.event", "pay", "1"],
+        ["unresolved", "drupal.hook", "pay", "2"],
+        ["unresolved", "drupal.hook", "cron", "1"],
+        ["unresolved", "drupal.hook", "shop", "1"],
+        ["unresolved", "drupal.service", "shop", "2"],
+        ["unresolved", "drupal.service", "pay", "1"],
+    ], lines
+
+
 @pytest.mark.criterion(id="c3")
 def test_site_faults_print_apart_with_file_and_line_and_never_as_rule_gaps_c3(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

@@ -28,7 +28,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ruamel.yaml import YAML
@@ -238,7 +238,13 @@ def check_own(
             )
         ]
         checked.append(Checked(kept.pin, tuple(problems)))
-    return replace(report, checked=tuple(checked))
+    return UpdateReport(
+        changed=report.changed,
+        kept=report.kept,
+        problems=report.problems,
+        duplicate_roots=report.duplicate_roots,
+        checked=tuple(checked),
+    )
 
 
 def _newer(change: Change) -> bool:

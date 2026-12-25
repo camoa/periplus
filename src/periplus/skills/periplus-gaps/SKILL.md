@@ -108,6 +108,17 @@ nodes, a `first-party <n>  outside <n>` line splits its nodes as the Resolution 
   mapped nodes that lean on it, and names the first pack in the map file's `packs` list that covers it, or `none`. Highest first:
   a module with a large count and no rutter is the next rutter to write. `periplus status` lists
   the packs on disk.
+- An unresolved line, `unresolved  <type>  <lead>  <count>`, groups the unresolved nodes by type,
+  then by the lead of the name: the module in `Drupal\<module>\...`, else the text before the
+  first `.`, `_` or `\`. The lead is a guess at the owner, as `shop` for `shop.mailer`; a lead
+  with many names and no rutter is the next rutter to write. Within a type, highest first:
+
+```
+unresolved  drupal.hook  pay  2
+unresolved  drupal.hook  cron  1
+unresolved  drupal.service  shop  2
+```
+
 - For other stacks the program prints no module line. Group the referenced and unresolved ids by
   the import path before the type name. A third-party path with many names and no bundled
   rutter, such as `xorm.io/xorm` in Go, is the next rutter to write:

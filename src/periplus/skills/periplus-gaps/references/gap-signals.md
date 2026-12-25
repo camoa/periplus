@@ -137,7 +137,9 @@ the constant the code names.
   it, often from a newer module release: an upstream issue for that rutter.
 - A contributed module with no rutter defines it: a missing rutter. Group the unresolved names by
   the module that defines them; the module with the most is the next add-on rutter to write. It
-  lists the module's names, read once from its source, as the rutter skill shows.
+  lists the module's names, read once from its source, as the rutter skill shows. The gap-read
+  program prints a first grouping under Detail gaps, as `unresolved  drupal.service  shop  2`:
+  the type, then the name up to its first `.`, `_` or `\`, which is often the module.
 - The project's own mapped code defines it: a rule bug. The rule that should find the definer
   misses its shape, or the rule that names it misreads the id; check `near_misses`.
 
