@@ -2148,6 +2148,7 @@ tables:
     layout_alter: Layout
     icon_extractor_info_alter: IconExtractor
     data_type_info_alter: DataType
+    design_token_value_info_alter: DesignTokenValue
     ckeditor5_plugin_info_alter: CKEditor5Plugin
     editor_info_alter: Editor
     filter_info_alter: Filter

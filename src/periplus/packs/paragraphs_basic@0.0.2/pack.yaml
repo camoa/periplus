@@ -53,7 +53,8 @@ add_table_rows:
 
 # Where the module begins (see the paragraph above pack:).
 boundary:
-  # Each service and alias paragraphs' *.services.yml files declare, its submodules' too, outside tests.
+  # Each service and alias paragraphs' *.services.yml files declare, its submodules' too, outside tests,
+  # and the two its service provider registers in code.
   paragraphs_services:
     type: drupal.service
     ancestry: [extends_service]
@@ -63,9 +64,11 @@ boundary:
       Drupal\paragraphs_demo\Hook\ParagraphsDemoHooks: ~
       Drupal\paragraphs_library\Hook\ParagraphsLibraryHooks: ~
       Drupal\paragraphs_type_permissions\Hook\ParagraphsTypePermissionsHooks: ~
+      paragraphs.migration_plugins_alterer: ~
       paragraphs_type.uuid_lookup: ~
       plugin.manager.paragraphs.behavior: ~
       plugin.manager.paragraphs.conversion: ~
+      replicate.event_subscriber.paragraphs: ~
   # The hooks of hook_names above.
   paragraphs_hooks:
     type: drupal.hook
