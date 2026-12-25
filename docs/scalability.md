@@ -3,8 +3,9 @@
 This page says how long Periplus takes and how much memory it uses as a project grows, from one
 set of runs. Use it to judge what to expect on your project, and what to do when the map is large.
 
-The numbers come from one Linux machine and from generated code. They show how the cost grows.
-They are not a promise for your code or your machine.
+The numbers come from one Linux machine, from generated code and from Periplus 0.10.3. That
+version wrote the map as one indented file. They show how the cost grows. They are not a promise
+for your code, your machine or the version you run.
 
 ## In short
 
@@ -24,13 +25,17 @@ They are not a promise for your code or your machine.
   inheritance, interfaces and calls between classes. About one class in 200 is a hub that many
   classes call.
 - **Rutter:** `php_basic` only.
-- **Periplus:** the code released as 0.10.3, measured shortly before the release.
+- **Periplus:** the code released as 0.10.3, measured shortly before the release. Every number
+  on this page is from that version, which wrote the map as one file with two-space indentation.
+  Periplus 0.16.0 writes one node or edge per line with no indentation, and writes a map with two
+  or more units as a cover and one file per unit. The runs were not repeated on 0.16.0, so its
+  file sizes and read times are not on this page.
 - **Timing:** each command ran alone. The two smaller sizes ran three times, and the tables give
   the middle run. The largest size ran once.
 
 ## The three sizes
 
-| PHP files | Lines | Things | Links | Map file |
+| PHP files | Lines | Things | Links | Map file (0.10.3, one indented file) |
 |---|---|---|---|---|
 | 127 | 22,229 | 10,303 | 21,623 | 19.2 MB |
 | 1,270 | 226,698 | 104,036 | 218,475 | 193.6 MB |
@@ -81,7 +86,8 @@ and 7 GiB at the largest, for every command.
 | `count -` with 1,000 ids | 0.32 s | 3.5 s | 33.2 s |
 | `diff OLD NEW` | 0.81 s | 8.4 s | not run |
 
-Each command reads the whole map file when it starts. Periplus keeps no server and no index
+Each command reads the whole map when it starts, in 0.16.0 too: a cover is read with every
+file of its units. Periplus keeps no server and no index
 between commands, so that cost is paid each time. At the largest size, `count` of 1,000 ids took
 33 seconds, and that command does very little work of its own.
 

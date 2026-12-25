@@ -78,8 +78,8 @@ Two more commands check the map itself: `periplus check-map` checks it against t
 and `periplus fresh` says whether it still matches the code. See
 [Checking the map](#checking-the-map).
 
-Six commands write a file: `stamp` writes the descriptions file; `extract` writes a map file;
-`slice`, `join`, `common` and `minus` write one only with `--out`. No other command writes.
+Seven commands write a file: `stamp` writes the descriptions file; `extract` writes a map file;
+`slice`, `join`, `common`, `minus` and `single` write one only with `--out`. No other command writes.
 
 ## What every command shares
 
@@ -1192,11 +1192,11 @@ lists every code, the setup and build ones too.
 |---|---|
 | 0 | The report printed. An empty result is still 0. |
 | 2 | A bad option, such as `--depth 0` outside `slice`, `--raw` with `--touch` or with several `ID`s, `--ids` with `--format json`, `-` that reads no id, `slice` with no start, `slice --direction out` or `in`, `slice --ids` with `--out`, `slice --from` with `WORDS`, `depth --ids` without `--entrances`, `at` with no line number of 1 or more, `diff --change` without `--ids`, or `diff --by-rule` with `--ids`. `join`, `common` or `minus` with one map, or `join`, `common`, `minus` or `diff` with maps of different versions. A walk on a map with no cause list from several `ID`s. |
-| 17 | The map file that `slice --out`, `extract`, `join`, `common` or `minus` would write does not pass the map schema, because a map it was made from does not. Nothing is written. Run `periplus check-map` on that map. |
+| 17 | The map file that `slice --out`, `extract`, `join`, `common`, `minus` or `single --out` would write does not pass the map schema, because a map it was made from does not. Nothing is written. Run `periplus check-map` on that map. |
 | 20 | `fresh` meets a file or folder in the project that cannot be read, as `map` does. Fix the file's permissions. |
-| 27 | `slice --out` or `extract --out` names the map being read, `--out` of `join`, `common` or `minus` names one of its inputs, or the file cannot be written even after its missing folders are created; or `stamp` cannot write the descriptions file. |
+| 27 | `slice --out`, `extract --out` or `single --out` names the map being read, `--out` of `join`, `common` or `minus` names one of its inputs, any `--out` names a path under `.periplus/map/`, or the file cannot be written even after its missing folders are created; or `stamp` cannot write the descriptions file. |
 | 29 | No map to read: no project above the working directory, a missing file at the path, or an unreadable file. Run `periplus map`, or fix the file's permissions. |
-| 30 | The file is not a map: not JSON, missing the outline (`periplus_map_version`, `nodes`, `edges`), or damaged below the outline, a node or edge row malformed. Also a descriptions file a command reads that is not YAML or does not match the descriptions schema, or one `stamp` cannot change without changing other text. |
+| 30 | The file is not a map: not JSON, missing the outline (`periplus_map_version`, `nodes`, `edges`), or damaged below the outline, a node or edge row malformed. Also a cover that lists a sheet that cannot be read or does not match its digest; run `periplus map`. Also a descriptions file a command reads that is not YAML or does not match the descriptions schema, or one `stamp` cannot change without changing other text. |
 | 31 | An id names no node in the map, or a short name fits more than one node; or `slice --out` has no start, as when its words match nothing. |
 | 32 | `slice --out` holds more things than `--limit` allows. |
 | 34 | `fresh` found the map stale, or could not tell: no inputs record beside the map, a record of another map, or a map built with another settings file. Run `periplus map`, or give `fresh` that `--settings PATH`. |

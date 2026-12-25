@@ -58,9 +58,9 @@ on the slice's ids shows how much there is.
 Without `--out`, the set commands count the result; `--ids` lists its ids.
 
 ```
-$ periplus common routes.map.json orders.map.json
+$ periplus common .periplus/routes.map.json .periplus/orders.map.json
 periplus common
-inputs: orders.map.json (5 things, 5 edges), routes.map.json (14 things, 24 edges)
+inputs: .periplus/orders.map.json (5 things, 5 edges), .periplus/routes.map.json (14 things, 24 edges)
 result: 5 things, 5 edges
 by type: php.method 2, drupal.route 1, drupal.service 1, php.class 1
 by state: mapped 5
@@ -74,7 +74,8 @@ map it reads.
 
 Save every map file under `.periplus/`, beside `map.json`. `periplus fresh` reads no file there.
 Never save one in `.periplus/map/`: that folder belongs to Periplus, and an `--out` there exits 27.
-A map file saved elsewhere in the project counts as a file added:
+A map file saved elsewhere in the project counts as a file added when a rule's file pattern
+matches it, as in this project, whose TypeScript rutter reads `*.json`:
 
 ```
 $ periplus slice ItemsController --out items.map.json

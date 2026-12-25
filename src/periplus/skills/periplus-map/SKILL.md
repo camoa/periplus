@@ -156,8 +156,9 @@ Defaults that bound a result:
   code and name the files it lists; rebuild only when asked.
 - Set work always goes through a slice. Ask the user whether a saved slice for it exists, and
   read it with `--map FILE`. If none does, make one with `periplus slice --out FILE`. Save it
-  under `.periplus/` and tell the user where; `periplus fresh` counts a map file saved elsewhere
-  in the project as a file added, and exits 34.
+  under `.periplus/` and tell the user where; `periplus fresh` reads no file there. Saved
+  elsewhere in the project, a map file that a rule's file pattern matches, such as one for
+  `*.json`, counts as a file added, and `periplus fresh` exits 34.
 - Before you say a set is complete: it is saved as a slice; it was walked from its entrances
   until what the walk reached was no longer about the topic; and its rim was read, with a
   stated reason for each thing left out.

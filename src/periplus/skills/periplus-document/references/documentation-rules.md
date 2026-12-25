@@ -332,7 +332,7 @@ This file shows what one rule per way of writing buys. `docs/reports.md` writes
 mark. Adding this file, and changing no other, gives one edge and removes nothing:
 
 ```console
-$ periplus diff map-new-way-before.json map-new-way-after.json
+$ periplus diff .periplus/map-new-way-before.json .periplus/map-new-way-after.json
 ...
 things: 0 added, 0 removed, 0 changed
 edges: 1 added, 0 removed, 0 changed

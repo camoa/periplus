@@ -62,7 +62,7 @@ gives the shape with a complete example.
    map first, and agree only the patterns it does not mark. Take the names from the user, the framework's change records,
    or a linter's report the user gives you. They are input for rules: do not run the linter in
    their place. With no list from the user, list the outside names the code uses with
-   `periplus find <Vendor> --state unresolved --state referenced --no-edges --limit 0`, and check
+   `periplus find <Vendor> --state boundary --state unresolved --state referenced --no-edges --limit 0`, and check
    them against `vendor/<package>/UPGRADE-*.md`, its CHANGELOG or the framework's upgrade notes.
    When neither the notes nor `vendor/` is present, tell the user the names come from memory.
    Sort each pattern into a mark, with the removal version where one exists. For each, find one
@@ -104,9 +104,9 @@ periplus affected PATTERN --depth 1 --ids | periplus files -
    fix pays. Where a bad practice is a security matter, ask a person to check the code before
    you report a fault. For each group, say what changes together, in what order, and what to test. Read the code at each
    line before you propose a change.
-7. **Map again after the fix.** Before the change, save the map as one file outside the project:
-   `periplus single --out /tmp/periplus/<project-folder>/before.json`. After the change, run
-   `periplus map`, then `periplus diff /tmp/periplus/<project-folder>/before.json .periplus/map.json`. The edge to the pattern is gone where the code
+7. **Map again after the fix.** Before the change, save the map as one file:
+   `periplus single --out .periplus/before.json`. After the change, run
+   `periplus map`, then `periplus diff .periplus/before.json .periplus/map.json`. The edge to the pattern is gone where the code
    changed. Read every other edge the diff removes: a fix can break a link, or hide one.
 
 ## Find the shape for your stack

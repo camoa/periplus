@@ -87,9 +87,9 @@ Read the map report's passes too: the missing-name rule must fire in a later pas
 
 ## 6. Use it when the code changes
 
-Before you map again, save the old map as one file outside the project:
-`periplus single --out /tmp/periplus/<project-folder>/before.json`. After `periplus map`,
-`periplus diff /tmp/periplus/<project-folder>/before.json .periplus/map.json` lists each lost
+Before you map again, save the old map as one file:
+`periplus single --out .periplus/before.json`. After `periplus map`,
+`periplus diff .periplus/before.json .periplus/map.json` lists each lost
 link from a page beside the missing-name mark that took its place, so the change names the
 sections to rewrite. A page or a section can take a description, and `periplus stale` lists it
 when its text changes. A renamed heading shows as gone, or as unreadable while a link still names

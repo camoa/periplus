@@ -11,10 +11,10 @@ the committed map of the other commit as one file: in a `git worktree` of that c
 `diff` compares things and edges by id, and lists each change.
 
 ```
-$ periplus diff .periplus/map.json after.json
+$ periplus diff .periplus/map.json .periplus/after.json
 periplus diff
 old: .periplus/map.json (43 things, 66 edges)
-new: after.json (46 things, 71 edges)
+new: .periplus/after.json (46 things, 71 edges)
 header: same
 things: 3 added, 0 removed, 3 changed
   added by type: php.call_site 1, php.method 1, php.parameter 1
@@ -37,7 +37,7 @@ moved down a few lines. `--limit N` sets the rows of each list; `--limit 0` show
   maps differ in their rutters, not in the code: it shows what each rule added or lost.
 
 ```
-$ periplus diff .periplus/map.json after.json --ids --change added
+$ periplus diff .periplus/map.json .periplus/after.json --ids --change added
 php.call_site::Drupal\shop\Service\InvoiceMailer::send::$this->log
 php.method::Drupal\shop\Service\InvoiceMailer::log
 php.parameter::Drupal\shop\Service\InvoiceMailer::log::$order
@@ -53,7 +53,7 @@ map: a drawing of hundreds of things cannot be read. `--format mermaid` prints a
 flowchart, `dot` a Graphviz graph, `graphml` a GraphML file. Warnings go to standard error.
 
 ```
-$ periplus export --format mermaid --map orders.map.json
+$ periplus export --format mermaid --map .periplus/orders.map.json
 flowchart LR
   n0["drupal.route::shop.orders (drupal.route)"]
   n1["drupal.service::shop.order_repository (drupal.service)"]
@@ -79,5 +79,5 @@ prints as it is. An `--out` under `.periplus/map/` exits 27.
 
 ```
 $ periplus single --out .periplus/whole.json
-wrote .periplus/whole.json
+wrote /path/to/project/.periplus/whole.json
 ```
