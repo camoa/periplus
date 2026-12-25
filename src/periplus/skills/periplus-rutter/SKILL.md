@@ -190,14 +190,14 @@ them up; with no such rutter below both, `periplus map` stops with exit 18. A wo
 Report what a rule added as numbers read from two maps, never as a number predicted from the rows
 the rule would match: a correct edge may already sit beside each false one.
 
-1. Before the batch, save the map outside the project as one file:
-   `periplus single --out /tmp/periplus/<project-folder>/before.json`. Say the path.
+1. Before the batch, save the map as one file under `.periplus/`:
+   `periplus single --out .periplus/before.json`. Say the path.
    `periplus map` overwrites the map. Never copy `.periplus/map.json` or `.periplus/map/` by hand.
 2. Write the batch's rules, running `periplus validate <pack>` after each, then `periplus map` once.
-3. Run `python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py /tmp/periplus/<project-folder>/before.json .periplus/map.json [<pack>/<rule>]`.
+3. Run `python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py .periplus/before.json .periplus/map.json [<pack>/<rule>]`.
    It prints each changed count by state, type and kind, the nodes and edges added, and with a
    rule the nodes and edges whose provenance names it.
-4. `periplus diff /tmp/periplus/<project-folder>/before.json .periplus/map.json --by-rule --limit 0`
+4. `periplus diff .periplus/before.json .periplus/map.json --by-rule --limit 0`
    lists, under each `<pack>/<rule>`, what it added, removed or changed.
 
 ## Offer the next rule

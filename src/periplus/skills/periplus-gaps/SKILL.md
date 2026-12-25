@@ -119,7 +119,8 @@ unresolved  drupal.hook  cron  1
 unresolved  drupal.service  shop  2
 ```
 
-- For other stacks the program prints no module line. Group the referenced and unresolved ids by
+- For other stacks the program prints no `rutter:` module line; the `unresolved` line still
+  prints. Also group the referenced and unresolved ids by
   the import path before the type name. A third-party path with many names and no bundled
   rutter, such as `xorm.io/xorm` in Go, is the next rutter to write:
 
