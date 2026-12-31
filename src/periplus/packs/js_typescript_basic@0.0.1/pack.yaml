@@ -1,0 +1,34 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# JavaScript that calls TypeScript, for a project that maps both. A call in a .js script of a name
+# imported from a .ts, .tsx, .mts or .cts file, import {pick} from './dom.ts' or './dom', then
+# pick() or dom.pick(), ends at the function or the const the TypeScript module declares or passes
+# on by its exports, up to two modules on. A name the module does not export as a function ends
+# unresolved under the module, typescript.callable::src/dom:gone. With this rutter pinned, js_basic
+# leaves out the unresolved end it gives the same call under the path of the import.
+# An import in a TypeScript module of a .js file is an imports_script edge to it, and the module
+# node typescript would name by that path is left out. An import in a script of a TypeScript module
+# is a script_imports_module edge.
+#
+# Not mapped yet:
+# - A TypeScript module that calls a function of a .js script: typescript ends it unresolved under
+#   the script's path.
+# - A class of a TypeScript module used in a script, new Store(): js_basic reads no import for it.
+# It names no sign to detect: only a project that pins both js_basic and typescript needs it.
+pack: js_typescript_basic
+version: 0.0.1
+depends: [js_basic, typescript]
+
+# A name a script imports from a package a package.json of the project lists, which typescript reads,
+# is outside, as the same import in a TypeScript module is.
+boundary:
+  npm_packages:
+    type: typescript.package
+    ancestry: [uses_package]
+    members:
+    - {type: js.function, separator: ':'}
+    - {type: js.function, separator: /}
+    - {type: js.class, separator: ':'}
+    - {type: js.class, separator: /}
+    names: {}
+    names_from: [typescript.dependency_name]

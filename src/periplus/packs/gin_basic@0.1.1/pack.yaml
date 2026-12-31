@@ -1,0 +1,414 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# What it maps, and what it does not map yet. Each gin. and http. name below is read through the
+# file's imports, an alias included: gin.New() in a file that binds gin to another package makes no
+# engine, and g.New() after g "github.com/gin-gonic/gin" does.
+# The Gin pack maps, beside go_basic's packages, functions, methods, types and calls, the HTTP
+# servers a Go module builds with Gin (github.com/gin-gonic/gin):
+# - each engine, gin.New() or gin.Default(), named by the function that makes it (rules/engines.yaml);
+# - each group, x.Group("prefix", handlers...), named <engine or group>|<prefix> (rules/groups.yaml);
+# - each route whose path is one text literal: x.GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD,
+#   QUERY, Any, Handle with a text or net/http method constant, Match, the four Static forms, and
+#   NoRoute and NoMethod, named <engine or group>|<METHOD> <path>, with gin_method and gin_path
+#   (rules/routes.yaml);
+# - the engine or group each route, group and Use call is made on, through a local variable in
+#   the same function, or a parameter typed *gin.RouterGroup, *gin.Engine, gin.IRouter or
+#   gin.IRoutes and the engines and groups handed to that function, inline as
+#   F(v1.Group("/users")) or as a variable or such a parameter, F(r) (rules/receivers.yaml), or a
+#   chain on a Group call, r.Group("/a").Use(m).POST(...) (rules/chains.yaml); a call on such a
+#   parameter that no mapped caller hands an engine or a group is marked gin.runtime_router,
+#   decided at run time;
+# - each route's full path and each group's full prefix from the engine down, through up to three
+#   groups, joined as Gin joins them (rules/paths.yaml);
+# - each route's handler, the last of its chain, and the middleware before it, and each group's
+#   middleware: a function of the package by name, pkg.F of a mapped package, gin.F, a call of
+#   one of these, joined to the function it calls, or a function literal (rules/handlers.yaml);
+#   pkg.F through the import pkg names, under an alias too, mapped or unresolved, as
+#   github.com/gin-contrib/cors.New (rules/imports.yaml); and a method value x.M, or a call
+#   x.M(...), on a parameter or a local whose type go_basic finds, joined to the method M as
+#   gin_handled_by_method, gin_middleware_method and gin_uses_method (rules/method_values.yaml);
+#   a method value on the receiver of the method around the call, s.List, to that method, a struct
+#   field, s.handler, to the type the field is declared with, and s.users.List to that type's
+#   method (rules/field_handlers.yaml);
+#   a name a parameter or a local holds, to a go.func_value, an unknown boundary, or to the
+#   function literal the local is assigned, and a package-level variable, to that variable;
+# - the middleware each Use() adds to an engine or a group (rules/middleware.yaml);
+# - HTML templates below any templates folder, by path and {{define}}, the templates c.HTML
+#   renders, and the patterns LoadHTMLGlob, LoadHTMLFiles and LoadHTMLFS load on an engine
+#   (rules/templates.yaml), and the functions a template calls, to the function a FuncMap literal
+#   gives under that name (rules/template_functions.yaml);
+# - the gin.Context method each handler, a function literal handler or middleware included,
+#   writes its response with, as Context.JSON (rules/responses.yaml);
+# - the struct a bind call such as c.ShouldBindJSON(&x) binds into (rules/binding.yaml).
+# Gin's own functions, types and the methods of Context, Engine and RouterGroup are the boundary:
+# a call, a handler, a middleware, a field type or a response that ends on one ends at a boundary
+# node of that name.
+# Not mapped yet:
+# - A name a template calls that is set by a key, m["md5"] = Md5, or by another package's FuncMap
+#   ends unresolved. A method value or a call given as a FuncMap's value is not followed.
+# - A route, group or Use call on an engine or group held in a struct field, s.router.GET(...),
+#   in a package-level variable, or returned by a function, is mapped, but not joined to its
+#   engine or group, so it has no gin_route_on edge and no full path. So is a chained call on any
+#   call but Group, gin.Default().GET(...), and a group chained on a group,
+#   r.Group("/a").Group("/b"), which makes no group. A name one function gives
+#   two of them, as g in two blocks, joins neither.
+# - A group or engine handed to a method, s.register(r), or to a function value, is not followed;
+#   nor is one handed on through a struct. Two groups handed to one register function give its
+#   routes one full path per group.
+# - gin_uses says that an engine or a group adds the middleware, not to which of its routes: Gin
+#   applies a Use() only to the routes and groups registered after it.
+# - A handler written as a method value on a value whose type go_basic does not find gives no
+#   handler edge; nor does a call nested in another call. go_basic's go_calls still reaches the
+#   call.
+# - A handler held in a parameter or a local variable, h := ..., is a go.func_value, an unknown
+#   boundary; only a function literal a local is assigned is followed.
+# - A path or a prefix that is not one text literal, as a constant or a string built at run time,
+#   makes no route or no group.
+# - A route or group gets no full path when a part below the engine is neither empty nor starts
+#   with /, as "current/user" on Group(""), when a prefix that ends in / is followed only by empty
+#   parts, or when a part holds //, /./ or /../.
+# - Match's list of methods and a static route's folder or file are not read.
+# - c.HTML, a response and a bind call are read only on a parameter typed *gin.Context, of the
+#   function, method or function literal around the call. A function literal that takes a
+#   *gin.Context is the function those calls are written in, not the function around it; so a
+#   route, group, engine or Use call written inside such a literal is mapped, but not joined to its
+#   engine or group, nor to the function that registers it. A template named by a variable, or
+#   set with SetHTMLTemplate, is not read. LoadHTMLGlob's pattern is a node of its own; which
+#   files it reaches is not read. A templates folder by another name needs the folder
+#   gin_templates set in the project settings.
+# - A bind into a parameter, a field, a receiver or new(T) gives no gin_binds edge.
+# - Context reads, as c.Param, c.Query, c.Get and c.Set, and their keys are not mapped; each is a
+#   go_calls edge to Gin's boundary method, as Context.Param.
+# - A call of a method an Engine gets from the RouterGroup it embeds, r.Group(...) on a
+#   *gin.Engine, ends at a boundary node named by the type it is called on, Engine.Group.
+# - A gin.runtime_router mark is a node of its own at the call's line: no edge joins the route,
+#   group or Use call made on the parameter to it, so a walk from the route does not reach it.
+# - A route has no edge to the middleware of the groups above it. Use() and Group(prefix, mw...)
+#   join middleware to the group, and gin_route_on and gin_group_on have cause to, so no walk from
+#   a route reaches the middleware its groups add.
+# Every node type starts with gin. and every edge kind with gin_, the folder is gin_templates and
+# the path value gin_template_file, so the names clash with no other bundled rutter's.
+pack: gin_basic
+version: 0.1.1
+depends: [go_basic]
+
+# Detected by a go.mod at the project folder that requires Gin.
+detect:
+  any_of:
+    - path: go.mod
+      contains: "github.com/gin-gonic/gin"
+
+folders:
+  # Every templates folder at any depth, read with all below it.
+  gin_templates: ./**/templates/**
+
+files:
+  types:
+    # An HTML template: its file name, the name html/template gives a parsed file, and its path. Named
+    # wp_html, the name the other rutters give .html read as text, since two types of different
+    # names may not claim one ending.
+    wp_html:
+      endings: [html]
+      reader: text
+      path_values: &template_name
+        gin_template_name:
+          pattern: '^(?:.*/)?(?<name>[^/]+)$'
+          template: '{name}'
+        gin_template_file:
+          pattern: '^(?<path>.+)$'
+          template: '{path}'
+    gin_template:
+      endings: [tmpl, tpl, gohtml]
+      reader: text
+      path_values: *template_name
+
+# Gin's exported functions, types and methods of Context, Engine and RouterGroup of v1.12.0, read
+# from its source.
+# The types are go.named_type: the list says that each is a type, not which kind.
+boundary:
+  gin_package:
+    type: go.package
+    ancestry: [go_imports]
+    names:
+      github.com/gin-gonic/gin: ~
+      github.com/gin-gonic/gin/binding: ~
+      github.com/gin-gonic/gin/render: ~
+  gin_functions:
+    type: go.function
+    ancestry: [go_calls, gin_handled_by, gin_middleware, gin_uses]
+    names:
+      github.com/gin-gonic/gin.BasicAuth: ~
+      github.com/gin-gonic/gin.BasicAuthForProxy: ~
+      github.com/gin-gonic/gin.BasicAuthForRealm: ~
+      github.com/gin-gonic/gin.Bind: ~
+      github.com/gin-gonic/gin.CreateTestContext: ~
+      github.com/gin-gonic/gin.CreateTestContextOnly: ~
+      github.com/gin-gonic/gin.CustomRecovery: ~
+      github.com/gin-gonic/gin.CustomRecoveryWithWriter: ~
+      github.com/gin-gonic/gin.Default: ~
+      github.com/gin-gonic/gin.Dir: ~
+      github.com/gin-gonic/gin.DisableBindValidation: ~
+      github.com/gin-gonic/gin.DisableConsoleColor: ~
+      github.com/gin-gonic/gin.EnableJsonDecoderDisallowUnknownFields: ~
+      github.com/gin-gonic/gin.EnableJsonDecoderUseNumber: ~
+      github.com/gin-gonic/gin.ErrorLogger: ~
+      github.com/gin-gonic/gin.ErrorLoggerT: ~
+      github.com/gin-gonic/gin.ForceConsoleColor: ~
+      github.com/gin-gonic/gin.HandlerFunc: go.named_type
+      github.com/gin-gonic/gin.IsDebugging: ~
+      github.com/gin-gonic/gin.Logger: ~
+      github.com/gin-gonic/gin.LoggerWithConfig: ~
+      github.com/gin-gonic/gin.LoggerWithFormatter: ~
+      github.com/gin-gonic/gin.LoggerWithWriter: ~
+      github.com/gin-gonic/gin.Mode: ~
+      github.com/gin-gonic/gin.New: ~
+      github.com/gin-gonic/gin.Recovery: ~
+      github.com/gin-gonic/gin.RecoveryWithWriter: ~
+      github.com/gin-gonic/gin.SetMode: ~
+      github.com/gin-gonic/gin.WrapF: ~
+      github.com/gin-gonic/gin.WrapH: ~
+      github.com/gin-gonic/gin/binding.Default: ~
+      github.com/gin-gonic/gin/binding.MapFormWithTag: ~
+  gin_types:
+    type: go.named_type
+    ancestry: [go_field_type, go_embeds, go_underlying, go_aliases]
+    names:
+      github.com/gin-gonic/gin.Accounts: ~
+      github.com/gin-gonic/gin.Context: ~
+      github.com/gin-gonic/gin.ContextKeyType: ~
+      github.com/gin-gonic/gin.Engine: ~
+      github.com/gin-gonic/gin.Error: ~
+      github.com/gin-gonic/gin.ErrorType: ~
+      github.com/gin-gonic/gin.H: ~
+      github.com/gin-gonic/gin.HandlerFunc: ~
+      github.com/gin-gonic/gin.HandlersChain: ~
+      github.com/gin-gonic/gin.IQueryRoutes: ~
+      github.com/gin-gonic/gin.IRouter: ~
+      github.com/gin-gonic/gin.IRoutes: ~
+      github.com/gin-gonic/gin.LogFormatter: ~
+      github.com/gin-gonic/gin.LogFormatterParams: ~
+      github.com/gin-gonic/gin.LoggerConfig: ~
+      github.com/gin-gonic/gin.Negotiate: ~
+      github.com/gin-gonic/gin.OnlyFilesFS: ~
+      github.com/gin-gonic/gin.OptionFunc: ~
+      github.com/gin-gonic/gin.Param: ~
+      github.com/gin-gonic/gin.Params: ~
+      github.com/gin-gonic/gin.RecoveryFunc: ~
+      github.com/gin-gonic/gin.ResponseWriter: ~
+      github.com/gin-gonic/gin.RouteInfo: ~
+      github.com/gin-gonic/gin.RouterGroup: ~
+      github.com/gin-gonic/gin.RoutesInfo: ~
+      github.com/gin-gonic/gin.Skipper: ~
+      github.com/gin-gonic/gin/binding.Binding: ~
+      github.com/gin-gonic/gin/binding.BindingBody: ~
+      github.com/gin-gonic/gin/binding.BindingUri: ~
+      github.com/gin-gonic/gin/binding.BindUnmarshaler: ~
+      github.com/gin-gonic/gin/binding.SliceValidationError: ~
+      github.com/gin-gonic/gin/binding.StructValidator: ~
+  gin_context_methods:
+    type: go.method
+    ancestry: [gin_responds]
+    names:
+      github.com/gin-gonic/gin.Context.AbortWithError: ~
+      github.com/gin-gonic/gin.Context.AbortWithStatus: ~
+      github.com/gin-gonic/gin.Context.AbortWithStatusJSON: ~
+      github.com/gin-gonic/gin.Context.AbortWithStatusPureJSON: ~
+      github.com/gin-gonic/gin.Context.AsciiJSON: ~
+      github.com/gin-gonic/gin.Context.BSON: ~
+      github.com/gin-gonic/gin.Context.Data: ~
+      github.com/gin-gonic/gin.Context.DataFromReader: ~
+      github.com/gin-gonic/gin.Context.File: ~
+      github.com/gin-gonic/gin.Context.FileAttachment: ~
+      github.com/gin-gonic/gin.Context.FileFromFS: ~
+      github.com/gin-gonic/gin.Context.HTML: ~
+      github.com/gin-gonic/gin.Context.IndentedJSON: ~
+      github.com/gin-gonic/gin.Context.JSON: ~
+      github.com/gin-gonic/gin.Context.JSONP: ~
+      github.com/gin-gonic/gin.Context.Negotiate: ~
+      github.com/gin-gonic/gin.Context.PDF: ~
+      github.com/gin-gonic/gin.Context.ProtoBuf: ~
+      github.com/gin-gonic/gin.Context.PureJSON: ~
+      github.com/gin-gonic/gin.Context.Redirect: ~
+      github.com/gin-gonic/gin.Context.Render: ~
+      github.com/gin-gonic/gin.Context.SSEvent: ~
+      github.com/gin-gonic/gin.Context.SecureJSON: ~
+      github.com/gin-gonic/gin.Context.Status: ~
+      github.com/gin-gonic/gin.Context.Stream: ~
+      github.com/gin-gonic/gin.Context.String: ~
+      github.com/gin-gonic/gin.Context.TOML: ~
+      github.com/gin-gonic/gin.Context.XML: ~
+      github.com/gin-gonic/gin.Context.YAML: ~
+  # The other exported methods of Context, Engine and RouterGroup, an Engine's own and those it
+  # gets from the RouterGroup it embeds, as go_basic names a call on a value of one of these types.
+  gin_methods:
+    type: go.method
+    ancestry: [go_calls]
+    names:
+      github.com/gin-gonic/gin.Context.Abort: ~
+      github.com/gin-gonic/gin.Context.AddParam: ~
+      github.com/gin-gonic/gin.Context.Bind: ~
+      github.com/gin-gonic/gin.Context.BindHeader: ~
+      github.com/gin-gonic/gin.Context.BindJSON: ~
+      github.com/gin-gonic/gin.Context.BindPlain: ~
+      github.com/gin-gonic/gin.Context.BindQuery: ~
+      github.com/gin-gonic/gin.Context.BindTOML: ~
+      github.com/gin-gonic/gin.Context.BindUri: ~
+      github.com/gin-gonic/gin.Context.BindWith: ~
+      github.com/gin-gonic/gin.Context.BindXML: ~
+      github.com/gin-gonic/gin.Context.BindYAML: ~
+      github.com/gin-gonic/gin.Context.ClientIP: ~
+      github.com/gin-gonic/gin.Context.ContentType: ~
+      github.com/gin-gonic/gin.Context.Cookie: ~
+      github.com/gin-gonic/gin.Context.Copy: ~
+      github.com/gin-gonic/gin.Context.Deadline: ~
+      github.com/gin-gonic/gin.Context.DefaultPostForm: ~
+      github.com/gin-gonic/gin.Context.DefaultQuery: ~
+      github.com/gin-gonic/gin.Context.Delete: ~
+      github.com/gin-gonic/gin.Context.Done: ~
+      github.com/gin-gonic/gin.Context.Err: ~
+      github.com/gin-gonic/gin.Context.Error: ~
+      github.com/gin-gonic/gin.Context.FormFile: ~
+      github.com/gin-gonic/gin.Context.FullPath: ~
+      github.com/gin-gonic/gin.Context.Get: ~
+      github.com/gin-gonic/gin.Context.GetBool: ~
+      github.com/gin-gonic/gin.Context.GetDuration: ~
+      github.com/gin-gonic/gin.Context.GetError: ~
+      github.com/gin-gonic/gin.Context.GetErrorSlice: ~
+      github.com/gin-gonic/gin.Context.GetFloat32: ~
+      github.com/gin-gonic/gin.Context.GetFloat32Slice: ~
+      github.com/gin-gonic/gin.Context.GetFloat64: ~
+      github.com/gin-gonic/gin.Context.GetFloat64Slice: ~
+      github.com/gin-gonic/gin.Context.GetHeader: ~
+      github.com/gin-gonic/gin.Context.GetInt: ~
+      github.com/gin-gonic/gin.Context.GetInt16: ~
+      github.com/gin-gonic/gin.Context.GetInt16Slice: ~
+      github.com/gin-gonic/gin.Context.GetInt32: ~
+      github.com/gin-gonic/gin.Context.GetInt32Slice: ~
+      github.com/gin-gonic/gin.Context.GetInt64: ~
+      github.com/gin-gonic/gin.Context.GetInt64Slice: ~
+      github.com/gin-gonic/gin.Context.GetInt8: ~
+      github.com/gin-gonic/gin.Context.GetInt8Slice: ~
+      github.com/gin-gonic/gin.Context.GetIntSlice: ~
+      github.com/gin-gonic/gin.Context.GetPostForm: ~
+      github.com/gin-gonic/gin.Context.GetPostFormArray: ~
+      github.com/gin-gonic/gin.Context.GetPostFormMap: ~
+      github.com/gin-gonic/gin.Context.GetQuery: ~
+      github.com/gin-gonic/gin.Context.GetQueryArray: ~
+      github.com/gin-gonic/gin.Context.GetQueryMap: ~
+      github.com/gin-gonic/gin.Context.GetRawData: ~
+      github.com/gin-gonic/gin.Context.GetString: ~
+      github.com/gin-gonic/gin.Context.GetStringMap: ~
+      github.com/gin-gonic/gin.Context.GetStringMapString: ~
+      github.com/gin-gonic/gin.Context.GetStringMapStringSlice: ~
+      github.com/gin-gonic/gin.Context.GetStringSlice: ~
+      github.com/gin-gonic/gin.Context.GetTime: ~
+      github.com/gin-gonic/gin.Context.GetUint: ~
+      github.com/gin-gonic/gin.Context.GetUint16: ~
+      github.com/gin-gonic/gin.Context.GetUint16Slice: ~
+      github.com/gin-gonic/gin.Context.GetUint32: ~
+      github.com/gin-gonic/gin.Context.GetUint32Slice: ~
+      github.com/gin-gonic/gin.Context.GetUint64: ~
+      github.com/gin-gonic/gin.Context.GetUint64Slice: ~
+      github.com/gin-gonic/gin.Context.GetUint8: ~
+      github.com/gin-gonic/gin.Context.GetUint8Slice: ~
+      github.com/gin-gonic/gin.Context.GetUintSlice: ~
+      github.com/gin-gonic/gin.Context.Handler: ~
+      github.com/gin-gonic/gin.Context.HandlerName: ~
+      github.com/gin-gonic/gin.Context.HandlerNames: ~
+      github.com/gin-gonic/gin.Context.Header: ~
+      github.com/gin-gonic/gin.Context.IsAborted: ~
+      github.com/gin-gonic/gin.Context.IsWebsocket: ~
+      github.com/gin-gonic/gin.Context.MultipartForm: ~
+      github.com/gin-gonic/gin.Context.MustBindWith: ~
+      github.com/gin-gonic/gin.Context.MustGet: ~
+      github.com/gin-gonic/gin.Context.NegotiateFormat: ~
+      github.com/gin-gonic/gin.Context.Next: ~
+      github.com/gin-gonic/gin.Context.Param: ~
+      github.com/gin-gonic/gin.Context.PostForm: ~
+      github.com/gin-gonic/gin.Context.PostFormArray: ~
+      github.com/gin-gonic/gin.Context.PostFormMap: ~
+      github.com/gin-gonic/gin.Context.Query: ~
+      github.com/gin-gonic/gin.Context.QueryArray: ~
+      github.com/gin-gonic/gin.Context.QueryMap: ~
+      github.com/gin-gonic/gin.Context.RemoteIP: ~
+      github.com/gin-gonic/gin.Context.SaveUploadedFile: ~
+      github.com/gin-gonic/gin.Context.Scheme: ~
+      github.com/gin-gonic/gin.Context.Set: ~
+      github.com/gin-gonic/gin.Context.SetAccepted: ~
+      github.com/gin-gonic/gin.Context.SetCookie: ~
+      github.com/gin-gonic/gin.Context.SetCookieData: ~
+      github.com/gin-gonic/gin.Context.SetSameSite: ~
+      github.com/gin-gonic/gin.Context.ShouldBind: ~
+      github.com/gin-gonic/gin.Context.ShouldBindBodyWith: ~
+      github.com/gin-gonic/gin.Context.ShouldBindBodyWithJSON: ~
+      github.com/gin-gonic/gin.Context.ShouldBindBodyWithPlain: ~
+      github.com/gin-gonic/gin.Context.ShouldBindBodyWithTOML: ~
+      github.com/gin-gonic/gin.Context.ShouldBindBodyWithXML: ~
+      github.com/gin-gonic/gin.Context.ShouldBindBodyWithYAML: ~
+      github.com/gin-gonic/gin.Context.ShouldBindHeader: ~
+      github.com/gin-gonic/gin.Context.ShouldBindJSON: ~
+      github.com/gin-gonic/gin.Context.ShouldBindPlain: ~
+      github.com/gin-gonic/gin.Context.ShouldBindQuery: ~
+      github.com/gin-gonic/gin.Context.ShouldBindTOML: ~
+      github.com/gin-gonic/gin.Context.ShouldBindUri: ~
+      github.com/gin-gonic/gin.Context.ShouldBindWith: ~
+      github.com/gin-gonic/gin.Context.ShouldBindXML: ~
+      github.com/gin-gonic/gin.Context.ShouldBindYAML: ~
+      github.com/gin-gonic/gin.Context.Value: ~
+      github.com/gin-gonic/gin.Engine.Any: ~
+      github.com/gin-gonic/gin.Engine.BasePath: ~
+      github.com/gin-gonic/gin.Engine.DELETE: ~
+      github.com/gin-gonic/gin.Engine.Delims: ~
+      github.com/gin-gonic/gin.Engine.GET: ~
+      github.com/gin-gonic/gin.Engine.Group: ~
+      github.com/gin-gonic/gin.Engine.HEAD: ~
+      github.com/gin-gonic/gin.Engine.Handle: ~
+      github.com/gin-gonic/gin.Engine.HandleContext: ~
+      github.com/gin-gonic/gin.Engine.Handler: ~
+      github.com/gin-gonic/gin.Engine.LoadHTMLFS: ~
+      github.com/gin-gonic/gin.Engine.LoadHTMLFiles: ~
+      github.com/gin-gonic/gin.Engine.LoadHTMLGlob: ~
+      github.com/gin-gonic/gin.Engine.Match: ~
+      github.com/gin-gonic/gin.Engine.NoMethod: ~
+      github.com/gin-gonic/gin.Engine.NoRoute: ~
+      github.com/gin-gonic/gin.Engine.OPTIONS: ~
+      github.com/gin-gonic/gin.Engine.PATCH: ~
+      github.com/gin-gonic/gin.Engine.POST: ~
+      github.com/gin-gonic/gin.Engine.PUT: ~
+      github.com/gin-gonic/gin.Engine.QUERY: ~
+      github.com/gin-gonic/gin.Engine.Routes: ~
+      github.com/gin-gonic/gin.Engine.Run: ~
+      github.com/gin-gonic/gin.Engine.RunFd: ~
+      github.com/gin-gonic/gin.Engine.RunListener: ~
+      github.com/gin-gonic/gin.Engine.RunQUIC: ~
+      github.com/gin-gonic/gin.Engine.RunTLS: ~
+      github.com/gin-gonic/gin.Engine.RunUnix: ~
+      github.com/gin-gonic/gin.Engine.SecureJsonPrefix: ~
+      github.com/gin-gonic/gin.Engine.ServeHTTP: ~
+      github.com/gin-gonic/gin.Engine.SetFuncMap: ~
+      github.com/gin-gonic/gin.Engine.SetHTMLTemplate: ~
+      github.com/gin-gonic/gin.Engine.SetTrustedProxies: ~
+      github.com/gin-gonic/gin.Engine.Static: ~
+      github.com/gin-gonic/gin.Engine.StaticFS: ~
+      github.com/gin-gonic/gin.Engine.StaticFile: ~
+      github.com/gin-gonic/gin.Engine.StaticFileFS: ~
+      github.com/gin-gonic/gin.Engine.Use: ~
+      github.com/gin-gonic/gin.Engine.With: ~
+      github.com/gin-gonic/gin.RouterGroup.Any: ~
+      github.com/gin-gonic/gin.RouterGroup.BasePath: ~
+      github.com/gin-gonic/gin.RouterGroup.DELETE: ~
+      github.com/gin-gonic/gin.RouterGroup.GET: ~
+      github.com/gin-gonic/gin.RouterGroup.Group: ~
+      github.com/gin-gonic/gin.RouterGroup.HEAD: ~
+      github.com/gin-gonic/gin.RouterGroup.Handle: ~
+      github.com/gin-gonic/gin.RouterGroup.Match: ~
+      github.com/gin-gonic/gin.RouterGroup.OPTIONS: ~
+      github.com/gin-gonic/gin.RouterGroup.PATCH: ~
+      github.com/gin-gonic/gin.RouterGroup.POST: ~
+      github.com/gin-gonic/gin.RouterGroup.PUT: ~
+      github.com/gin-gonic/gin.RouterGroup.QUERY: ~
+      github.com/gin-gonic/gin.RouterGroup.Static: ~
+      github.com/gin-gonic/gin.RouterGroup.StaticFS: ~
+      github.com/gin-gonic/gin.RouterGroup.StaticFile: ~
+      github.com/gin-gonic/gin.RouterGroup.StaticFileFS: ~
+      github.com/gin-gonic/gin.RouterGroup.Use: ~

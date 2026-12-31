@@ -19,6 +19,22 @@ rutter it depends on declares. Declare them in the rule file that uses them, und
 - `boundary: true` marks a type that stands for code outside the project, such as a framework's
   API. A rule writes `boundary: {into: {template, type}, kind}` on an edge end to reach it. A rule
   that emits such a node directly is refused.
+- `own_name: {of: <type>, separator: <text>, type: <type>}`, on a type of outside names, keeps a
+  missed name of the project's own apart from a library's: an end no rule finds takes the second
+  type when its first part is the first part of a mapped node of the type `of`. `python_basic`
+  uses it, so `shop.models.Cart.objects.filter` is `py.unread` and not `py.external`. Let each edge
+  kind that allows the one type allow the other. The optional `along: [<edge kinds>]` lists the
+  edges a thing takes over names along, as `inherits`: an end no rule finds moves to the node they
+  lead to that holds the rest of its name, as `Child::m()` to `Base::m`. List them in the order the
+  language looks.
+- `place_in_id: {text: <pattern>, written: '{holder}|closure#{ordinal}', holder: [<edge kinds>]}`,
+  on a type whose rules build the id from a line or a column, keeps the ids when code moves: the
+  map writes the thing around it and a number in place of the part `text` matches. The rules join by
+  the id with the place. Give it to every type with `{line}` or `{column}` in its id.
+- An attribute that copies a value a file writes, not a name, takes `copies_value: true`, and the
+  rutter lists `withheld_words: [key, password, secret, token]` at the top of a rules file. The
+  engine then leaves the value out where the thing's name holds a word, and writes `…` for a quoted
+  value right after such a name in any id. Never copy a value from a site's own settings.
 - `description` is one line of at most 200 characters. `periplus legend` prints it.
 
 ## Edge kinds
@@ -45,12 +61,13 @@ edges by cause, not by the direction the edge is written in:
 
 | `cause` | Meaning | Example |
 |---|---|---|
-| `from` | the `from` end sets off or uses the `to` end | a function calls a function |
-| `to` | the `to` end sets off the `from` end | a hook runs the handler that implements it |
+| `from` | the `from` end sets off, uses or reads the `to` end | a function calls a function, or reads a setting |
+| `to` | the `to` end sets off the `from` end, or takes what it holds from it | an entrance runs the handler listed for it |
+| `both` | as `to`, and a change to the `to` end breaks the `from` end too | a method implements an interface method; a function writes a setting |
 | `none` | neither sets off the other; the edge says what a thing is or where it belongs | a post belongs to a section |
 | `touch` | the `from` end only points at the `to` end | a template links to a page |
 
-Left out, `groups: true` means `none`, `realizes: true` means `to`, `realizes: to` means `from`, and
+Left out, `groups: true` means `none`, `realizes: true` means `both`, `realizes: to` means `from`, and
 any other kind has no cause. A walk crosses a kind with no cause by the written direction, and
 prints `undeclared kinds, walked by raw direction: <kind>`. That walk is wrong for every kind
 whose `to` end is the one that acts. A walk never goes on through a `none` or a `touch` kind;
@@ -103,7 +120,7 @@ node_types:
 edge_kinds:
 - {kind: post_in_section, from: blog.post, to: blog.section, groups: true, description: the post belongs to that section}
 - {kind: uses_post, from: blog.handler, to: blog.post, cause: from, description: the handler reads that post}
-- {kind: implements_hook, from: blog.handler, to: blog.hook, cause: to, description: the hook runs the handler}
+- {kind: implements_hook, from: blog.handler, to: blog.hook, cause: both, description: the hook runs the handler}
 - {kind: links_to_post, from: blog.template, to: blog.post, cause: touch, description: the template links to that post}
 - {kind: fills_layout, from: blog.view, to: blog.layout, realizes: true, description: the view is a concrete form of that layout}
 - {kind: shown_by, from: blog.route, to: blog.view, realizes: to, description: the view answers the route}
@@ -227,11 +244,10 @@ units: [drupal.module]
 - Units add no node or edge. The map's content is the same with or without them.
 - A rutter may list a type it declares or one a rutter it depends on declares; a type listed twice
   counts once. Any other name stops `validate` and `map` with exit 19:
-  `app/rules/units.yaml: units lists no.such, which neither app nor a pack it depends on declares`.
+  `app/rules/units.yaml: units lists no.such, which neither app nor a rutter it depends on declares`.
 - Bundled: `drupal.module`, `drupal.theme`, `wp.plugin`, `wp.theme`, `go.package`, `py.module`.
 
-A project's own rutter that depends on `go_basic`, on the Go module of demo step `98c`, which
-holds four packages:
+A project's own rutter that depends on `go_basic`, in a Go module that holds four packages:
 
 ```yaml
 # .periplus/packs/app@0.0.1/pack.yaml
@@ -244,6 +260,6 @@ units: [go.package]
 
 `periplus validate app` reports `Problems: none`. `periplus map` writes the cover and five sheets:
 `map/@root.json` for the root package, `map/util.json`, `map/internal/deep.json`,
-`map/api/v1.json`, and `map/@unlocated.json` for the nodes with no location. `go_basic@0.1.1`
+`map/api/v1.json`, and `map/@unlocated.json` for the nodes with no location. `go_basic@0.1.2`
 lists `go.package` itself, so this rutter changes nothing there; it shows the form for a type a
 dependency declares and does not list.

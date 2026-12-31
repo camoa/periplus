@@ -27,7 +27,7 @@ from periplus.map import (
 )
 from periplus.navigate.mapfile import _locate, _read
 from periplus.preflight import DependencyStatus
-from periplus.report import _escape, _json_problem, amount
+from periplus.report import _escape, _json_problem, amount, error_line
 
 __all__ = ["RENDERERS", "FreshReport", "render_json", "render_text", "run"]
 
@@ -121,7 +121,7 @@ def _record(path: Path, record_path: Path) -> dict[str, Any] | FreshReport:
     }
     if (
         not isinstance(record, dict)
-        or set(record) != keys
+        or set(record) - {"skipped", "skipped_names", "not_read", "root"} != keys
         or record["periplus_inputs_version"] != 0
         or not isinstance(record["files"], dict)
         or not isinstance(record["packs"], dict)
@@ -308,7 +308,7 @@ def render_text(report: FreshReport) -> str:
     lines = ["periplus fresh"]
     if report.map_path is not None:
         lines.append(f"map: {_escape(report.map_path)}")
-    lines += [_escape(problem.message) for problem in report.problems]
+    lines += [error_line(problem) for problem in report.problems]
     if report.problems:
         return "\n".join(lines) + "\n"
     if report.state == "unknown":

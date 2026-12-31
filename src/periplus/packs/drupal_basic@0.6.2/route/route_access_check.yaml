@@ -1,0 +1,89 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A custom route requirement that an access_check service answers: a route whose requirements hold
+# _mymod_access, and a service tagged access_check with applies_to: _mymod_access. Each file names
+# the key, as an internal drupal.route_requirement node; the map rule joins a route to each service
+# its keys reach, as access_checked_by_service. A key no service names joins nothing.
+#
+# Limits: a tag is read written as { name: access_check, applies_to: _key } or as a list item with
+# one key a line; applies_to holds one key as written, and a comma-separated list of keys joins
+# nothing.
+
+node_types:
+- name: drupal.route_requirement
+  description: "internal: a custom route requirement key, as a routing file's requirements and a service tag's applies_to name it"
+  id_namespace: drupal.route_requirement
+  internal: true
+
+edge_kinds:
+- kind: route_names_requirement
+  cause: none
+  description: "step to access_checked_by_service: the route's requirements hold that key"
+  from: drupal.route
+  to: drupal.route_requirement
+- kind: requirement_checked_by
+  cause: none
+  description: "step to access_checked_by_service: the service's access_check tag has applies_to set to that requirement key"
+  from: drupal.route_requirement
+  to: drupal.service
+
+rules:
+- rule: route_requirement_keys
+  reads: file
+  in: [module_root]
+  match:
+    file: '*.routing'
+    filetype: yaml
+    each: '*'
+    where: [{has_key: {path: path}}]
+  id: {from: key}
+  emits:
+  - edge:
+      kind: route_names_requirement
+      from: this_node
+      to: {from: [{each: requirements.*}], template: '{key}', type: drupal.route_requirement}
+  confidence: declared
+
+# { name: access_check, applies_to: _mymod_access }, the keys in either order.
+- rule: service_applies_to_requirement
+  reads: file
+  in: [module_root]
+  match:
+    file: '*.services'
+    filetype: drupal_yml_text
+    text: '\{(?=[^{}]*(?<![\w.])name:[ \t]*[''"]?access_check[''"]?\s*[,}])[^{}]*?(?<![\w.])applies_to:[ \t]*[''"]?(?<key>[\w.\-]+)[''"]?\s*[,}]'
+  values: &tag_values
+    in_services: {from: {enclosing: services_block, capture: mark}}
+    service: {from: {enclosing: service_entry, capture: service}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    comment: {from: {enclosing: yaml_comment, capture: mark}}
+    read: {template: '{comment}@', normalize: [{replace: '^.+@$', with: ''}]}
+  id: &tag_service {template: '{in_services}|{service}{read}', normalize: [{replace: '^services\|', with: ''}, {replace: '@$', with: ''}]}
+  line: {capture: key}
+  emits: &applies_to
+  - edge: {kind: requirement_checked_by, from: {template: '{key}', type: drupal.route_requirement}, to: this_node}
+  confidence: declared
+
+# The same tag as a list item with one key a line.
+- rule: service_applies_to_requirement_in_lines
+  reads: file
+  in: [module_root]
+  match:
+    file: '*.services'
+    filetype: drupal_yml_text
+    text: '(?m)^(?<ind>[ \t]*)-[ \t]+(?=(?:[^\n]*\n(?P=ind)[ \t]+(?![ \t]))*?name:[ \t]*[''"]?access_check[''"]?[ \t]*(?:#[^\n]*)?$)(?:[^\n]*\n(?P=ind)[ \t]+(?![ \t]))*?applies_to:[ \t]*[''"]?(?<key>[\w.\-]+)[''"]?[ \t]*(?:#[^\n]*)?$'
+  values: *tag_values
+  id: *tag_service
+  line: {capture: key}
+  emits: *applies_to
+  confidence: declared
+
+- rule: route_access_checked_by_applies_to
+  reads: map
+  match:
+    node_type: drupal.route
+    follow:
+    - edge: route_names_requirement
+    - place: edge
+    - edge: requirement_checked_by
+  emits: [{edge: {kind: access_checked_by_service, from: this_node, to: matched_node}}]
+  confidence: declared

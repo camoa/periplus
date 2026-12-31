@@ -1,0 +1,268 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# More forms that write the type of a := local, beside local_calls.yaml's: x := new(T), a literal
+# of a generic type, x := T[int]{}, a type assertion, x, ok := v.(T), and a method's result,
+# x, err := s.Load(), where the type of s is written and the declaration of Load, on that type, on a
+# struct it embeds or on the interface, writes its one result, or its first of several. s.Load() may be
+# on the receiver, on a field of it, h.store.Load(), or at the end of a chain chain_calls.yaml
+# follows, x, err := s.Query().Limit(5).Fetch(). An index, x := m[k], gives the local no type.
+node_types:
+- name: go.made_local
+  description: "internal: a := local holding what a method call returns, <file>:<line>|<name>|<the call's x.M>"
+  id_namespace: go.made_local
+  internal: true
+- name: go.made_chain
+  description: "internal: a := local holding what a chain of calls returns, <function or method>|<file>:<line>|<name>|<the chain, arguments cut>"
+  id_namespace: go.made_chain
+  internal: true
+
+edge_kinds:
+- kind: go_made_local
+  cause: none
+  description: "internal step: the := local that holds the method call's result"
+  from: [go.made_local, go.made_chain]
+  to: go.short_local
+
+rules:
+- rule: short_local_new
+  reads: file
+  in: [go_source]
+  match:
+    reference: argument_list
+    name_child: [type_identifier]
+    filetype: go
+    where:
+    - name_matches: &a_type '(?!(?:any|bool|byte|comparable|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr)$)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'
+    - within: [{type: call_expression, field: arguments, direct: true, with: {field: function, text: new}}]
+    - &one_name {within: [{type: short_var_declaration, field: right, with: {field: left, text: '[A-Za-z_]\w*'}}]}
+    - &the_value {not_within: [func_literal, {type: composite_literal, field: body}, selector_expression, index_expression, slice_expression, type_assertion_expression, binary_expression]}
+    - not_within: [{type: call_expression, field: arguments, with: {field: function, text: '(?s)(?!new$).*'}}]
+  emits: &typed [{edge: {kind: go_short_local_type, from: enclosing_declaration, to: {types: [go.value_type], on_miss: unresolved}}}]
+  confidence: declared
+- rule: short_local_new_of_package
+  reads: file
+  in: [go_source]
+  match:
+    reference: argument_list
+    name_child: [qualified_type]
+    filetype: go
+    where:
+    - name_matches: *a_type
+    - within: [{type: call_expression, field: arguments, direct: true, with: {field: function, text: new}}]
+    - *one_name
+    - *the_value
+    - not_within: [{type: call_expression, field: arguments, with: {field: function, text: '(?s)(?!new$).*'}}]
+  emits: *typed
+  confidence: declared
+- rule: short_local_generic_literal
+  reads: file
+  in: [go_source]
+  match:
+    reference: generic_type
+    name_child: type
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'
+    - within: [{type: composite_literal, field: type, direct: true}]
+    - *one_name
+    - *the_value
+    - &no_argument {not_within: [{type: call_expression, field: arguments}]}
+  emits: *typed
+  confidence: declared
+- rule: short_local_asserted
+  reads: file
+  in: [go_source]
+  match:
+    reference: type_assertion_expression
+    name_child: [type_identifier]
+    filetype: go
+    where:
+    - name_matches: *a_type
+    - &first_name {within: [{type: short_var_declaration, field: right, with: {field: left, text: '[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*'}}]}
+    - *the_value
+    - *no_argument
+  emits: *typed
+  confidence: declared
+- rule: short_local_asserted_of_package
+  reads: file
+  in: [go_source]
+  match:
+    reference: type_assertion_expression
+    name_child: [qualified_type]
+    filetype: go
+    where:
+    - name_matches: *a_type
+    - *first_name
+    - *the_value
+    - *no_argument
+  emits: *typed
+  confidence: declared
+- rule: short_local_asserted_pointer
+  reads: file
+  in: [go_source]
+  match:
+    reference: pointer_type
+    name_child: [type_identifier]
+    filetype: go
+    where:
+    - name_matches: *a_type
+    - within: [{type: type_assertion_expression, field: type, direct: true}]
+    - *first_name
+    - not_within: [func_literal, {type: composite_literal, field: body}, selector_expression, index_expression, slice_expression, binary_expression]
+    - *no_argument
+  emits: *typed
+  confidence: declared
+
+- rule: short_local_asserted_pointer_of_package
+  reads: file
+  in: [go_source]
+  match:
+    reference: pointer_type
+    name_child: [qualified_type]
+    filetype: go
+    where:
+    - name_matches: *a_type
+    - within: [{type: type_assertion_expression, field: type, direct: true}]
+    - *first_name
+    - not_within: [func_literal, {type: composite_literal, field: body}, selector_expression, index_expression, slice_expression, binary_expression]
+    - *no_argument
+  emits: *typed
+  confidence: declared
+
+- rule: made_local
+  reads: file
+  in: [go_source]
+  match: &made_local
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*'
+    - name_matches: {child: right, pattern: '(?s)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){1,2}\((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*\)'}
+    - within: [function_declaration, method_declaration]
+  id: &made_local_id
+    from: [go_file, declared_name, right]
+    template: '{go_file}:{line}|{declared_name}|{right}'
+    normalize: [{replace: '(?s)\(.*$', with: ''}, {replace: '(?:\s*,\s*\w+)+\|', with: '|'}]
+  emits: [{node: {type: go.made_local}}]
+  confidence: declared
+- rule: made_local_of
+  reads: file
+  in: [go_source]
+  match: *made_local
+  id: *made_local_id
+  emits: [{edge: {kind: go_made_local, from: this_node, to: {declared: go.short_local}}}]
+  confidence: declared
+- rule: made_chain
+  reads: file
+  in: [go_source]
+  match: &made_chain
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*'
+    - name_matches: {child: right, pattern: '(?s).*\)\s*\.\s*\w+\s*\(.*\)'}
+    - within: [function_declaration, method_declaration]
+  # The text is cut as chain_calls.yaml cuts it, and loses the last call's arguments.
+  id: &made_chain_id
+    from: [enclosing_type, go_file, declared_name, right]
+    template: '{enclosing_type}|{go_file}:{line}|{declared_name}|{right}'
+    normalize:
+    - {replace: '"(?:[^"\\\n]|\\.)*"|`[^`]*`|''(?:[^''\\\n]|\\.)+''', with: ''}
+    - {replace: '//[^\n]*', with: ''}
+    - {replace: '\s+', with: ''}
+    - &cut {replace: '\([^()]*\)', with: '@'}
+    - *cut
+    - *cut
+    - *cut
+    - *cut
+    - {replace: '(?:,\w+)+\|', with: '|'}
+    - {replace: '@$', with: ''}
+  emits: [{node: {type: go.made_chain}}]
+  confidence: declared
+- rule: made_chain_of
+  reads: file
+  in: [go_source]
+  match: *made_chain
+  id: *made_chain_id
+  emits: [{edge: {kind: go_made_local, from: this_node, to: {declared: go.short_local}}}]
+  confidence: declared
+
+# The value types, each from the declaration of the method the := calls.
+- rule: method_result_value_type
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: &site '^go\.value_call::(?<site>[^|]+\|(?<variable>\w+)\.\w+)$'}]
+    follow:
+    - &in {edge: go_typed_call_in}
+    - &locals {incoming_edge: go_local_in}
+    - &local {id_matches: '^(?<local>go\.short_local::[^|]+\|{variable})$'}
+    - &made {incoming_edge: go_made_local}
+    - &maker {id_matches: '^go\.made_local::(?<at>[^|]+)\|[^|]+\|(?<made_by>.*\.(?<maker>\w+))$'}
+    - try: [{node: 'go.field_call::{at}|{made_by}'}]
+    - try: [{node: 'go.value_call::{at}|{made_by}'}]
+    - edge: go_value_type
+    - &owner {id_matches: '^go\.value_type::(?<declarer>(?<owner>.+))$'}
+    - &embedded
+      try:
+      - node: 'go.struct::{owner}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<declarer>.+)$'
+      - node: 'go.method::{declarer}.{maker}'
+    - &interface {try: [{node: 'go.interface_method::{owner}.{maker}'}]}
+    - &method {try: [{node: 'go.method::{declarer}.{maker}'}]}
+    - &result {incoming_edge: go_method_result_of}
+    - &type {id_matches: '^go\.method_result::[^|]+\|(?<type>.+)$'}
+    unless_matched: &one_value
+    # The function gives the name a second value: another := of it, or a declared type.
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{variable}$'}, {id_matches: '^(?!{local}$)'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{variable}\|.+$'}]
+    - [{node: 'go.package_call::{site}'}]
+  emits: &value_type [{edge: {kind: go_value_type, from: this_node, to: {template: '{type}', type: go.value_type}}}]
+  confidence: inferred
+- rule: receiver_method_result_value_type
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: *site}]
+    follow:
+    - *in
+    - *locals
+    - *local
+    - *made
+    - *maker
+    - node: 'go.call_site::{at}|{made_by}'
+    - edge: go_call_site_in
+    - edge: go_receiver_type
+    - id_matches: '^go\.receiver_scope::(?<declarer>(?<owner>.+))$'
+    - *embedded
+    - *method
+    - *result
+    - *type
+    unless_matched: *one_value
+  emits: *value_type
+  confidence: inferred
+- rule: chain_result_value_type
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [{id_matches: *site}]
+    follow:
+    - *in
+    - *locals
+    - *local
+    - *made
+    - id_matches: '^go\.made_chain::(?<in>[^|]+)\|(?<file>[^|]+):\d+\|[^|]+\|(?<chain>.+\.(?<maker>\w+))$'
+    - node: 'go.chain_call::{in}|{file}|{chain}'
+    - edge: go_chain_on
+    - *owner
+    - *embedded
+    - *interface
+    - *method
+    - *result
+    - *type
+    unless_matched: *one_value
+  emits: *value_type
+  confidence: inferred

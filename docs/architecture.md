@@ -118,7 +118,7 @@ link each one to the code it names, as the `periplus-document` skill guides.
    rule is missing and where it belongs. [Mapping quality](mapping-quality.md) says what to look
    at.
 4. **Add a rule.** The `periplus-rutter` skill writes or changes a rutter. Run
-   `periplus validate <pack>` on it. A rule closes a gap for every later map of every project that
+   `periplus validate <rutter>` on it. A rule closes a gap for every later map of every project that
    loads the rutter. [Extending Periplus](extending-periplus.md) helps to choose between a rule, a
    new rutter and an engine change.
 5. **Or add a description.** The `periplus-describe` skill writes entries from each thing's own

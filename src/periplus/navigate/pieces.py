@@ -13,7 +13,7 @@ from periplus.navigate.ids import resolve_all
 from periplus.navigate.listing import first_location, marked_text, place, problem_lines
 from periplus.navigate.mapfile import MapIndex, as_json, as_text, load_map, reading_fields
 from periplus.navigate.names import Names
-from periplus.navigate.source import place_key, places
+from periplus.navigate.source import place_key, places, same_file_note
 from periplus.report import _escape, _json_problem, amount
 
 __all__ = ["RENDERERS", "PiecesReport", "Thing", "listed", "render_json", "render_text", "run"]
@@ -90,9 +90,10 @@ def render_text(report: PiecesReport) -> str:
     if report.pieces:
         total = sum(len(p) for p in report.pieces)
         lines.append(f"{amount(total, 'thing')} in {amount(len(report.pieces), 'piece')}")
-    for number, piece in enumerate(report.pieces, 1):
+    shown = [places([t.location for t in piece]) for piece in report.pieces]
+    lines += same_file_note([at for piece in shown for at in piece])
+    for number, (piece, at) in enumerate(zip(report.pieces, shown, strict=True), 1):
         lines.append(f"piece {number}: {amount(len(piece), 'thing')}")
-        at = places([t.location for t in piece])
         lines += [
             f"  {_escape(t.name)}  {_escape(t.type)}  {_escape(t.state)}  {_escape(where)}"
             f"{marked_text(t.marks, t.supporting)}"

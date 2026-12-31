@@ -29,6 +29,61 @@ both, plus attributes.
 folder `in` names; a folder value needs `/**` to reach the files below. A rule names one
 `filetype`.
 
+## A document that writes its own name
+
+In a data rule, `id: {from: {key: a.b}}` names the node by the value at that key, whatever the file
+is called. A `template` beside it names the text `{value}`; `normalize` runs last. A file with no
+text there makes nothing and lists `no id: the value under a.b is empty or not text`.
+
+<!-- example id-from-key: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - cook@0.1.0
+```
+
+<!-- example id-from-key: .periplus/packs/cook@0.1.0/pack.yaml -->
+```yaml
+pack: cook
+version: 0.1.0
+depends: [yaml_basic]
+folders:
+  recipes: ./recipes
+```
+
+<!-- example id-from-key: recipes/monday.yml -->
+```yaml
+label: Tomato soup
+id: tomato_soup
+needs: [stock]
+```
+
+<!-- example id-from-key: .periplus/packs/cook@0.1.0/rules/recipes.yaml -->
+```yaml
+node_types:
+- {name: cook.recipe, id_namespace: cook.recipe}
+edge_kinds:
+- {kind: recipe_needs, cause: none, from: cook.recipe, to: cook.recipe}
+rules:
+- rule: recipe
+  reads: file
+  in: [recipes]
+  match: {file: '*', filetype: yaml}
+  id: {from: {key: id}}
+  emits: [{node: {type: cook.recipe}}]
+  confidence: declared
+- rule: recipe_needs
+  reads: file
+  in: [recipes]
+  match: {file: '*', filetype: yaml}
+  id: {from: {key: id}}
+  emits: [{edge: {kind: recipe_needs, from: this_node, to: {from: {key: needs}, each: true, type: cook.recipe}}}]
+  confidence: declared
+```
+
+A text rule cannot read the key. Give it an internal node per file, named by a path value, and let
+a map rule carry its edges to the node the key names.
+
 ## Values a rule computes
 
 A file rule may hold `values`, each a template over path values, settings values, `file_stem`,
@@ -104,7 +159,7 @@ has no leading backslash, so the end's `pattern` and `template` drop it.
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.5.1
+  - php_basic@0.5.2
   - widgets@0.1.0
 ```
 
@@ -167,17 +222,17 @@ app.widget::clock` lists the edge to the mapped class:
 
 ```
   widget_class:
-    php.type::Acme\\Widgets\\Clock  php.class  mapped  config/widgets.yml:3  x1  declared  widgets:widget_class
-      | class: \\Acme\\Widgets\\Clock
+    php.type::Acme\Widgets\Clock  php.class  mapped  config/widgets.yml:3  x1  declared  widgets:widget_class
+      | class: \Acme\Widgets\Clock
 ```
 
-No file holds `Weather`, so `app.widget::weather` reaches `php.type::Acme\\Widgets\\Weather` in
+No file holds `Weather`, so `app.widget::weather` reaches `php.type::Acme\Widgets\Weather` in
 state `unresolved`. Without the `pattern` and `template`, both ends keep the backslash, and the
 report's near-miss part names the mapped id the end missed:
 
 ```
 Ids a mapped id matches without the marks at the ends of the name:
-  widgets/widget_class: php.type::\\Acme\\Widgets\\Clock is unresolved; the map holds php.type::Acme\\Widgets\\Clock
+  widgets/widget_class: php.type::\Acme\Widgets\Clock is unresolved; the map holds php.type::Acme\Widgets\Clock
 ```
 
 ## Names the engine gives
@@ -220,9 +275,9 @@ template names took part. A template where no capture it names took part makes n
 no row.
 
 An id capture that matched empty text, as an empty cell, makes no node and lists
-`id: no value for capture key` under `skipped`. Make the capture take at least one character, or
+`no id: capture key matched empty text` under `skipped`. Make the capture take at least one character, or
 give the id another value. An edge end that lacks a value lists a row naming the kind and what it
-lacks, as `edge probe_second: no value for capture b`, and the rule's other edges still emit.
+lacks, as `no probe_second edge: the capture b matched empty text`, and the rule's other edges still emit.
 
 ## A project that is one unit at its root
 
@@ -234,7 +289,10 @@ that value in the project's `.periplus/settings.yml`.
 
 `sections` on a text file type are spans a text rule does not read, such as strings and comments.
 A match that starts inside one gives nothing, unless the rule lists it, as
-`match: {reads_sections: [string]}`. A span the rule must read inside, with values from the
+`match: {reads_sections: [string]}`. Give every comment section `blank: true`: a rule that does not
+list it reads spaces in its place, so a match that runs through a comment takes no word of it. A
+section that holds code again, a template literal's `${...}`, takes
+`code: {open: '(?<!\\)\$\{', balance: ['{', '}']}`: rules read those parts as code. A span the rule must read inside, with values from the
 enclosing span, is a `spans` entry; the rutter author guide's text page covers both.
 
 ## Patterns

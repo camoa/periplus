@@ -1,0 +1,381 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method called on what another call gives, inside a class method, where no other rule of this
+# pack keeps a call site: a chain longer than the chain rules read, as $this->a()->b()->c()->d()
+# or $this->p->a()->b()->c(), a call on what a function, a static call or a variable's call gives,
+# as Foo::make()->run() or $x->a()->b(), or a call whose arguments hold parentheses two deep. The
+# call keeps a php.call_site <class>::<method>::()->m, or ()?->m for the nullsafe form, at its
+# line, joined to and from the method around it, so the call is not dropped. No rule joins it to a
+# method: the type of what the call before it gives is not known here.
+#
+# The chain rules keep their own call sites for $this->m(...)->n, $this->a(...)->b(...)->c and
+# $this->p->m(...)->n, so those shapes are left out here. A call site another rutter keeps for the
+# same call, as one on a service it names, stands beside this one.
+#
+# A call on a property of a variable, $request->query->get(), or of a property,
+# $this->queries->pages->all(), and on a static property or a constant, self::$pool->get(), keeps
+# the call site <class>::<method>::$request->query->get, and one on an array's element,
+# $rows[$id]->label(), <class>::<method>::[]->label: the types are not known here either. In a
+# plain function each site starts at the function, <function>::()->m. A property of a call's
+# result, x()->query->get(), keeps the site a call's result does. $this->p?->m() keeps
+# <class>::<method>::$this->p?->m: the rules of a property's type read $this->p->m() alone. A call
+# at file level makes nothing here.
+rules:
+
+- rule: find_call_result_call
+  reads: file
+  in: [source]
+  match: &result_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '(?s)(?!(?:\$this\s*->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)(?:\s*\??->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?|\$this\s*->\s*\w+\s*->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\))$).*\)'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &result_id
+    from: [enclosing_type, enclosing_method, name]
+    template: "{enclosing_type}::{enclosing_method}::()->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+
+- rule: call_result_call_method
+  reads: file
+  in: [source]
+  match: *result_match
+  id: *result_id
+  emits: &site_edges
+  - edge: {kind: has_call_site, from: enclosing_method, to: this_node}
+  - edge: {kind: call_site_in, from: this_node, to: enclosing_method}
+  confidence: declared
+
+- rule: find_call_result_nullsafe_call
+  reads: file
+  in: [source]
+  match: &result_nullsafe_match
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '(?s)(?!\$this\s*->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\)(?:\s*\??->\s*\w+\s*\([^()]*(?:\([^()]*\)[^()]*)*\))?$).*\)'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &result_nullsafe_id
+    from: [enclosing_type, enclosing_method, name]
+    template: "{enclosing_type}::{enclosing_method}::()?->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+
+- rule: call_result_nullsafe_call_method
+  reads: file
+  in: [source]
+  match: *result_nullsafe_match
+  id: *result_nullsafe_id
+  emits: *site_edges
+  confidence: declared
+
+# Calls on a property of a variable and on an array element, and the three shapes in a plain function.
+- rule: find_call_property_method
+  reads: file
+  in: [source]
+  match: &call_property_method_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '(?:\$(?!this\b)\w+(?:\s*\??->\s*\w+)+|\$this(?:\s*\??->\s*\w+){2,}|[\w\\]+::\$?\w+(?:\s*\??->\s*\w+)*)'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_property_method_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_property_method_in
+  reads: file
+  in: [source]
+  match: *call_property_method_match
+  id: *call_property_method_id
+  emits: *site_edges
+  confidence: declared
+
+- rule: find_call_property_nullsafe_method
+  reads: file
+  in: [source]
+  match: &call_property_nullsafe_method_match
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '(?:\$(?!this\b)\w+(?:\s*\??->\s*\w+)+|\$this(?:\s*\??->\s*\w+){2,}|[\w\\]+::\$?\w+(?:\s*\??->\s*\w+)*)'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_property_nullsafe_method_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}?->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_property_nullsafe_method_in
+  reads: file
+  in: [source]
+  match: *call_property_nullsafe_method_match
+  id: *call_property_nullsafe_method_id
+  emits: *site_edges
+  confidence: declared
+
+- rule: find_call_element_method
+  reads: file
+  in: [source]
+  match: &call_element_method_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '(?s).*\]'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_element_method_id
+    from: [enclosing_type, enclosing_method, name]
+    template: "{enclosing_type}::{enclosing_method}::[]->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_element_method_in
+  reads: file
+  in: [source]
+  match: *call_element_method_match
+  id: *call_element_method_id
+  emits: *site_edges
+  confidence: declared
+
+- rule: find_call_element_nullsafe_method
+  reads: file
+  in: [source]
+  match: &call_element_nullsafe_method_match
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '(?s).*\]'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_element_nullsafe_method_id
+    from: [enclosing_type, enclosing_method, name]
+    template: "{enclosing_type}::{enclosing_method}::[]?->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_element_nullsafe_method_in
+  reads: file
+  in: [source]
+  match: *call_element_nullsafe_method_match
+  id: *call_element_nullsafe_method_id
+  emits: *site_edges
+  confidence: declared
+
+- rule: find_call_property_function
+  reads: file
+  in: [source]
+  match: &call_property_function_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where:
+    - name_matches: {child: object, pattern: '(?:\$(?!this\b)\w+(?:\s*\??->\s*\w+)+|\$this(?:\s*\??->\s*\w+){2,}|[\w\\]+::\$?\w+(?:\s*\??->\s*\w+)*)'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_property_function_id
+    from: [enclosing_type, object, name]
+    template: "{enclosing_type}::{object}->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_property_function_in
+  reads: file
+  in: [source]
+  match: *call_property_function_match
+  id: *call_property_function_id
+  emits: &function_site_edges
+  - edge: {kind: has_call_site, from: enclosing_class, to: this_node}
+  - edge: {kind: call_site_in, from: this_node, to: enclosing_class}
+  confidence: declared
+
+- rule: find_call_property_nullsafe_function
+  reads: file
+  in: [source]
+  match: &call_property_nullsafe_function_match
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where:
+    - name_matches: {child: object, pattern: '(?:\$(?!this\b)\w+(?:\s*\??->\s*\w+)+|\$this(?:\s*\??->\s*\w+){2,}|[\w\\]+::\$?\w+(?:\s*\??->\s*\w+)*)'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_property_nullsafe_function_id
+    from: [enclosing_type, object, name]
+    template: "{enclosing_type}::{object}?->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_property_nullsafe_function_in
+  reads: file
+  in: [source]
+  match: *call_property_nullsafe_function_match
+  id: *call_property_nullsafe_function_id
+  emits: *function_site_edges
+  confidence: declared
+
+- rule: find_call_element_function
+  reads: file
+  in: [source]
+  match: &call_element_function_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where:
+    - name_matches: {child: object, pattern: '(?s).*\]'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_element_function_id
+    from: [enclosing_type, name]
+    template: "{enclosing_type}::[]->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_element_function_in
+  reads: file
+  in: [source]
+  match: *call_element_function_match
+  id: *call_element_function_id
+  emits: *function_site_edges
+  confidence: declared
+
+- rule: find_call_element_nullsafe_function
+  reads: file
+  in: [source]
+  match: &call_element_nullsafe_function_match
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where:
+    - name_matches: {child: object, pattern: '(?s).*\]'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_element_nullsafe_function_id
+    from: [enclosing_type, name]
+    template: "{enclosing_type}::[]?->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_element_nullsafe_function_in
+  reads: file
+  in: [source]
+  match: *call_element_nullsafe_function_match
+  id: *call_element_nullsafe_function_id
+  emits: *function_site_edges
+  confidence: declared
+
+- rule: find_call_result_function
+  reads: file
+  in: [source]
+  match: &call_result_function_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where:
+    - name_matches: {child: object, pattern: '(?s).*\)(?:\s*\??->\s*\w+)*'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_result_function_id
+    from: [enclosing_type, name]
+    template: "{enclosing_type}::()->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_result_function_in
+  reads: file
+  in: [source]
+  match: *call_result_function_match
+  id: *call_result_function_id
+  emits: *function_site_edges
+  confidence: declared
+
+- rule: find_call_result_nullsafe_function
+  reads: file
+  in: [source]
+  match: &call_result_nullsafe_function_match
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where:
+    - name_matches: {child: object, pattern: '(?s).*\)(?:\s*\??->\s*\w+)*'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_result_nullsafe_function_id
+    from: [enclosing_type, name]
+    template: "{enclosing_type}::()?->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_result_nullsafe_function_in
+  reads: file
+  in: [source]
+  match: *call_result_nullsafe_function_match
+  id: *call_result_nullsafe_function_id
+  emits: *function_site_edges
+  confidence: declared
+
+- rule: find_call_result_property_method
+  reads: file
+  in: [source]
+  match: &call_result_property_method_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '(?s).*\)(?:\s*\??->\s*\w+)+'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_result_property_method_id
+    from: [enclosing_type, enclosing_method, name]
+    template: "{enclosing_type}::{enclosing_method}::()->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_result_property_method_in
+  reads: file
+  in: [source]
+  match: *call_result_property_method_match
+  id: *call_result_property_method_id
+  emits: *site_edges
+  confidence: declared
+
+- rule: find_call_result_property_nullsafe_method
+  reads: file
+  in: [source]
+  match: &call_result_property_nullsafe_method_match
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '(?s).*\)(?:\s*\??->\s*\w+)+'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &call_result_property_nullsafe_method_id
+    from: [enclosing_type, enclosing_method, name]
+    template: "{enclosing_type}::{enclosing_method}::()?->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: call_result_property_nullsafe_method_in
+  reads: file
+  in: [source]
+  match: *call_result_property_nullsafe_method_match
+  id: *call_result_property_nullsafe_method_id
+  emits: *site_edges
+  confidence: declared
+
+- rule: find_own_property_nullsafe_method
+  reads: file
+  in: [source]
+  match: &own_property_nullsafe_method_match
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$this\s*\??->\s*\w+'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &own_property_nullsafe_method_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}?->{name}"
+  emits: [{node: {type: php.call_site}}]
+  confidence: declared
+- rule: own_property_nullsafe_method_in
+  reads: file
+  in: [source]
+  match: *own_property_nullsafe_method_match
+  id: *own_property_nullsafe_method_id
+  emits: *site_edges
+  confidence: declared

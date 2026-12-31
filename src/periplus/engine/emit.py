@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from periplus.engine.packload import Attribute, BoundaryEntry, EdgeKind, TypeInfo
+from periplus.engine.packload import (
+    Attribute,
+    Boundary,
+    BoundaryEntry,
+    EdgeKind,
+    TypeInfo,
+    namespace_of,
+)
 from periplus.engine.rules import FoundEdge, FoundNode, Skipped
 from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.manifest import LoadedPack
@@ -105,26 +112,15 @@ def _edge_ends(
 ) -> tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...]:
     """Each end of one merged edge: its side, its id, the types its edges claim there and the types
     its kind allows there."""
-    named = tuple(e.target_type for e in group if e.target_type)
-    starts = tuple(e.source_type for e in group if e.source_type)
-    # An end with candidate types, or written {declared: <type>}, takes the type it names, not
-    # the kind's.
-    listed = any(e.candidates for e in group)
-    alone = {side for e in group for side in e.declared_ends}
-    return (
-        (
-            "from",
-            source,
-            starts if (listed or "source" in alone) and starts else allowed.from_types + starts,
-            allowed.from_types,
-        ),
-        (
-            "to",
-            target,
-            named if (listed or "target" in alone) and named else allowed.to_types + named,
-            allowed.to_types,
-        ),
+    # An edge whose end names its type claims that type alone; one that names none claims the
+    # kind's types there.
+    starts = tuple(
+        t for e in group for t in ((e.source_type,) if e.source_type else allowed.from_types)
     )
+    named = tuple(
+        t for e in group for t in ((e.target_type,) if e.target_type else allowed.to_types)
+    )
+    return (("from", source, starts, allowed.from_types), ("to", target, named, allowed.to_types))
 
 
 def _boundary_illegal(
@@ -162,7 +158,7 @@ def _boundary_illegal(
 def _end_node(
     end: str,
     merged: dict[str, dict[str, Any]],
-    boundary: Mapping[str, Sequence[BoundaryEntry]] | None,
+    boundary: Boundary | None,
 ) -> None:
     """Add a node for an edge end no rule found: a boundary node when ``boundary`` lists it, else a
     referenced one."""
@@ -197,7 +193,7 @@ def _claim_ends(
     merged_edges: dict[tuple[str, str, str], list[FoundEdge]],
     merged: dict[str, dict[str, Any]],
     groups: Mapping[str, list[FoundNode]],
-    boundary: Mapping[str, Sequence[BoundaryEntry]] | None,
+    boundary: Boundary | None,
     types: Mapping[str, TypeInfo],
     edge_kinds: Mapping[str, EdgeKind],
 ) -> tuple[dict[str, set[tuple[str, str, str]]], dict[str, set[str]], list[Problem]]:
@@ -206,6 +202,7 @@ def _claim_ends(
     referring: dict[str, set[tuple[str, str, str]]] = {}
     claimed: dict[str, set[str]] = {}
     illegal: list[Problem] = []
+    first: dict[str, tuple[str, str, str]] = {}
     for kind, source, target in sorted(merged_edges):
         allowed = edge_kinds[kind]
         group = merged_edges[(kind, source, target)]
@@ -222,10 +219,29 @@ def _claim_ends(
                 illegal,
             )
             if merged[end]["state"] == "referenced":
-                claimed.setdefault(end, set()).update(ends)
+                # A type of another id namespace than the end's own cannot be its type.
+                space = end.partition("::")[0]
+                claimed.setdefault(end, set()).update(
+                    name for name in ends if namespace_of(types, name) == space
+                )
+                first.setdefault(end, (kind, source, target))
                 referring.setdefault(end, set()).update(
                     (e.pack, e.rule, e.confidence) for e in merged_edges[(kind, source, target)]
                 )
+    for end in sorted(end for end, names in claimed.items() if not names):
+        kind, source, target = first[end]
+        illegal.append(
+            _made_by(
+                ExitCode.EDGE_ILLEGAL,
+                f"the edge {kind} from {source} to {target} ends at {end}, whose id namespace "
+                f"{end.partition('::')[0]} no type its edges claim there has",
+                {"kind": kind, "from": source, "to": target, "end": end},
+                merged_edges[first[end]],
+                "an end's id begins with the id namespace of its type: write the end's template "
+                "under a namespace of a type the kind allows there",
+            )
+        )
+        del claimed[end]
     return referring, claimed, illegal
 
 
@@ -300,8 +316,17 @@ def _add_header_kinds(
         document["realizing_kinds"] = realizing
     if realizing_to:
         document["realizing_to_kinds"] = realizing_to
-    for cause in ("from", "to", "none", "touch"):
-        causing = sorted({str(e["kind"]) for e in written if edge_kinds[e["kind"]].cause == cause})
+    # A kind of cause both is one of cause to, whose from ends a change to the to end reaches too.
+    for cause, declared in (
+        ("from", ("from",)),
+        ("to", ("to", "both")),
+        ("both", ("both",)),
+        ("none", ("none",)),
+        ("touch", ("touch",)),
+    ):
+        causing = sorted(
+            {str(e["kind"]) for e in written if edge_kinds[e["kind"]].cause in declared}
+        )
         if causing:
             document[f"cause_{cause}_kinds"] = causing
     if supporting:
@@ -318,7 +343,7 @@ def build_document(
     packs: Sequence[LoadedPack],
     tool_version: str,
     settings: str,
-    boundary: Mapping[str, Sequence[BoundaryEntry]] | None = None,
+    boundary: Boundary | None = None,
     skipped: list[Skipped] | None = None,
     supporting: Sequence[str] = (),
     attributes: Mapping[str, Attribute] | None = None,
@@ -333,11 +358,13 @@ def build_document(
     differ is written as ``{"differs": [...]}``. Edges merge on kind, from and to, and an end no
     rule found becomes a referenced node, of the deepest type its edges claim that is not
     internal, an edge's named ``target_type`` among them; an end written ``{declared: <type>}``
-    claims that type alone. An end no rule found that an edge declared ``on_miss`` for is
+    claims that type alone. A type with ``own_name`` gives way there to the type it names, as
+    ``_name_own`` says. An end no rule found that an edge declared ``on_miss`` for is
     unresolved instead, with the first such edge's rule, by pack and rule, in its detail, and the
     types that edge's end tried, in order. An end that lists none tried its one declared type,
     else its kind's types at that end. An end with candidate ids lands on the first a rule
-    found, else on the first. An end no rule found whose id ``boundary`` lists is instead a
+    found, else on the first. An end no rule found whose id ``boundary`` lists, a member of a
+    listed name and a name a found node gives among them, is instead a
     boundary node, one provenance row per listing group, of the deepest type the groups' types and
     its edges' claimed types that share a chain with them agree on, as for a referenced end; an
     edge whose kind has no type on a chain with a group's type at that end raises ``EdgeIllegal``.
@@ -353,12 +380,14 @@ def build_document(
     into node, which reads boundary by its type. A node a rule found is mapped, except one whose
     ``resolution`` attribute is runtime, which is an unknown boundary. Locations and provenance
     de-duplicate and sort. Then a node whose type is internal, or lies below an internal type, is
-    left out with every edge that has an end on it; ``LeftOut`` counts each. Last, each declared
+    left out with every edge that has an end on it, and with an end no rule found that no edge
+    left names; ``LeftOut`` counts each. Last, each declared
     ``attributes`` entry that spreads reaches members through grouping edges and the kinds it lists
     in ``spreads_along``, as ``_spread`` says, and the header ``marks`` names the mark of each
     declared attribute a written node holds.
     """
     groups, merged = _merged_nodes(nodes, types)
+    boundary = boundary.given(merged) if boundary else None
     edges = [_landed(edge, merged) for edge in edges]
     unclear = {
         (e.kind, e.source, e.target) for e in edges if not _carried(e, merged, edge_kinds, types)
@@ -373,6 +402,7 @@ def build_document(
     )
     for end, names in claimed.items():
         merged[end]["type"] = _referenced_type(names, types)
+    _name_own(claimed, merged, groups, types, edges)
     for end, rules in referring.items():
         merged[end]["provenance"] = [
             {"pack": pack, "rule": rule, "confidence": confidence, "sets": ["id"]}
@@ -397,6 +427,9 @@ def build_document(
     written = [_edge(key, group) for key, group in sorted(merged_edges.items())]
     hidden = {node["id"] for node in ordered if _internal(types, node["type"])}
     kept = [edge for edge in written if edge["from"] not in hidden and edge["to"] not in hidden]
+    # An end no rule found is in the map because an edge names it, so it goes with its last edge.
+    held = found_ids | {end for edge in kept for end in (edge["from"], edge["to"])}
+    hidden |= {node["id"] for node in ordered if node["id"] not in held}
     left_out = LeftOut(
         nodes=len(hidden), edges=len(written) - len(kept), unclear_edges=len(unclear)
     )
@@ -405,8 +438,8 @@ def build_document(
     declared = attributes or {}
     for name in sorted(n for n, attribute in declared.items() if attribute.spreads):
         _spread(name, declared[name], ordered, written, edge_kinds)
-    held = {name for node in ordered for name in node.get("attributes", {})}
-    marked = {name: a.mark for name, a in sorted(declared.items()) if a.mark and name in held}
+    in_use = {name for node in ordered for name in node.get("attributes", {})}
+    marked = {name: a.mark for name, a in sorted(declared.items()) if a.mark and name in in_use}
     document = {
         "periplus_map_version": 0,
         "generated_by": f"periplus {tool_version}",
@@ -685,7 +718,7 @@ def _walk_ancestry(
 def _reached(
     merged: Mapping[str, Mapping[str, Any]],
     merged_edges: Mapping[tuple[str, str, str], Sequence[FoundEdge]],
-    boundary: Mapping[str, Sequence[BoundaryEntry]],
+    boundary: Boundary,
 ) -> dict[str, set[tuple[str, BoundaryEntry]]]:
     """Each mapped node a classifying listing of a boundary node reaches, with those listings."""
     sources: dict[tuple[str, str], set[str]] = {}
@@ -748,7 +781,7 @@ def _classify_node(
 def _classify(
     merged: dict[str, dict[str, Any]],
     merged_edges: Mapping[tuple[str, str, str], Sequence[FoundEdge]],
-    boundary: Mapping[str, Sequence[BoundaryEntry]],
+    boundary: Boundary,
     types: Mapping[str, TypeInfo],
 ) -> list[Skipped]:
     """Classify each mapped node whose ancestry reaches a listed boundary node that classifies.
@@ -791,7 +824,8 @@ def _boundary_type(types: Mapping[str, TypeInfo], name: str) -> bool:
 
 
 def _referenced_type(names: set[str], types: Mapping[str, TypeInfo]) -> str:
-    """The deepest of the types the edges claim when one chain holds them all, else the first.
+    """The deepest of the types the edges claim when one chain holds them all, else the nearest
+    parent they share, else the first.
 
     Either way a type not internal and not below an internal type wins, when one is claimed, so
     an end a written type also claims stays in the map.
@@ -800,7 +834,68 @@ def _referenced_type(names: set[str], types: Mapping[str, TypeInfo]) -> str:
     deepest = max(sorted(names), key=lambda name: len(type_chain(types, name)))
     if all(name in type_chain(types, deepest) for name in names):
         return max(sorted(names - hidden) or [deepest], key=lambda n: len(type_chain(types, n)))
-    return min(names, key=lambda name: (name in hidden, name))
+    shown = sorted(names - hidden) or sorted(names)
+    chains = [type_chain(types, name) for name in shown]
+    shared = (t for t in chains[0] if t in types and all(t in chain for chain in chains))
+    return next(shared, shown[0])
+
+
+def _name_own(
+    ends: Iterable[str],
+    merged: Mapping[str, dict[str, Any]],
+    groups: Mapping[str, Sequence[FoundNode]],
+    types: Mapping[str, TypeInfo],
+    edges: Sequence[FoundEdge],
+) -> None:
+    """Give each referenced end of a type with ``own_name`` that starts as one of the project's own
+    names does the type the declaration names: cut at the first separator, its name starts as that
+    of a node a rule found, of the type ``own_name`` reads. Not when a node the ``along`` edges
+    lead to from that one holds the rest of the name: the end is a name taken over from it."""
+
+    owners = {name: info.own_name for name, info in types.items() if info.own_name}
+    chains = {i: type_chain(types, merged[i]["type"]) for i in groups} if owners else {}
+    firsts = {
+        name: {_first_part(i, separator) for i, chain in chains.items() if of in chain}
+        for name, (of, separator, _) in owners.items()
+    }
+    above: dict[str, dict[str, set[str]]] = {name: {} for name in owners}
+    for name, leads in above.items():
+        for edge in edges:
+            if edge.kind in types[name].own_name_along:
+                source, target = (i.partition("::")[2] for i in (edge.source, edge.target))
+                leads.setdefault(source, set()).add(target)
+    for end in ends:
+        node = merged[end]
+        if node["state"] == "referenced" and node["type"] in owners:
+            _, separator, given = owners[node["type"]]
+            if _first_part(end, separator) in firsts[node["type"]] and not _taken_over(
+                end, separator, above[node["type"]], groups
+            ):
+                node["type"] = given
+
+
+def _taken_over(
+    end: str, separator: str, above: Mapping[str, set[str]], found: Container[str]
+) -> bool:
+    """Whether a name that ``above`` leads to, in any number of steps from the first part of the
+    end's own, holds the rest of it: a rule found ``<that name><separator><rest>``."""
+    space, _, name = end.partition("::")
+    first, _, rest = name.partition(separator)
+    seen = {first}
+    waiting = [first]
+    while waiting:
+        for other in above.get(waiting.pop(), ()):
+            if f"{space}::{other}{separator}{rest}" in found:
+                return True
+            if other not in seen:
+                seen.add(other)
+                waiting.append(other)
+    return False
+
+
+def _first_part(node_id: str, separator: str) -> str:
+    """The id's name up to the first separator."""
+    return node_id.partition("::")[2].partition(separator)[0]
 
 
 def _carried(

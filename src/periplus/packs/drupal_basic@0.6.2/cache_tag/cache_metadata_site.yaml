@@ -1,0 +1,122 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The other cacheability a piece of code writes beside tags, each kept as an internal
+# drupal.cache_tag_site <how>|<method or function>|<receiver>|<what> <value as written>, where what is
+# max-age, keys or dependency:
+#
+# - 'max-age' => and 'keys' => written directly in a '#cache' => [...] array, in
+#   $x['#cache'] = [...], or assigned, $x['#cache']['max-age'] = 0;
+# - the first argument of setCacheMaxAge(), mergeCacheMaxAge() and addCacheableDependency(), with
+#   -> or ?->. The site, use_typed, waits for cache_tag_metadata.yaml's check of its object.
+#
+# cache_max_age.yaml, render_cache_keys.yaml and cacheable_dependency.yaml give the edges. A key of
+# an array nested in the '#cache' array is not the array's own and gives nothing. Each key counts in
+# either quotes.
+
+rules:
+- &in_array
+  rule: cache_metadata_in_array
+  reads: file
+  in: [source]
+  match: &array_match
+    declaration: array_element_initializer
+    name_child: [string]
+    filetype: php
+    where: [{name_matches: {child: string, pattern: '''#cache'''}}]
+    each: {child: [array_creation_expression], of: [array_element_initializer], pattern: '(?s)[''"](?<el>(?:max-age|keys)[''"]\s*=>.+)'}
+  id:
+    from: [enclosing_type, enclosing_method]
+    template: 'use|php.method::{enclosing_type}::{enclosing_method}||{el}'
+    normalize: &written
+    - {replace: '\s+', with: ' '}
+    - {replace: '(?<=\|\|max-age)[''"] ?=> ?', with: ' '}
+    - {replace: '(?<=\|\|keys)[''"] ?=> ?', with: ' '}
+    # The texts of a list one after another are one text, joined as core joins the keys.
+    - {replace: '[''"] ?, ?[''"]', with: ':'}
+  emits: [{node: {type: drupal.cache_tag_site}}]
+  confidence: declared
+# The same with the key in double quotes, "#cache" =>, another kind of node on the tree.
+- <<: *in_array
+  rule: cache_metadata_under_quoted_key
+  match: &quoted_match {<<: *array_match, name_child: [encapsed_string], where: [{name_matches: {child: encapsed_string, pattern: '"#cache"'}}]}
+- <<: *in_array
+  rule: cache_metadata_in_array_in_function
+  match: {<<: *array_match, holder: function_definition}
+  id: &function_id
+    from: enclosing_type
+    template: 'use|php.function::{enclosing_type}||{el}'
+    normalize: *written
+- <<: *in_array
+  rule: cache_metadata_under_quoted_key_in_function
+  match: {<<: *quoted_match, holder: function_definition}
+  id: *function_id
+- <<: *in_array
+  rule: cache_metadata_in_assigned_array
+  match: &assigned_array
+    declaration: assignment_expression
+    name_child: left
+    filetype: php
+    where:
+    - name_matches: '(?s).*\[\s*[''"]#cache[''"]\s*\]'
+    - name_matches: {child: right, pattern: '(?s)(?:\[|array\s*\().*'}
+    each: {child: right, of: [array_element_initializer], pattern: '(?s)[''"](?<el>(?:max-age|keys)[''"]\s*=>.+)'}
+- <<: *in_array
+  rule: cache_metadata_in_assigned_array_in_function
+  match: {<<: *assigned_array, holder: function_definition}
+  id: *function_id
+
+- <<: *in_array
+  rule: cache_metadata_assigned
+  match: &assigned
+    declaration: assignment_expression
+    name_child: left
+    filetype: php
+    where: [{name_matches: '(?s).*\[\s*[''"]#cache[''"]\s*\]\s*\[\s*[''"](?:max-age|keys)[''"]\s*\]'}]
+    each: {child: right, of: &values [integer, unary_op_expression, string, encapsed_string, binary_expression, variable_name, member_access_expression, nullsafe_member_access_expression, scoped_property_access_expression, subscript_expression, function_call_expression, member_call_expression, nullsafe_member_call_expression, scoped_call_expression, class_constant_access_expression, conditional_expression, parenthesized_expression, match_expression, cast_expression, object_creation_expression, assignment_expression, array_creation_expression], pattern: '(?s)(?<el>.+)'}
+  id:
+    from: [enclosing_type, enclosing_method, declared_name]
+    template: 'use|php.method::{enclosing_type}::{enclosing_method}||{declared_name}={el}'
+    normalize: &assigned_text
+    - {replace: '\s+', with: ' '}
+    - {replace: '\|\|.*?\[ ?[''"]#cache[''"] ?\] ?\[ ?[''"]max-age[''"] ?\]=', with: '||max-age '}
+    - {replace: '\|\|.*?\[ ?[''"]#cache[''"] ?\] ?\[ ?[''"]keys[''"] ?\]=', with: '||keys '}
+    - {replace: '[''"] ?, ?[''"]', with: ':'}
+- <<: *in_array
+  rule: cache_metadata_assigned_in_function
+  match: {<<: *assigned, holder: function_definition}
+  id:
+    from: [enclosing_type, declared_name]
+    template: 'use|php.function::{enclosing_type}||{declared_name}={el}'
+    normalize: *assigned_text
+
+- &call
+  <<: *in_array
+  rule: cache_metadata_call
+  match: &call_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: [{name_matches: {child: name, pattern: '(?:set|merge)CacheMaxAge|addCacheableDependency'}}]
+    each: {child: [arguments, argument], of: *values, pattern: '(?s)(?<el>.+)'}
+  id:
+    from: [enclosing_type, enclosing_method, object, name]
+    template: 'use_typed|php.method::{enclosing_type}::{enclosing_method}|{object}|{name} {el}'
+    normalize: &called
+    - {replace: '\s+', with: ' '}
+    - {replace: ' ?-> ?', with: '->'}
+    - {replace: '\|(?:set|merge)CacheMaxAge ', with: '|max-age '}
+    - {replace: '\|addCacheableDependency ', with: '|dependency '}
+- &call_in_function
+  <<: *call
+  rule: cache_metadata_call_in_function
+  match: {<<: *call_match, holder: function_definition}
+  id:
+    from: [enclosing_type, object, name]
+    template: 'use_typed|php.function::{enclosing_type}|{object}|{name} {el}'
+    normalize: *called
+- <<: *call
+  rule: cache_metadata_nullsafe_call
+  match: &nullsafe {<<: *call_match, declaration: nullsafe_member_call_expression}
+- <<: *call_in_function
+  rule: cache_metadata_nullsafe_call_in_function
+  match: {<<: *nullsafe, holder: function_definition}

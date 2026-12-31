@@ -1,0 +1,329 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Templates. Each file below a templates folder is a django.template, an .html file through the
+# _html twin of each rule, named by its path from the project folder, so two files of one name are
+# two nodes. A name, its path below the first templates folder of its path as
+# shop/product_list.html, reaches the one file that has it, and is unresolved as written when
+# several do: which one a loader finds first is not read. The
+# {% extends %} and {% include %} tags that name a template in quotes give django_extends and
+# django_includes_template, unresolved when no templates folder holds it; a tag that names a
+# variable gives nothing. A tag inside {# #} or {% comment %} gives nothing.
+# The Python that renders a template: render(request, 'x'), render_to_response('x'),
+# TemplateResponse(request, 'x'), SimpleTemplateResponse('x'), render_to_string('x'),
+# get_template('x') and loader.* of these, each with the template as a string literal, from the
+# function or method around the call; template_name='x' given to any call, such as
+# TemplateView.as_view(template_name='x'), from the URL pattern around it, or from the module
+# outside one. A template named by a variable, a list as select_template(['a', 'b']) takes, or a
+# keyword argument outside a URL pattern gives nothing; a template_name class attribute is read
+# by class_templates below.
+node_types:
+
+- name: django.template_ref
+  description: "internal: a template's name, as a call, a tag or a loader names it"
+  id_namespace: django.template_ref
+  internal: true
+
+- name: django.template
+  description: "a template file below a templates folder, named by its path below it, as render() and {% extends %} name it"
+  id_namespace: django.template
+
+- name: django.template_attr
+  description: "internal: a class's template_name attribute, <class>|<value as written>, joined by template_name_joins"
+  id_namespace: django.template_attr
+  internal: true
+
+edge_kinds:
+
+- kind: django_extends_name
+  cause: none
+  description: "internal step: the template of that name, as the tag writes it"
+  from: django.template
+  to: django.template_ref
+
+- kind: django_includes_template_name
+  cause: none
+  description: "internal step: the template of that name, as the tag writes it"
+  from: django.template
+  to: django.template_ref
+
+- kind: django_template_named
+  cause: none
+  description: "internal step: a loader finds the file under that name"
+  from: django.template
+  to: django.template_ref
+
+- kind: django_url_renders_name
+  cause: none
+  description: "internal step: the URL pattern renders the template of that name"
+  from: django.url_pattern
+  to: django.template_ref
+
+- kind: django_extends
+  cause: from
+  description: "the template extends that template, {% extends 'base.html' %}"
+  from: django.template
+  to: django.template
+
+- kind: django_includes_template
+  cause: from
+  description: "the template includes that template, {% include 'nav.html' %}"
+  from: django.template
+  to: django.template
+
+- kind: django_renders
+  cause: from
+  description: "the function, method, class or variable renders that template: render(), TemplateResponse(), render_to_string(), get_template() or a template_name attribute"
+  from: [py.module, py.class, py.function, py.method, py.variable]
+  to: django.template
+
+- kind: django_url_renders
+  cause: from
+  description: "the URL pattern renders that template, as template_name= given to its view"
+  from: django.url_pattern
+  to: django.template
+
+rules:
+
+- rule: template
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: django_template}
+  id: {template: '{template_file}'}
+  emits: [{node: {type: django.template}}]
+  confidence: declared
+
+- rule: template_html
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{template_file}'}
+  emits: [{node: {type: django.template}}]
+  confidence: declared
+
+- rule: template_extends
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: django_template, text: '\{%-?\s*extends\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_extends_name, from: this_node, to: {template: '{name}', types: [django.template_ref]}}}]
+  confidence: declared
+
+- rule: template_extends_html
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: wp_html, text: '\{%-?\s*extends\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_extends_name, from: this_node, to: {template: '{name}', types: [django.template_ref]}}}]
+  confidence: declared
+
+- rule: template_include
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: django_template, text: '\{%-?\s*include\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_includes_template_name, from: this_node, to: {template: '{name}', types: [django.template_ref]}}}]
+  confidence: declared
+
+# render(request, 'x') and TemplateResponse(request, 'x'): the template is the second argument.
+- rule: template_include_html
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: wp_html, text: '\{%-?\s*include\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_includes_template_name, from: this_node, to: {template: '{name}', types: [django.template_ref]}}}]
+  confidence: declared
+
+# The template a name reaches: the one file of that name below any templates folder. When several
+# files have it, which one a loader finds first is not read, so the name is unresolved as written.
+- rule: template_name_text
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: django_template}
+  id: {template: '{template}'}
+  emits: [{node: {type: django.template_ref}}]
+  confidence: declared
+- rule: template_named_text
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: django_template, reads_sections: [comment_block, template_comment], text: '\A'}
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_template_named, from: this_node, to: {template: '{template}', types: [django.template_ref]}}}]
+  confidence: declared
+- rule: template_name_html
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{template}'}
+  emits: [{node: {type: django.template_ref}}]
+  confidence: declared
+- rule: template_named_html
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: wp_html, reads_sections: [comment_block, template_comment], text: '\A'}
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_template_named, from: this_node, to: {template: '{template}', types: [django.template_ref]}}}]
+  confidence: declared
+- rule: django_extends_file
+  reads: map
+  match:
+    node_type: django.template
+    where: [{id_matches: '^django\.template::(?<own>.+)$'}]
+    follow:
+    - {edge: django_extends_name}
+    - {place: edge}
+    - {id_matches: '^django\.template_ref::(?<tpl>.+)$'}
+    # Django passes over the file that writes the tag, so a template that extends its own name means
+    # another file of that name, unresolved under the name when the project has none.
+    - try:
+      - {node: 'django.template_ref::{tpl}'}
+      - {incoming_edge: django_template_named}
+      - {id_matches: '^django\.template::(?!{own}$)(?<file>.+)$'}
+      - {not: [{node: 'django.template_ref::{tpl}'}, {incoming_edge: django_template_named}, {id_matches: '^django\.template::(?!(?:{file}|{own})$)'}]}
+      - {node: 'django.template::{file}'}
+      - {id_matches: '^django\.template::(?<tpl>.+)$'}
+  emits: [{edge: {kind: django_extends, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: django_includes_template_file
+  reads: map
+  match:
+    node_type: django.template
+    follow:
+    - {edge: django_includes_template_name}
+    - {place: edge}
+    - {id_matches: '^django\.template_ref::(?<tpl>.+)$'}
+    - &one_file_of_name
+      try:
+      - {node: 'django.template_ref::{tpl}'}
+      - {incoming_edge: django_template_named}
+      - {id_matches: '^django\.template::(?<file>.+)$'}
+      - {not: [{node: 'django.template_ref::{tpl}'}, {incoming_edge: django_template_named}, {id_matches: '^django\.template::(?!{file}$)'}]}
+      - {id_matches: '^django\.template::(?<tpl>.+)$'}
+  emits: [{edge: {kind: django_includes_template, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: url_renders_file
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_url_renders_name}
+    - {place: edge}
+    - {id_matches: '^django\.template_ref::(?<tpl>.+)$'}
+    - *one_file_of_name
+  emits: [{edge: {kind: django_url_renders, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: render_call
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<callee>(?:[A-Za-z_]\w*\.)*(?:render|TemplateResponse))'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:request\s*=\s*)?[A-Za-z_][\w.]*\s*,\s*(?:template(?:_name)?\s*=\s*)?[rR]?["''](?<tpl>[^"''\\]+)["''].*'}}
+  emits:
+  - {edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'render_second|{callee}|{tpl}', types: [django.call_ref]}}}
+  confidence: declared
+
+- rule: render_first_argument
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<callee>(?:[A-Za-z_]\w*\.)*(?:render_to_string|get_template|render_to_response|SimpleTemplateResponse))'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:template(?:_name)?\s*=\s*)?[rR]?["''](?<tpl>[^"''\\]+)["''].*'}}
+  emits:
+  - {edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'render_first|{callee}|{tpl}', types: [django.call_ref]}}}
+  confidence: declared
+
+# The template a keyword gives, at any later place of the call.
+- rule: render_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<callee>(?:[A-Za-z_]\w*\.)*(?:render|TemplateResponse|render_to_string|get_template|render_to_response|SimpleTemplateResponse))'}}
+    each: {child: arguments, of: [keyword_argument], pattern: '(?:template_name|template)\s*=\s*[rR]?["''](?<tpl>[^"''\\]+)["'']'}
+  emits:
+  - {edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'render_keyword|{callee}|{tpl}', types: [django.call_ref]}}}
+  confidence: declared
+
+# template_name='x' inside a URL pattern's call, as TemplateView.as_view(template_name='x').
+- rule: url_template_name
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<![\w.])template_name\s*=\s*(?<q>["''])(?<tpl>[^"''\\\n]+)(?P=q)'
+  values:
+    joined: {from: {enclosing: url_call, capture: route}}
+    fn_in: {from: {enclosing: url_call, capture: fn}, join: '|'}
+    inner: {template: '{fn_in}|/{joined}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^[\w|]*\|', with: ''}]}
+  id: {template: '{module}:{inner}'}
+  emits: [{edge: {kind: django_url_renders_name, from: this_node, to: {template: '{tpl}', types: [django.template_ref]}}}]
+  confidence: declared
+
+# template_name = 'x' in the body of a class that descends from a view, widget or admin class the
+# table django_template_classes lists: an internal node under the
+# class, <class>|'x', joined to the template by the map rule after it.
+- rule: class_template_name
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{within: [class_definition]}, {not_within: [function_definition]}, {name_matches: {child: left, pattern: 'template_name'}}]}
+  id: {from: [enclosing_type, right], template: '{enclosing_type}|{right}'}
+  emits: [{node: {type: django.template_attr}}]
+  confidence: declared
+
+- rule: class_renders_template
+  reads: map
+  match:
+    node_type: django.template_attr
+    where: [{id_matches: '^django\.template_attr::(?<cls>[^|]+)\|[rR]?(?<q>["''])(?<tpl>[^"''\\]+)(?P=q)$'}]
+    follow:
+    - {node: 'py.class::{cls}'}
+    - {ancestors: [py_inherits]}
+    - {edge: django_reads_template_name}
+    - *one_file_of_name
+    - {node: 'py.class::{cls}'}
+  emits: [{edge: {kind: django_renders, from: matched_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: renders_second
+  reads: map
+  match:
+    node_type: py.name
+    follow: [{edge: django_calls}, {place: edge}, {id_matches: '^django\.call_ref::render_second\|[\w.]+\|(?<tpl>.+)$'}, *one_file_of_name]
+  emits: [{edge: {kind: django_renders, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: renders_first
+  reads: map
+  match:
+    node_type: py.name
+    follow: [{edge: django_calls}, {place: edge}, {id_matches: '^django\.call_ref::render_first\|[\w.]+\|(?<tpl>.+)$'}, *one_file_of_name]
+  emits: [{edge: {kind: django_renders, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: renders_keyword_first
+  reads: map
+  match:
+    node_type: py.name
+    follow: [{edge: django_calls}, {place: edge}, {id_matches: '^django\.call_ref::render_keyword\|[\w.]+\|(?<tpl>.+)$'}, *one_file_of_name]
+  emits: [{edge: {kind: django_renders, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: renders_keyword_second
+  reads: map
+  match:
+    node_type: py.name
+    follow: [{edge: django_calls}, {place: edge}, {id_matches: '^django\.call_ref::render_keyword\|[\w.]+\|(?<tpl>.+)$'}, *one_file_of_name]
+  emits: [{edge: {kind: django_renders, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared

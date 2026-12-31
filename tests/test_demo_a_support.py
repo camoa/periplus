@@ -13,6 +13,28 @@ from typing import Any
 from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
 
+#: The skipped rows' reasons that several tests read.
+NO_HOLDER = (
+    "this code is in no function, method or class the map holds, so an edge has nothing to start at"
+)
+NO_TEXT = "is a class constant whose class gives it no written text in the project"
+
+
+def undeclared(name: str) -> str:
+    """The reason of a name no resolution step gives a target."""
+    return (
+        f"nothing here declares or imports `{name}` in a way the rule reads, so the map has no edge"
+    )
+
+
+def not_written(child: str, text: str) -> str:
+    """The reason of a name child that is no written name."""
+    return (
+        f"the {child} `{text}` is not a plain written name, so the rule cannot say what it is "
+        "and the map has no edge"
+    )
+
+
 
 def plant(root: Path, files: dict[str, str | bytes]) -> None:
     """Write each file under ``root``, making the folders it needs."""

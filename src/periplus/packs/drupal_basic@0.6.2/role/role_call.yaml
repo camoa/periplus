@@ -1,0 +1,382 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Code that names a role on an account: ->hasRole('x') gives checks_role, ->addRole('x') and
+# ->removeRole('x') give changes_role, from the method or function around the call to the role's
+# configuration, user.role.x, at the line of each call, an unresolved role when no mapped file
+# declares it. Each call is an internal drupal.role_call node that holds the call as written. The
+# argument is a text literal or a class constant a mapped file declares as text; a constant of
+# core or contrib leaves a skipped row. role_constant_call.yaml reads self::X and static::X. A
+# variable whose one value is such a text (constant/local_text.yaml) is that text. Any other
+# variable in the argument is built at run time: the call is kept as a php.call_site marked
+# resolution runtime, in a method or a function.
+#
+# The object must be an account by what the code writes; a method of the same name on any other
+# object gives nothing, and php_basic keeps its call site. role_on_account marks a call whose
+# object is
+# - a parameter, a property of $this, or an untyped property's one assigned parameter, declared
+#   with a type the table core_account_types (pack.yaml) lists;
+# - \Drupal::currentUser(), or its getAccount(), or $this->currentUser() or $this->currentUser in a class that extends
+#   a core class the table core_account_members lists;
+# - a local variable whose one value is one of those two calls, core's user_load_by_name() or
+#   user_load_by_mail(), load(), loadUnchanged() or create()
+#   on a class core_account_types lists, as User::load($id), or an entity from the storage of
+#   'user' (call/local_storage.yaml), or a call of the class's own method declared to return a
+#   listed type.
+#
+# Limits: ?->hasRole('x') gives nothing. A variable a loop fills, or that another object's method
+# or a plain function gives, has no written type here.
+
+node_types:
+- name: drupal.role_name
+  description: "internal: a role name written as text in a hasRole(), addRole(), removeRole() or in_array() call, before the map joins it to the role"
+  id_namespace: drupal.role_name
+  internal: true
+# One call, at its line: php.method::<class>::<method>|<call>, or php.function::<function>|<call>,
+# the call as written. One call written twice in one method is one node with two lines.
+- name: drupal.role_call
+  description: "internal: one hasRole(), addRole(), removeRole(), getRoles() or in_array() call in a method or function, at its line, joined in the map to the role it names"
+  id_namespace: drupal.role_call
+  internal: true
+
+edge_kinds:
+- kind: role_on_account
+  cause: none
+  description: "internal step: the object the call is made on is an account, by a type, a core member or a value the code writes"
+  from: drupal.role_call
+  to: [php.method, php.function]
+- kind: names_checked_role
+  cause: none
+  description: "step to checks_role: the method or function calls hasRole(), or in_array() on a getRoles() list, with that role name; a hasRole() call as written is its attribute call"
+  from: [php.method, php.function]
+  to: drupal.role_name
+- kind: names_changed_role
+  cause: none
+  description: "step to changes_role: the method or function calls addRole() or removeRole() with that role name; the call as written is its attribute call"
+  from: [php.method, php.function]
+  to: drupal.role_name
+- kind: checks_role
+  cause: touch
+  description: "the method or function calls hasRole() on an account, or in_array() on an account's getRoles() list, with that role's name, as text or a class constant"
+  from: [php.method, php.function]
+  to: drupal.role
+- kind: changes_role
+  cause: from
+  description: "the method or function calls addRole() or removeRole() on an account with that role's name, as text or a class constant"
+  from: [php.method, php.function]
+  to: drupal.role
+
+rules:
+- rule: role_call_in_method
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: [&role_method {name_matches: {child: name, pattern: 'hasRole|addRole|removeRole|getRoles'}}, {within: [method_declaration]}]
+  id:
+    from: [enclosing_type, enclosing_method, object, name, arguments]
+    template: 'php.method::{enclosing_type}::{enclosing_method}|{object}->{name}{arguments}'
+  emits: [{node: {type: drupal.role_call}}]
+  confidence: declared
+
+- rule: role_call_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where: [*role_method]
+  id:
+    from: [enclosing_type, object, name, arguments]
+    template: 'php.function::{enclosing_type}|{object}->{name}{arguments}'
+  emits: [{node: {type: drupal.role_call}}]
+  confidence: declared
+
+- rule: role_checked_in_call
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: name, pattern: '(?<called>hasRole)'}}
+    - &on {name_matches: {child: object, pattern: '(?s)(?<on>.*)'}}
+    - &arguments {name_matches: {child: arguments, pattern: '(?s)(?<arguments>\(\s*(?!(?:self|static)::).*)'}}
+  emits: [{edge: {kind: names_checked_role, from: enclosing_declaration, to: {from: {argument: 0}, types: [drupal.role_name]}, attributes: &as_written {call: {template: '{on}->{called}{arguments}'}}}}]
+  confidence: declared
+
+- rule: role_changed_in_call
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where: [{name_matches: {child: name, pattern: '(?<called>addRole|removeRole)'}}, *on, *arguments]
+  emits: [{edge: {kind: names_changed_role, from: enclosing_declaration, to: {from: {argument: 0}, types: [drupal.role_name]}, attributes: *as_written}}]
+  confidence: declared
+
+# The object is an account, one rule for each fact the code writes.
+- rule: role_call_on_typed_parameter
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '^drupal\.role_call::(?<caller>php\.(?:method|function)::(?<holder>[^|]+))\|\$(?<var>(?!this\b)\w+)->(?:hasRole|addRole|removeRole|getRoles)\('}]
+    follow:
+    - node: 'php.parameter::{holder}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::(?:[^:$]+::)?\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: core_account_types, capture: type}
+    - node: '{caller}'
+    unless: [[{node: 'php.local_variable::{holder}::${var}'}], [{node: 'drupal.closure_parameter::{holder}::${var}'}]]
+  emits: [{edge: {kind: role_on_account, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: role_call_on_typed_property
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '^drupal\.role_call::(?<caller>php\.method::(?<class>[^:|]+)::[^|]+)\|\$this->(?<member>\w+)->(?:hasRole|addRole|removeRole|getRoles)\('}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::(?:[^:$]+::)?\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: core_account_types, capture: type}
+    - node: '{caller}'
+  emits: [{edge: {kind: role_on_account, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: role_call_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '^drupal\.role_call::(?<caller>php\.method::(?<class>[^:|]+)::[^|]+)\|\$this->(?<member>\w+)->(?:hasRole|addRole|removeRole|getRoles)\('}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::(?:[^:$]+::)?\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: core_account_types, capture: type}
+    - node: '{caller}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: role_on_account, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: role_call_on_current_user
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '^drupal\.role_call::(?<caller>[^|]+)\|\\?Drupal::(?:currentUser\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]current_user[''"]\s*\))(?:->getAccount\(\))?->(?:hasRole|addRole|removeRole|getRoles)\('}]
+    follow:
+    - node: '{caller}'
+  emits: [{edge: {kind: role_on_account, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: role_call_on_core_member
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '(?s)^drupal\.role_call::(?<call>(?<caller>php\.method::(?<class>[^:|]+)::[^|]+)\|\$this->\w+(?:\(\))?->(?:hasRole|addRole|removeRole|getRoles)\(.*)$'}]
+    follow:
+    - &core_class {node: 'php.type::{class}'}
+    - &core_parent {ancestors: [inherits]}
+    - &core_trait {ancestors: [mixes_in]}
+    - &core_owner {id_matches: '^php\.type::(?<owner>.+)$'}
+    - &core_member {in_table: {table: core_account_members, capture: owner, value: listed}}
+    - node: 'drupal.role_call::{call}'
+    - id_matches: '\|\$this->{listed}(?:\(\))?->'
+    - node: '{caller}'
+  emits: [{edge: {kind: role_on_account, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: role_call_on_local_current_user
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '^drupal\.role_call::(?<caller>php\.(?:method|function)::(?<holder>[^|]+))\|\$(?<var>(?!this\b)\w+)->(?:hasRole|addRole|removeRole|getRoles)\('}]
+    follow:
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '^php\.local_value::(?<value>[^=]+=(?:\\?Drupal::(?:currentUser\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]current_user[''"]\s*\))(?:->getAccount\(\))?|\\?user_load_by_(?:name|mail)\((?:[^()]|\([^()]*\))*\)))$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    - node: '{caller}'
+    unless: [[{node: 'php.parameter::{holder}::${var}'}], [{node: 'drupal.closure_parameter::{holder}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: role_on_account, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: role_call_on_local_core_member
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '^drupal\.role_call::(?<caller>php\.method::(?<holder>(?<class>[^:|]+)::[^|]+))\|\$(?<var>(?!this\b)\w+)->(?:hasRole|addRole|removeRole|getRoles)\('}]
+    follow:
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '^php\.local_value::(?<value>[^=]+=\$this->(?<member>\w+)(?:\(\))?)$'
+    - *core_class
+    - *core_parent
+    - *core_trait
+    - *core_owner
+    - *core_member
+    - node: 'php.local_value::{value}'
+    - id_matches: '=\$this->{listed}(?:\(\))?$'
+    - node: '{caller}'
+    unless: [[{node: 'php.parameter::{holder}::${var}'}], [{node: 'drupal.closure_parameter::{holder}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: role_on_account, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: role_call_on_loaded_account
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '^drupal\.role_call::(?<caller>php\.(?:method|function)::(?<holder>[^|]+))\|\$(?<var>(?!this\b)\w+)->(?:hasRole|addRole|removeRole|getRoles)\('}]
+    follow:
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '(?s)^php\.local_value::(?<value>[^=]+=[^(]*::\s*(?:load|loadUnchanged|create)\s*\(.*)$'
+    - edge: local_value_static_call
+    - id_matches: '^php\.local_static_class::[^:]+::\$\w+::\\?(?<type>.+)$'
+    - in_table: {table: core_account_types, capture: type}
+    - node: '{caller}'
+    unless: [[{node: 'php.parameter::{holder}::${var}'}], [{node: 'drupal.closure_parameter::{holder}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: role_on_account, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: role_call_on_storage_account
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '^drupal\.role_call::(?<caller>php\.(?:method|function)::(?<holder>[^|]+))\|\$(?<var>(?!this\b)\w+)->(?:hasRole|addRole|removeRole|getRoles)\('}]
+    follow:
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_entity
+    - id_matches: '(?s)getStorage\(\s*[''"]user[''"]\s*\)'
+    - node: '{caller}'
+  emits: [{edge: {kind: role_on_account, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: role_call_on_own_result
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '^drupal\.role_call::(?<caller>php\.method::(?<holder>(?<class>[^:|]+)::[^|]+))\|\$(?<var>(?!this\b)\w+)->(?:hasRole|addRole|removeRole|getRoles)\('}]
+    follow:
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '(?s)^php\.local_value::(?<value>[^=]+=\$this->(?<inner>\w+)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))$'
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_method::{owner}::{inner}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.method::{owner}::{inner}'
+    - edge: returns_type
+    - id_matches: '^php\.return_type::[^:]+::\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: core_account_types, capture: type}
+    - node: '{caller}'
+    unless: [[{node: 'php.parameter::{holder}::${var}'}], [{node: 'drupal.closure_parameter::{holder}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: role_on_account, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# The role each call on an account names, joined by the call as written.
+- rule: code_checks_role
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '(?s)^drupal\.role_call::(?<caller>[^|]+)\|(?<text>.*->(?:hasRole)\(.*)$'}]
+    follow:
+    - edge: role_on_account
+    - edge: names_checked_role
+    - edge_attribute: call
+    - id_matches: '^drupal\.role_name::(?<role>.+)$'
+    - node: 'drupal.role_call::{caller}|{call}'
+    - id_matches: '(?s)^drupal\.role_call::{caller}\|{text}$'
+    - node: '{caller}'
+  emits: [{edge: {kind: checks_role, from: matched_node, to: {template: 'user.role.{role}', types: [drupal.role], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: code_changes_role
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '(?s)^drupal\.role_call::(?<caller>[^|]+)\|(?<text>.*->(?:addRole|removeRole)\(.*)$'}]
+    follow:
+    - edge: role_on_account
+    - edge: names_changed_role
+    - edge_attribute: call
+    - id_matches: '^drupal\.role_name::(?<role>.+)$'
+    - node: 'drupal.role_call::{caller}|{call}'
+    - id_matches: '(?s)^drupal\.role_call::{caller}\|{text}$'
+    - node: '{caller}'
+  emits: [{edge: {kind: changes_role, from: matched_node, to: {template: 'user.role.{role}', types: [drupal.role], on_miss: unresolved}}}]
+  confidence: declared
+
+# The same with a variable whose one value is a text (constant/local_text.yaml).
+- &local_role
+  rule: code_checks_role_of_local
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '(?s)^(?<site>drupal\.role_call::(?<caller>php\.\w+::(?<holder>[^|]+))\|.*->hasRole\(\s*(?<given>\$\w+)\s*,?\s*\))$'}]
+    follow: &written_role
+    - {node: 'drupal.local_written::{holder}::{given}'}
+    - {edge: written_text}
+    - {id_matches: '^drupal\.(?:local|constant)_text::(?<role>.+)$'}
+    - {node: '{site}'}
+    - {edge: role_on_account}
+  emits: [{edge: {kind: checks_role, from: matched_node, to: {template: 'user.role.{role}', types: [drupal.role], on_miss: unresolved}}}]
+  confidence: declared
+- <<: *local_role
+  rule: code_changes_role_of_local
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '(?s)^(?<site>drupal\.role_call::(?<caller>php\.\w+::(?<holder>[^|]+))\|.*->(?:addRole|removeRole)\(\s*(?<given>\$\w+)\s*,?\s*\))$'}]
+    follow: *written_role
+  emits: [{edge: {kind: changes_role, from: matched_node, to: {template: 'user.role.{role}', types: [drupal.role], on_miss: unresolved}}}]
+
+# $account->hasRole($role), $user->addRole($name . '_x') on an account: a variable in the argument.
+- rule: runtime_role_call
+  reads: map
+  match: &runtime
+    node_type: drupal.role_call
+    where: [{id_matches: '(?s)^drupal\.role_call::php\.(?:method|function)::(?<holder>[^|]+)\|(?<object>.*)->(?<name>hasRole|addRole|removeRole)\(\s*[^,$]*\$.*$'}]
+    follow: [{edge: role_on_account}]
+    unless: [[{id_matches: '->\w+\(\s*(?<given>\$\w+)\s*,?\s*\)$'}, {node: 'drupal.local_written::{holder}::{given}'}]]
+  id: {template: '{holder}::{object}->{name}(runtime)'}
+  emits:
+  - node: {type: php.call_site}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+
+- rule: runtime_role_call_in
+  reads: map
+  match: *runtime
+  emits:
+  - edge: {kind: has_call_site, from: matched_node, to: {template: '{holder}::{object}->{name}(runtime)', types: [php.call_site]}}
+  - edge: {kind: call_site_in, from: {template: '{holder}::{object}->{name}(runtime)', types: [php.call_site]}, to: matched_node}
+  confidence: declared

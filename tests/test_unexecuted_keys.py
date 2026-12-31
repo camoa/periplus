@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 from typing import Any
 
-from periplus.engine.packload import EXECUTED_KEYS, UNEXECUTED_KEYS, unexecuted
+import pytest
+
+from periplus.engine.packload import EXECUTED_KEYS, UNEXECUTED_KEYS, _read_rule, unexecuted
 
 SCHEMAS = Path(__file__).resolve().parent.parent / "src" / "periplus" / "contract" / "schema"
 
@@ -141,3 +144,54 @@ def test_the_internal_and_declared_values_keys_are_executed() -> None:
 def test_the_folder_candidates_key_is_executed() -> None:
     """A manifest's folder candidates, which ``periplus init`` reads."""
     assert "manifest.folder_candidates" in EXECUTED_KEYS & _schema_paths()
+
+
+_MAP = {
+    "rule": "r",
+    "reads": "map",
+    "match": {"node_type": "box.thing"},
+    "emits": [{"withhold": "this_node"}],
+    "confidence": "declared",
+}
+_ATTRIBUTE = {
+    "rule": "r",
+    "reads": "file",
+    "in": ["yard"],
+    "match": {
+        "attribute": "Lib\\Thing",
+        "filetype": "php",
+        "where": [{"applies_to": "class_declaration"}],
+    },
+    "id": {"from": {"attribute_argument": "id"}},
+    "emits": [
+        {"node": {"type": "box.thing"}},
+        {"attribute": {"name": "label", "from": {"attribute_argument": "label"}}},
+    ],
+    "confidence": "declared",
+}
+
+
+@pytest.mark.parametrize(
+    ("item", "key", "value", "said"),
+    [
+        (_MAP, "line", {"capture": "at"}, "a map rule takes no line and no values"),
+        (_MAP, "values", {"v": {"template": "x"}}, "a map rule takes no line and no values"),
+        (_MAP, "id", {"template": "x"}, "or edges and attributes and no id"),
+        (
+            _ATTRIBUTE,
+            "template",
+            "x",
+            "an attribute of an attribute rule is not a name and an attribute_argument",
+        ),
+    ],
+)
+def test_a_key_the_kind_of_rule_does_not_read_is_refused(
+    item: dict[str, Any], key: str, value: object, said: str
+) -> None:
+    assert _read_rule("box", item).supported
+    changed = copy.deepcopy(item)
+    place = changed["emits"][1]["attribute"] if key == "template" else changed
+    place[key] = value
+    rule = _read_rule("box", changed)
+    assert not rule.supported
+    assert said in rule.reason

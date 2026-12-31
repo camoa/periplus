@@ -1,0 +1,280 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Calls whose receiver or callee is written further out, or in the call itself.
+#
+# - A name a nested function or class uses and does not bind belongs to the nearest function around
+#   it that does, as Python reads it. A bare f() then calls the function or instantiates the class
+#   that function declares; self.m() inside a function of a method calls the method's own class, as
+#   self.m() in the method does; and env.m() on a parameter of the outer function annotated with a
+#   mapped class calls m of that class.
+# - Shop(...).m() names its class where it is written, so it joins m of that class or of the first
+#   ancestor that declares it, else ends unresolved under the class. The call keeps the call site
+#   <module>:().m. f(...).m() on what a function gives joins nothing.
+node_types:
+- name: py.new_call
+  description: "internal: a method called on what a name's call gives, <module>:<name as written>|<method>"
+  id_namespace: py.new_call
+  internal: true
+edge_kinds:
+- kind: py_names_new_call
+  cause: none
+  description: "internal step: the code calls a method on what that name's call gives"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.new_call
+rules:
+- rule: calls_enclosing_function
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py::(?<me>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:(?<f>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{me}|{f}'}]}
+    - {node: '{place}'}
+    - {edge: py_has_scope}
+    - {edge: py_scope_in}
+    - {first_ancestor: {kinds: [py_has_scope, py_scope_in], order: position, until: [[{id_matches: '^py::(?<o>.+)$'}, {node: 'py.local::{o}|{f}'}]]}}
+    - {id_matches: '^py::(?<outer>.+)$'}
+    - {node: 'py::{outer}.{f}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: instantiates_enclosing_class
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py::(?<me>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:(?<f>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{me}|{f}'}]}
+    - {node: '{place}'}
+    - {edge: py_has_scope}
+    - {edge: py_scope_in}
+    - {first_ancestor: {kinds: [py_has_scope, py_scope_in], order: position, until: [[{id_matches: '^py::(?<o>.+)$'}, {node: 'py.local::{o}|{f}'}]]}}
+    - {id_matches: '^py::(?<outer>.+)$'}
+    - {node: 'py.class::{outer}.{f}'}
+  emits: [{edge: {kind: py_instantiates, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_method_of_enclosing_method
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^(?<place>py::(?<me>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:(?<recv>[A-Za-z_]\w*)\.(?!__class__$)(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{me}|{recv}'}]}
+    - {node: '{place}'}
+    - {edge: py_has_scope}
+    - {edge: py_scope_in}
+    - {first_ancestor: {kinds: [py_has_scope, py_scope_in], order: position, until: [[{id_matches: '^py::(?<o>.+)$'}, {node: 'py.local::{o}|{recv}'}]]}}
+    - {id_matches: '^py::(?<outer>.+)$'}
+    - {node: 'py.receiver::{outer}|{recv}'}
+    - {node: 'py::{outer}'}
+    - {edge: py_in_class_scope}
+    - {id_matches: '^py\.class_scope::(?<cls>.+)$'}
+    - {node: 'py.class::{cls}'}
+    - &mro {first_ancestor: {kinds: [py_inherits, py_base_unread], order: position, until: [[{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.variable::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.class::{d}.{m}'}], [{id_matches: '^(?!py\.class::)py[a-z_.]*::(?<o>.+)$'}, {not: [{in_table: {table: python_bases_without_methods, capture: o}}]}]]}}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_method_of_enclosing_method_unresolved
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^(?<place>py::(?<me>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:(?<recv>[A-Za-z_]\w*)\.(?!__class__$)(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{me}|{recv}'}]}
+    - {node: '{place}'}
+    - {edge: py_has_scope}
+    - {edge: py_scope_in}
+    - {first_ancestor: {kinds: [py_has_scope, py_scope_in], order: position, until: [[{id_matches: '^py::(?<o>.+)$'}, {node: 'py.local::{o}|{recv}'}]]}}
+    - {id_matches: '^py::(?<outer>.+)$'}
+    - {node: 'py.receiver::{outer}|{recv}'}
+    - {node: 'py::{outer}'}
+    - {edge: py_in_class_scope}
+    - {id_matches: '^py\.class_scope::(?<cls>.+)$'}
+    unless_matched:
+    - &found_m [{node: 'py.class::{cls}'}, *mro, {id_matches: '^py\.class::'}]
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{cls}.{m}', types: [py.method], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+- rule: calls_new_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_names_new_call}
+    - {place: edge}
+    - {id_matches: '^py\.new_call::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {edge: py_in_class_scope}
+    - {node: 'py.class::{cls}'}
+    - *mro
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_new_imported_unresolved
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_names_new_call}
+    - {place: edge}
+    - {id_matches: '^py\.new_call::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {edge: py_in_class_scope}
+    unless_matched: [*found_m]
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{cls}.{m}', types: [py.method], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+- rule: calls_new_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_names_new_call}
+    - {place: edge}
+    - {id_matches: '^py\.new_call::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {edge: py_in_class_scope}
+    - {node: 'py.class::{cls}'}
+    - *mro
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_new_local_unresolved
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_names_new_call}
+    - {place: edge}
+    - {id_matches: '^py\.new_call::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {edge: py_in_class_scope}
+    unless_matched: [*found_m]
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{cls}.{m}', types: [py.method], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+- rule: calls_typed_parameter_of_enclosing_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py::(?<me>.+))$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{place}'}
+    - {edge: py_has_scope}
+    - {edge: py_scope_in}
+    - {ancestors: [py_has_scope, py_scope_in]}
+    - {id_matches: '^py::(?<outer>.+)$'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: 'py::{outer}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{node: 'py.local::{me}|{parameter}'}]}
+    - {not: [{node: 'py::{outer}'}, {edge: py_rebinds_parameter}, {id_matches: '^py\.receiver_call::={parameter}$'}]}
+    - {node: '{place}'}
+    - {edge: py_has_scope}
+    - {edge: py_scope_in}
+    - {first_ancestor: {kinds: [py_has_scope, py_scope_in], order: position, until: [[{id_matches: '^py::(?<o>.+)$'}, {node: 'py.local::{o}|{parameter}'}]]}}
+    - {id_matches: '^py::{outer}$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {node: '{place}'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:{parameter}\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.class::{cls}'}
+    - *mro
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_typed_parameter_of_enclosing_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py::(?<me>.+))$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{place}'}
+    - {edge: py_has_scope}
+    - {edge: py_scope_in}
+    - {ancestors: [py_has_scope, py_scope_in]}
+    - {id_matches: '^py::(?<outer>.+)$'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: 'py::{outer}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{node: 'py.local::{me}|{parameter}'}]}
+    - {not: [{node: 'py::{outer}'}, {edge: py_rebinds_parameter}, {id_matches: '^py\.receiver_call::={parameter}$'}]}
+    - {node: '{place}'}
+    - {edge: py_has_scope}
+    - {edge: py_scope_in}
+    - {first_ancestor: {kinds: [py_has_scope, py_scope_in], order: position, until: [[{id_matches: '^py::(?<o>.+)$'}, {node: 'py.local::{o}|{parameter}'}]]}}
+    - {id_matches: '^py::{outer}$'}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {node: '{place}'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:{parameter}\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.class::{cls}'}
+    - *mro
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+# The parentheses are counted six deep, strings passed over, so only a call on one name's call
+# matches, never f(a).g(b).m(); a deeper one joins nothing.
+- rule: new_call
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: [function, attribute]
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?s)(?<c>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\((?:[^()"'']|"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*''|\((?:[^()"'']|"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*''|\((?:[^()"'']|"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*''|\((?:[^()"'']|"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*''|\((?:[^()"'']|"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*''|\((?:[^()"'']|"(?:[^"\\]|\\.)*"|''(?:[^''\\]|\\.)*'')*\))*\))*\))*\))*\))*\)\s*\.\s*(?<m>[A-Za-z_]\w*)'}}
+    - {not_within: [decorator]}
+  emits: [{edge: {kind: py_names_new_call, from: enclosing_declaration, to: {template: '{c}|{m}', types: [py.new_call], resolve: [prefix_with: namespace], separator: ':'}}}]
+  confidence: declared

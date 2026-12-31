@@ -1,0 +1,210 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# What it maps, and what it does not map yet.
+# The basic Wagtail pack maps, beside django_basic's models, URL patterns and templates:
+# - each page class, one that descends from Wagtail's Page, AbstractForm, AbstractEmailForm or
+#   RoutablePage, as a wagtail.page, through the boundary block below;
+# - the template a page class renders: the one its template attribute names, declared, else the
+#   one Wagtail derives from the app label and the class name, <app_label>/<class_name>.html with
+#   the name in snake case, as blog/blog_page.html for BlogPage in blog/models.py, inferred, when
+#   a templates folder holds it, and for a form page its landing template, the same name with
+#   _landing before .html (rules/pages.yaml);
+# - the template a block's Meta names, template = 'blocks/x.html', from the block class
+#   (rules/pages.yaml), and the one a call of a Wagtail block gives, RichTextBlock(template='x'),
+#   from the code around the call (rules/blocks.yaml);
+# - the model a ParentalKey or ParentalManyToManyField points at, as django_relates_to, and each
+#   page type a class lists in subpage_types or parent_page_types, as wagtail_allows_page_type
+#   (rules/relations.yaml).
+#
+# Not mapped yet:
+# - A page type written as a class name, subpage_types = [BlogPage], or in a list held elsewhere.
+# - A page class whose module is not an app's models module or a module of its models package
+#   gets no derived template, nor does a page whose Meta sets app_label or whose app's apps.py has a
+#   class that sets label; a derived template no templates folder holds gives no edge.
+# - ajax_template, get_template() and get_preview_template() overrides, a template held in a
+#   variable, and the templates of a page's routes on RoutablePageMixin.
+# - Wagtail's own modules, classes and functions other than the page bases below end unresolved:
+#   the pack lists no further boundary. StreamField blocks, snippets, hooks, settings, the API
+#   router and the admin views it registers are not read.
+# - The keys a page's get_context() adds, context["posts"] = ..., to the context its derived
+#   template renders with: no node or edge.
+#
+# Settings to know:
+# - The pack reads every folder django_basic reads, and finds a page's template below any
+#   templates folder.
+
+# A Wagtail site: its page classes and the templates they render, on top of django_basic.
+pack: wagtail_basic
+version: 0.1.1
+depends: [django_basic]
+
+# Detected by a requirements file or pyproject.toml that names wagtail, or a settings module that
+# installs it.
+detect:
+  any_of:
+    - path: requirements.txt
+      contains: wagtail
+    - path: pyproject.toml
+      contains: wagtail
+    - path: "*/settings.py"
+      contains: '"wagtail'
+    - path: "*/settings/*.py"
+      contains: '"wagtail'
+
+add_table_rows:
+  # Model classes of Wagtail and of the two libraries it builds its models on.
+  django_basic:
+    # The relation fields of django-modelcluster (rules/relations.yaml).
+    django_callables:
+      modelcluster.fields.ParentalKey: modelcluster.fields.ParentalKey
+      modelcluster.fields.ParentalManyToManyField: modelcluster.fields.ParentalManyToManyField
+    django_callable_modules:
+      modelcluster.fields: modelcluster.fields
+    django_models:
+      wagtail.models.Page: Page
+      wagtail.models.Site: Site
+      wagtail.models.Collection: Collection
+      wagtail.models.Locale: Locale
+      wagtail.models.Revision: Revision
+      wagtail.models.Workflow: Workflow
+      wagtail.models.WorkflowState: WorkflowState
+      wagtail.models.Task: Task
+      wagtail.models.TaskState: TaskState
+      wagtail.models.GroupApprovalTask: GroupApprovalTask
+      wagtail.models.WorkflowPage: WorkflowPage
+      wagtail.models.WorkflowTask: WorkflowTask
+      wagtail.models.GroupPagePermission: GroupPagePermission
+      wagtail.models.GroupCollectionPermission: GroupCollectionPermission
+      wagtail.models.PageViewRestriction: PageViewRestriction
+      wagtail.models.CollectionViewRestriction: CollectionViewRestriction
+      wagtail.models.PageLogEntry: PageLogEntry
+      wagtail.models.ModelLogEntry: ModelLogEntry
+      wagtail.models.Comment: Comment
+      wagtail.models.CommentReply: CommentReply
+      wagtail.models.PageSubscription: PageSubscription
+      wagtail.models.ReferenceIndex: ReferenceIndex
+      wagtail.models.UploadedFile: UploadedFile
+      wagtail.models.Orderable: Orderable
+      wagtail.images.models.Image: Image
+      wagtail.images.models.AbstractImage: AbstractImage
+      wagtail.images.models.Rendition: Rendition
+      wagtail.images.models.AbstractRendition: AbstractRendition
+      wagtail.documents.models.Document: Document
+      wagtail.documents.models.AbstractDocument: AbstractDocument
+      wagtail.contrib.forms.models.FormSubmission: FormSubmission
+      wagtail.contrib.forms.models.AbstractFormSubmission: AbstractFormSubmission
+      wagtail.contrib.forms.models.AbstractFormField: AbstractFormField
+      wagtail.contrib.redirects.models.Redirect: Redirect
+      wagtail.contrib.settings.models.BaseGenericSetting: BaseGenericSetting
+      wagtail.contrib.settings.models.BaseSiteSetting: BaseSiteSetting
+      wagtail.core.models.Page: Page
+      wagtail.core.models.Site: Site
+      wagtail.core.models.Collection: Collection
+      wagtail.core.models.Orderable: Orderable
+      wagtail.contrib.forms.models.AbstractForm: AbstractForm
+      wagtail.contrib.forms.models.AbstractEmailForm: AbstractEmailForm
+      modelcluster.models.ClusterableModel: ClusterableModel
+      taggit.models.Tag: Tag
+      taggit.models.TagBase: TagBase
+      taggit.models.TaggedItemBase: TaggedItemBase
+      taggit.models.ItemBase: ItemBase
+
+tables:
+  # The page bases of Wagtail 8.2, by the dotted names an import reaches them under; a page class
+  # descends from one, directly or through mapped classes.
+  # The block classes: a class that descends from one is a block, whose Meta may name a template.
+  # The modules whose classes named ...Block are Wagtail's blocks (rules/blocks.yaml).
+  wagtail_block_modules:
+    wagtail.blocks: wagtail.blocks
+    wagtail.images.blocks: wagtail.images.blocks
+    wagtail.documents.blocks: wagtail.documents.blocks
+    wagtail.embeds.blocks: wagtail.embeds.blocks
+    wagtail.snippets.blocks: wagtail.snippets.blocks
+    wagtail.contrib.table_block.blocks: wagtail.contrib.table_block.blocks
+    wagtail.contrib.typed_table_block.blocks: wagtail.contrib.typed_table_block.blocks
+    wagtail.core.blocks: wagtail.core.blocks
+  wagtail_blocks:
+    wagtail.blocks.Block: Block
+    wagtail.blocks.BaseBlock: BaseBlock
+    wagtail.blocks.FieldBlock: FieldBlock
+    wagtail.blocks.CharBlock: CharBlock
+    wagtail.blocks.DateBlock: DateBlock
+    wagtail.blocks.TimeBlock: TimeBlock
+    wagtail.blocks.DateTimeBlock: DateTimeBlock
+    wagtail.blocks.EmailBlock: EmailBlock
+    wagtail.blocks.IntegerBlock: IntegerBlock
+    wagtail.blocks.DecimalBlock: DecimalBlock
+    wagtail.blocks.RegexBlock: RegexBlock
+    wagtail.blocks.FloatBlock: FloatBlock
+    wagtail.blocks.URLBlock: URLBlock
+    wagtail.blocks.BooleanBlock: BooleanBlock
+    wagtail.blocks.TextBlock: TextBlock
+    wagtail.blocks.RichTextBlock: RichTextBlock
+    wagtail.blocks.RawHTMLBlock: RawHTMLBlock
+    wagtail.blocks.ChoiceBlock: ChoiceBlock
+    wagtail.blocks.MultipleChoiceBlock: MultipleChoiceBlock
+    wagtail.blocks.BlockQuoteBlock: BlockQuoteBlock
+    wagtail.blocks.ChooserBlock: ChooserBlock
+    wagtail.blocks.PageChooserBlock: PageChooserBlock
+    wagtail.blocks.StaticBlock: StaticBlock
+    wagtail.blocks.StructBlock: StructBlock
+    wagtail.blocks.BaseStructBlock: BaseStructBlock
+    wagtail.blocks.ListBlock: ListBlock
+    wagtail.blocks.StreamBlock: StreamBlock
+    wagtail.blocks.BaseStreamBlock: BaseStreamBlock
+    wagtail.core.blocks.Block: Block
+    wagtail.core.blocks.BaseBlock: BaseBlock
+    wagtail.core.blocks.FieldBlock: FieldBlock
+    wagtail.core.blocks.CharBlock: CharBlock
+    wagtail.core.blocks.DateBlock: DateBlock
+    wagtail.core.blocks.TimeBlock: TimeBlock
+    wagtail.core.blocks.DateTimeBlock: DateTimeBlock
+    wagtail.core.blocks.EmailBlock: EmailBlock
+    wagtail.core.blocks.IntegerBlock: IntegerBlock
+    wagtail.core.blocks.DecimalBlock: DecimalBlock
+    wagtail.core.blocks.RegexBlock: RegexBlock
+    wagtail.core.blocks.FloatBlock: FloatBlock
+    wagtail.core.blocks.URLBlock: URLBlock
+    wagtail.core.blocks.BooleanBlock: BooleanBlock
+    wagtail.core.blocks.TextBlock: TextBlock
+    wagtail.core.blocks.RichTextBlock: RichTextBlock
+    wagtail.core.blocks.RawHTMLBlock: RawHTMLBlock
+    wagtail.core.blocks.ChoiceBlock: ChoiceBlock
+    wagtail.core.blocks.MultipleChoiceBlock: MultipleChoiceBlock
+    wagtail.core.blocks.BlockQuoteBlock: BlockQuoteBlock
+    wagtail.core.blocks.ChooserBlock: ChooserBlock
+    wagtail.core.blocks.PageChooserBlock: PageChooserBlock
+    wagtail.core.blocks.StaticBlock: StaticBlock
+    wagtail.core.blocks.StructBlock: StructBlock
+    wagtail.core.blocks.BaseStructBlock: BaseStructBlock
+    wagtail.core.blocks.ListBlock: ListBlock
+    wagtail.core.blocks.StreamBlock: StreamBlock
+    wagtail.core.blocks.BaseStreamBlock: BaseStreamBlock
+    wagtail.images.blocks.ImageChooserBlock: ImageChooserBlock
+    wagtail.images.blocks.ImageBlock: ImageBlock
+    wagtail.documents.blocks.DocumentChooserBlock: DocumentChooserBlock
+    wagtail.embeds.blocks.EmbedBlock: EmbedBlock
+    wagtail.snippets.blocks.SnippetChooserBlock: SnippetChooserBlock
+    wagtail.contrib.table_block.blocks.TableBlock: TableBlock
+    wagtail.contrib.typed_table_block.blocks.TypedTableBlock: TypedTableBlock
+  wagtail_page_bases:
+    wagtail.models.Page: Page
+    wagtail.models.pages.Page: Page
+    wagtail.core.models.Page: Page
+    wagtail.contrib.forms.models.AbstractForm: AbstractForm
+    wagtail.contrib.forms.models.AbstractEmailForm: AbstractEmailForm
+    wagtail.contrib.routable_page.models.RoutablePage: RoutablePage
+
+# Wagtail's page bases, the map never reads. A class of the project that descends from one is a
+# wagtail.page; wagtail.core.models is the name before Wagtail 3.
+boundary:
+  wagtail_pages:
+    type: py.external
+    ancestry: [py_inherits]
+    names:
+      wagtail.contrib.forms.models.AbstractEmailForm: wagtail.page
+      wagtail.contrib.forms.models.AbstractForm: wagtail.page
+      wagtail.contrib.routable_page.models.RoutablePage: wagtail.page
+      wagtail.core.models.Page: wagtail.page
+      wagtail.models.Page: wagtail.page
+      wagtail.models.pages.Page: wagtail.page

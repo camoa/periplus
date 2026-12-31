@@ -171,4 +171,4 @@ def test_the_cli_takes_support() -> None:
 def test_a_piece_of_one_thing_says_thing(tmp_path: Path) -> None:
     lines = slicing.render_text(_piece(tmp_path, SEND, kinds=("none",))).splitlines()
 
-    assert "piece 1 of 1: 1 thing, starts: Sender::send" in lines
+    assert "piece 1 of 1: 1 thing, starts: app.Sender::send" in lines

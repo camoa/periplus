@@ -40,7 +40,7 @@ def _project(root: Path) -> None:
         "pack: app\nversion: 0.0.1\ndepends: [go_basic]\n",
         {"units.yaml": "units: [go.package]\n"},
     )
-    pin(root, "go_basic@0.1.1", "app@0.0.1")
+    pin(root, "go_basic@0.1.2", "app@0.0.1")
     settings = root / ".periplus" / "settings.yml"
     settings.write_text(settings.read_text() + "values:\n  go_module: example.com/app\n")
     plant(root, GO)

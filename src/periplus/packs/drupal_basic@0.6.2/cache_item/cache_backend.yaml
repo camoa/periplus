@@ -1,0 +1,512 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Whether an object is a cache backend, by what the code writes. The object is the one of a call
+# config_key/config_key_site.yaml kept, or of the set() call whose tags cache_item_tag.yaml keeps as
+# a use_backend site. It is a cache backend when it is:
+#
+# - a parameter or a property of $this whose declared type is in the table core_cache_backends
+#   (pack.yaml), or an untyped property whose one value is such a parameter;
+# - \Drupal::cache('bin') or \Drupal::service('cache.bin'), where php_basic's calls edge says that
+#   Drupal is core's class, or a local variable or a property whose one value is one of them;
+# - for a call, get('cache.bin') of a container call/typed_receivers.yaml or
+#   call/core_member_receivers.yaml proves, or a local variable or a property whose one value it is.
+#
+# cache_backend_known starts at the call and ends at the text that gives the object: the call
+# itself, or the value of the variable or property. A tag site gets cache_tag/cache_tag.yaml's
+# cache_tag_receiver_known, and the tag given to any other object is taken back at its line. That
+# happens before the rules that prove a container run, so the proof of a container's
+# get('cache.bin') is written in full here for a tag site.
+#
+# A parameter assigned in the body, a variable or a property with two values, and a variable that is
+# also a parameter are not read. Limits: a class of the project that implements
+# CacheBackendInterface, and a property a core base class declares, as $this->cacheBackend of a
+# plugin manager, are not read.
+
+edge_kinds:
+- kind: cache_backend_known
+  cause: none
+  description: "internal step: the call's object is a cache backend, by its declared type or by that text"
+  from: drupal.config_key_site
+  to: [drupal.config_key_site, php.local_value, php.member_assignment_value]
+
+rules:
+- rule: cache_backend_is_typed_parameter
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    follow: &typed_parameter
+    - {id_matches: '^(?<site>drupal\.(?:config_key_site::|cache_tag_site::use_backend\|)php\.\w+::(?<holder>[^|]+)\|(?:(?:get|set|delete|invalidate)(?:Multiple)?\|)?\$(?<var>(?!this\b)\w+)\|.*)$'}
+    - {node: 'php.parameter::{holder}::${var}'}
+    - {edge: parameter_typed_as}
+    - {id_matches: '^php\.(?:parameter|property)_type::[^$]+\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'}
+    - {in_table: {table: core_cache_backends, capture: type}}
+    - {not: [{node: 'php.local_variable::{holder}::${var}'}]}
+    - {not: [{node: 'drupal.closure_parameter::{holder}::${var}'}]}
+    - {node: '{site}'}
+  emits: [{edge: {kind: cache_backend_known, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: cache_backend_is_typed_property
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    follow: &typed_property
+    - {id_matches: '^(?<site>drupal\.(?:config_key_site::|cache_tag_site::use_backend\|)php\.method::(?<class>[^:|]+)::[^|]+\|(?:(?:get|set|delete|invalidate)(?:Multiple)?\|)?\$this->(?<member>\w+)\|.*)$'}
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<owner>.+)$'}
+    - {not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]}
+    - {node: 'php.property::{owner}::${member}'}
+    - {edge: property_typed_as}
+    - {id_matches: '^php\.(?:parameter|property)_type::[^$]+\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'}
+    - {in_table: {table: core_cache_backends, capture: type}}
+    - {node: '{site}'}
+  emits: [{edge: {kind: cache_backend_known, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: cache_backend_is_assigned_parameter
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    follow: &assigned_parameter
+    - {id_matches: '^(?<site>drupal\.(?:config_key_site::|cache_tag_site::use_backend\|)php\.method::(?<class>[^:|]+)::[^|]+\|(?:(?:get|set|delete|invalidate)(?:Multiple)?\|)?\$this->(?<member>\w+)\|.*)$'}
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<owner>.+)$'}
+    - {not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]}
+    - {node: 'php.property::{owner}::${member}'}
+    - {node: 'php.member_assignment::{owner}::$this->{member}'}
+    - {edge: assigned_value}
+    - {id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'}
+    - {node: 'php.parameter::{owner}::{setter}::${parameter}'}
+    - {edge: parameter_typed_as}
+    - {id_matches: '^php\.(?:parameter|property)_type::[^$]+\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'}
+    - {in_table: {table: core_cache_backends, capture: type}}
+    - {not: [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]}
+    - {node: '{site}'}
+  emits: [{edge: {kind: cache_backend_known, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: cache_backend_is_drupal_call
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    follow: &drupal_call
+    - {id_matches: '^(?<site>drupal\.(?:config_key_site::|cache_tag_site::use_backend\|)(?<caller>[^|]+)\|(?:(?:get|set|delete|invalidate)(?:Multiple)?\|)?\\?Drupal::(?<call>cache(?=\([^()|]*\)\|)|service(?=\(\s*[''"]cache\.\w+[''"]\s*\)\|)|getContainer(?=\(\s*\)->get\(\s*[''"]cache\.\w+[''"]\s*\)\|))\([^|]*\|.*)$'}
+    - {node: '{caller}'}
+    - {edge: calls}
+    - {id_matches: '^php\.method::Drupal::{call}$'}
+    - {not: [{node: '{caller}'}, {edge: calls}, {id_matches: '^php\.method::[^:]+\\Drupal::{call}$'}]}
+    - {node: '{site}'}
+  emits: [{edge: {kind: cache_backend_known, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: cache_backend_is_local_drupal_call
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    follow: &local_drupal_call
+    - {id_matches: '^(?<site>drupal\.(?:config_key_site::|cache_tag_site::use_backend\|)php\.\w+::(?<holder>[^|]+)\|(?:(?:get|set|delete|invalidate)(?:Multiple)?\|)?\$(?<var>(?!this\b)\w+)\|.*)$'}
+    - {node: 'php.local_variable::{holder}::${var}'}
+    - {edge: local_assigned}
+    - {id_matches: '^(?<given>php\.local_value::(?<value>[^=]+=\\?Drupal::(?:cache\([^()]*\)|(?:service|getContainer\(\)->get)\(\s*[''"]cache\.\w+[''"]\s*\))))$'}
+    - {not: [{id_matches: '=Drupal::'}, {node: 'drupal.other_drupal::{holder}'}]}
+    - &one_local {not: [{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]}
+    - &no_parameter {not: [{node: 'php.parameter::{holder}::${var}'}]}
+    - &no_closure_parameter {not: [{node: 'drupal.closure_parameter::{holder}::${var}'}]}
+    - &given {node: '{given}'}
+  emits: [{edge: {kind: cache_backend_known, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: cache_backend_is_assigned_drupal_call
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    follow: &assigned_drupal_call
+    - {id_matches: '^(?<site>drupal\.(?:config_key_site::|cache_tag_site::use_backend\|)php\.method::(?<class>[^:|]+)::[^|]+\|(?:(?:get|set|delete|invalidate)(?:Multiple)?\|)?\$this->(?<member>\w+)\|.*)$'}
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<owner>.+)$'}
+    - {not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]}
+    - {node: 'php.property::{owner}::${member}'}
+    - {node: 'php.member_assignment::{owner}::$this->{member}'}
+    - {edge: assigned_value}
+    - {id_matches: '^(?<given>php\.member_assignment_value::[^:]+::(?<setter>\w+)::\$this->\w+=(?<value>\\?Drupal::(?:cache\([^()]*\)|(?:service|getContainer\(\)->get)\(\s*[''"]cache\.\w+[''"]\s*\))))$'}
+    - {not: [{id_matches: '=Drupal::'}, {node: 'drupal.other_drupal::{owner}::{setter}'}]}
+    - &one_value {not: [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '(?s)^php\.member_assignment_value::[^:]+::\w+::\$this->\w+=(?!{value}$)'}]}
+    - *given
+  emits: [{edge: {kind: cache_backend_known, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# A container's get('cache.bin'): the call written on it, a local variable and a property.
+- rule: cache_backend_is_container_get
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    follow:
+    - {id_matches: '^(?<site>drupal\.(?:config_key_site::|cache_tag_site::use_backend\|)php\.\w+::(?<holder>[^|]+)\|(?:(?:get|set|delete|invalidate)(?:Multiple)?\|)?(?<call>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]cache\.\w+[''"]\s*\))\|.*)$'}
+    - {node: 'drupal.typed_call::{holder}::{call}'}
+    - {edge: container_get}
+    - {node: '{site}'}
+  emits: &known [{edge: {kind: cache_backend_known, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: cache_backend_is_local_container_get
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    follow:
+    - {id_matches: '^(?<site>drupal\.(?:config_key_site::|cache_tag_site::use_backend\|)php\.\w+::(?<holder>[^|]+)\|(?:(?:get|set|delete|invalidate)(?:Multiple)?\|)?\$(?<var>(?!this\b)\w+)\|.*)$'}
+    - {node: 'php.local_variable::{holder}::${var}'}
+    - {edge: local_assigned}
+    - {id_matches: '^(?<given>php\.local_value::(?<value>[^=]+=(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]cache\.\w+[''"]\s*\))))$'}
+    - *one_local
+    - *no_parameter
+    - *no_closure_parameter
+    - {node: 'drupal.typed_call::{holder}::{get}'}
+    - {edge: container_get}
+    - *given
+  emits: *known
+  confidence: declared
+- rule: cache_backend_is_assigned_container_get
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    follow:
+    - {id_matches: '^(?<site>drupal\.(?:config_key_site::|cache_tag_site::use_backend\|)php\.method::(?<class>[^:|]+)::[^|]+\|(?:(?:get|set|delete|invalidate)(?:Multiple)?\|)?\$this->(?<member>\w+)\|.*)$'}
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<owner>.+)$'}
+    - {not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]}
+    - {node: 'php.property::{owner}::${member}'}
+    - {node: 'php.member_assignment::{owner}::$this->{member}'}
+    - {edge: assigned_value}
+    - {id_matches: '^(?<given>php\.member_assignment_value::[^:]+::(?<setter>\w+)::\$this->\w+=(?<value>(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]cache\.\w+[''"]\s*\))))$'}
+    - *one_value
+    - {node: 'drupal.typed_call::{owner}::{setter}::{get}'}
+    - {edge: container_get}
+    - *given
+  emits: *known
+  confidence: declared
+
+# The same proofs for the object of a set() call whose tags cache_item_tag.yaml keeps.
+- {rule: cache_tag_backend_is_typed_parameter, reads: map, match: {node_type: drupal.cache_tag_site, follow: *typed_parameter}, emits: &tag_known [{edge: {kind: cache_tag_receiver_known, from: this_node, to: this_node}}], confidence: declared}
+- {rule: cache_tag_backend_is_typed_property, reads: map, match: {node_type: drupal.cache_tag_site, follow: *typed_property}, emits: *tag_known, confidence: declared}
+- {rule: cache_tag_backend_is_assigned_parameter, reads: map, match: {node_type: drupal.cache_tag_site, follow: *assigned_parameter}, emits: *tag_known, confidence: declared}
+- {rule: cache_tag_backend_is_drupal_call, reads: map, match: {node_type: drupal.cache_tag_site, follow: *drupal_call}, emits: *tag_known, confidence: declared}
+- {rule: cache_tag_backend_is_local_drupal_call, reads: map, match: {node_type: drupal.cache_tag_site, follow: *local_drupal_call}, emits: *tag_known, confidence: declared}
+- {rule: cache_tag_backend_is_assigned_drupal_call, reads: map, match: {node_type: drupal.cache_tag_site, follow: *assigned_drupal_call}, emits: *tag_known, confidence: declared}
+# The container that get('cache.bin') runs on, from the facts of the files, for a tag site: a typed
+# parameter, a property declared or assigned from one, or a member a core class declares, for the
+# call written in place, in a local variable and in a property.
+- rule: cache_tag_backend_is_written_in_place_get_on_typed_parameter
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_direct_parameter
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.(?:method|function)::(?<holder>[^|]+)\|\$(?<obj>(?!this\b)\w+)->get\(\s*[''"]cache\.\w+[''"]\s*\)\|.*)$'}
+    - {node: 'php.parameter::{holder}::${obj}'}
+    - {edge: parameter_typed_as}
+    - &container_type {id_matches: '^php\.(?:parameter|property)_type::[^:]+::\$\w+::\\?(?:Symfony\\Component\\DependencyInjection\\ContainerInterface|Drupal\\Component\\DependencyInjection\\Container(?:Interface)?|Psr\\Container\\ContainerInterface)$'}
+    - {not: [{node: 'php.local_variable::{holder}::${obj}'}]}
+    - {not: [{node: 'drupal.closure_parameter::{holder}::${obj}'}]}
+  emits: *tag_known
+  confidence: declared
+- rule: cache_tag_backend_is_written_in_place_get_on_typed_property
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_direct_property
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.method::(?<class>[^:|]+)::[^|]+\|\$this->(?<obj>\w+)->get\(\s*[''"]cache\.\w+[''"]\s*\)\|.*)$'}
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - {not: [{node: 'php.private_property::{declarer}::${obj}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]}
+    - {node: 'php.property::{declarer}::${obj}'}
+    - {edge: property_typed_as}
+    - *container_type
+  emits: *tag_known
+  confidence: declared
+- rule: cache_tag_backend_is_written_in_place_get_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_direct_assigned
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.method::(?<class>[^:|]+)::[^|]+\|\$this->(?<obj>\w+)->get\(\s*[''"]cache\.\w+[''"]\s*\)\|.*)$'}
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - {not: [{node: 'php.private_property::{declarer}::${obj}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]}
+    - {node: 'php.property::{declarer}::${obj}'}
+    - {node: 'php.member_assignment::{declarer}::$this->{obj}'}
+    - {edge: assigned_value}
+    - {id_matches: '^php\.member_assignment_value::[^:]+::(?<giver>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'}
+    - {node: 'php.parameter::{declarer}::{giver}::${parameter}'}
+    - {edge: parameter_typed_as}
+    - *container_type
+    - {not: [{node: 'php.member_assignment::{declarer}::$this->{obj}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{giver}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]}
+  emits: *tag_known
+  confidence: declared
+- rule: cache_tag_backend_is_written_in_place_get_on_core_member
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_direct_member
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.method::(?<class>[^:|]+)::[^|]+\|\$this->\w+(?:\(\))?->get\(\s*[''"]cache\.\w+[''"]\s*\)\|.*)$'}
+    - {node: 'php.type::{class}'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - {in_table: {table: core_container_members, capture: declarer, value: listed}}
+    - {node: '{site}'}
+    - {id_matches: '\$this->{listed}(?:\(\))?->get\('}
+  emits: *tag_known
+  confidence: declared
+- rule: cache_tag_backend_is_local_get_on_typed_parameter
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_local_parameter
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.(?:method|function)::(?<holder>[^|]+)\|\$(?<var>(?!this\b)\w+)\|.*)$'}
+    - {node: 'php.local_variable::{holder}::${var}'}
+    - {edge: local_assigned}
+    - {id_matches: '^(?<given>php\.local_value::(?<value>[^=]+=\$(?<obj>(?!this\b)\w+)->get\(\s*[''"]cache\.\w+[''"]\s*\)))$'}
+    - *one_local
+    - *no_parameter
+    - *no_closure_parameter
+    - {node: 'php.parameter::{holder}::${obj}'}
+    - {edge: parameter_typed_as}
+    - *container_type
+    - {not: [{node: 'php.local_variable::{holder}::${obj}'}]}
+    - {not: [{node: 'drupal.closure_parameter::{holder}::${obj}'}]}
+  emits: *tag_known
+  confidence: declared
+- rule: cache_tag_backend_is_local_get_on_typed_property
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_local_property
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.method::(?<holder>(?<class>[^:|]+)::[^|]+)\|\$(?<var>(?!this\b)\w+)\|.*)$'}
+    - {node: 'php.local_variable::{holder}::${var}'}
+    - {edge: local_assigned}
+    - {id_matches: '^(?<given>php\.local_value::(?<value>[^=]+=\$this->(?<obj>\w+)->get\(\s*[''"]cache\.\w+[''"]\s*\)))$'}
+    - *one_local
+    - *no_parameter
+    - *no_closure_parameter
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - {not: [{node: 'php.private_property::{declarer}::${obj}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]}
+    - {node: 'php.property::{declarer}::${obj}'}
+    - {edge: property_typed_as}
+    - *container_type
+  emits: *tag_known
+  confidence: declared
+- rule: cache_tag_backend_is_local_get_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_local_assigned
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.method::(?<holder>(?<class>[^:|]+)::[^|]+)\|\$(?<var>(?!this\b)\w+)\|.*)$'}
+    - {node: 'php.local_variable::{holder}::${var}'}
+    - {edge: local_assigned}
+    - {id_matches: '^(?<given>php\.local_value::(?<value>[^=]+=\$this->(?<obj>\w+)->get\(\s*[''"]cache\.\w+[''"]\s*\)))$'}
+    - *one_local
+    - *no_parameter
+    - *no_closure_parameter
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - {not: [{node: 'php.private_property::{declarer}::${obj}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]}
+    - {node: 'php.property::{declarer}::${obj}'}
+    - {node: 'php.member_assignment::{declarer}::$this->{obj}'}
+    - {edge: assigned_value}
+    - {id_matches: '^php\.member_assignment_value::[^:]+::(?<giver>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'}
+    - {node: 'php.parameter::{declarer}::{giver}::${parameter}'}
+    - {edge: parameter_typed_as}
+    - *container_type
+    - {not: [{node: 'php.member_assignment::{declarer}::$this->{obj}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{giver}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]}
+  emits: *tag_known
+  confidence: declared
+- rule: cache_tag_backend_is_local_get_on_core_member
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_local_member
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.method::(?<holder>(?<class>[^:|]+)::[^|]+)\|\$(?<var>(?!this\b)\w+)\|.*)$'}
+    - {node: 'php.local_variable::{holder}::${var}'}
+    - {edge: local_assigned}
+    - {id_matches: '^(?<given>php\.local_value::(?<value>[^=]+=\$this->\w+(?:\(\))?->get\(\s*[''"]cache\.\w+[''"]\s*\)))$'}
+    - *one_local
+    - *no_parameter
+    - *no_closure_parameter
+    - {node: 'php.type::{class}'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - {in_table: {table: core_container_members, capture: declarer, value: listed}}
+    - {node: '{given}'}
+    - {id_matches: '\$this->{listed}(?:\(\))?->get\('}
+  emits: *tag_known
+  confidence: declared
+- rule: cache_tag_backend_is_assigned_get_on_typed_parameter
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_assigned_parameter
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.method::(?<class>[^:|]+)::[^|]+\|\$this->(?<member>\w+)\|.*)$'}
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<owner>.+)$'}
+    - {not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]}
+    - {node: 'php.property::{owner}::${member}'}
+    - {node: 'php.member_assignment::{owner}::$this->{member}'}
+    - {edge: assigned_value}
+    - {id_matches: '^(?<given>php\.member_assignment_value::[^:]+::(?<setter>\w+)::\$this->\w+=(?<value>\$(?<obj>(?!this\b)\w+)->get\(\s*[''"]cache\.\w+[''"]\s*\)))$'}
+    - *one_value
+    - {node: 'php.parameter::{owner}::{setter}::${obj}'}
+    - {edge: parameter_typed_as}
+    - *container_type
+    - {not: [{node: 'php.local_variable::{owner}::{setter}::${obj}'}]}
+    - {not: [{node: 'drupal.closure_parameter::{owner}::{setter}::${obj}'}]}
+  emits: *tag_known
+  confidence: declared
+- rule: cache_tag_backend_is_assigned_get_on_typed_property
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_assigned_property
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.method::(?<class>[^:|]+)::[^|]+\|\$this->(?<member>\w+)\|.*)$'}
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<owner>.+)$'}
+    - {not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]}
+    - {node: 'php.property::{owner}::${member}'}
+    - {node: 'php.member_assignment::{owner}::$this->{member}'}
+    - {edge: assigned_value}
+    - {id_matches: '^(?<given>php\.member_assignment_value::[^:]+::(?<setter>\w+)::\$this->\w+=(?<value>\$this->(?<obj>\w+)->get\(\s*[''"]cache\.\w+[''"]\s*\)))$'}
+    - *one_value
+    - {node: 'php.type::{owner}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - {not: [{node: 'php.private_property::{declarer}::${obj}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]}
+    - {node: 'php.property::{declarer}::${obj}'}
+    - {edge: property_typed_as}
+    - *container_type
+  emits: *tag_known
+  confidence: declared
+- rule: cache_tag_backend_is_assigned_get_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_assigned_assigned
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.method::(?<class>[^:|]+)::[^|]+\|\$this->(?<member>\w+)\|.*)$'}
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<owner>.+)$'}
+    - {not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]}
+    - {node: 'php.property::{owner}::${member}'}
+    - {node: 'php.member_assignment::{owner}::$this->{member}'}
+    - {edge: assigned_value}
+    - {id_matches: '^(?<given>php\.member_assignment_value::[^:]+::(?<setter>\w+)::\$this->\w+=(?<value>\$this->(?<obj>\w+)->get\(\s*[''"]cache\.\w+[''"]\s*\)))$'}
+    - *one_value
+    - {node: 'php.type::{owner}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - {not: [{node: 'php.private_property::{declarer}::${obj}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]}
+    - {node: 'php.property::{declarer}::${obj}'}
+    - {node: 'php.member_assignment::{declarer}::$this->{obj}'}
+    - {edge: assigned_value}
+    - {id_matches: '^php\.member_assignment_value::[^:]+::(?<giver>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'}
+    - {node: 'php.parameter::{declarer}::{giver}::${parameter}'}
+    - {edge: parameter_typed_as}
+    - *container_type
+    - {not: [{node: 'php.member_assignment::{declarer}::$this->{obj}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{giver}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]}
+  emits: *tag_known
+  confidence: declared
+- rule: cache_tag_backend_is_assigned_get_on_core_member
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &container_assigned_member
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_backend\|php\.method::(?<class>[^:|]+)::[^|]+\|\$this->(?<member>\w+)\|.*)$'}
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<owner>.+)$'}
+    - {not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]}
+    - {node: 'php.property::{owner}::${member}'}
+    - {node: 'php.member_assignment::{owner}::$this->{member}'}
+    - {edge: assigned_value}
+    - {id_matches: '^(?<given>php\.member_assignment_value::[^:]+::(?<setter>\w+)::\$this->\w+=(?<value>\$this->\w+(?:\(\))?->get\(\s*[''"]cache\.\w+[''"]\s*\)))$'}
+    - *one_value
+    - {node: 'php.type::{owner}'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - {in_table: {table: core_container_members, capture: declarer, value: listed}}
+    - {node: '{given}'}
+    - {id_matches: '\$this->{listed}(?:\(\))?->get\('}
+  emits: *tag_known
+  confidence: declared
+- &unproven
+  rule: cache_tag_given_to_no_backend
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use_backend\|.*\|[''"](?<tag>[^''"\s$\\{}|]+)[''"]$'}]
+    follow: [{node: 'drupal.cache_tag::{tag}'}]
+    unless: &proofs
+    - *typed_parameter
+    - *typed_property
+    - *assigned_parameter
+    - *drupal_call
+    - *local_drupal_call
+    - *assigned_drupal_call
+    - *container_direct_parameter
+    - *container_direct_property
+    - *container_direct_assigned
+    - *container_direct_member
+    - *container_local_parameter
+    - *container_local_property
+    - *container_local_assigned
+    - *container_local_member
+    - *container_assigned_parameter
+    - *container_assigned_property
+    - *container_assigned_assigned
+    - *container_assigned_member
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- <<: *unproven
+  rule: cache_tag_prefix_given_to_no_backend
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '(?s)^drupal\.cache_tag_site::use_backend\|.*\|[''"](?<prefix>[^''"\s$\\{}|]+)(?:[''"] ?\..+|\{?\$.*")$'}]
+    follow: [{node: 'drupal.cache_tag_prefix::{prefix}'}]
+    unless: *proofs

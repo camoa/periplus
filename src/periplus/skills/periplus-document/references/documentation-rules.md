@@ -28,7 +28,7 @@ the conventions page is not read as documentation:
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.5.1
+  - php_basic@0.5.2
   - invoicing@0.1.0
 ```
 
@@ -205,9 +205,9 @@ rules:
       normalize:
       - {replace: '^/', with: ''}
       - {replace: '(?:^|(?<=/))\./', with: ''}
-      - {replace: '[^/]+/\.\./', with: ''}
-      - {replace: '[^/]+/\.\./', with: ''}
-      - {replace: '[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
   id: {template: '{page}'}
   emits:
   - edge: {kind: links_to, from: this_node, to: {template: '{to_page}', type: md.page, on_miss: unresolved}}
@@ -334,11 +334,11 @@ mark. Adding this file, and changing no other, gives one edge and removes nothin
 ```console
 $ periplus diff .periplus/map-new-way-before.json .periplus/map-new-way-after.json
 ...
-things: 0 added, 0 removed, 0 changed
-edges: 1 added, 0 removed, 0 changed
+things: 0 added, 0 removed, 0 changed, 0 moved
+edges: 1 added, 0 removed, 0 changed, 0 moved
   added by kind: documents 1
 edges added:
-  documents  md.doc::docs/reports.md#columns -> php.type::App\\Reports\\MonthlyReport
+  documents  md.doc::docs/reports.md#columns -> php.type::App\Reports\MonthlyReport
 ```
 
 The join, gate and `documents` rules picked the new name up unchanged. A name takes two rules
@@ -637,8 +637,8 @@ edges added:
   names_missing  md.doc::docs/payments.md#refunds -> docphp.name::Refund
 ...
 edges removed:
-  documents  md.doc::docs/billing.md#adding-lines -> php.method::App\\Billing\\Invoice::addLine
-  documents  md.doc::docs/payments.md#refunds -> php.type::App\\Payments\\Refund
+  documents  md.doc::docs/billing.md#adding-lines -> php.method::App\Billing\Invoice::addLine
+  documents  md.doc::docs/payments.md#refunds -> php.type::App\Payments\Refund
 ```
 
 Each lost `documents` edge sits beside the `names_missing` edge that took its place, so the

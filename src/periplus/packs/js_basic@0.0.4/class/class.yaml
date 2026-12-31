@@ -1,0 +1,295 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A class a script declares, class Shop {} or const Shop = class {}, named <script path>:Shop, and
+# the places the code writes its name: new Shop(), extends Shop, x instanceof Shop, and before a
+# dot, Shop.open() or Shop.LIMIT. The edge runs from the function around it, else from the script;
+# a class body is no holder, so a method's own code counts for the script. The name is the script's
+# own class, else what its import gives, through the exports of up to two scripts on. A global the
+# table globals lists, new Date(), ends at its boundary node; another name after new, extends or
+# instanceof that no script declares ends unresolved as written, js.class::Chart, or
+# under the package or the path its import writes. A name before a dot joins a mapped class only.
+# A parameter or a variable after new, new kind(), is an unknown boundary: what it holds is decided
+# at run time. A class with no name, and one read from an object, new kinds[k]() or new shop.Cart(), make nothing.
+node_types:
+- name: js.class
+  description: "A JavaScript class with a name of its own, named <script path>:<name>"
+  id_namespace: js.class
+- name: js.class_name
+  description: "internal: a name written where a class stands, <script path>:<name>"
+  id_namespace: js.class_name
+  internal: true
+
+edge_kinds:
+- kind: script_declares_class
+  cause: none
+  description: "the script declares that class"
+  from: js.file
+  to: js.class
+- kind: js_uses_class
+  cause: from
+  description: "the script or its function writes that class: after new, extends or instanceof, or before a dot"
+  from: [js.file, js.function, js.member_function]
+  to: [js.class, js.function]
+- {kind: js_names_class, cause: none, description: "internal step: the code writes that name after new, extends or instanceof", from: [js.file, js.function, js.member_function], to: js.class_name}
+- {kind: js_names_owner, cause: none, description: "internal step: the code writes that name before a dot", from: [js.file, js.function, js.member_function], to: js.class_name}
+
+rules:
+- rule: class_node
+  reads: file
+  in: [js_source]
+  match: &class {file: '**', filetype: js_text, text: '(?<![\w$]|(?<!\.\.)\.)(?:class\s+(?!extends\b)(?<named>[A-Za-z_$][\w$]*)(?=\s*(?:\{|extends\b))|(?:const|let|var)\s+(?<held>[A-Za-z_$][\w$]*)\s*=\s*class\b)'}
+  id: {template: '{script}:{named}{held}'}
+  emits: [{node: {type: js.class}}]
+  confidence: declared
+- rule: class_in_script
+  reads: file
+  in: [js_source]
+  match: *class
+  id: {template: '{script}'}
+  emits: [{edge: {kind: script_declares_class, from: this_node, to: {template: '{script}:{named}{held}', types: [js.class]}}}]
+  confidence: declared
+- rule: names_class_new
+  reads: file
+  in: [js_source]
+  match: {reference: new_expression, name_child: constructor, filetype: javascript, where: [&plain {name_matches: '(?<cls>[A-Za-z_$][\w$]*)'}, {not_within: &a_parameter [{type: function_declaration, field: body, with: &takes {field: parameters, text: '(?s).*(?<![\w$]){cls}(?![\w$]).*'}}, {type: function_expression, field: body, with: *takes}, {type: arrow_function, field: body, with: *takes}, {type: method_definition, field: body, with: *takes}, {type: generator_function_declaration, field: body, with: *takes}]}]}
+  emits: &names [{edge: {kind: js_names_class, from: enclosing_declaration, to: {types: [js.class_name]}}}]
+  confidence: declared
+- rule: names_held_class
+  reads: file
+  in: [js_source]
+  match: {reference: new_expression, name_child: constructor, filetype: javascript, where: [*plain, {within: *a_parameter}]}
+  emits: [{edge: {kind: js_uses_class, from: enclosing_declaration, to: {types: [js.class], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: names_class_extends
+  reads: file
+  in: [js_source]
+  match: {reference: class_heritage, name_child: [identifier], filetype: javascript}
+  emits: *names
+  confidence: declared
+- rule: names_class_instanceof
+  reads: file
+  in: [js_source]
+  match: {reference: binary_expression, name_child: right, filetype: javascript, where: [*plain, {name_matches: {child: operator, pattern: instanceof}}]}
+  emits: *names
+  confidence: declared
+- rule: names_owner
+  reads: file
+  in: [js_source]
+  match: {reference: member_expression, name_child: object, filetype: javascript, where: [*plain]}
+  emits: [{edge: {kind: js_names_owner, from: enclosing_declaration, to: {types: [js.class_name]}}}]
+  confidence: declared
+- rule: written_new
+  reads: file
+  in: [js_source]
+  match: {declaration: new_expression, name_child: constructor, filetype: javascript, where: [*plain]}
+  id: {from: [namespace, declared_name], template: '{namespace}:{declared_name}'}
+  emits: [{node: {type: js.class_name}}]
+  confidence: declared
+- rule: written_extends
+  reads: file
+  in: [js_source]
+  match: {declaration: class_heritage, name_child: [identifier], filetype: javascript}
+  id: {from: [namespace, declared_name], template: '{namespace}:{declared_name}'}
+  emits: [{node: {type: js.class_name}}]
+  confidence: declared
+- rule: written_instanceof
+  reads: file
+  in: [js_source]
+  match: {declaration: binary_expression, name_child: right, filetype: javascript, where: [*plain, {name_matches: {child: operator, pattern: instanceof}}]}
+  id: {from: [namespace, declared_name], template: '{namespace}:{declared_name}'}
+  emits: [{node: {type: js.class_name}}]
+  confidence: declared
+- rule: written_owner
+  reads: file
+  in: [js_source]
+  match: {declaration: member_expression, name_child: object, filetype: javascript, where: [*plain]}
+  id: {from: [namespace, declared_name], template: '{namespace}:{declared_name}'}
+  emits: [{node: {type: js.class_name}}]
+  confidence: declared
+- rule: uses_own_class
+  reads: map
+  match:
+    node_type: js.class_name
+    where: [{id_matches: '^js\.class_name::(?<script>[^:]+):(?<name>.+)$'}]
+    follow:
+    - {node: 'js.class::{script}:{name}'}
+    - {node: 'js.class_name::{script}:{name}'}
+    - {incoming_edge: js_names_class}
+    - {place: edge}
+  emits: [{edge: {kind: js_uses_class, from: matched_node, to: {template: '{script}:{name}', types: [js.class]}}}]
+  confidence: declared
+- rule: uses_imported_class
+  reads: map
+  match:
+    node_type: js.class_name
+    where: [{id_matches: '^js\.class_name::(?<script>[^:]+):(?<name>.+)$'}]
+    follow:
+    - {node: 'js.import_name::{script}|{name}'}
+    - {edge: js_import_takes}
+    - {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{node: 'js.export_name::{m}|{n}'}, {edge: js_import_takes}, {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{node: 'js.export_name::{m}|{n}'}, {edge: js_exports_local}, {id_matches: '^js\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'js.class::{m}:{n}'}]}, {node: 'js.import_name::{m}|{n}'}, {edge: js_import_takes}, {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {node: 'js.class::{m}:{n}'}
+    - {node: 'js.class_name::{script}:{name}'}
+    - {incoming_edge: js_names_class}
+    - {place: edge}
+    unless:
+    - [{node: 'js.class::{script}:{name}'}]
+    - [{node: 'js.local_value::{script}|{name}'}]
+  emits: [{edge: {kind: js_uses_class, from: matched_node, to: {template: '{m}:{n}', types: [js.class]}}}]
+  confidence: declared
+- rule: uses_own_owner
+  reads: map
+  match:
+    node_type: js.class_name
+    where: [{id_matches: '^js\.class_name::(?<script>[^:]+):(?<name>.+)$'}]
+    follow:
+    - {node: 'js.class::{script}:{name}'}
+    - {node: 'js.class_name::{script}:{name}'}
+    - {incoming_edge: js_names_owner}
+    - {place: edge}
+  emits: [{edge: {kind: js_uses_class, from: matched_node, to: {template: '{script}:{name}', types: [js.class]}}}]
+  confidence: declared
+- rule: uses_imported_owner
+  reads: map
+  match:
+    node_type: js.class_name
+    where: [{id_matches: '^js\.class_name::(?<script>[^:]+):(?<name>.+)$'}]
+    follow:
+    - {node: 'js.import_name::{script}|{name}'}
+    - {edge: js_import_takes}
+    - {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{node: 'js.export_name::{m}|{n}'}, {edge: js_import_takes}, {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{node: 'js.export_name::{m}|{n}'}, {edge: js_exports_local}, {id_matches: '^js\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'js.class::{m}:{n}'}]}, {node: 'js.import_name::{m}|{n}'}, {edge: js_import_takes}, {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {node: 'js.class::{m}:{n}'}
+    - {node: 'js.class_name::{script}:{name}'}
+    - {incoming_edge: js_names_owner}
+    - {place: edge}
+    unless:
+    - [{node: 'js.class::{script}:{name}'}]
+    - [{node: 'js.local_value::{script}|{name}'}]
+  emits: [{edge: {kind: js_uses_class, from: matched_node, to: {template: '{m}:{n}', types: [js.class]}}}]
+  confidence: declared
+- rule: uses_class_elsewhere
+  reads: map
+  match:
+    node_type: js.class_name
+    where: [{id_matches: '^js\.class_name::(?<script>[^:]+):(?<name>.+)$'}]
+    follow:
+    - {node: 'js.import_name::{script}|{name}'}
+    - {edge: js_import_takes}
+    - {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{node: 'js.export_name::{m}|{n}'}, {edge: js_import_takes}, {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{node: 'js.export_name::{m}|{n}'}, {edge: js_exports_local}, {id_matches: '^js\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'js.class::{m}:{n}'}]}, {node: 'js.import_name::{m}|{n}'}, {edge: js_import_takes}, {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - {node: 'js.class_name::{script}:{name}'}
+    - {incoming_edge: js_names_class}
+    - {place: edge}
+    unless:
+    - [{node: 'js.class::{script}:{name}'}]
+    - [{node: 'js.local_value::{script}|{name}'}]
+    unless_matched:
+    - [{node: 'js.class::{m}:{n}'}]
+  emits: [{edge: {kind: js_uses_class, from: matched_node, to: {template: '{m}:{n}', types: [js.class], on_miss: unresolved}}}]
+  confidence: declared
+- rule: uses_global_class
+  reads: map
+  match:
+    node_type: js.class_name
+    where: [{id_matches: '^js\.class_name::(?<script>[^:]+):(?<name>.+)$'}]
+    follow:
+    - {in_table: {table: globals, capture: name}}
+    - {node: 'js.class_name::{script}:{name}'}
+    - {incoming_edge: js_names_class}
+    - {place: edge}
+    unless:
+    - [{node: 'js.class::{script}:{name}'}]
+    - [{node: 'js.import_name::{script}|{name}'}]
+    - [{node: 'js.local_value::{script}|{name}'}]
+  emits: [{edge: {kind: js_uses_class, from: matched_node, to: {template: '{name}', types: [js.function]}}}]
+  confidence: declared
+- rule: uses_undeclared_class
+  reads: map
+  match:
+    node_type: js.class_name
+    where: [{id_matches: '^js\.class_name::(?<script>[^:]+):(?<name>.+)$'}]
+    follow:
+    - {id_matches: '^js\.class_name::'}
+    - {node: 'js.class_name::{script}:{name}'}
+    - {incoming_edge: js_names_class}
+    - {place: edge}
+    unless:
+    - [{node: 'js.class::{script}:{name}'}]
+    - [{node: 'js.import_name::{script}|{name}'}]
+    - [{node: 'js.local_value::{script}|{name}'}]
+    - [{id_matches: '^js\.class_name::(?<script>[^:]+):(?<name>.+)$'}, {in_table: {table: globals, capture: name}}]
+    - [{id_matches: '^js\.class_name::(?<script>[^:]+):(?<name>.+)$'}, {node: 'js.function::{script}:{name}'}, {incoming_edge: script_declares_function}]
+  emits: [{edge: {kind: js_uses_class, from: matched_node, to: {template: '{name}', types: [js.class], on_miss: unresolved}}}]
+  confidence: declared
+- rule: uses_function_as_class
+  reads: map
+  match:
+    node_type: js.class_name
+    where: [{id_matches: '^js\.class_name::(?<script>[^:]+):(?<name>.+)$'}]
+    follow:
+    - {node: 'js.function::{script}:{name}'}
+    - {incoming_edge: script_declares_function}
+    - {node: 'js.class_name::{script}:{name}'}
+    - {incoming_edge: js_names_class}
+    - {place: edge}
+    unless:
+    - [{node: 'js.class::{script}:{name}'}]
+  emits: [{edge: {kind: js_uses_class, from: matched_node, to: {template: '{script}:{name}', types: [js.function]}}}]
+  confidence: declared
+- rule: uses_held_class
+  reads: map
+  match:
+    node_type: js.class_name
+    where: [{id_matches: '^js\.class_name::(?<script>[^:]+):(?<name>.+)$'}]
+    follow:
+    - {node: 'js.local_value::{script}|{name}'}
+    - {node: 'js.class_name::{script}:{name}'}
+    - {incoming_edge: js_names_class}
+    - {place: edge}
+    unless:
+    - [{node: 'js.class::{script}:{name}'}]
+  emits: [{edge: {kind: js_uses_class, from: matched_node, to: {template: '{script}:{name}', types: [js.class], on_miss: unknown_boundary}}}]
+  confidence: declared

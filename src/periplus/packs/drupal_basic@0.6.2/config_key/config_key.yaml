@@ -1,0 +1,148 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The configuration keys a module's or theme's own schema declares, and the value its install file
+# gives each. A drupal.config_key is <object>:<dotted path>, as shop.settings:limits.max.
+#
+# - A key of a config/schema/*.schema.yml file nested under the mapping of a top-level key whose
+#   type: line, written directly below it, is config_object: simple configuration. A top-level key
+#   of any other type, as config_entity or mapping, and a name with a *, give no key. The path
+#   follows mapping: blocks only, so an entry under a sequence gives no key. Each key has its own
+#   type: line as schema_type, a schema_declares_key edge from the schema key, and config_key_of to
+#   the configuration object, unresolved when no config folder of the map holds it.
+# - The same key in the object's config/install or config/optional file, named by the file, is at its
+#   line there too and holds the default_value written on it: text, a number or true or false, as
+#   written in YAML, quotes kept. null, ~, a list, a mapping and a | or > block give none, and a
+#   key whose name holds one of php_basic's withheld_words, as api_key, gives none.
+# - The same key in the site's exported configuration folder is at its line there too, with no
+#   value: an export may hold a password, and the map is shared.
+# - A key of such a file that no schema of the map declares, as one of a contributed module's object
+#   or of a view, is a node only when the project's PHP writes both the object's name and the key as
+#   a whole text. It has no schema_declares_key edge, and a key a schema alone declares has no value
+#   and no line in a configuration file. The other keys, most of a site's export, are left out.
+#
+# Both files are read as text with the yaml_key spans of pack.yaml.
+# The PHP texts are read by drupal.config_text_used, internal: a quoted text of letters, digits, _,
+# -, : and . the code writes after ( , = > ? : or [.
+#
+# Limits: a key indented more than 20 columns, a key written in a flow mapping, as { a: 1 }, and a
+# quoted text that runs onto a second line are not read. A key's own keys come from its mapping
+# alone: those a named type declares, as type: shop.limits, are not read.
+
+node_types:
+- name: drupal.config_key
+  id_namespace: drupal.config_key
+  description: "a key of a configuration object, <object>:<dotted path>, as its schema declares it or a configuration file of the project writes it"
+- name: drupal.config_text_used
+  id_namespace: drupal.config_text_used
+  internal: true
+  description: "internal: a quoted text of the project's PHP that may be a configuration object's name or a key"
+
+edge_kinds:
+- kind: config_key_of
+  description: "the key is part of that configuration object"
+  from: drupal.config_key
+  to: drupal.config_object
+  groups: true
+- kind: schema_declares_key
+  cause: both
+  description: "the configuration schema key declares that key in its mapping"
+  from: drupal.config_schema
+  to: drupal.config_key
+
+attributes:
+- name: default_value
+  on: [drupal.config_key]
+  copies_value: true
+  description: "the value the module's own config/install or config/optional file gives the key, as written in YAML, quotes kept; none for a key named as a secret is, as api_key"
+
+rules:
+# The schema's keys, at any depth below the object's mapping, and their own type.
+- &schema_key
+  rule: config_schema_key_of_object
+  reads: file
+  in: [config_schema]
+  match:
+    file: '*.schema'
+    filetype: drupal_yml_text
+    text: '(?m)^ {1,20}(?<name>(?:''(?:[^''\n]|'''')*''|"[^"\n]*"|[^\s:#''"{}\[\],&*!|>%@`-][^:\n]*?)):[ \t]*(?:#[^\n]*)?$(?:(?=[^\n]*\n(?:[ \t]*(?:#[^\n]*)?\n)*(?<ci>[ \t]+)[^\s#])(?=[^\n]*(?:\n(?:[ \t]*(?:#[^\n]*)?|(?P=ci)[ \t]+[^\s#][^\n]*|(?P=ci)(?!type:)[^\s#][^\n]*))*?\n(?P=ci)type:[ \t]*[''"]?(?<type>[^\s''"#]+)))?'
+  values:
+    parents: {from: {enclosing: yaml_key, capture: key, excluding_own: true}, join: '|'}
+    otype: {from: {enclosing: yaml_key, capture: otype}}
+    object: {template: '{parents}', normalize: [{replace: '\|.*', with: ''}]}
+    # Empty unless the top-level key is a config_object with no * and each second step is mapping.
+    path:
+      template: '{otype}|{parents}|{name}'
+      normalize:
+      - {replace: '^(?!config_object\|[^|*]+(?:\|mapping\|(?:''(?:[^''|]|'''')*''|"[^"|]*"|[^|''":\s][^|:]*))+$).*', with: ''}
+      - {replace: '^config_object\|[^|]*\|mapping\|', with: ''}
+      - {replace: '\|mapping\|', with: '.'}
+      - &unquote {replace: '(?:^|(?<=\.))[''"]|[''"](?=\.|$)', with: ''}
+      - &unescape {replace: '''''', with: ''''}
+  id: {template: '{object}:{path}'}
+  line: {capture: name}
+  emits:
+  - node: {type: drupal.config_key}
+  - attribute: {name: schema_type, from: {capture: type}}
+  confidence: declared
+- <<: *schema_key
+  rule: config_schema_key_edges
+  emits:
+  - edge: {kind: config_key_of, from: this_node, to: {template: '{object}', types: [drupal.config_object], on_miss: unresolved}}
+  - edge: {kind: schema_declares_key, from: {template: '{object}', types: [drupal.config_schema]}, to: this_node}
+
+- &file_key
+  rule: config_install_default_value
+  reads: file
+  in: [module_config]
+  match:
+    file: '*'
+    filetype: drupal_yml_text
+    text: '(?m)^ {0,20}(?<name>(?:''(?:[^''\n]|'''')*''|"[^"\n]*"|[^\s:#''"{}\[\],&*!|>%@`-][^:\n]*?)):(?=[ \t]|$)(?:[ \t]+(?<value>''(?:[^''\n]|'''')*''|"(?:[^"\\\n]|\\.)*"|(?!(?:null|Null|NULL|~)[ \t]*(?:#|$))[^\s''"#|>\[\]{}&*!%@`,](?:[^ \t\n#]|[ \t]+(?=[^ \t\n#])|#)*)[ \t]*(?:#[^\n]*)?$)?'
+  values:
+    parents: {from: {enclosing: yaml_key, capture: key, excluding_own: true}, join: '|'}
+    path:
+      template: '{parents}|{name}'
+      normalize:
+      - {replace: '^\|', with: ''}
+      - {replace: '^(?!(?:''(?:[^''|]|'''')*''|"[^"|]*"|[^|''":\s-][^|:]*)(?:\|(?:''(?:[^''|]|'''')*''|"[^"|]*"|[^|''":\s-][^|:]*))*$).*', with: ''}
+      - {replace: '\|', with: '.'}
+      - *unquote
+      - *unescape
+  id: {template: '{file_stem}:{path}'}
+  line: {capture: name}
+  emits:
+  - node: {type: drupal.config_key}
+  - attribute: {name: default_value, from: {capture: value}}
+  confidence: declared
+
+- <<: *file_key
+  rule: config_site_key
+  in: [config]
+  emits: [{node: {type: drupal.config_key}}]
+
+- rule: config_text_used
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, reads_sections: [string], text: '(?<=[(,=>?:\[\s])([''"])(?<text>[A-Za-z_][\w.:-]*)\1'}
+  id: {from: {capture: text}}
+  emits: [{node: {type: drupal.config_text_used}}]
+  confidence: mentioned
+- rule: config_key_no_schema_or_code_names
+  reads: map
+  match:
+    node_type: drupal.config_key
+    where: [{id_matches: '^drupal\.config_key::(?<object>[^:]+):(?<key>.+)$'}]
+    unless:
+    - [{incoming_edge: schema_declares_key}]
+    - [{node: 'drupal.config_text_used::{object}'}, {node: 'drupal.config_text_used::{key}'}]
+    - [{node: 'drupal.config_text_used::{object}:{key}'}]
+  emits: [{withhold: this_node}]
+  confidence: declared
+- rule: config_key_of_file
+  reads: map
+  match:
+    node_type: drupal.config_key
+    where: [{id_matches: '^drupal\.config_key::(?<object>[^:]+):'}]
+    unless: [[{incoming_edge: schema_declares_key}]]
+  emits: [{edge: {kind: config_key_of, from: this_node, to: {template: '{object}', types: [drupal.config_object], on_miss: unresolved}}}]
+  confidence: declared

@@ -1,0 +1,39 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A class, an interface, an enum or a type alias a module declares, named <module>:<name>. A method
+# or a member of one makes no node. Two of one name in a module, as an interface written in two
+# parts or an enum beside a type, are one node holding both locations.
+
+node_types:
+- name: typescript.type
+  description: "A class, an interface, an enum or a type alias a TypeScript module declares"
+  id_namespace: typescript.type
+
+edge_kinds:
+- kind: declares_type
+  cause: none
+  description: "the module declares that class, interface, enum or type alias"
+  from: typescript.module
+  to: typescript.type
+
+rules:
+- rule: type_node
+  reads: file
+  in: [typescript_source]
+  match: &type
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^[ \t]*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:(?:abstract\s+)?class|interface|(?:const\s+)?enum|type(?=\s+[\w$]+\s*(?:<[^=]*>)?\s*=))\s+(?<name>(?!(?:extends|implements)\b)[A-Za-z_$][\w$]*)'
+  id: {template: '{module}:{name}'}
+  line: {capture: name}
+  emits: [{node: {type: typescript.type}}]
+  confidence: declared
+- rule: type_edge
+  reads: file
+  in: [typescript_source]
+  match: *type
+  id: {template: '{module}'}
+  line: {capture: name}
+  emits: [{edge: {kind: declares_type, from: this_node, to: {template: '{module}:{name}', types: [typescript.type]}}}]
+  confidence: declared

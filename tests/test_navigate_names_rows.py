@@ -92,7 +92,7 @@ def test_a_unique_short_name_resolves_and_says_so(tmp_path: Path) -> None:
     assert report.start == FORM
     assert report.problems == ()
     assert report.warnings == (f"resolved 'MyForm' to {FORM}",)
-    assert f"warning: resolved 'MyForm' to {FORM}".replace("\\", "\\\\") in walk.render_text(report)
+    assert f"warning: resolved 'MyForm' to {FORM}" in walk.render_text(report)
     assert json.loads(walk.render_json(report))["warnings"] == [f"resolved 'MyForm' to {FORM}"]
 
 
@@ -126,9 +126,11 @@ def test_a_tie_lists_the_candidates_and_walks_nothing(tmp_path: Path) -> None:
     text = walk.render_text(report)
     assert text.splitlines() == [
         "periplus affected",
-        "31 'submitForm' matches 2 nodes; give one of these ids",
-        f"  {SUBMIT}  php.method  {FILE}:12".replace("\\", "\\\\"),
-        f"  {OTHER}  php.method  {GONE}:3".replace("\\", "\\\\"),
+        "error 31: 'submitForm' matches 2 nodes; run the command again with one of these ids, "
+        "the likeliest first",
+        # The map holds the class of SUBMIT, so fewer things hold OTHER.
+        f"  {OTHER}  php.method  {GONE}:3",
+        f"  {SUBMIT}  php.method  {FILE}:12",
     ]
 
 
@@ -137,9 +139,9 @@ def test_a_tie_of_more_than_twenty_lists_twenty_and_counts_the_rest(tmp_path: Pa
     report = show.run(_project(tmp_path, nodes, []), "run", 50, None)
 
     lines = show.render_text(report).splitlines()
-    assert lines[1] == "31 'run' matches 25 nodes; give one of these ids"
+    assert lines[1].startswith("error 31: 'run' matches 25 nodes; ")
     assert lines[2:22] == [f"  t::n{i:02}::run  t.x  {FILE}:1" for i in range(20)]
-    assert lines[22:] == ["  and 5 more"]
+    assert lines[22:] == ["  and 5 more: periplus find run lists them"]
 
 
 def test_a_tie_is_the_same_bytes_on_every_run(tmp_path: Path) -> None:
@@ -160,7 +162,7 @@ def test_no_match_keeps_the_unknown_id_error_and_hints_at_find(tmp_path: Path) -
 
     assert report.exit_code == ExitCode.NODE_NOT_FOUND
     lines = show.render_text(report).splitlines()
-    assert lines[1].startswith("31 no node has the id 'MyFrom'")
+    assert lines[1].startswith("error 31: no node has the id 'MyFrom'")
     assert lines[2:] == ["  hint: run periplus find MyFrom"]
 
 
@@ -208,11 +210,11 @@ def test_the_walk_row_text_and_json_carry_location_and_source(tmp_path: Path) ->
     report = walk.run(_site(tmp_path), BUILD, "in", 1, [], 50, None)
 
     lines = walk.render_text(report).splitlines()
-    escaped = OTHER.replace("\\", "\\\\")
-    built = BUILD.replace("\\", "\\\\")
+    escaped = OTHER
+    built = BUILD
     assert lines[2:] == [
         f"  1  {escaped}  php.method  mapped  via calls to {built}  {GONE}:3",
-        f"  1  {FORM.replace(chr(92), chr(92) * 2)}  php.type  mapped  via defines to {built}"
+        f"  1  {FORM}  php.type  mapped  via defines to {built}"
         f"  {FILE}:7",
         "      | public function buildForm() {",
     ]
@@ -228,7 +230,7 @@ def test_show_edge_rows_carry_the_source_line(tmp_path: Path) -> None:
 
     lines = show.render_text(report).splitlines()
     at = lines.index(
-        f"    {SUBMIT.replace(chr(92), chr(92) * 2)}  php.method  mapped  {FILE}:12"
+        f"    {SUBMIT}  php.method  mapped  {FILE}:12"
         "  x2  inferred  php:r"
     )
     assert lines[at + 1] == "      | public function submitForm() {"
@@ -386,8 +388,8 @@ def test_json_tie_candidates_are_structured_and_unescaped(tmp_path: Path) -> Non
     ]
     assert "lines" not in detail
     assert show.render_text(report).splitlines()[2:] == [
-        f"  t::A\\\\B\\\\run  t.x  {FILE}:1",
-        "  t::C\\\\D\\\\run  t.x  no location",
+        f"  t::A\\B\\run  t.x  {FILE}:1",
+        "  t::C\\D\\run  t.x  no location",
     ]
 
 

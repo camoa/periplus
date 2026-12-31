@@ -16,7 +16,7 @@ def _plant(root: Path) -> None:
     (module / "config" / "install").mkdir(parents=True)
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n"
     )
     (module / "mymodule.info.yml").write_text(
         "name: My module\ntype: module\ncore_version_requirement: ^10\n"
@@ -57,12 +57,18 @@ def test_simple_config_links_to_its_owner_module_and_a_config_entity_does_not(
     nodes = {str(n["id"]): n["state"] for n in document["nodes"]}
     edges = document["edges"]
     owned = {(str(e["from"]), str(e["to"])) for e in edges if e["kind"] == "config_provided_by"}
-    assert owned == {
-        ("drupal.config::mymodule.settings", "drupal.module::mymodule"),
-        ("drupal.config::othermodule.settings", "drupal.module::othermodule"),
-    }
+    assert owned == {("drupal.config::mymodule.settings", "drupal.module::mymodule")}
     assert nodes["drupal.module::mymodule"] == "mapped"
-    assert nodes["drupal.module::othermodule"] == "referenced"
+    # The map holds no extension named othermodule: the owner stays unidentified, and no module
+    # or theme is made up for it.
+    unidentified = {
+        (str(e["from"]), str(e["to"])) for e in edges if e["kind"] == "config_owner_unidentified"
+    }
+    assert unidentified == {
+        ("drupal.config::othermodule.settings", "drupal.config_owner_name::othermodule")
+    }
+    assert nodes["drupal.config_owner_name::othermodule"] == "unresolved"
+    assert "drupal.module::othermodule" not in nodes
     assert "drupal.module::core" not in nodes
 
 
@@ -77,7 +83,7 @@ def _local_pack(root: Path, end: str) -> None:
         f"  - edge: {{kind: owned_by, from: this_node, to: {end}}}\n  confidence: declared\n"
     )
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n  - localcfg@0.0.1\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n  - localcfg@0.0.1\n"
     )
 
 

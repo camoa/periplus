@@ -1,0 +1,77 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A member a Jinja template reads, page.get_tags or topic.url, in {{ }} or {% %}. A template does
+# not write what class page is of, so the read is no edge: it is a skipped row of the map report under
+# the name as written, which periplus affected counts for the thing of that name. loop.x is
+# Jinja's own. The rules differ in the count of members only; a fourth member on is not read.
+
+node_types:
+- name: flask.template_member
+  description: "internal: a member read on a template's variable, which nothing written ties to a class"
+  id_namespace: flask.template_member
+  internal: true
+
+edge_kinds:
+- {kind: flask_reads_member, cause: none, description: "internal step: the template reads that member", from: flask.template, to: flask.template_member}
+
+rules:
+- rule: template_reads_member_html
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: '(?<![\w./''"$-])(?!loop\.)(?<member>[A-Za-z_]\w*\.\w+)'}
+  values:
+    code: {from: {enclosing: flask_code, capture: code}, normalize: [{replace: '^.+$', with: x}]}
+    at: {template: '{code}|{flask_template_file}', normalize: [{replace: '^\|[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: flask_reads_member, from: this_node, to: {from: {capture: member}, types: [flask.template_member], resolve: [bound_first_segment], separator: '.'}}}]
+  confidence: declared
+- rule: template_reads_second_member_html
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: '(?<![\w./''"$-])(?!loop\.)(?<member>[A-Za-z_]\w*\.\w+\.\w+)'}
+  values:
+    code: {from: {enclosing: flask_code, capture: code}, normalize: [{replace: '^.+$', with: x}]}
+    at: {template: '{code}|{flask_template_file}', normalize: [{replace: '^\|[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: flask_reads_member, from: this_node, to: {from: {capture: member}, types: [flask.template_member], resolve: [bound_first_segment], separator: '.'}}}]
+  confidence: declared
+- rule: template_reads_third_member_html
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: '(?<![\w./''"$-])(?!loop\.)(?<member>[A-Za-z_]\w*\.\w+\.\w+\.\w+)'}
+  values:
+    code: {from: {enclosing: flask_code, capture: code}, normalize: [{replace: '^.+$', with: x}]}
+    at: {template: '{code}|{flask_template_file}', normalize: [{replace: '^\|[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: flask_reads_member, from: this_node, to: {from: {capture: member}, types: [flask.template_member], resolve: [bound_first_segment], separator: '.'}}}]
+  confidence: declared
+- rule: template_reads_member
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: '(?<![\w./''"$-])(?!loop\.)(?<member>[A-Za-z_]\w*\.\w+)'}
+  values:
+    code: {from: {enclosing: flask_code, capture: code}, normalize: [{replace: '^.+$', with: x}]}
+    at: {template: '{code}|{flask_template_file}', normalize: [{replace: '^\|[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: flask_reads_member, from: this_node, to: {from: {capture: member}, types: [flask.template_member], resolve: [bound_first_segment], separator: '.'}}}]
+  confidence: declared
+- rule: template_reads_second_member
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: '(?<![\w./''"$-])(?!loop\.)(?<member>[A-Za-z_]\w*\.\w+\.\w+)'}
+  values:
+    code: {from: {enclosing: flask_code, capture: code}, normalize: [{replace: '^.+$', with: x}]}
+    at: {template: '{code}|{flask_template_file}', normalize: [{replace: '^\|[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: flask_reads_member, from: this_node, to: {from: {capture: member}, types: [flask.template_member], resolve: [bound_first_segment], separator: '.'}}}]
+  confidence: declared
+- rule: template_reads_third_member
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: '(?<![\w./''"$-])(?!loop\.)(?<member>[A-Za-z_]\w*\.\w+\.\w+\.\w+)'}
+  values:
+    code: {from: {enclosing: flask_code, capture: code}, normalize: [{replace: '^.+$', with: x}]}
+    at: {template: '{code}|{flask_template_file}', normalize: [{replace: '^\|[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: flask_reads_member, from: this_node, to: {from: {capture: member}, types: [flask.template_member], resolve: [bound_first_segment], separator: '.'}}}]
+  confidence: declared

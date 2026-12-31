@@ -1,0 +1,185 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call f(), or f?.(), where f is a name the code around it binds: a const, let or var whose value is no
+# function, or a parameter. What the name holds is decided at run time, so the call ends at a
+# js.held_function, <script path>|f, an unknown boundary, and never at a function of the script or
+# a global of that name. A name counts where JavaScript lets it count: in the function that binds
+# it and in every function inside that one. The nearest function that binds it, else the script.
+# A function's body is known by the text of the functions' heads around it, so two callbacks with
+# one head side by side, function (e) {...} twice in one function, share their names; so does a
+# block, if (x) { const f = ... }, with the function around it.
+node_types:
+- name: js.held_function
+  description: "A name a parameter or a variable holds, called as a function: what it is, is decided at run time. Named <script path>|<name>"
+  id_namespace: js.held_function
+- name: js.scope
+  description: "internal: the body of a function, by its script and the heads of the functions around it; a script's own code is <script path>|¶"
+  id_namespace: js.scope
+  internal: true
+- name: js.scoped_local
+  description: "internal: a name a const, let or var binds to a value that is no function, in a js.scope"
+  id_namespace: js.scoped_local
+  internal: true
+- name: js.site_call
+  description: "internal: the call f() of a bare name at its line, <script path>@<line>|f"
+  id_namespace: js.site_call
+  internal: true
+
+edge_kinds:
+- {kind: js_scope_in, cause: none, description: "internal step: the body is written in that body", from: js.scope, to: js.scope}
+- {kind: js_call_scope, cause: none, description: "internal step: the call is written in that body", from: js.site_call, to: js.scope}
+- {kind: js_calls_at, cause: none, description: "internal step: the script or the function makes that call", from: [js.file, js.function], to: js.call_name}
+
+rules:
+- &scope_in
+  rule: scope_in
+  reads: file
+  in: [js_source]
+  match:
+    file: '**'
+    filetype: js_text
+    text: '(?<![\w$]|(?<!\.\.)\.)(?<header>(?!(?:if|for|while|switch|catch|with)\b)[A-Za-z_$][\w$]*\s*(?:\*\s*)?(?:[\w$]+\s*)?\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|(?:(?<![\w$])\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|[A-Za-z_$][\w$]*)\s*=>)\s*(?=\{)'
+  values:
+    <<: &scope
+      headers: {from: {enclosing: function_body, capture: header}, join: '§'}
+      scope: {template: '¶§{headers}', normalize: [{replace: '\s+', with: ' '}, {replace: '§$', with: ''}]}
+    # A function's head is part of its own span, so the heads around it end with its own.
+    outer: {template: '{scope}', normalize: [{replace: '§[^§]*$', with: ''}]}
+  id: {template: '{script}|{scope}'}
+  emits: [{edge: {kind: js_scope_in, from: this_node, to: {template: '{script}|{outer}', types: [js.scope]}}}]
+  confidence: declared
+- <<: *scope_in
+  rule: scope
+  emits: [{node: {type: js.scope}}]
+- rule: scope_of_script
+  reads: file
+  in: [js_source]
+  match: {file: '**', filetype: js_text}
+  id: {template: '{script}|¶'}
+  emits: [{node: {type: js.scope}}]
+  confidence: declared
+- rule: scoped_local
+  reads: file
+  in: [js_source]
+  match:
+    file: '**'
+    filetype: js_text
+    text: '(?<![\w$]|(?<!\.\.)\.)(?:const|let|var)\s+(?<name>[A-Za-z_$][\w$]*)(?![\w$])(?!\s*=\s*(?:require\(|(?:async\b\s*)?(?:function\b|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)))'
+  values: *scope
+  id: &local_id {template: '{script}|{scope}|{name}'}
+  emits: [{node: {type: js.scoped_local}}]
+  confidence: declared
+# let a, b, send;
+- rule: scoped_local_in_list
+  reads: file
+  in: [js_source]
+  match:
+    file: '**'
+    filetype: js_text
+    text: '(?<![\w$]|(?<!\.\.)\.)(?:let|var)\s+(?<names>[\w$]+(?:\s*,\s*[\w$]+)+)\s*(?=;)'
+    split: {group: names, on: ','}
+  values:
+    <<: *scope
+    name: {from: {capture: names}, normalize: [{replace: '\s+', with: ''}]}
+  id: *local_id
+  emits: [{node: {type: js.scoped_local}}]
+  confidence: declared
+# const { a, b: c } = x, const [a, b] = x
+- rule: scoped_local_in_pattern
+  reads: file
+  in: [js_source]
+  match:
+    file: '**'
+    filetype: js_text
+    text: '(?<![\w$]|(?<!\.\.)\.)(?:const|let|var)\s*[{\[](?<names>[^=;]*)[}\]]\s*(?:=(?!\s*require\()|\bof\b)'
+    split: {group: names, on: ','}
+  values:
+    <<: *scope
+    name: {from: {capture: names}, normalize: [{replace: '[\s}\]]+$', with: ''}, {replace: '^(?s:.*)[^\w$]', with: ''}]}
+  id: *local_id
+  emits: [{node: {type: js.scoped_local}}]
+  confidence: declared
+
+- &call_of
+  rule: call_scope
+  reads: file
+  in: [js_source]
+  match:
+    file: '**'
+    filetype: js_text
+    text: '(?<![\w$]|(?<!\.\.)\.)(?!(?:if|for|while|switch|catch|with|function|return|super|import)\b)(?<callee>[A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\('
+  values: *scope
+  id: {template: '{script}@{line}|{callee}'}
+  emits: [{edge: {kind: js_call_scope, from: this_node, to: {template: '{script}|{scope}', types: [js.scope]}}}]
+  confidence: declared
+- <<: *call_of
+  rule: site_call
+  emits: [{node: {type: js.site_call}}]
+- rule: call_at
+  reads: file
+  in: [js_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: javascript
+    where: [{name_matches: '(?<callee>[A-Za-z_$][\w$]*)'}]
+    skip_names: [import, super]
+  emits: [{edge: {kind: js_calls_at, from: enclosing_declaration, to: {types: [js.call_name]}, attributes: {at: {template: '{line}'}}}}]
+  confidence: declared
+
+- rule: calls_held_local
+  reads: map
+  match:
+    node_type: js.site_call
+    where: [&site {id_matches: '^js\.site_call::(?<script>.+)@(?<line>\d+)\|(?<callee>[\w$]+)$'}]
+    follow:
+    - &call_scope {edge: js_call_scope}
+    - &out {ancestors: [js_scope_in]}
+    - &scope_text {id_matches: '^js\.scope::(?<scope>.+)$'}
+    - &bound {node: 'js.scoped_local::{scope}|{callee}'}
+    # let f; f = function () {} at the top of the script is a function of the script.
+    - &no_own_function {not: [{node: 'js.scope::{scope}'}, {id_matches: '¶$'}, {node: 'js.function::{script}:{callee}'}, {incoming_edge: script_declares_function}]}
+    # The function or the script that makes the call on this line.
+    - &the_call {node: 'js.call_name::{script}:{callee}'}
+    - &caller {incoming_edge: js_calls_at}
+    - &at {edge_attribute: at}
+    - &by {id_matches: '^(?<caller>.+)$'}
+    - &its_line {node: 'js.site_call::{script}@{at}|{callee}'}
+    - &this_line {id_matches: '@{line}\|'}
+    - &back {node: '{caller}'}
+  emits: [&held {edge: {kind: js_calls, from: matched_node, to: {template: '{script}|{callee}', types: [js.held_function], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: calls_held_parameter
+  reads: map
+  match:
+    node_type: js.site_call
+    where: [*site]
+    follow:
+    - {node: 'js.parameter_call::{script}@{line}|{callee}'}
+    - *the_call
+    - *caller
+    - *at
+    - *by
+    - *its_line
+    - *this_line
+    - *back
+  emits: [*held]
+  confidence: declared
+# The edge function_call draws from the same line to the script's function or the global of that
+# name goes.
+- rule: held_local_is_no_function
+  reads: map
+  match:
+    node_type: js.site_call
+    where: [*site]
+    follow: [*call_scope, *out, *scope_text, *bound, *no_own_function, {node: 'js.function::{script}:{callee}'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: held_local_is_no_global
+  reads: map
+  match:
+    node_type: js.site_call
+    where: [*site]
+    follow: [*call_scope, *out, *scope_text, *bound, *no_own_function, {node: 'js.function::{callee}'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared

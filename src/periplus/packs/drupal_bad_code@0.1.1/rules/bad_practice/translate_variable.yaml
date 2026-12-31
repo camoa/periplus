@@ -1,0 +1,75 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# t() or $this->t() whose first argument is not one literal text: a variable, a double-quoted text
+# with a variable in it, or a literal text joined with a dot. Core says $string should never
+# contain a variable: user input there is a security risk, and other text is not found for
+# translation (core/lib/Drupal/Core/StringTranslation/TranslatableMarkup.php, 11.5.x). Inferred: the rule sees the shape
+# of the argument, not where its value comes from. A constant as the argument is not read.
+
+node_types:
+- name: drupal_bad_code.t_class
+  description: "internal: a class whose method calls $this->t() with a variable"
+  id_namespace: drupal_bad_code.t_class
+  internal: true
+
+edge_kinds:
+- kind: calls_t_with_variable
+  cause: none
+  description: "internal step: the method calls $this->t() with a first argument that is not one literal text"
+  from: php.method
+  to: drupal_bad_code.t_class
+
+rules:
+- rule: t_with_variable
+  reads: file
+  in: [source]
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where:
+    - name_matches: '\\?t'
+    - &argument {name_matches: {child: arguments, pattern: '\(\s*(?:\$|"(?:[^"\\$]|\\[\s\S])*\$|(?:''(?:[^''\\]|\\[\s\S])*''|"(?:[^"\\]|\\[\s\S])*")\s*\.)[\s\S]*'}}
+  emits: &edge [{edge: {kind: uses_bad_practice, from: enclosing_declaration, to: {template: 't() with a variable or joined text', types: [drupal_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: t_with_variable_pattern
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: '\\?t'}, *argument]
+  id: {from: declared_name, normalize: [{replace: '^[\s\S]*$', with: 't() with a variable or joined text'}]}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred
+
+# $this->t(), when the class has core's t(): it uses StringTranslationTrait, itself or through a
+# mapped parent or trait, or extends or uses a core class that has it, which core_t_classes lists.
+- rule: this_t_call
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where: [{name_matches: 't'}, {name_matches: {child: object, pattern: '\$this'}}, *argument]
+  emits: [{edge: {kind: calls_t_with_variable, from: enclosing_declaration, to: {template: '{enclosing_type}', types: [drupal_bad_code.t_class]}}}]
+  confidence: declared
+- rule: this_t_with_variable
+  reads: map
+  match:
+    node_type: php.method
+    where: [{id_matches: '^(?<method>php\.method::(?<class>[^:]+)::\w+)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_t_classes, capture: owner}
+    - node: '{method}'
+    - edge: calls_t_with_variable
+    - place: edge
+    - node: '{method}'
+  emits: [{edge: {kind: uses_bad_practice, from: matched_node, to: {template: 't() with a variable or joined text', types: [drupal_bad_code.pattern]}}}]
+  confidence: declared

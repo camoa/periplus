@@ -1,0 +1,98 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The packages the project's own files require, by the name code imports: pyproject.toml's
+# [project] dependencies, optional dependencies, dependency groups and [tool.poetry...dependencies],
+# setup.cfg's install_requires and extras, setup.py's quoted requirements, and each line of
+# the requirements files the file type requirements names in pack.yaml. pack.yaml's boundary group
+# required_packages lists every name under one: the project writes that it is outside.
+# The import name is not written there. It is taken only where it is the required name itself, in
+# lower case with - as _, so flask-login gives flask_login; or where the table python_import_names
+# lists it, as Pillow gives PIL. Any other package's names stay unresolved.
+node_types:
+- name: py.required_package
+  description: "internal: a package the project's own files require, by the name code imports"
+  id_namespace: py.required_package
+  internal: true
+rules:
+- rule: required_in_pyproject
+  reads: file
+  in: [python_packaging]
+  match: {file: '**', filetype: pyproject, text: '(?m)^(?:dependencies)[ \t]*=[ \t]*\[(?<entries>(?:[^\]\[]|\[[^\]]*\])*)\]', split: &quoted {group: entries, on: ',', item: '(?s)[^"'']*["''](?<item>[A-Za-z0-9][\w.-]*)[^"'']*["''][^,]*|[^,]+'}}
+  values: &required {required: {from: {capture: item}, normalize: [{replace: '-', with: '_'}], case: lower}}
+  id: {template: '{required}'}
+  line: {capture: item}
+  emits: [{node: {type: py.required_package}}]
+  confidence: declared
+- rule: required_in_pyproject_group
+  reads: file
+  in: [python_packaging]
+  match: {file: '**', filetype: pyproject, text: '(?ms)^\[(?:project\.optional-dependencies|dependency-groups)\][ \t]*\n(?<entries>.*?)(?=^\[|\Z)', split: *quoted}
+  values: *required
+  id: {template: '{required}'}
+  line: {capture: item}
+  emits: [{node: {type: py.required_package}}]
+  confidence: declared
+- rule: required_in_poetry
+  reads: file
+  in: [python_packaging]
+  match: {file: '**', filetype: pyproject, text: '(?ms)^\[tool\.poetry\.(?:dev-|group\.[\w-]+\.)?dependencies\][ \t]*\n(?<entries>.*?)(?=^\[|\Z)', split: {group: entries, on: '\n', item: '(?:["'']?(?<item>(?!python[ \t"''=])[A-Za-z0-9][\w.-]*)["'']?[ \t]*=[^\n]*|[^\n]+)'}}
+  values: *required
+  id: {template: '{required}'}
+  line: {capture: item}
+  emits: [{node: {type: py.required_package}}]
+  confidence: declared
+- rule: required_in_setup_cfg
+  reads: file
+  in: [python_packaging]
+  match: {file: '**', filetype: setup_cfg, text: '(?m)^install_requires[ \t]*=[ \t]*\n(?<entries>(?:[ \t]+[^\n]*\n?)+)', split: &lines {group: entries, on: '\n', item: '(?:[ \t]+(?<item>[A-Za-z0-9][\w.-]*)[^\n]*|[^\n]+)'}}
+  values: *required
+  id: {template: '{required}'}
+  line: {capture: item}
+  emits: [{node: {type: py.required_package}}]
+  confidence: declared
+- rule: required_in_setup_cfg_extras
+  reads: file
+  in: [python_packaging]
+  match: {file: '**', filetype: setup_cfg, text: '(?ms)^\[options\.extras_require\][ \t]*\n(?<entries>.*?)(?=^\[|\Z)', split: *lines}
+  values: *required
+  id: {template: '{required}'}
+  line: {capture: item}
+  emits: [{node: {type: py.required_package}}]
+  confidence: declared
+- rule: required_in_requirements
+  reads: file
+  in: [python_packaging, python_source]
+  match: {file: '*requirements*', filetype: requirements, text: '(?m)^(?<item>[A-Za-z0-9][\w.-]*)[ \t]*(?:\[[^\]\n]*\])?[ \t]*(?:[=<>!~;@#][^\n]*)?$'}
+  values: *required
+  id: {template: '{required}'}
+  line: {capture: item}
+  emits: [{node: {type: py.required_package}}]
+  confidence: declared
+- rule: required_in_requirements_folder
+  reads: file
+  in: [python_requirements]
+  match: {file: '*', filetype: requirements, text: '(?m)^(?<item>[A-Za-z0-9][\w.-]*)[ \t]*(?:\[[^\]\n]*\])?[ \t]*(?:[=<>!~;@#][^\n]*)?$'}
+  values: *required
+  id: {template: '{required}'}
+  line: {capture: item}
+  emits: [{node: {type: py.required_package}}]
+  confidence: declared
+- rule: required_in_setup_py
+  reads: file
+  in: [python_packaging]
+  match: {file: 'setup.py', filetype: python_text, text: '(?m)^[ \t]*install_requires[ \t]*=[ \t]*\[(?<entries>(?:[^\]\[]|\[[^\]]*\])*)\]', split: *quoted}
+  values: *required
+  id: {template: '{required}'}
+  line: {capture: item}
+  emits: [{node: {type: py.required_package}}]
+  confidence: declared
+- rule: required_by_import_name
+  reads: map
+  match:
+    node_type: py.required_package
+    follow:
+    - {id_matches: '^py\.required_package::(?<package>.+)$'}
+    - {in_table: {table: python_import_names, capture: package, value: imported}}
+  id: {template: '{imported}'}
+  emits: [{node: {type: py.required_package}}]
+  confidence: declared

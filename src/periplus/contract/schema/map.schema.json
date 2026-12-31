@@ -56,7 +56,12 @@
 
     "cause_to_kinds": {
       "type": "array", "items": {"type": "string"}, "minItems": 1, "uniqueItems": true,
-      "description": "The edge kinds of this map whose to end sets off the from end, sorted: those whose packs declare cause: to, or realizes: true without a cause. Written only when the map holds an edge of such a kind."
+      "description": "The edge kinds of this map whose to end sets off the from end, or takes what it holds from it, sorted: those whose packs declare cause: to or both, or realizes: true without a cause. Written only when the map holds an edge of such a kind."
+    },
+
+    "cause_both_kinds": {
+      "type": "array", "items": {"type": "string"}, "minItems": 1, "uniqueItems": true,
+      "description": "Those of cause_to_kinds whose from end a change to the to end reaches too, sorted: those whose packs declare cause: both, or realizes: true without a cause, as a method that implements an interface method, or a function that writes a setting. Written only when the map holds an edge of such a kind."
     },
 
     "cause_none_kinds": {

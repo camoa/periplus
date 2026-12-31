@@ -1,0 +1,78 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A const whose value is a call of React's useCallback, forwardRef or memo holds a function: its node,
+# and the module's edge to it. The file imports the name, or React in React.memo(), from react or
+# preact; a memo of another library makes no node (react_import and hook_const_unproven below).
+# useMemo gives the value its function returns, so a const given one is no function. A declaration inside another function takes that function's name in its id
+# (`module:Outer:name`), the names the function_body spans give, so two nested declarations with one
+# name in one file stay apart and a call inside the nested one starts at it.
+
+node_types:
+- name: typescript.hook_const
+  description: "internal: a const given a useCallback, forwardRef or memo call, <function id>|<module>|<the name called, or React>"
+  id_namespace: typescript.hook_const
+  internal: true
+- name: typescript.react_import
+  description: "internal: a name a file imports from react or preact, <module>|<name>"
+  id_namespace: typescript.react_import
+  internal: true
+
+rules:
+- rule: function_node_hook_const
+  reads: file
+  in: [typescript_source]
+  match: &function_hook_const_match
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^[ \t]*(?:export\s+)?const\s+(?<name>[\w$]+)(?![\w$])(?:\s*:\s*(?:[^=;{}]|=>|\{(?:[^{}]|\{[^{}]*\})*\})+?)?\s*=\s*(?<hook>React(?=\.)|useCallback|forwardRef|memo)(?:\.(?:useCallback|forwardRef|memo))?\b\s*(?:<[^()]*?>)?\('
+  values: &nested_name
+    outer: {from: {enclosing: function_body, capture: name, excluding_own: true}, join: ':'}
+    qualified: {template: '{outer}:{name}', normalize: [{replace: '^:', with: ''}]}
+  id: {template: '{module}:{qualified}'}
+  line: {capture: name}
+  emits: [{node: {type: typescript.function}}]
+  confidence: declared
+- rule: function_edge_hook_const
+  reads: file
+  in: [typescript_source]
+  match: *function_hook_const_match
+  values: *nested_name
+  id: {template: '{module}'}
+  line: {capture: name}
+  emits: [{edge: {kind: declares_callable, from: this_node, to: {template: '{module}:{qualified}', types: [typescript.function]}}}]
+  confidence: declared
+- rule: hook_const
+  reads: file
+  in: [typescript_source]
+  match: *function_hook_const_match
+  values: *nested_name
+  id: {template: '{module}:{qualified}|{module}|{hook}'}
+  line: {capture: name}
+  emits: [{node: {type: typescript.hook_const}}]
+  confidence: declared
+- rule: react_import
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^import\s+(?:\w+\s*,\s*)?\{(?<names>[^}]*)\}\s*from\s*[''"](?:react|preact(?:/compat|/hooks)?)[''"]', split: {group: names, on: ','}}
+  values:
+    bound: {from: {capture: names}, normalize: [{replace: '^\s+|\s+$', with: ''}]}
+  id: {template: '{module}|{bound}'}
+  emits: [{node: {type: typescript.react_import}}]
+  confidence: declared
+- rule: react_import_whole
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^import\s+(?:\*\s+as\s+)?(?<bound>React)\s*(?:,\s*\{[^}]*\}\s*)?from\s*[''"](?:react|preact(?:/compat|/hooks)?)[''"]'}
+  id: {template: '{module}|{bound}'}
+  emits: [{node: {type: typescript.react_import}}]
+  confidence: declared
+- rule: hook_const_unproven
+  reads: map
+  match:
+    node_type: typescript.hook_const
+    where: [{id_matches: '^typescript\.hook_const::(?<fn>[^|]+)\|(?<module>[^|]+)\|(?<hook>\w+)$'}]
+    unless: [[{node: 'typescript.react_import::{module}|{hook}'}]]
+    follow: [{node: 'typescript.callable::{fn}'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared

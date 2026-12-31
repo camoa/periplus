@@ -2,7 +2,7 @@
 
 Use this when a map holds two stacks that call each other, such as a front end and its back end,
 a job queue and its workers, or a client and an API, and no walk crosses from one to the other.
-[Joining two stacks](https://github.com/camoa/periplus/blob/v0.16.0/docs/joining-two-stacks.md)
+[Joining two stacks](https://github.com/camoa/periplus/blob/v0.17.0/docs/joining-two-stacks.md)
 holds the full worked example; the bundled `drupal_next` rutter is the real one.
 
 ## The pattern
@@ -85,7 +85,7 @@ Run `periplus validate <join rutter>`, then `periplus map`, then:
   ```
   $ periplus path cart show_post
   periplus path shop.page::cart blog.handler::show_post
-  1 shortest chain
+  1 shortest chain by which the first depends on the last: each thing calls, uses or reads the next, or (<--) is changed by it
     chain 1:
       shop.page::cart --page_calls_endpoint--> shop_blog.endpoint::/posts/{}  shop/cart.page:2
         | fetch /posts/:slug

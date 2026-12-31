@@ -37,6 +37,7 @@ terms:
 # What the code on main printed for these two searches over the same tree, before terms.
 BEFORE_LOGIN = """\
 periplus find: 9 things (4 main, 3 parts, 1 in supporting code, 1 not mapped or with no location), 0 matching edges
+what the counts say: main is a thing to read by itself; a part is a small thing inside another, as a parameter; not mapped is a name the code uses that no rule found declared here, or a place whose name is made at run time; supporting code is under the paths the rutters list as such, as tests
 main by type: t.method 3, t.class 1
 not main by type: t.call 2, t.class 1, t.function 1, t.param 1
 

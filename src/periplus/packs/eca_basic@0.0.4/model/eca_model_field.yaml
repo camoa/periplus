@@ -1,0 +1,27 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A condition or an action of a model names a field by field_name, or an action by
+# field_name_entity_ref. The file rule links the model to drupal_basic's internal field-name hub
+# (field/field_name.yaml) for the machine name the value starts with, so field_x.value names
+# field_x and a token names nothing. The model does not write
+# which entity type the field is on, so the edge ends at the name, and no edge goes to a storage:
+# that an event of the model names an entity type does not say the field is that type's.
+
+edge_kinds:
+- kind: eca_names_field
+  cause: none
+  description: "A condition or action of the ECA model names that field by machine name, under field_name or field_name_entity_ref"
+  from: eca.model
+  to: drupal.field_name
+
+rules:
+- rule: eca_model_field_names_from_config
+  reads: file
+  in: [config, module_config]
+  match: {file: 'eca.eca.*', filetype: yaml}
+  id: {from: file_stem}
+  emits:
+  - edge: {kind: eca_names_field, from: this_node, to: {from: {key: 'conditions.*.configuration.field_name'}, pattern: '^(?<field>[a-z][a-z0-9_]*)', template: '{field}', type: drupal.field_name}}
+  - edge: {kind: eca_names_field, from: this_node, to: {from: {key: 'actions.*.configuration.field_name'}, pattern: '^(?<field>[a-z][a-z0-9_]*)', template: '{field}', type: drupal.field_name}}
+  - edge: {kind: eca_names_field, from: this_node, to: {from: {key: 'actions.*.configuration.field_name_entity_ref'}, pattern: '^(?<field>[a-z][a-z0-9_]*)', template: '{field}', type: drupal.field_name}}
+  confidence: declared

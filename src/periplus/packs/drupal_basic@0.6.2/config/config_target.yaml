@@ -1,0 +1,51 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A config form element that names its configuration with #config_target (Drupal 10.2 and
+# later): ConfigFormBase loads the element's default value from that configuration and saves the
+# submitted value to it, so the method that builds the element edits the configuration object.
+# '#config_target' => 'x.y:key' and '#config_target' => new ConfigTarget('x.y', 'key') each give
+# edits_config_object from the method around the element, of the class under src by Drupal's PSR-4
+# layout, to x.y. The array form is read as text, so its edge is inferred; ConfigTarget is core's
+# class, resolved through the file's imports.
+#
+# Limits: a target held in a variable or a constant, and a ConfigTarget built elsewhere, give
+# nothing. A config name given as text needs a dot, as every configuration name has.
+
+rules:
+- rule: config_target_text
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '[\[,(\s][''"]#config_target[''"]\s*=>\s*[''"](?<config>[A-Za-z0-9_]+(?:\.[A-Za-z0-9_-]+)+):'
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+    method: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{config}'}
+  line: {capture: config}
+  emits:
+  - edge:
+      kind: edits_config_object
+      from: {template: '{own_class}::{method}', types: [php.method]}
+      to: this_node
+  confidence: inferred
+
+- &target_object
+  rule: config_target_object
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [name]
+    filetype: php
+    where: &target_where
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"](?<config>[A-Za-z0-9_]+(?:\.[A-Za-z0-9_-]+)+)[''"].*'}
+    - in_table: {table: config_target_types, fill: qualified_name}
+    - within: [method_declaration]
+  emits: [{edge: {kind: edits_config_object, from: enclosing_declaration, to: {template: '{config}', types: [drupal.config_object]}}}]
+  confidence: inferred
+- <<: *target_object
+  rule: config_target_qualified_object
+  match: {reference: object_creation_expression, name_child: [qualified_name], filetype: php, where: *target_where}

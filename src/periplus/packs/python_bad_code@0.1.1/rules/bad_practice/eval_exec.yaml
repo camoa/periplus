@@ -1,0 +1,64 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# eval() and exec(): each runs the text it is given as Python code. Bad practice: a risk when any
+# part of that text comes from outside, as CPython's documentation warns. Declared: a bare name is
+# the built-in function when neither the function around it nor the module binds that name, and so is
+# builtins.eval() after import builtins.
+
+node_types:
+- {name: python_bad_code.builtin_call, id_namespace: python_bad_code.builtin_call, internal: true, description: "internal: a call of a name as a built-in function has it, <what the call is read for>|<name>"}
+
+edge_kinds:
+- {kind: py_bc_calls_builtin, cause: none, description: "internal step: the code calls that name", from: py.name, to: python_bad_code.builtin_call}
+
+rules:
+- rule: eval_or_exec_named
+  reads: file
+  in: [python_source]
+  match: {reference: call, name_child: function, filetype: python, where: [{name_matches: '(?<fn>eval|exec)'}]}
+  emits: [{edge: {kind: py_bc_calls_builtin, from: enclosing_declaration, to: {template: 'run|{fn}', types: [python_bad_code.builtin_call]}}}]
+  confidence: declared
+- rule: eval_or_exec_call
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {not: [{edge: py_defined_in}]}
+    - {node: '{user}'}
+    - {edge: py_bc_calls_builtin}
+    - {place: edge}
+    - {id_matches: '^python_bad_code\.builtin_call::run\|(?<fn>\w+)$'}
+    - {not: [{node: 'py.binding::{mod}:{fn}'}]}
+    - {not: [{node: 'py::{mod}.{fn}'}]}
+    - {not: [{node: 'py.class::{mod}.{fn}'}]}
+    - {not: [{node: 'py.variable::{mod}.{fn}'}]}
+    - {node: '{user}'}
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{fn}'}]}
+    - {node: '{user}'}
+    - {edge: py_bc_calls_builtin}
+    - {place: edge}
+    - {id_matches: '\|{fn}$'}
+  emits: &emits
+  - {edge: {kind: py_uses_bad_practice, from: this_node, to: {template: '{fn}()', types: [python_bad_code.pattern]}, attributes: {py_source: {template: 'Doc/builtins/functions.rst:665 (eval) and :735 (exec) in CPython 3.16.0a3+dev (e67114d12f)'}}}}
+  - {attribute: {name: py_bad_practice, template: 'yes'}}
+  confidence: declared
+- rule: eval_or_exec_call_in_builtins
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<fn>eval|exec)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::builtins$'}
+  emits: *emits
+  confidence: declared

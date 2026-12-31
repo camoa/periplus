@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from test_demo_a_support import NO_HOLDER
 from test_demo_b_support import clean_map, edge_set, map_site, plant, settings
 
 from periplus.engine.packload import _field_impossible
@@ -208,7 +209,7 @@ class Shapes
 
 
 def _shapes(root: Path) -> Any:
-    plant(root, {**settings("php_basic@0.5.1"), "src/Shapes.php": SHAPES})
+    plant(root, {**settings("php_basic@0.5.2"), "src/Shapes.php": SHAPES})
     _, document = clean_map(root)
     return document
 
@@ -465,7 +466,7 @@ def test_without_the_condition_the_reference_outside_any_method_lists_its_row(
     )
     report, _ = clean_map(tmp_path)
     assert report.skipped == (
-        ("src/Crate.php", 2, "makes_outside_labels", "no enclosing declaration is mapped"),
+        ("src/Crate.php", 2, "makes_outside_labels", NO_HOLDER),
     )
 
 

@@ -25,7 +25,7 @@ are in the periplus-map skill and in Navigation.
 | 26 | A rule cannot run. Most often a rutter needs a settings value the project does not give; the message names it. | Add that value under `values`. |
 | 27 | The map cannot be written to the path, or `--output` names a file under `.periplus/map/`, the folder Periplus keeps a split map in. | Fix the folder's permissions, or give `--output` another path, outside `.periplus/map/`. |
 | 28 | A rutter pins a parser or grammar version other than the one installed, or one that is missing, or Periplus could not install the grammar. The message names the rutter, the package and both versions, or why the install failed. | Run `periplus grammars install`. Without access to PyPI, the grammar must come another way: tell the user. |
-| 33 | No pinned rutter found a file. The section Packs that selected no file names each folder it looked in. | Set the right folders under `folders`. |
+| 33 | No pinned rutter found a file. The section Rutters that selected no file names each folder it looked in. | Set the right folders under `folders`. |
 | 35 | `periplus upgrade` failed: it cannot read PyPI, cannot tell how Periplus was installed, the upgrade did not change the version, or the new Periplus could not install the project's grammars. | Read the message. `periplus upgrade --check` prints the installed version and the newest, and changes nothing. |
 | 36 | One match of one rutter pattern ran past `pattern_time_limit` seconds of processor time on one file. The message names the rutter, the rule, the pattern and the file. | Tell the user which rule is slow. Raise `pattern_time_limit` to finish this map, or fix the pattern with the periplus-rutter skill. |
 
@@ -41,20 +41,20 @@ with a pin of a version that is not installed ends:
 
 ```
 Problems:
-  5 no pack directory is named 'drupal_next@0.1.2' on the pack search path
+  error 5: no rutter directory is named 'drupal_next@0.1.3' on the rutter search path
 ```
 
-and `periplus update` then prints `drupal_next: 0.1.2 -> 0.1.3`. A `name@latest` pin of a rutter
+and `periplus update` then prints `drupal_next: 0.1.3 -> 0.1.4`. A `name@latest` pin of a rutter
 that is not installed ends:
 
 ```
 Problems:
-  5 no version of 'nope' is installed on the pack search path
+  error 5: no version of 'nope' is installed on the rutter search path
 ```
 
 A folder value that leaves the project ends:
 
 ```
 Problems:
-  18 folder value ../elsewhere/**/src/Plugin/Action/** leaves the project root
+  error 18: folder value ../elsewhere/**/src/Plugin/Action/** leaves the project root
 ```

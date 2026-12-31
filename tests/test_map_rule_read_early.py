@@ -190,6 +190,29 @@ def test_an_unless_that_read_the_map_too_early_lists_the_fact_and_the_rule_that_
     )
 
 
+def test_a_fact_made_at_two_places_is_taken_out_whole_and_named(tmp_path: Path) -> None:
+    """``claim`` makes one edge at each place of the item: two records that state one fact."""
+    report, _ = _map(tmp_path, ORPHAN, "item a\nitem a\nbox x\nput a x\n")
+    why = f"this rule read the map at the start of pass 1, before {CLAIM_A}"
+    assert report.read_early == tuple(
+        ("kit", "orphan", "yard/a.yard", line, STRAY_A, True, why) for line in (1, 2)
+    )
+
+
+def test_records_that_state_one_fact_at_one_place_are_searched_in_one_order() -> None:
+    """The budget of the search ends at a row, so their order may not come from a set."""
+    strong, weak = (
+        rules_module.FoundEdge("stray", "a", "a", "a.yard", 1, "kit", "orphan", said)
+        for said in ("declared", "inferred")
+    )
+    finished = rules_module._Finished([], [], [], [], set())
+    rows = [
+        rules_module._differ({}, now, finished, {("kit", "orphan"): 1}, ("kit", "orphan"))
+        for now in ({strong: "a", weak: "a"}, {weak: "a", strong: "a"})
+    ]
+    assert rows[0] == rows[1]
+
+
 def test_the_row_shows_in_the_text_and_the_json_report(tmp_path: Path) -> None:
     report, _ = _map(tmp_path, ORPHAN)
     assert "Map rules that read the map before it was finished:" in render_text(report)
@@ -444,7 +467,7 @@ def test_the_check_leaves_the_map_as_it_was(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, checked = _map(tmp_path / "checked", ORPHAN + PICK + MARKED_LAST, YARD + "call x\n")
-    monkeypatch.setattr(rules_module, "_read_early", lambda *args, **kwargs: [])
+    monkeypatch.setattr(rules_module, "_read_early", lambda *args, **kwargs: ([], set()))
     report, unchecked = _map(tmp_path / "unchecked", ORPHAN + PICK + MARKED_LAST, YARD + "call x\n")
     assert report.read_early == ()
     assert checked == unchecked
@@ -489,3 +512,30 @@ def test_validate_lets_a_withhold_rule_follow_an_edge_kind_a_file_rule_makes(
 ) -> None:
     report = _validate(tmp_path, DROP_OWNED.replace("edge: owned_by", "edge: put") + PUT_BACK)
     assert report.problems == ()
+
+
+#: Ends each item no box owns at an id nothing declares, so no map rule can walk to it.
+LOST = r"""- rule: lost
+  reads: map
+  match:
+    node_type: kit.item
+    unless: [[{edge: owned_by}]]
+  emits:
+  - edge:
+      kind: stray
+      from: this_node
+      to: {template: nowhere, types: [kit.item], on_miss: unresolved}
+  confidence: inferred
+"""
+
+
+def test_an_edge_no_rule_can_read_is_taken_back_when_the_finished_map_refuses_it(
+    tmp_path: Path,
+) -> None:
+    """``claim`` owns chair in the pass ``lost`` runs in, so ``lost`` marked it too early. Its end
+    is no id a rule found, so no other answer rests on it: the edge goes and lists no row."""
+    report, written = _map(tmp_path, LOST, "item chair\nitem lamp\nbox red\nput chair red\n")
+    edges = json.loads(written)["edges"]
+    stray = [(e["from"], e["to"]) for e in edges if e["kind"] == "stray"]
+    assert stray == [("kit.item::lamp", "kit.item::nowhere")]
+    assert report.read_early == ()

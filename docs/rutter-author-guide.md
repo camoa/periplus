@@ -24,6 +24,9 @@ Before you write a workaround, check whether one of these abilities states the s
 - A fact written on one line inside a large node: a `place: edge` step puts the fire at the line
   of the edge it walked, with no internal node to carry the line
   ([Map rules](rutter-author-guide-map-rules.md#a-fire-at-the-line-of-the-edge-it-walked)).
+- A missed name under one of the project's own modules, typed as an outside name: `own_name` on the
+  outside type gives such an end a type of its own
+  ([A missed name of the project's own](rutter-author-guide-references.md#a-missed-name-of-the-projects-own-own_name)).
 - One join that differs only by a name or a type: an `in_table` follow step with `value`, and an
   end typed `types: ['{name}']`, in place of one rule per row
   ([Map rules](rutter-author-guide-map-rules.md#a-table-in-place-of-one-rule-per-row)).
@@ -51,6 +54,9 @@ Before you write a workaround, check whether one of these abilities states the s
   destructuring pattern: `match.each: {child, of, pattern}` on a declaration or reference rule,
   one fire per child with `{index}`, in place of a rule per position
   ([Every child of a matched node](rutter-author-guide-abilities.md#every-child-of-a-matched-node)).
+- The same under nested lists, to any depth, such as every name a nested destructuring target
+  binds: `through: [<node types>]` in that `match.each`, in place of a rule per depth
+  ([Every node under a child](rutter-author-guide-abilities.md#every-node-under-a-child-at-any-depth-through)).
 - A list written in one value, as `@tags a, b, c` or `names: x, y`: `split: {group, on}` on a text
   rule's match or a docblock source, one fire per item with `{index}`, in place of a rule per
   position
@@ -61,6 +67,12 @@ Before you write a workaround, check whether one of these abilities states the s
 - Records with no key of their own, one per line, as table rows that can repeat every cell:
   `{line}` in the id, the line the fire sits at; the id then changes when a line above it moves
   ([The line in the id](rutter-author-guide-abilities.md#a-record-with-no-key-of-its-own-the-line-in-the-id)).
+- A thing with no name, told apart by its place, whose id must not change when code moves:
+  `place_in_id` on the node type, so the map writes the holder and a number in place of the line
+  ([place_in_id](rutter-author-guide-abilities.md#an-id-that-keeps-when-the-code-moves-place_in_id)).
+- An attribute that copies a value a file writes: `copies_value: true` and a list
+  `withheld_words`, so a password never reaches the map
+  ([copies_value](rutter-author-guide-abilities.md#a-value-the-map-must-not-hold-copies_value-and-withheld_words)).
 - Two nameless declarations on one line, as two closures in one array: `{column}` beside
   `{line}` in a declaration rule's id, the 1-based byte column of the same place
   ([The column in the id](rutter-author-guide-abilities.md#two-nameless-things-on-one-line-the-column-in-the-id)).
@@ -77,8 +89,12 @@ Before you write a workaround, check whether one of these abilities states the s
 - Code nested in a method, or in a class with no name, mapped under the node its holder made:
   a holder rule whose id names `enclosing_type` hands that id on
   ([Code nested in a method or in a nameless holder](rutter-author-guide-abilities.md#code-nested-in-a-method-or-in-a-nameless-holder)).
+- A name the grammar gives a node type of its own, as Go's `type_identifier`, wherever the code
+  writes it: `name_child: itself` on a reference rule, in place of a rule per parent
+  ([A name that is the matched node](rutter-author-guide-abilities.md#a-name-that-is-the-matched-node-name_child-itself)).
 - Two imports of one short name in separate tables, as PHP's `use function`: `bind.table` on an
-  imports entry, and `imports_table` on the end that reads it
+  imports entry, `keep_when_field_matches` to bind only that kind of import, and `imports_table` on
+  the end that reads it
   ([Named import tables](rutter-author-guide-imports.md#named-import-tables)).
 - A match that is not the rule's business, such as a call in a closure or in an attribute:
   `within` or `not_within`, on a declaration or a reference rule; an entry
@@ -242,7 +258,7 @@ off. A missing grammar then stops `map` and `validate` with exit 28. Run without
 
 ```
 Problems:
-  28  tsx_components/pack.yaml pins tree-sitter-typescript 0.23.2, and the version found is none; run periplus grammars install
+  error 28: tsx_components/pack.yaml pins tree-sitter-typescript 0.23.2, and the version found is none; run periplus grammars install
       distribution: tree-sitter-typescript
       found: none
       pack: tsx_components
@@ -289,7 +305,7 @@ accepted:
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.1.1
+  - go_basic@0.1.2
   - gox@0.0.1
 values:
   go_module: example.com/app
@@ -364,7 +380,7 @@ the rule is refused with exit 26. Given the rule `ref`, and with no `comment` li
 `tsx_components` rutter above prints:
 
 ```text
-tsx_components/rules/components.yaml: the rule ref cannot be executed: the grammar for tsx declares no identity.comment; a rutter that depends on a pack that declares the grammar may declare it in its own identity block
+tsx_components/rules/components.yaml: the rule ref cannot be executed: the grammar for tsx declares no identity.comment; a rutter that depends on a rutter that declares the grammar may declare it in its own identity block
 ```
 
 The same holds for an annotation rule, and for any docblock source, with `each`, `split` or
@@ -414,7 +430,7 @@ Only `init` reads this key; `periplus map` reads the settings it wrote.
 may still name: `optional_folders: [contrib_module, contrib_theme, core]` in `drupal_basic`. `init`
 places only the folders `folder_candidates` names, so it does not place these three. An optional
 folder that `init` places and finds nowhere is printed as `optional`, with no advice to declare it. `periplus map`
-reads it as empty and leaves it out of a rutter's row under Packs that selected no file; a rutter
+reads it as empty and leaves it out of a rutter's row under Rutters that selected no file; a rutter
 whose rules reach only absent optional folders gets no row.
 
 `periplus validate` refuses, with exit 18, a folder that a `folder_candidates` key, a candidate,
@@ -479,9 +495,9 @@ The bundled rutters list `drupal.module` and `drupal.theme` (`drupal_basic`), `w
 `wp.theme` (`wordpress_basic`), `go.package` (`go_basic`) and `py.module` (`python_basic`).
 
 A rutter may list a type it declares or one a rutter it depends on declares, so a project's own
-rutter or a third party's lists units exactly as a bundled one does. The project below is the Go
-module of demo step `98c`: packages at the root, `util`, `internal/deep` and `api/v1`. Its own
-rutter depends on `go_basic` and names that rutter's `go.package`. `go_basic@0.1.1` already lists
+rutter or a third party's lists units exactly as a bundled one does. The project below is a
+small Go module: packages at the root, `util`, `internal/deep` and `api/v1`. Its own
+rutter depends on `go_basic` and names that rutter's `go.package`. `go_basic@0.1.2` already lists
 `go.package`, and a type listed twice counts once, so this rutter changes nothing here; it shows
 the form a rutter uses for a type its dependency declares and does not list.
 
@@ -495,31 +511,31 @@ units: [go.package]
 # .periplus/settings.yml
 periplus_version: 0
 packs:
-  - go_basic@0.1.1
+  - go_basic@0.1.2
   - app@0.0.1
 values:
   go_module: example.com/app
 ```
 
-`periplus validate app` reports `Problems: none`. `periplus map` maps 32 nodes and 40 edges. The
-map holds four packages, so it is written as a cover of 3,555 bytes and five sheets:
+`periplus validate app` reports `Problems: none`. `periplus map` maps 35 nodes and 45 edges. The
+map holds four packages, so it is written as a cover and five sheets:
 
 ```
-.periplus/map/@root.json          12,485 bytes  the root package, 14 nodes, 35 edges
-.periplus/map/@unlocated.json      4,180 bytes  nodes with no location, 11 nodes
-.periplus/map/api/v1.json            775 bytes  package api/v1, 2 nodes, 1 edge
-.periplus/map/internal/deep.json     825 bytes  package internal/deep, 2 nodes, 1 edge
-.periplus/map/util.json            1,522 bytes  package util, 3 nodes, 3 edges
+.periplus/map/@root.json          the root package, 14 nodes, 40 edges
+.periplus/map/@unlocated.json     nodes with no location, 14 nodes
+.periplus/map/api/v1.json         package api/v1, 2 nodes, 1 edge
+.periplus/map/internal/deep.json  package internal/deep, 2 nodes, 1 edge
+.periplus/map/util.json           package util, 3 nodes, 3 edges
 ```
 
-`periplus map --output one.json` writes the same map as one file of 22,381 bytes.
+`periplus map --output one.json` writes the same map as one file.
 
 An edge lives in the sheet of the node it leaves: `main` calls `util.Help`, and that edge is in
 `@root.json`. `periplus check-map` prints `... matches the map schema`. A name that neither the
 rutter nor a rutter it depends on declares stops `validate` and `map` with exit 19:
 
 ```
-app/rules/units.yaml: units lists no.such, which neither app nor a pack it depends on declares
+app/rules/units.yaml: units lists no.such, which neither app nor a rutter it depends on declares
 ```
 
 ## One rule of each shape
@@ -547,6 +563,65 @@ module:
   confidence: declared
 ```
 
+A document that writes its own name takes its id from that key, not from its file's name. In a data
+rule, `id: {from: {key: a.b}}` reads the value at that key path, in the entry `match.each` fires on
+or in the whole file. A `template` beside it names the text `{value}`, among the names below, as
+`'{area}/{value}'`; `normalize` runs last. A file with no such key, or with a list, a mapping or an
+empty text there, makes nothing and lists `no id: the value under a.b is empty or not text`. A path with a star, a
+template that does not name `{value}`, and a key source on a rule that is no data rule are refused
+at load:
+
+<!-- example id-from-key: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - cook@0.1.0
+```
+
+<!-- example id-from-key: .periplus/packs/cook@0.1.0/pack.yaml -->
+```yaml
+pack: cook
+version: 0.1.0
+depends: [yaml_basic]
+folders:
+  recipes: ./recipes
+```
+
+<!-- example id-from-key: recipes/monday.yml -->
+```yaml
+label: Tomato soup
+id: tomato_soup
+needs: [stock]
+```
+
+<!-- example id-from-key: .periplus/packs/cook@0.1.0/rules/recipes.yaml -->
+```yaml
+node_types:
+- {name: cook.recipe, id_namespace: cook.recipe}
+edge_kinds:
+- {kind: recipe_needs, cause: none, from: cook.recipe, to: cook.recipe}
+rules:
+- rule: recipe
+  reads: file
+  in: [recipes]
+  match: {file: '*', filetype: yaml}
+  id: {from: {key: id}}
+  emits: [{node: {type: cook.recipe}}]
+  confidence: declared
+- rule: recipe_needs
+  reads: file
+  in: [recipes]
+  match: {file: '*', filetype: yaml}
+  id: {from: {key: id}}
+  emits: [{edge: {kind: recipe_needs, from: this_node, to: {from: {key: needs}, each: true, type: cook.recipe}}}]
+  confidence: declared
+```
+
+`recipes/monday.yml` is `cook.recipe::tomato_soup`, and a recipe that needs `tomato_soup` meets it.
+A text rule cannot read the key: give it an internal node per file, by a path value, and let a map
+rule carry its edges to the node the key names, as `migration/migration.yaml` of `drupal_basic`
+does.
+
 A whole-file rule may hold `values`, each a template over path values, settings values,
 `file_stem`, the values before it and, under `match.each`, `key`, with `normalize` and `case` as
 values have elsewhere. Its id and its edge ends may name them, and `file_stem` and `key` too; in
@@ -568,7 +643,7 @@ value, a path value or a settings value named as a capture of an end or the last
 it reads is refused too, since the end would fill that name from the file and the id from the
 value. A name with no value for a file, as a path value whose pattern does not match, makes
 nothing there: the id makes no node and lists no row, and so does a `from: []` end, while a key or
-list end lists `no value for key`.
+list end lists the row `the value under KEY is empty or not text`.
 
 This rule fires on each job of a configuration file and links it to each step the job lists. The
 end names the rule's value `job`, which holds the fire's key, `file_stem`, and the each part's key:
@@ -670,6 +745,13 @@ makes nothing lists a skipped row only when every name it lacks has a value, an 
 one of them has no value, as an untaken capture or a value nothing gave, the end lists no row. So
 `{a}{sub}`, with `a` taken and empty and `sub` untaken, lists none.
 
+A tree reference rule's template end fills the groups of its `name_matches` patterns the same way.
+With `pattern: '\$this->(?<member>\w+)|\$(?<var>\w+)'` on the call's object, one rule with
+`to: {template: '{enclosing_type}::{member}{var}::{method}'}` ends `$this->mailer->send()` at
+`...Page::mailer::send` and `$other->send()` at `...Page::other::send`. A template where no group it
+names took part makes nothing, and lists the skipped row "the code does not say the var of
+`$this->mailer`, so the map has no edge".
+
 Values reshape a capture before an id or an attribute uses it. In Typer, a command with no
 written name takes its function's name, lowercased, with dashes for underscores:
 
@@ -734,8 +816,8 @@ emits:
     to: {from: {capture: parent}, resolve: [bound_first_segment, {prefix_with: module}], separator: '.', on_miss: unresolved}
 ```
 
-An end that leaves the mapped code takes `on_miss: unknown_boundary` instead: no rule maps it, and
-no rule has said yet what it reaches. A rule that knows what it reaches writes
+An end whose thing the code does not name takes `on_miss: unknown_boundary` instead, as a method of
+a value whose type the code does not write. A rule that knows what it reaches writes
 `boundary: {into: {template: <name>, type: <type>}, kind: <edge kind>}` on the end. The end then
 reads `boundary` and gets an edge of that kind to the into node. The into type is declared
 `boundary: true`: a node of it, or of a type below it, reads `boundary` whenever an edge reaches it,
@@ -772,7 +854,7 @@ types, and each rule that found it, with its file and line. Here the rule `item`
 `item bolt` and the rule `part` reads `part bolt`, and both types mint ids in `inv.item`:
 
 ```text
-21 inv.item::bolt was found as inv.item, inv.part, which do not lie on one type chain; made by inv/item at notes/stock.note:1, inv/part at notes/stock.note:2; two things share one id: either a rule's id reaches too wide, or the types need one parent
+error 21: inv.item::bolt was found as inv.item, inv.part, which do not lie on one type chain; made by inv/item at notes/stock.note:1, inv/part at notes/stock.note:2; two things share one id: either a rule's id reaches too wide, or the types need one parent
 ```
 
 Narrow one rule's id, or declare one type below the other with `parent`. An edge whose end a rule
@@ -781,7 +863,7 @@ the edge, the type the kind allows, the type found, and each rule that made the 
 file and line:
 
 ```text
-22 the edge kept_with from inv.item::bolt to inv.item::shelf needs inv.item::shelf to be one of inv.item, and it is inv.bin; made by inv/kept_with at notes/stock.note:1; the types the kind kept_with declares in inv at its to end do not allow inv.bin: either the rule reaches too wide, or the kind is declared too narrow
+error 22: the edge kept_with from inv.item::bolt to inv.item::shelf needs inv.item::shelf to be one of inv.item, and it is inv.bin; made by inv/kept_with at notes/stock.note:1; the types the kind kept_with declares in inv at its to end do not allow inv.bin: either the rule reaches too wide, or the kind is declared too narrow
 ```
 
 Narrow the rule, or add the type to the kind's `from` or `to`.
@@ -796,6 +878,9 @@ sections:
   close: '{mark}'
 ```
 
+A match that starts outside a comment may run through one, so give each comment section
+`blank: true`: [Comments](rutter-author-guide-text.md#comments).
+
 Confidence is declared per rule. It takes one of three values, strongest first:
 
 - `declared`: the file states the thing. A `use Acme\Widget;` line declares the import.
@@ -807,6 +892,208 @@ Confidence is declared per rule. It takes one of three values, strongest first:
 
 When rules at different confidences draw the same node or edge, the map keeps one provenance row
 per rule, so a `declared` row is never replaced by a `mentioned` one.
+
+### The type of an end no rule found
+
+An end no rule found takes the type its id names: a type its edges claim whose id namespace is the
+one the id begins with. Name the type in one of two ways. Give a bare template its `type`, or
+write the whole id, its namespace first. Both work on a kind whose types at that end have several
+namespaces:
+
+<!-- example typed-ends: .periplus/packs/chain@0.0.1/rules/chain.yaml -->
+```yaml
+node_types:
+- {name: chain.ship, id_namespace: chain.ship}
+- {name: chain.anchor, id_namespace: chain.anchor}
+- {name: chain.boat, id_namespace: chain.boat}
+edge_kinds:
+- {kind: tows, from: chain.ship, to: [chain.anchor, chain.boat]}
+rules:
+- rule: ship
+  reads: file
+  in: [yard]
+  match: {file: '*', filetype: fleet, text: '(?m)^ship (?<name>\w+)'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: chain.ship}}]
+  confidence: declared
+- rule: tows_boat
+  reads: map
+  match:
+    node_type: chain.ship
+    where: [{id_matches: '^chain\.ship::(?<name>\w+)$'}]
+  emits: [{edge: {kind: tows, from: this_node, to: {template: 'B{name}', type: chain.boat, on_miss: unresolved}}}]
+  confidence: declared
+- rule: tows_boat_whole
+  reads: map
+  match:
+    node_type: chain.ship
+    where: [{id_matches: '^chain\.ship::(?<name>\w+)$'}]
+  emits: [{edge: {kind: tows, from: this_node, to: {template: 'chain.boat::C{name}', on_miss: unresolved}}}]
+  confidence: declared
+```
+
+`periplus validate chain` reports no problem. `ship Alpha` in a `.fleet` file gives two unresolved
+nodes, `chain.boat::BAlpha` and `chain.boat::CAlpha`, each of type `chain.boat`. A whole id under
+a namespace the end does not allow, as `chain.ship::C{name}` here, is refused at load with exit 26:
+"the template at the to end of tows names the id namespace chain.ship, which no type the end
+allows has".
+
+An end that names no type, on a kind whose types at that end include two that share the end's id
+namespace and lie on no one type chain, is refused at load with exit 26. Here `chain.anchor` and
+`chain.boat` both mint ids in `chain.boat`, so `{template: 'chain.boat::B{name}'}` would give
+whichever sorts first: "the template at the to end of tows names the id namespace chain.boat,
+which chain.anchor and chain.boat share and which lie on no one type chain: name the end's type
+with type or types". An end that names its type takes that type alone. A declaration rule's
+`{from: qualified_name}` end and an annotation rule's `{template: ...}` end take `type` too, as
+`{from: qualified_name, type: php.interface}`.
+The first takes `on_miss: unresolved` as well, for a name no rule declares.
+
+## A rule never guesses
+
+A rule states only what the project's code writes, or what a rutter lists: a table, a boundary
+list, a hook or event name list, or a framework's placeholder pattern. A rule guesses when it
+makes a node, or picks a target, a type or an owner, from a naming pattern, a position or a
+likeness, with nothing written and nothing listed that says so. A guess hides the gap it covers.
+
+A name the code writes that no rule lists stays in the map as it is: unresolved at the name
+written, or an unknown boundary when a variable holds it. Such a find is the signal that a rutter
+or a list entry is missing, and the next rule closes it.
+
+Not guesses: a function `mymod_form_alter` matched to the hook `form_alter` a rutter lists; a
+service id written as text; a class named in a `use` statement; a convention the framework applies
+itself, whose target the rutter lists or the code writes.
+
+<!-- example never-guess: .periplus/packs/chores@0.0.1/rules/steps.yaml -->
+```yaml
+node_types:
+- {name: chores.step, id_namespace: chores.step}
+- {name: chores.task, id_namespace: chores.task, boundary: true}
+edge_kinds:
+- {kind: runs_task, from: chores.step, to: chores.task}
+rules:
+- rule: step
+  reads: file
+  in: [jobs]
+  match: {file: '*', filetype: chore, text: '(?m)^step (?<name>\w+)'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: chores.step}}]
+  confidence: declared
+# Right: the step's first part is a task only when the table lists it.
+- rule: step_runs_listed_task
+  reads: map
+  match:
+    node_type: chores.step
+    where:
+    - {id_matches: '^chores\.step::(?<task>[a-z]+)_\w+$'}
+    - {in_table: {table: tasks, capture: task}}
+  emits: [{edge: {kind: runs_task, from: this_node, to: {template: '{task}', type: chores.task}}}]
+  confidence: inferred
+```
+
+The pack lists `tables: {tasks: {build: build, deploy: deploy}}`. `step build_site` and
+`step clean_cache` in a `.chore` file give the two steps and one edge, to the boundary node
+`chores.task::build`. The wrong shape drops the `in_table` condition. It gives a second edge to
+`chores.task::clean`, a task nothing lists or writes, built from the start of a step's name.
+
+### A call counts when the code types its object
+
+`$x->send('shipped')` says nothing of what `$x` is. The method's name and the variable's name are
+not proof. The proof is written near by: a declared parameter or property type, a `use` import, a
+listed base class, the value a variable is assigned. Read the call and the proof apart, and join
+them in the map:
+
+1. A file rule keeps each call as an internal node named by its method and its object.
+2. A second file rule gives that node an edge to the text it names, at the call's line. Its end is
+   internal too, so a call nobody proves leaves nothing in the map.
+3. A map rule walks from the object to its written type, looks the type up in a table, and only
+   then makes the edge.
+
+<!-- example typed-receiver: .periplus/packs/shop@0.0.1/rules/mail.yaml -->
+```yaml
+node_types:
+- {name: shop.send_call, id_namespace: shop.send_call, internal: true}
+- {name: shop.template_name, id_namespace: shop.template_name, internal: true}
+- {name: shop.template, id_namespace: shop.template}
+edge_kinds:
+- {kind: names_template, cause: none, from: shop.send_call, to: shop.template_name}
+- {kind: sends_template, from: php.method, to: shop.template}
+rules:
+# Every send('x') call on a variable, with the object it runs on. Not a finding yet.
+- rule: send_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: object
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$\w+'}
+    - name_matches: {child: name, pattern: 'send'}
+  id:
+    from: [enclosing_type, enclosing_method, declared_name]
+    template: '{enclosing_type}::{enclosing_method}::{declared_name}'
+  emits: [{node: {type: shop.send_call}}]
+  confidence: declared
+- rule: send_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: 'send'
+    - name_matches: {child: object, pattern: '(?<object>\$\w+)'}
+  emits: [{edge: {kind: names_template, from: {template: '{enclosing_type}::{enclosing_method}::{object}'}, to: {from: {argument: 0}, types: [shop.template_name]}}}]
+  confidence: declared
+# The code types the parameter, and the table lists the type: now it is a finding.
+- rule: sends_template
+  reads: map
+  match:
+    node_type: shop.send_call
+    where: [{id_matches: '^shop\.send_call::(?<class>[^:]+)::(?<method>[^:]+)::(?<object>\$\w+)$'}]
+    follow:
+    - node: 'php.parameter::{class}::{method}::{object}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::(?<type>.+)$'
+    - in_table: {table: mailers, capture: type}
+    - node: 'shop.send_call::{class}::{method}::{object}'
+    - edge: names_template
+    - place: edge
+    - id_matches: '^shop\.template_name::(?<template>.+)$'
+    - node: 'php.method::{class}::{method}'
+    unless: [[{node: 'php.local_variable::{class}::{method}::{object}'}]]
+  emits: [{edge: {kind: sends_template, from: matched_node, to: {template: '{template}', types: [shop.template]}}}]
+  confidence: declared
+```
+
+<!-- example typed-receiver: src/Order.php -->
+```php
+<?php
+
+namespace Shop;
+
+use Acme\Mailer;
+
+class Order {
+
+  public function ship(Mailer $courier, $mailer) {
+    $courier->send('shipped');
+    $mailer->send('lost');
+  }
+
+}
+```
+
+The pack depends on `php_basic` and lists `tables: {mailers: {Acme\Mailer: mailer}}`. The map
+holds one `sends_template` edge, from `Shop\Order::ship` to `shop.template::shipped`, at line 10.
+`$mailer->send('lost')` gives none, though the variable is named for a mailer: its type is not
+written. `php_basic` keeps its call site, so the call is not lost. The `unless` leaves out a
+parameter the method assigns again, since the written type no longer says what it holds.
+
+To drop a node a file rule made, unless the map proves it, give the map rule the proof under
+`unless` and emit `withhold: this_node`. Such a rule runs before every other map rule and reads
+only what file rules made. It withholds nodes, not edges.
 
 ## How to check a rutter
 
@@ -825,7 +1112,7 @@ and every pinned rutter's dependencies resolve, it runs them on every pinned rut
 does; otherwise on the rutter and the rutters it depends on. A pinned rutter finds its
 dependencies by the project's pins, as in `map`. Each problem `map` finds in the pinned
 rutters' dependencies is reported once, as `map` refuses the project for it: a dependency not on
-the pack search path, a name two directories carry, a manifest that cannot be read, or a
+the rutter search path, a name two directories carry, a manifest that cannot be read, or a
 dependency cycle. A rutter whose own dependencies are not all found gets no rule checks. A
 rutter with a schema error is refused for it before its rules are checked, by `map` as by `validate`, so fix the schema errors
 first and run `validate` again; the problems of the other rutters are still reported, and the
@@ -871,13 +1158,13 @@ periplus diff
 old: before.map.json (4 things, 2 edges)
 new: .periplus/map.json (4 things, 3 edges)
 header: cause_from_kinds, legend
-things: 0 added, 0 removed, 0 changed
-edges: 1 added, 0 removed, 0 changed
+things: 0 added, 0 removed, 0 changed, 0 moved
+edges: 1 added, 0 removed, 0 changed, 0 moved
   added by kind: renders 1
 by rule: 1 rule
-mailer/renders_template_key: things 0 added, 0 removed, 0 changed, 0 reassigned; edges 1 added, 0 removed, 0 changed, 0 reassigned
+mailer/renders_template_key: things 0 added, 0 removed, 0 changed, 0 reassigned, 0 moved; edges 1 added, 0 removed, 0 changed, 0 reassigned, 0 moved
   edges added:
-    renders  php.method::App\\Mail\\Welcome::content -> laravel.view::emails.welcome
+    renders  php.method::App\Mail\Welcome::content -> laravel.view::emails.welcome
 ```
 
 The rule is the one in [The second child of one type](rutter-author-guide-abilities.md#the-second-child-of-one-type).
@@ -925,8 +1212,10 @@ captures nothing. An end whose capture is empty makes nothing. Patterns are Pyth
 lookbehind of fixed width, such as `(?<!\.)`, is another way to pass over a name after a dot.
 
 `types` lists the candidate types in order. The end lands on the first that a rule maps under the
-resolved name; when none does, it is an unresolved node of the first type, searched for under that
-name. After `from shop.cli import Config`, `Config()` lands on the class. After `import json`,
+resolved name; when none does, it is an unresolved node of the nearest parent the listed types
+share, here `python.name`, searched for under that name: the call does not say whether the name is a
+function or a class, so the node does not either. Types that share no parent need `on_miss_type`
+([The type of an end no rule finds](rutter-author-guide-references.md#the-type-of-an-end-no-rule-finds-on_miss_type)). After `from shop.cli import Config`, `Config()` lands on the class. After `import json`,
 `json.loads(` is unresolved: a library outside the project. A call on an imported Typer app,
 `@app.command()` after `from .cli import app`, is a calls edge to the unresolved
 `<package>.cli.app.command` name beside the command's `registered_on` edge.
@@ -1028,6 +1317,29 @@ runs the function that implements it:
   cause: to
 ```
 
+Set it too when the `from` end writes, changes or removes what the `to` end holds, as a function
+writes a setting, unless a change to the `to` end breaks the `from` end too.
+
+Set `cause: both` for that case. It is `to`, and a change to the `to` end reaches the `from` end
+as well: an interface method and the methods that implement it, or a setting and the function that
+writes it. `periplus neighbors` treats it as `to`. `periplus affected` follows it both ways:
+
+- from an interface method, to the methods that implement it and to their callers;
+- from one implementation, to the interface method and its callers, never to another
+  implementation.
+
+Ask which end a change passes from. `periplus affected` lists the reader of a setting for the
+setting, and the setting, then its readers, for the function that writes it. A setting renamed
+breaks the function that writes it too. So `reads_setting` is `cause: from` and `writes_setting`
+is `cause: both`:
+
+```yaml
+- kind: writes_setting
+  from: app.function
+  to: app.setting
+  cause: both
+```
+
 Set `cause: none` when neither end sets off the other and the edge says what a thing is or where
 it belongs, as a field belongs to its storage:
 
@@ -1048,12 +1360,12 @@ template links to a page:
   cause: touch
 ```
 
-Left out, `groups: true` means `none`, `realizes: true` means `to`, `realizes: to` means `from`,
+Left out, `groups: true` means `none`, `realizes: true` means `both`, `realizes: to` means `from`,
 and any other kind is undeclared; nothing implies `touch`. The map lists each kind it holds under
-`cause_from_kinds`, `cause_to_kinds`, `cause_none_kinds` or `cause_touch_kinds`; an undeclared
-kind is in none of them, and `periplus legend` ends a declared kind's line with `cause: <value>`.
+`cause_from_kinds`, `cause_to_kinds`, `cause_none_kinds` or `cause_touch_kinds`, and one of cause
+`both` under `cause_to_kinds` and `cause_both_kinds`; an undeclared kind is in none of them, and `periplus legend` ends a declared kind's line with `cause: <value>`.
 `periplus validate` refuses, with exit 19, a grouping kind that declares a cause other than
-`none`, and, with exit 16, any value other than `from`, `to`, `none` or `touch`. Two rutters that declare
+`none`, and, with exit 16, any value other than `from`, `to`, `both`, `none` or `touch`. Two rutters that declare
 one kind must agree on `cause`.
 
 ## Mark old code
@@ -1184,7 +1496,8 @@ job.task::send_report  job.task  mapped  jobs/report.job:2  [bad practice]  [dep
       | task send_report { run fetch_rows; shell_old "mail " + to }
 $ periplus affected job.pattern::shell_old --depth all
 periplus affected job.pattern::shell_old
-set off by:   2 hops, 2 things; 0 hubs stopped
+set off by:   2 hops, 2 things
+how to read a row: B with KIND, indented under A, says A KIND B; KIND (rev) says B KIND A; :N is line N of the file of the row above
 shell_old  job.pattern  mapped  start  jobs/report.job:2
   send_report  job.task  mapped  uses_bad_practice (rev)  :2  [bad practice]  [deprecated]
     nightly  job.task  mapped  runs (rev)  :1

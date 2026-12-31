@@ -319,7 +319,7 @@ def test_a_dependent_field_is_checked_on_the_owner_node_type(tmp_path: Path) -> 
 
 ACROSS = ", docblock_across: [{type: comment, pattern: '^//'}]"
 NO_COMMENT = (
-    "the grammar for go declares no identity.comment; a rutter that depends on a pack "
+    "the grammar for go declares no identity.comment; a rutter that depends on a rutter "
     "that declares the grammar may declare it in its own identity block"
 )
 

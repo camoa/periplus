@@ -11,7 +11,7 @@ import pytest
 from test_demo_a_support import edges, pin, plant, rutter
 
 from periplus.cli import main
-from periplus.engine.packload import _balance
+from periplus.engine.packload import Section, _balance
 from periplus.engine.pattern import compile_pattern
 from periplus.engine.rules import _sections, _spans
 from periplus.errors import ExitCode
@@ -187,8 +187,8 @@ def test_a_text_edge_with_an_empty_end_leaves_a_row_and_the_other_edge_emits(
     report, document = _map(_site(tmp_path))
     rows = {(line, rule, reason) for _, line, rule, reason in report.skipped}
     assert rows == {
-        (14, "link", "edge second: no value for capture b"),
-        (15, "empty", "edge second: no value for capture b"),
+        (14, "link", "no second edge: the capture b matched empty text"),
+        (15, "empty", "no second edge: the capture b matched empty text"),
     }, rows
     edges = {(e["kind"], e["from"], e["to"]) for e in document["edges"]}
     assert ("first", "blocks.item::x", "blocks.item::x") in edges, edges
@@ -256,11 +256,11 @@ rules:
 def test_a_declaration_and_a_reference_rule_list_the_end_they_cannot_make(tmp_path: Path) -> None:
     """A top-level function has no enclosing class: the edge to it leaves a row and the edge to the
     function itself emits; with that edge alone the fire emits nothing. A call no import binds
-    leaves a row for the edge that needs a binding, and the other edge emits."""
+    gives no edge that needs a binding, and no row, since the other edge joins the name."""
     pack = tmp_path / ".periplus" / "packs" / "probe@0.0.1"
     (pack / "rules").mkdir(parents=True)
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks: [php_basic@0.5.1, probe@0.0.1]\n"
+        "periplus_version: 0\npacks: [php_basic@0.5.2, probe@0.0.1]\n"
     )
     (pack / "pack.yaml").write_text(
         "pack: probe\nversion: 0.0.1\ndepends: [php_basic]\nfolders:\n  code: ./src\n"
@@ -274,11 +274,26 @@ def test_a_declaration_and_a_reference_rule_list_the_end_they_cannot_make(tmp_pa
     assert report.problems == (), report
     rows = {(line, rule, reason) for _, line, rule, reason in report.skipped if rule != "fn"}
     assert rows == {
-        (4, "fn_edges", "edge inside: no value for enclosing_class"),
-        (9, "fn_edges", "edge inside: no value for enclosing_class"),
-        (4, "fn_inside", "edge inside: no value for enclosing_class"),
-        (9, "fn_inside", "edge inside: no value for enclosing_class"),
-        (6, "call", "edge calls_bound: no resolution step holds for function"),
+        (
+            4,
+            "fn_edges",
+            "no inside edge: the code is in no class, function or method the map holds",
+        ),
+        (
+            9,
+            "fn_edges",
+            "no inside edge: the code is in no class, function or method the map holds",
+        ),
+        (
+            4,
+            "fn_inside",
+            "no inside edge: the code is in no class, function or method the map holds",
+        ),
+        (
+            9,
+            "fn_inside",
+            "no inside edge: the code is in no class, function or method the map holds",
+        ),
     }, rows
     edges = {(e["kind"], e["from"], e["to"]) for e in document["edges"]}
     assert ("self", "probe.fn::App\\run", "probe.fn::App\\run") in edges, edges
@@ -327,9 +342,9 @@ rules:
     )
     report, document = _map(tmp_path)
     assert report.problems == () and report.not_executed == (), report
-    assert report.skipped == (("src/a.cfg", 6, "deps", "edge needs: no value for key needs"),), (
-        report
-    )
+    assert report.skipped == (
+        ("src/a.cfg", 6, "deps", "no needs edge: the value under needs is empty or not text"),
+    ), report
     edges = {(e["kind"], e["from"], e["to"]) for e in document["edges"]}
     assert edges == {("needs", "cfgs.entry::a", "cfgs.entry::b")}, edges
 
@@ -369,7 +384,7 @@ rules:
     (tmp_path / "src" / "a.cfg").write_text("a: {needs: {x: 1}, wants: b}\nb: {}\n")
     report, document = _map(tmp_path)
     assert report.problems == () and report.not_executed == (), report
-    row = ("src/a.cfg", 1, "deps", "edge needs: no value for key needs")
+    row = ("src/a.cfg", 1, "deps", "no needs edge: the value under needs is empty or not text")
     assert report.skipped == (row,), report
     edges = {(e["kind"], e["from"], e["to"]) for e in document["edges"]}
     assert edges == {("wants", "cfgs.entry::a", "cfgs.entry::b")}, edges
@@ -383,7 +398,7 @@ def test_a_declaration_with_no_written_name_then_an_absent_id_source_still_maps(
     pack = tmp_path / ".periplus" / "packs" / "probe@0.0.1"
     (pack / "rules").mkdir(parents=True)
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks: [php_basic@0.5.1, probe@0.0.1]\n"
+        "periplus_version: 0\npacks: [php_basic@0.5.2, probe@0.0.1]\n"
     )
     (pack / "pack.yaml").write_text(
         "pack: probe\nversion: 0.0.1\ndepends: [php_basic]\nfolders:\n  code: ./src\n"
@@ -537,13 +552,13 @@ def _spans_of(
 ) -> list[tuple[int, int]]:
     """The start and end of each span of the text, the balance read as a manifest reads it, with
     a ``<!--``/``-->`` comment section when ``comment`` is set."""
-    declared = [("comment", compile_pattern("<!--"), "-->")] if comment else []
+    declared = [Section("comment", compile_pattern("<!--"), "-->")] if comment else []
     up, down = _balance(balance)
     sections = _sections(text, declared)
     spans = _spans(
         text, [("p", "x", compile_pattern(opening), up, down)], sections, lambda _, __: None
     )
-    return [(begin, end) for _, begin, end, _ in spans]
+    return [(begin, end) for _, begin, end, _ in spans.get("x", ())]
 
 
 def test_a_balance_entry_whose_pattern_matches_the_empty_text_is_refused_by_validate_and_map(
@@ -643,9 +658,9 @@ rules:
     (tmp_path / "src" / "a.cfg").write_text("c:\n  wants: xa\nd:\n  wants: y\n")
     report, document = _map(tmp_path)
     assert report.problems == () and report.not_executed == (), report
-    assert report.skipped == (("src/a.cfg", 1, "deps", "edge wants: no value for key wants"),), (
-        report
-    )
+    assert report.skipped == (
+        ("src/a.cfg", 1, "deps", "no wants edge: the value under wants is empty or not text"),
+    ), report
     assert document["edges"] == []
 
 
@@ -718,7 +733,9 @@ def test_a_value_lost_to_another_cause_than_the_filter_lists_its_row(
     tmp_path: Path, end: str, source: str, keys: str
 ) -> None:
     report, document = _cfgs(tmp_path, end, source, NOPE if "{nope}" in end else "")
-    assert report.skipped == (("src/a.cfg", 1, "deps", f"edge wants: no value for key {keys}"),)
+    assert report.skipped == (
+        ("src/a.cfg", 1, "deps", f"no wants edge: the value under {keys} is empty or not text"),
+    )
     assert document["edges"] == []
 
 
@@ -736,7 +753,9 @@ def test_a_value_lost_beside_sibling_values_that_made_ends_lists_its_row(
     """b makes its end and the mapping item beside it has no text: the edge lists its row though it
     made an edge, filtered or not. The item c the glob removes lists none."""
     report, document = _cfgs(tmp_path, end, "a: {items: [b, {src: x1}, c]}\nb: {}\nc: {}\n")
-    assert report.skipped == (("src/a.cfg", 1, "deps", f"edge wants: no value for key {keys}"),)
+    assert report.skipped == (
+        ("src/a.cfg", 1, "deps", f"no wants edge: the value under {keys} is empty or not text"),
+    )
     ends = [e["to"] for e in document["edges"]]
     assert "cfgs.entry::b" in ends, document["edges"]
 
@@ -775,7 +794,9 @@ def test_a_null_item_among_siblings_is_nothing(tmp_path: Path, end: str) -> None
 def test_a_mapping_item_beside_a_null_item_still_lists_its_row(tmp_path: Path, end: str) -> None:
     report, _ = _cfgs(tmp_path, end, "a: {items: [b, ~, {src: x1}]}\nb: {}\n")
     keys = "items.*" if "*" in end else "items"
-    assert report.skipped == (("src/a.cfg", 1, "deps", f"edge wants: no value for key {keys}"),)
+    assert report.skipped == (
+        ("src/a.cfg", 1, "deps", f"no wants edge: the value under {keys} is empty or not text"),
+    )
 
 
 def test_a_key_read_by_the_list_form_is_a_value_though_its_own_value_is_null(
@@ -784,7 +805,9 @@ def test_a_key_read_by_the_list_form_is_a_value_though_its_own_value_is_null(
     """The list form reads b, the key; its null value does not hide the template's loss."""
     end = f"{LIST_END[:-1]}.{{nope}}'}}"
     report, _ = _cfgs(tmp_path, end, "a: {items: {b: ~}}\n", NOPE)
-    assert report.skipped == (("src/a.cfg", 1, "deps", "edge wants: no value for key items.*"),)
+    assert report.skipped == (
+        ("src/a.cfg", 1, "deps", "no wants edge: the value under items.* is empty or not text"),
+    )
 
 
 @pytest.mark.parametrize(
@@ -848,7 +871,9 @@ def test_a_list_or_mapping_with_values_where_text_is_read_lists_its_row(
     tmp_path: Path, full: str
 ) -> None:
     report, _ = _cfgs(tmp_path, "{from: {key: wants}}", f"a: {{wants: {full}}}\n")
-    assert report.skipped == (("src/a.cfg", 1, "deps", "edge wants: no value for key wants"),)
+    assert report.skipped == (
+        ("src/a.cfg", 1, "deps", "no wants edge: the value under wants is empty or not text"),
+    )
 
 
 def test_an_edge_that_loses_a_value_lists_its_row_beside_an_edge_that_emits(tmp_path: Path) -> None:
@@ -858,7 +883,9 @@ def test_an_edge_that_loses_a_value_lists_its_row_beside_an_edge_that_emits(tmp_
         "{kind: wants, from: this_node, to: {from: {key: needs}}"
     )
     report, document = _cfgs(tmp_path, end, "a: {needs: b, wants: xa}\nb: {}\n")
-    assert report.skipped == (("src/a.cfg", 1, "deps", "edge wants: no value for key wants"),)
+    assert report.skipped == (
+        ("src/a.cfg", 1, "deps", "no wants edge: the value under wants is empty or not text"),
+    )
     assert [(e["from"], e["to"]) for e in document["edges"]] == [("cfgs.entry::a", "cfgs.entry::b")]
 
 

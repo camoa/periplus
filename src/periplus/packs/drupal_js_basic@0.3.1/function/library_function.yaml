@@ -1,0 +1,77 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call f() of a function another script declares at its top level, outside any block. Scripts of a
+# page share those names, and a libraries file says which scripts a page loads together: the call
+# joins the function when one library lists both scripts, or the calling script's library depends,
+# at any depth, on one that lists the other. Two scripts of one library that declare the name leave
+# the call unresolved, as does a script no such library lists: a script that happens to hold a
+# function of that name is not evidence.
+node_types:
+- name: drupal.js_page_function
+  description: "internal: a function a script declares outside any block, <script path>:<name>"
+  id_namespace: drupal.js_page_function
+  internal: true
+
+rules:
+- rule: page_function
+  reads: file
+  in: [js_source]
+  match: {declaration: function_declaration, name_child: name, filetype: javascript, where: [{not_within: [statement_block]}]}
+  id: &named {from: qualified_name}
+  emits: [&page_function {node: {type: drupal.js_page_function}}]
+  confidence: declared
+- rule: page_function_from_arrow
+  reads: file
+  in: [js_source]
+  match: {declaration: variable_declarator, name_child: name, filetype: javascript, where: [{has_child: arrow_function}, {not_within: [statement_block]}]}
+  id: *named
+  emits: [*page_function]
+  confidence: declared
+- rule: page_function_from_expression
+  reads: file
+  in: [js_source]
+  match: {declaration: variable_declarator, name_child: name, filetype: javascript, where: [{has_child: function_expression}, {not_within: [statement_block]}]}
+  id: *named
+  emits: [*page_function]
+  confidence: declared
+- rule: calls_function_of_library
+  reads: map
+  match:
+    node_type: js.call_name
+    where: [&call {id_matches: '^js\.call_name::(?<script>[^:]+):(?<callee>[^.]+)$'}]
+    follow:
+    - {not: [{node: 'js.function::{script}:{callee}'}, {incoming_edge: script_declares_function}]}
+    - {not: [{node: 'js.import_name::{script}|{callee}'}]}
+    - {node: 'js.file::{script}'}
+    - {incoming_edge: library_includes_script}
+    - {ancestors: [depends_on_library]}
+    - {id_matches: '^(?<library>.+)$'}
+    - {edge: library_includes_script}
+    - {id_matches: '^js\.file::(?<other>.+)$'}
+    - {node: 'drupal.js_page_function::{other}:{callee}'}
+    - {not: [{node: '{library}'}, {edge: library_includes_script}, {id_matches: '^js\.file::(?!{other}$)(?<third>.+)$'}, {node: 'drupal.js_page_function::{third}:{callee}'}]}
+    - {node: 'js.call_name::{script}:{callee}'}
+    - {incoming_edge: js_calls_name}
+    - {place: edge}
+  emits: [{edge: {kind: js_calls, from: matched_node, to: {template: '{other}:{callee}', types: [js.function]}}}]
+  confidence: declared
+# js_basic's edge from the same lines to the bare name, or to the global of that name, goes.
+- rule: library_function_is_no_global
+  reads: map
+  match:
+    node_type: js.call_name
+    where: [*call]
+    follow:
+    - {not: [{node: 'js.function::{script}:{callee}'}, {incoming_edge: script_declares_function}]}
+    - {not: [{node: 'js.import_name::{script}|{callee}'}]}
+    - {node: 'js.file::{script}'}
+    - {incoming_edge: library_includes_script}
+    - {ancestors: [depends_on_library]}
+    - {id_matches: '^(?<library>.+)$'}
+    - {edge: library_includes_script}
+    - {id_matches: '^js\.file::(?<other>.+)$'}
+    - {node: 'drupal.js_page_function::{other}:{callee}'}
+    - {not: [{node: '{library}'}, {edge: library_includes_script}, {id_matches: '^js\.file::(?!{other}$)(?<third>.+)$'}, {node: 'drupal.js_page_function::{third}:{callee}'}]}
+    - {node: 'js.function::{callee}'}
+  emits: [{withhold: matched_node}]
+  confidence: declared

@@ -1,0 +1,423 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A value of a type given where the code declares an interface. Go writes nowhere that a type meets an
+# interface, and the compiler takes such a value only when it does, so each place that gives one says
+# it: a go_given_as edge from the type to the interface, at the value's line. The places read are a
+# return of the function's or method's first result, an argument of a call F(...) or pkg.F(...) of a
+# function of the project, a field of a struct literal, S{Store: x}, whose type the project declares, and
+# a variable declared with the interface's type, var _ I = (*T)(nil). The
+# value is written there as T{...}, &T{...} or new(T), or is a local or a parameter whose type the
+# code writes. An argument of a method call, a value set in a map or a slice, one sent on
+# a channel and one a later = assigns are not read, nor is a type no such place gives.
+# A method of a type given so implements the interface's method of its name, by Go's own rule: a
+# go_implements_method edge, at the line that gives the type.
+node_types:
+- name: go.returned_value
+  description: "internal: a value a function returns, <file>:<line>|1|<name, or type{}>"
+  id_namespace: go.returned_value
+  parent: go.given_value
+  internal: true
+- name: go.passed_value
+  description: "internal: an argument, <file>:<line>|<its place>|<name, or type{}>|<function called>"
+  id_namespace: go.passed_value
+  parent: go.given_value
+  internal: true
+- name: go.set_value
+  description: "internal: a value a struct literal sets in a field, <file>:<line>|0|<name, or type{}>|<the literal's type>.<field>"
+  id_namespace: go.set_value
+  parent: go.given_value
+  internal: true
+- name: go.given_value
+  description: "internal: a value given where a type is declared; no node has this type itself"
+  id_namespace: go.given_value
+  internal: true
+- name: go.declared_value
+  description: "internal: a variable's written type and that of its value, <file>:<line>|<variable's type>|<value's type>"
+  id_namespace: go.declared_value
+  internal: true
+- name: go.parameter_place
+  description: "internal: a function's parameter and its place, <function>|<place>|<name>"
+  id_namespace: go.parameter_place
+  internal: true
+
+edge_kinds:
+- kind: go_given_as
+  cause: from
+  description: "the code gives a value of that type where the interface is declared, so the type meets it: a returned value, an argument, a field of a struct literal or a declared variable"
+  from: [go.struct, go.type]
+  to: go.interface
+- kind: go_implements_method
+  realizes: true
+  description: "the type is given where the interface is declared, so its method of that name is the one a call through the interface runs"
+  from: go.method
+  to: go.interface_method
+- kind: go_given_in
+  cause: none
+  description: "internal step: the value is given in that function, method or variable"
+  from: [go.returned_value, go.passed_value, go.set_value]
+  to: [go.function, go.method, go.var, go.const]
+- kind: go_given_type
+  cause: none
+  description: "internal step: the value given has that type"
+  from: [go.returned_value, go.passed_value, go.set_value, go.declared_value]
+  to: go.receiver_scope
+- kind: go_declared_value_in
+  cause: none
+  description: "internal step: the variable is declared in a file of that package"
+  from: go.declared_value
+  to: go.package
+- kind: go_parameter_place_in
+  cause: none
+  description: "internal step: the parameter is one of that function's"
+  from: go.parameter_place
+  to: go.function
+
+rules:
+- rule: returned_value
+  reads: file
+  in: [go_source]
+  match: &returned
+    declaration: return_statement
+    name_child: [expression_list]
+    filetype: go
+    where:
+    - {not_within: [func_literal]}
+    - {name_matches: {child: expression_list, pattern: '(?s)&?(?!nil\b|true\b|false\b)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})?(?:\s*,.*)?'}}
+  id: &returned_id {from: [go_file, declared_name], template: '{go_file}:{line}|1|{declared_name}', normalize: [{replace: '(?s)\{.*$', with: '{}'}, {replace: '(?s)(?<=\w)\s*,.*$', with: ''}, {replace: '(?<=\|1\|)&', with: ''}]}
+  emits: [{node: {type: go.returned_value}}]
+  confidence: declared
+- rule: returned_value_in
+  reads: file
+  in: [go_source]
+  match: *returned
+  id: *returned_id
+  emits: [{edge: {kind: go_given_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: passed_value
+  reads: file
+  in: [go_source]
+  match: &passed
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'}]
+    each: {child: arguments, of: [composite_literal, unary_expression, identifier], pattern: '(?s)&?(?!nil$|true$|false$)(?<given>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\{.*)?)'}
+  id: &passed_id {from: [go_file, declared_name], template: '{go_file}:{line}|{index}|{given}|{declared_name}', normalize: [{replace: '(?s)\{.*(?=\|)', with: '{}'}]}
+  emits: [{node: {type: go.passed_value}}]
+  confidence: declared
+- rule: passed_value_in
+  reads: file
+  in: [go_source]
+  match: *passed
+  id: *passed_id
+  emits: [{edge: {kind: go_given_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: set_value
+  reads: file
+  in: [go_source]
+  match: &set
+    declaration: composite_literal
+    name_child: type
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'}]
+    each: {child: body, of: [keyed_element], pattern: '(?s)(?<pair>[A-Za-z_]\w*\s*:\s*&?(?!nil$|true$|false$)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\{.*)?)'}
+  # The pair stands twice, first cut down to its value, then to its field.
+  id: &set_id
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|0|{pair}|{declared_name}.{pair}'
+    normalize:
+    - {replace: '(?<=\|0\|)\w+\s*:\s*&?', with: ''}
+    - {replace: '(?s)\{.*(?=\|[\w.]+\.\w+\s*:\s*&?[\w.]+\{)', with: '{}'}
+    - {replace: '(?s)\s*:\s*&?[A-Za-z_][\w.]*(?:\{.*)?$', with: ''}
+  emits: [{node: {type: go.set_value}}]
+  confidence: declared
+- rule: set_value_in
+  reads: file
+  in: [go_source]
+  match: *set
+  id: *set_id
+  emits: [{edge: {kind: go_given_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: declared_value
+  reads: file
+  in: [go_source]
+  match: &declared
+    declaration: var_spec
+    name_child: name
+    filetype: go
+    where:
+    - {name_matches: {child: type, pattern: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'}}
+    - {name_matches: {child: value, pattern: '(?s)(?:\(\*|new\(|&?)(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\)\(\s*nil\s*\)|\)|\{.*)'}}
+  id: &declared_id {from: [go_file, {qualified: type}, value], template: '{go_file}:{line}|{type}|{value}', normalize: [{replace: '(?s)(?<=\w)[{)].*$', with: ''}, {replace: '\|(?:\(\*|new\(|&)', with: '|'}]}
+  emits: [{node: {type: go.declared_value}}]
+  confidence: declared
+- rule: declared_value_in
+  reads: file
+  in: [go_source]
+  match: *declared
+  id: *declared_id
+  emits: [{edge: {kind: go_declared_value_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+# One name to a type, func f(a A, b B): in func f(a, b B) the places do not count the parameters.
+- rule: parameter_place
+  reads: file
+  in: [go_source]
+  match: &place
+    declaration: function_declaration
+    name_child: name
+    filetype: go
+    where: [{name_matches: {child: parameters, pattern: '(?s)(?!.*[(,]\s*\w+\s*,).*'}}]
+    each: {child: parameters, of: [parameter_declaration], pattern: '(?s)(?<parameter>[A-Za-z_]\w*)\s+.*'}
+  id: &place_id {from: [pkg, declared_name], template: '{pkg}.{declared_name}|{index}|{parameter}'}
+  emits: [{node: {type: go.parameter_place}}]
+  confidence: declared
+- rule: parameter_place_in
+  reads: file
+  in: [go_source]
+  match: *place
+  id: *place_id
+  emits: [{edge: {kind: go_parameter_place_in, from: this_node, to: {declared: go.function}}}]
+  confidence: declared
+
+- rule: given_literal
+  reads: map
+  match:
+    node_type: go.given_value
+    where: [{id_matches: '^go\.\w+::[^|]+\|\d+\|(?<name>\w+)\{\}(?:\|.+)?$'}]
+    follow:
+    - edge: go_given_in
+    - not: [{edge: go_declares_type_inside}, {id_matches: '^go\.type_in_declaration::.+\.{name}$'}]
+    - edge: go_in_package
+    - id_matches: &pkg '^go\.package::(?<pkg>.+)$'
+    - node: 'go.receiver_scope::{pkg}.{name}'
+  emits: &of_type [{edge: {kind: go_given_type, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: given_imported_literal
+  reads: map
+  match:
+    node_type: go.given_value
+    where: [{id_matches: '^go\.\w+::(?<file>[^|:]+):\d+\|\d+\|(?<q>\w+)\.(?<name>\w+)\{\}(?:\|.+)?$'}]
+    follow:
+    - edge: go_given_in
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: &path '^go\.file_import::{file}\|{q}\|(?<path>.+)$'
+    - node: 'go.receiver_scope::{path}.{name}'
+  emits: *of_type
+  confidence: inferred
+- rule: given_literal_local
+  reads: map
+  match:
+    node_type: go.given_value
+    where: [{id_matches: &a_name '^go\.\w+::[^|]+\|\d+\|(?<x>\w+)(?:\|.+)?$'}]
+    follow:
+    - edge: go_given_in
+    - incoming_edge: go_local_in
+    - id_matches: &short '^(?<local>go\.short_local::[^|]+\|{x})$'
+    - edge: go_short_local_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - &the_type {node: 'go.receiver_scope::{type}'}
+    # Back to the function, for the check that reads all it binds.
+    - &back {node: '{local}'}
+    - &its_function {edge: go_local_in}
+    - &bound_once
+      not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::(?<first>[^|]+)\|{x}$'}, {edge: go_held_name_in}, {incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::(?!{first}\|)[^|]+\|{x}$'}]
+    - *the_type
+  emits: *of_type
+  confidence: inferred
+- rule: given_result_local
+  reads: map
+  match:
+    node_type: go.given_value
+    where: [{id_matches: *a_name}]
+    follow:
+    - edge: go_given_in
+    - incoming_edge: go_local_in
+    - id_matches: *short
+    - edge: go_short_local_call
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<type>.+)$'
+    - *the_type
+    - *back
+    - *its_function
+    - *bound_once
+    - *the_type
+  emits: *of_type
+  confidence: inferred
+- rule: given_typed_local
+  reads: map
+  match:
+    node_type: go.given_value
+    where: [{id_matches: *a_name}]
+    follow:
+    - edge: go_given_in
+    - incoming_edge: go_local_in
+    - id_matches: '^(?<local>go\.local::[^|]+\|{x}\|(?<type>.+))$'
+    - *the_type
+    - *back
+    - *its_function
+    - *bound_once
+    - *the_type
+  emits: *of_type
+  confidence: inferred
+- rule: declared_literal
+  reads: map
+  match:
+    node_type: go.declared_value
+    where: [{id_matches: '^go\.declared_value::[^|]+\|[^|]+\|(?<name>\w+)$'}]
+    follow: [{edge: go_declared_value_in}, {id_matches: *pkg}, {node: 'go.receiver_scope::{pkg}.{name}'}]
+  emits: *of_type
+  confidence: inferred
+- rule: declared_imported_literal
+  reads: map
+  match:
+    node_type: go.declared_value
+    where: [{id_matches: '^go\.declared_value::(?<file>[^|:]+):\d+\|[^|]+\|(?<q>\w+)\.(?<name>\w+)$'}]
+    follow: [{edge: go_declared_value_in}, {incoming_edge: go_file_import_in}, {id_matches: *path}, {node: 'go.receiver_scope::{path}.{name}'}]
+  emits: *of_type
+  confidence: inferred
+
+- rule: returned_as
+  reads: map
+  match:
+    node_type: go.returned_value
+    where: [{id_matches: '^(?<site>go\.returned_value::[^|]+\|1\|.+)$'}]
+    follow:
+    - edge: go_given_type
+    - id_matches: &given_type '^go\.receiver_scope::(?<type>.+)$'
+    - &no_interface {not: [{node: 'go.interface::{type}'}]}
+    - &no_alias {not: [{node: 'go.alias::{type}'}]}
+    - node: '{site}'
+    - edge: go_given_in
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<interface>.+)$'
+    - node: 'go.interface::{interface}'
+  emits: &as_interface [{edge: {kind: go_given_as, from: {template: '{type}', types: [go.struct, go.type]}, to: matched_node}}]
+  confidence: inferred
+- rule: returned_as_by_method
+  reads: map
+  match:
+    node_type: go.returned_value
+    where: [{id_matches: '^(?<site>go\.returned_value::[^|]+\|1\|.+)$'}]
+    follow:
+    - edge: go_given_type
+    - id_matches: *given_type
+    - *no_interface
+    - *no_alias
+    - node: '{site}'
+    - edge: go_given_in
+    - incoming_edge: go_method_result_of
+    - id_matches: '^go\.method_result::[^|]+\|(?<interface>.+)$'
+    - node: 'go.interface::{interface}'
+  emits: *as_interface
+  confidence: inferred
+- rule: declared_as
+  reads: map
+  match:
+    node_type: go.declared_value
+    where: [{id_matches: '^go\.declared_value::[^|]+\|(?<interface>[^|]+)\|.+$'}]
+    follow: [{edge: go_given_type}, {id_matches: *given_type}, *no_interface, *no_alias, {node: 'go.interface::{interface}'}]
+  emits: *as_interface
+  confidence: inferred
+- rule: passed_as
+  reads: map
+  match:
+    node_type: go.passed_value
+    where: [{id_matches: '^(?<site>go\.passed_value::[^|]+\|(?<place>\d+)\|[^|]+\|(?<callee>\w+))$'}]
+    follow:
+    - edge: go_given_type
+    - id_matches: *given_type
+    - *no_interface
+    - *no_alias
+    - node: '{site}'
+    - edge: go_given_in
+    - not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{callee}$'}]
+    - edge: go_in_package
+    - id_matches: *pkg
+    - node: 'go.function::{pkg}.{callee}'
+    - incoming_edge: go_parameter_place_in
+    - id_matches: '^go\.parameter_place::(?<function>[^|]+)\|{place}\|(?<parameter>\w+)$'
+    - node: 'go.function::{function}'
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.local::[^|]+\|{parameter}\|(?<interface>.+)$'
+    - node: 'go.interface::{interface}'
+  emits: *as_interface
+  confidence: inferred
+- rule: passed_as_to_import
+  reads: map
+  match:
+    node_type: go.passed_value
+    where: [{id_matches: '^(?<site>go\.passed_value::(?<file>[^|:]+):\d+\|(?<place>\d+)\|[^|]+\|(?<q>\w+)\.(?<callee>\w+))$'}]
+    follow:
+    - edge: go_given_type
+    - id_matches: *given_type
+    - *no_interface
+    - *no_alias
+    - node: '{site}'
+    - edge: go_given_in
+    - not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{q}$'}]
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: *path
+    - node: 'go.function::{path}.{callee}'
+    - incoming_edge: go_parameter_place_in
+    - id_matches: '^go\.parameter_place::(?<function>[^|]+)\|{place}\|(?<parameter>\w+)$'
+    - node: 'go.function::{function}'
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.local::[^|]+\|{parameter}\|(?<interface>.+)$'
+    - node: 'go.interface::{interface}'
+  emits: *as_interface
+  confidence: inferred
+- rule: set_as
+  reads: map
+  match:
+    node_type: go.set_value
+    where: [{id_matches: '^(?<site>go\.set_value::[^|]+\|0\|[^|]+\|(?<owner>\w+)\.(?<field>\w+))$'}]
+    follow:
+    - edge: go_given_type
+    - id_matches: *given_type
+    - *no_interface
+    - *no_alias
+    - node: '{site}'
+    - edge: go_given_in
+    - not: [{edge: go_declares_type_inside}, {id_matches: '^go\.type_in_declaration::.+\.{owner}$'}]
+    - edge: go_in_package
+    - id_matches: *pkg
+    - node: 'go.field::{pkg}.{owner}.{field}'
+    - edge: go_field_type
+    - id_matches: '^go\.interface::'
+  emits: *as_interface
+  confidence: inferred
+- rule: set_as_of_import
+  reads: map
+  match:
+    node_type: go.set_value
+    where: [{id_matches: '^(?<site>go\.set_value::(?<file>[^|:]+):\d+\|0\|[^|]+\|(?<q>\w+)\.(?<owner>\w+)\.(?<field>\w+))$'}]
+    follow:
+    - edge: go_given_type
+    - id_matches: *given_type
+    - *no_interface
+    - *no_alias
+    - node: '{site}'
+    - edge: go_given_in
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: *path
+    - node: 'go.field::{path}.{owner}.{field}'
+    - edge: go_field_type
+    - id_matches: '^go\.interface::'
+  emits: *as_interface
+  confidence: inferred
+- rule: implements_method
+  reads: map
+  match:
+    node_type: go.interface_method
+    where: [{id_matches: '^go\.interface_method::.+\.(?<method>\w+)$'}]
+    follow:
+    - incoming_edge: go_has_method
+    - incoming_edge: go_given_as
+    - place: edge
+    - id_matches: '^go\.(?:struct|type)::(?<type>.+)$'
+    - node: 'go.method::{type}.{method}'
+  emits: [{edge: {kind: go_implements_method, from: matched_node, to: this_node}}]
+  confidence: inferred

@@ -1,0 +1,14 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# An npm package a module imports, or a module of Node (import/import_source.yaml).
+
+node_types:
+- name: typescript.package
+  description: "An npm package a module imports, one the project's package.json lists, or a module of Node itself, node:fs"
+  id_namespace: typescript.package
+edge_kinds:
+- kind: uses_package
+  cause: from
+  description: "the module imports from that npm package or module of Node"
+  from: typescript.module
+  to: typescript.package

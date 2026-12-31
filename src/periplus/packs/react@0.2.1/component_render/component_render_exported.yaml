@@ -1,0 +1,64 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A JSX tag of an imported name, <Card/>, ends at the function that declares the component, through
+# the exports typescript's binding/export.yaml reads: export default Card, export {Card} from
+# './Card' and export * from './Card'.
+
+rules:
+- rule: render_name_taken_back
+  reads: map
+  match:
+    node_type: react.tag_name
+    where: [{id_matches: '^react\.tag_name::(?<holder>(?<module>[^|:]+)[^|]*)\|(?<callee>.+)$'}]
+    follow:
+    - &taken {node: 'typescript.import_name::{module}|{callee}'}
+    - &takes {edge: typescript_import_takes}
+    - &written {id_matches: '^typescript\.export_name::(?<m0>[^|]+)\|(?<n0>.+)$'}
+    - &start {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}
+    - &not_there {not: [{node: 'typescript.callable::{m0}:{n0}'}, {incoming_edge: declares_callable}]}
+    - &from1 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &local1 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &again1 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &all1 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - &from2 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &local2 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &again2 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &all2 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - &from3 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &local3 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &again3 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &all3 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - &found {node: 'typescript.callable::{m}:{n}'}
+    - &found_declared {incoming_edge: declares_callable}
+    - {node: 'typescript.callable::{m0}:{n0}'}
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: render_exported
+  reads: map
+  match:
+    node_type: react.tag_name
+    where: [{id_matches: '^react\.tag_name::(?<holder>(?<module>[^|:]+)[^|]*)\|(?<callee>.+)$'}]
+    follow:
+    - {node: 'typescript.callable::{holder}'}
+    - *taken
+    - *takes
+    - *written
+    - *start
+    - *not_there
+    - *from1
+    - *local1
+    - *again1
+    - *all1
+    - *from2
+    - *local2
+    - *again2
+    - *all2
+    - *from3
+    - *local3
+    - *again3
+    - *all3
+    - *found
+    - *found_declared
+    - {node: 'typescript.callable::{m}:{n}'}
+  emits: [{edge: {kind: renders_component, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: inferred

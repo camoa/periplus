@@ -1,0 +1,183 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The settings code reads. Each name in capitals a settings module assigns at its top level, or the
+# module DJANGO_SETTINGS_MODULE names, is a django.setting, with django_defines_setting from the
+# variable of each module that assigns it: which of them runs is not written. settings.X and
+# getattr(settings, 'X'), where an import binds settings to django.conf.settings, give
+# django_reads_setting to it; one no settings module assigns ends at Django's own where the
+# boundary block lists it, else unresolved. A setting a name such as from .base import * brings in
+# is the variable of the module that writes it. Not read: override_settings(X=...) and a setting an
+# environment file names.
+node_types:
+
+- name: django.setting
+  description: "a setting that a settings module of the project assigns, by its name, as settings.DEBUG reads it"
+  id_namespace: django.setting
+
+- name: django.settings_modules
+  description: "internal: the one place every settings module of the project is reached from"
+  id_namespace: django.settings_modules
+  internal: true
+
+edge_kinds:
+
+- kind: django_is_settings
+  cause: none
+  description: "internal step: the module assigns INSTALLED_APPS, MIDDLEWARE or ROOT_URLCONF"
+  from: py.module
+  to: django.settings_modules
+
+- kind: django_names_settings
+  cause: none
+  description: "internal step: the module sets DJANGO_SETTINGS_MODULE"
+  from: py.module
+  to: django.settings_modules
+
+- kind: django_defines_setting
+  cause: to
+  description: "that variable of a settings module sets the setting of its name"
+  from: py.variable
+  to: django.setting
+
+- kind: django_reads_setting
+  cause: from
+  description: "the code reads that setting, settings.X or getattr(settings, 'X')"
+  from: py.name
+  to: [django.setting, py.external]
+
+rules:
+
+- rule: is_settings
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^(?:INSTALLED_APPS|MIDDLEWARE|MIDDLEWARE_CLASSES|ROOT_URLCONF)[ \t]*\+?='}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: django_is_settings, from: this_node, to: {template: 'all', types: [django.settings_modules]}}}]
+  confidence: declared
+
+- rule: names_settings
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<q>["''])DJANGO_SETTINGS_MODULE(?P=q)\s*(?:,|\]\s*=)\s*(?<q2>["''])(?<conf>[A-Za-z_][\w.]*)(?P=q2)'
+    reads_sections: [string]
+  id: {template: '{module}'}
+  emits: [{edge: {kind: django_names_settings, from: this_node, to: {template: 'all', types: [django.settings_modules]}}}]
+  confidence: declared
+
+- rule: setting
+  reads: map
+  match:
+    node_type: django.settings
+    follow:
+    - {incoming_edge: py_defined_in}
+    - {place: edge}
+    - {id_matches: '^py\.variable::(?:[A-Za-z_]\w*\.)*(?<name>[A-Z][A-Z0-9_]*)$'}
+  id: {template: '{name}'}
+  emits: [{node: {type: django.setting}}]
+  confidence: declared
+
+- rule: defines_setting
+  reads: map
+  match:
+    node_type: django.settings
+    follow:
+    - {incoming_edge: py_defined_in}
+    - {place: edge}
+    - {id_matches: '^py\.variable::(?:[A-Za-z_]\w*\.)*(?<name>[A-Z][A-Z0-9_]*)$'}
+  emits: [{edge: {kind: django_defines_setting, from: matched_node, to: {template: '{name}', types: [django.setting]}}}]
+  confidence: declared
+
+- rule: setting_of_named_module
+  reads: map
+  match:
+    node_type: py.module
+    follow:
+    - {edge: django_settings_module}
+    - {incoming_edge: py_defined_in}
+    - {place: edge}
+    - {id_matches: '^py\.variable::(?:[A-Za-z_]\w*\.)*(?<name>[A-Z][A-Z0-9_]*)$'}
+  id: {template: '{name}'}
+  emits: [{node: {type: django.setting}}]
+  confidence: declared
+
+- rule: defines_setting_of_named_module
+  reads: map
+  match:
+    node_type: py.module
+    follow:
+    - {edge: django_settings_module}
+    - {incoming_edge: py_defined_in}
+    - {place: edge}
+    - {id_matches: '^py\.variable::(?:[A-Za-z_]\w*\.)*(?<name>[A-Z][A-Z0-9_]*)$'}
+  emits: [{edge: {kind: django_defines_setting, from: matched_node, to: {template: '{name}', types: [django.setting]}}}]
+  confidence: declared
+
+- rule: reads_setting
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_names_attribute_read}
+    - {edge_attribute: attribute}
+    - {place: edge}
+    - {id_matches: '^py\.attribute_read::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.conf\.settings$'}
+    - {node: 'django.settings_modules::all'}
+    - {incoming_edge: django_is_settings}
+    - {id_matches: '^py::(?<module>.+)$'}
+    - {node: 'py.variable::{module}.{attribute}'}
+  emits: [{edge: {kind: django_reads_setting, from: this_node, to: {template: '{attribute}', types: [django.setting]}}}]
+  confidence: declared
+
+- rule: reads_setting_of_named_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_names_attribute_read}
+    - {edge_attribute: attribute}
+    - {place: edge}
+    - {id_matches: '^py\.attribute_read::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.conf\.settings$'}
+    - {node: 'django.settings_modules::all'}
+    - {incoming_edge: django_names_settings}
+    - {edge: django_settings_module}
+    - {id_matches: '^py::(?<module>.+)$'}
+    - {node: 'py.variable::{module}.{attribute}'}
+  emits: [{edge: {kind: django_reads_setting, from: this_node, to: {template: '{attribute}', types: [django.setting]}}}]
+  confidence: declared
+
+- rule: reads_outside_setting
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_names_attribute_read}
+    - {edge_attribute: attribute}
+    - {place: edge}
+    - {id_matches: '^py\.attribute_read::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.conf\.settings$'}
+    - {node: '{place}'}
+    unless_matched:
+    - [{node: 'django.settings_modules::all'}, {incoming_edge: django_is_settings}, {id_matches: '^py::(?<module>.+)$'}, {node: 'py.variable::{module}.{attribute}'}]
+    - [{node: 'django.settings_modules::all'}, {incoming_edge: django_names_settings}, {edge: django_settings_module}, {id_matches: '^py::(?<module>.+)$'}, {node: 'py.variable::{module}.{attribute}'}]
+  emits: [{edge: {kind: django_reads_setting, from: this_node, to: {template: 'django.conf.settings.{attribute}', types: [py.external], on_miss: unresolved}}}]
+  confidence: declared

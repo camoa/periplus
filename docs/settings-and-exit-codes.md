@@ -15,7 +15,7 @@ relative to the folder that holds `.periplus/`. Patterns are globs: `*` stays in
 | Key | Set it when | Example |
 |---|---|---|
 | `periplus_version` | Always. `init` writes it. | `periplus_version: 0` |
-| `packs` | Always: the rutters this project loads, each as `name@version`, or as `name@latest` to load the highest version in the first folder of the search path that holds the rutter. A rutter's dependencies load with it, so pin only the one you want. [Bundled rutters](rutters.md) lists them, and [Exact pins and latest](rutters.md#exact-pins-and-latest) says when to use each form. | `packs: [drupal_basic@0.6.1]` |
+| `packs` | Always: the rutters this project loads, each as `name@version`, or as `name@latest` to load the highest version in the first folder of the search path that holds the rutter. A rutter's dependencies load with it, so pin only the one you want. [Bundled rutters](rutters.md) lists them, and [Exact pins and latest](rutters.md#exact-pins-and-latest) says when to use each form. | `packs: [drupal_basic@0.6.2]` |
 | `folders` | The code is not where a rutter's default says. `init` writes the folders it found elsewhere. | `folders: {config: config/default}` |
 | `values` | A rutter needs a text value it cannot find, such as Go's `go_module` or `typescript_alias_root`. Without it, the map stops at exit 26 and names the value. | `values: {go_module: example.com/app}` |
 | `exclude` | Files are not the project's code: generated output, vendored copies, build folders. It adds to what the rutters exclude. | `exclude: ['web/sites/*/files/**']` |
@@ -47,7 +47,7 @@ A Laravel application in a subfolder, such as `api`, puts `api/**` in that list.
 `models: api/app/Models/**`.
 
 `typescript_alias_root` names the folder the `@/` import alias points at, as a path from the
-project root. For `"@/*": ["./src/*"]` in `frontend/tsconfig.json`, it is `frontend/src`. A wrong
+project root. `typescript` reads every other alias from `tsconfig.json` itself. For `"@/*": ["./src/*"]` in `frontend/tsconfig.json`, it is `frontend/src`. A wrong
 value still maps and exits 0, and each `@/` import ends at a `referenced` module whose id starts
 with the wrong folder. List them after the map:
 
@@ -101,7 +101,7 @@ map with exit 30.
 ### Check what is in force
 
 `periplus status` prints Effective settings: each key, its value and the file it came from, or
-`not declared`. Under Pack roots it lists each folder that rutters
+`not declared`. Under Rutter roots it lists each folder that rutters
 load from, `pack_paths` among them, and under Candidates every rutter on disk with the version to
 pin.
 
@@ -123,7 +123,7 @@ The commands that read the map then take `--map .periplus/front.map.json`. A fil
 $ periplus status --settings .periplus/front.settings.yml
 ...
 Problems:
-  3  the settings file named on the command line is not there: .periplus/front.settings.yml
+  error 3: the settings file named on the command line is not there: .periplus/front.settings.yml
        path: .periplus/front.settings.yml
 ```
 
@@ -173,8 +173,9 @@ python -m periplus types
 ## Exit codes
 
 A command that finishes exits 0. `init`, `status`, `spec`, `validate`, `update`, `map` and
-`upgrade` end their report with a Problems section when they cannot finish: each row is a code and
-a message. The command exits with the lowest code among the rows, except `validate`, which exits
+`upgrade` end their report with a Problems section when they cannot finish. Every command prints
+a problem as one line, `error CODE: message`, where CODE is a number of the table below. The
+command exits with the lowest code among the rows, except `validate`, which exits
 16 when any file breaks a schema. A `map` that stops writes no map and leaves an old one as it
 was. Fix what the message names, then run the command again.
 
@@ -200,7 +201,7 @@ was. Fix what the message names, then run the command again.
 | 19 | A rutter's rule file cannot be read, or two loaded rutters disagree: one edge kind declared with other ends, or a rutter's text name that is also a settings value. | In a bundled pair, pin one of the two: [Which rutters load together](rutters.md#which-rutters-load-together). In your own rutter, fix the file the message names. |
 | 20 | A source file or folder cannot be read: its permissions, bytes that are not UTF-8, or a data file that does not parse. | Fix the file, or exclude it. |
 | 21 | Rules give one id two types that are not on one `parent` chain. | Fix the rutter, as [Writing a rutter](rutter-author-guide.md) says. |
-| 22 | An edge's end has a type its kind does not allow there. | Fix the rule or the kind's `from` and `to`. |
+| 22 | An edge's end has a type its kind does not allow there, or an end no rule found has an id whose namespace no type its edges claim there has. | Fix the rule or the kind's `from` and `to`. |
 | 23 | A rule names a node type that its rutter and the rutters it depends on do not declare. | Declare the type, or add the rutter that declares it to `depends`. |
 | 24 | A rule names an edge kind that its rutter and the rutters it depends on do not declare. | Declare the kind, or add the rutter that declares it to `depends`. |
 | 25 | Two rules of one rutter have one name. | Rename one. |
@@ -211,7 +212,7 @@ was. Fix what the message names, then run the command again.
 | 30 | The file is not a map, the descriptions file is not valid, or a sheet of a map in sheets is missing, changed or not listed by its cover. | Run `periplus check-map`; build the map again. |
 | 31 | An id names no node, or a short name fits more than one. | Use the full id from `periplus find`. |
 | 32 | `slice --out` holds more things than `--limit` allows. | Narrow the slice, or raise `--limit`. |
-| 33 | No pinned rutter found a file. The section Packs that selected no file names each folder it looked in. | Set the right folders under `folders`. |
+| 33 | No pinned rutter found a file. The section Rutters that selected no file names each folder it looked in. | Set the right folders under `folders`. |
 | 34 | `periplus fresh` found the map stale, or could not tell. | Run `periplus map`. |
 | 35 | `periplus upgrade` failed: it cannot read PyPI, cannot tell how Periplus was installed, the upgrade did not change the version, or the new Periplus could not refresh the installed skills or install the project's grammars. | Read the message. `periplus upgrade --check` prints the installed version and the newest, and changes nothing. |
 | 36 | One match of one rutter pattern ran past `pattern_time_limit` seconds of processor time on one file. The message names the rutter, the rule, the pattern and the file. | Rewrite the pattern, as [Text spans](rutter-author-guide-text.md#patterns-that-cannot-run-away) shows, or raise `pattern_time_limit`. |
@@ -221,15 +222,69 @@ A pin of a version that is not installed ends `periplus map` with:
 
 ```
 Problems:
-  5 no pack directory is named 'laravel_basic@0.0.5' on the pack search path
+  error 5: no rutter directory is named 'laravel_basic@0.0.5' on the rutter search path
 ```
 
 A `name@latest` pin of a rutter that is not installed ends it with:
 
 ```
 Problems:
-  5 no version of 'nope' is installed on the pack search path
+  error 5: no version of 'nope' is installed on the rutter search path
 ```
+
+A rule a rutter cannot run as written ends it with exit 26, and the message names the cause. A
+template end that writes a whole id under a namespace the end does not allow:
+
+```
+Problems:
+  error 26: chain/rules/chain.yaml: the rule tows_boat cannot be executed: the template at the to end of tows names the id namespace chain.crew, which no type the end allows has
+```
+
+Two `within` conditions that each name only types a holder rule fires on, with none in common:
+
+```
+Problems:
+  error 26: own/rules/own.yaml: the rule inner_in_method cannot be executed: the within conditions name only holder types, function_definition and class_definition, with none in common, and the climb from a match stops at its nearest holder, so no match passes both
+```
+
+A `name_matches` pattern alone beside a `name_child` path:
+
+```
+Problems:
+  error 26: own/rules/own.yaml: the rule returns cannot be executed: a name_matches condition written as a pattern alone tests a name_child of one field or node type, and this name_child is a path; write it as {child, pattern}
+```
+
+An end that lists types with no shared parent type and does not say what a name no rule finds is:
+
+```
+Problems:
+  error 26: crates/rules/crates.yaml: the rule holds cannot be executed: the to end of holds lists crates.cup and crates.bag, which share no parent type with an id namespace, so an end no rule finds has no type: name it with on_miss_type
+```
+
+A data rule's edge that starts at a key of the document and not at the rule's own node:
+
+```
+Problems:
+  error 26: cook/rules/recipes.yaml: the rule recipe_needs cannot be executed: an edge of a data rule joins this_node to one other end
+```
+
+A `match.each` that walks through a node type the grammar lacks:
+
+```
+Problems:
+  error 26: probe/rules/probe.yaml: the rule names cannot be executed: match.each.through names basket, no node type of the php grammar
+```
+
+An imports entry whose bind tests a fact the entry does not declare:
+
+```
+Problems:
+  error 26: the bind of the imports entry for namespace_use_declaration in probe/rules/probe.yaml names the fact kind under keep_when_field_matches, which its facts do not declare
+```
+
+A reference rule's template end that lacks a value lists a skipped row, not a problem: "this
+code is in no type the map holds, so an edge has nothing to start at" when it names `enclosing_type` and the match has none, else "the
+code does not say the var of `$x->m`, so the map has no edge", with the missing names and the text.
 
 Two rutters that cannot load together end it. Here a rutter of the project's own, `mine`, declares
 the edge kind `calls` that `php_basic` also declares, with other ends. Rows of exit 22 for each
@@ -237,6 +292,6 @@ the edge kind `calls` that `php_basic` also declares, with other ends. Rows of e
 
 ```
 Problems:
-  19 the edge kind calls is declared with different ends, groups, realizes, cause or description in php_basic/edges/edge_kinds.yaml, after mine/types/kinds.yaml
+  error 19: the edge kind calls is declared with different ends, groups, realizes, cause or description in php_basic/edges/edge_kinds.yaml, after mine/types/kinds.yaml
   ...
 ```

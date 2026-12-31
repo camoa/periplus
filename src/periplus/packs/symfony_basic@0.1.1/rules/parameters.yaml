@@ -1,0 +1,135 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The uses of a container parameter. '%shop.url%' in a configuration file of the config folder, a
+# service's argument, a default bind or another parameter's value, gives the file an edge to the
+# parameter at that line, and a service whose arguments hold it one of its own. In PHP,
+# getParameter(), hasParameter() or setParameter() with the name as a text gives the method an edge:
+# on $this in a class below one of symfony_controller_bases, or on a parameter of the method whose
+# type is one of symfony_parameter_holders. A parameter no configuration file of the project gives a
+# value ends unresolved, but for those the kernel sets itself, kernel.environment, listed under
+# boundary. %env(csv:NAME)% names the parameter env(NAME), as Symfony
+# does: mapped when a parameters: block gives it a default, else unresolved, since no rule reads an
+# environment file. %% is a percent sign.
+node_types:
+- name: symfony.parameter_call
+  description: "internal: a call that may name a parameter, <class>::<method>::<object>-><method called>, until its object is read"
+  id_namespace: symfony.parameter_call
+  internal: true
+
+edge_kinds:
+- kind: symfony_config_uses_parameter
+  cause: from
+  description: "the configuration file names that container parameter, '%name%'"
+  from: symfony.config_file
+  to: symfony.parameter
+- kind: symfony_service_uses_parameter
+  cause: from
+  description: "an argument of the service holds that container parameter, '%name%'"
+  from: symfony.service
+  to: symfony.parameter
+- kind: symfony_names_parameter
+  cause: from
+  description: "the method names that container parameter in getParameter(), hasParameter() or setParameter()"
+  from: php.method
+  to: symfony.parameter
+- kind: symfony_parameter_call_names
+  cause: none
+  description: "internal step: the call names that text in its first argument"
+  from: symfony.parameter_call
+  to: symfony.argument
+
+rules:
+- rule: config_uses_parameter
+  reads: file
+  in: [symfony_config]
+  match: {file: '**', filetype: drupal_yml_text, text: '(?<![%\w])%(?<param>(?!env\()[A-Za-z_][\w.-]*)%(?!%)'}
+  id: {template: '{file_stem}'}
+  emits: [{edge: {kind: symfony_config_uses_parameter, from: this_node, to: {template: '{param}', type: symfony.parameter, on_miss: unresolved}}}]
+  confidence: declared
+- rule: config_uses_env
+  reads: file
+  in: [symfony_config]
+  match: {file: '**', filetype: drupal_yml_text, text: '(?<![%\w])%env\((?:[\w.\\-]+:)*(?<param>[A-Za-z_]\w*)\)%(?!%)'}
+  id: {template: '{file_stem}'}
+  emits: [{edge: {kind: symfony_config_uses_parameter, from: this_node, to: {template: 'env({param})', type: symfony.parameter, on_miss: unresolved}}}]
+  confidence: declared
+- rule: service_uses_parameter
+  reads: file
+  in: [symfony_config]
+  match: {file: '*', filetype: yaml, each: 'services.*', where: [{id_matches: '^(?!_defaults$|_instanceof$)(?!.*\\$)'}]}
+  id: {from: key}
+  emits: [{edge: {kind: symfony_service_uses_parameter, from: this_node, to: {from: {key: 'arguments.*'}, each: true, pattern: '^[^%]*%(?<p>(?!env\()[A-Za-z_][\w.-]*)%[^%]*$', template: '{p}', type: symfony.parameter, on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: service_uses_env
+  reads: file
+  in: [symfony_config]
+  match: {file: '*', filetype: yaml, each: 'services.*', where: [{id_matches: '^(?!_defaults$|_instanceof$)(?!.*\\$)'}]}
+  id: {from: key}
+  emits: [{edge: {kind: symfony_service_uses_parameter, from: this_node, to: {from: {key: 'arguments.*'}, each: true, pattern: '^[^%]*%env\((?:[\w.\\-]+:)*(?<p>[A-Za-z_]\w*)\)%[^%]*$', template: 'env({p})', type: symfony.parameter, on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: parameter_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$\w+'}
+    - name_matches: {child: name, pattern: '(?:get|has|set)Parameter'}
+  id:
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: symfony.parameter_call}}]
+  confidence: declared
+- rule: parameter_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>(?:get|has|set)Parameter)'
+    - name_matches: {child: object, pattern: '(?<on>\$\w+)'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: symfony_parameter_call_names, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 0}, types: [symfony.argument]}}}]
+  confidence: declared
+- rule: parameter_on_this
+  reads: map
+  match:
+    node_type: symfony.parameter_call
+    where: [{id_matches: '^symfony\.parameter_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->getParameter)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: symfony_controller_bases, capture: base}
+    - node: 'symfony.parameter_call::{call}'
+    - edge: symfony_parameter_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: &uses [{edge: {kind: symfony_names_parameter, from: matched_node, to: {template: '{name}', types: [symfony.parameter], on_miss: unresolved}}}]
+  confidence: declared
+- rule: parameter_on_container
+  reads: map
+  match:
+    node_type: symfony.parameter_call
+    where: [{id_matches: '^symfony\.parameter_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->\w+)$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_parameter_holders, capture: type}
+    - node: 'symfony.parameter_call::{call}'
+    - edge: symfony_parameter_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: *uses
+  confidence: declared

@@ -63,9 +63,9 @@ def test_in_lists_a_files_things_in_line_order(tmp_path: Path) -> None:
         "m/C.php: 6 things",
         "  C  t.class  mapped  :3",
         "  run  t.method  mapped  :10",
-        "  x  t.param  mapped  :10",
+        "  $x  t.param  mapped  :10",
         "  run::go  t.call  mapped  :12",
-        "  f  t.call  unknown_boundary  :14",
+        "  $f  t.call  unknown_boundary  :14",
         "  C::go  t.method  mapped  :20",
     ]
 

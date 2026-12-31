@@ -60,6 +60,184 @@
         "distribution": {"type": "string", "minLength": 1, "description": "The installed distribution whose version must be grammar_version. Without it, the provider and the language joined by a hyphen: tree-sitter-<language>. It is part of the pin: packs that combine this block compare it with that default applied."},
         "module": {"type": "string", "minLength": 1, "description": "The module imported for the grammar. Without it, tree_sitter_<language>. It is part of the pin, compared with that default applied."},
         "function": {"type": "string", "minLength": 1, "description": "The function of the module that gives the language. Without it, language_<language>, or language when the module has no such function. It is part of the pin, compared with that default applied."},
+        "flow": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scopes"],
+          "description": "How the language writes what holds at one place of the code, for the conditions tested, not_tested, bound_by, maybe_bound_by and ever_bound_by of a reference rule. scopes: the nodes that hold their own names, as a function. loops: the nodes whose code may run again. leaves: the statements that end a branch, as a return. wraps: the nodes that stand for the one node inside them, as parentheses. through: the nodes of a target that hold more targets, as a list pattern. binds: the nodes that give a name a value; name is the target, or without it the children, those after the token after and of the type only; value is the node the text of which a bound_by capture takes; in is the part a name is bound for, as a catch's body; outer binds the name in the scope around. tests: the nodes that say what a name is; name is the name and is what it is. all_of and any_of: a joined condition, with left and right. not: a condition turned round, with of. choices: a node with a condition test, the part then that runs when it holds, and maybe an else. asserts: a statement after which its test holds. An entry with a with is only a node whose child in that field has that whole text.",
+          "properties": {
+            "scopes": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+            "loops": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+            "leaves": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+            "wraps": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+            "through": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+            "binds": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type"],
+                "properties": {
+                  "type": {"type": "string", "minLength": 1},
+                  "with": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["field", "text"],
+                    "properties": {
+                      "field": {"type": "string", "minLength": 1},
+                      "text": {"type": "string", "minLength": 1}
+                    }
+                  },
+                  "name": {"$ref": "#/$defs/flowPath"},
+                  "value": {"$ref": "#/$defs/flowPath"},
+                  "in": {"$ref": "#/$defs/flowPath"},
+                  "after": {"type": "string", "minLength": 1},
+                  "only": {"type": "string", "minLength": 1},
+                  "outer": {"type": "boolean"},
+                  "around": {"type": "boolean"}
+                }
+              }
+            },
+            "tests": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "name", "is"],
+                "properties": {
+                  "type": {"type": "string", "minLength": 1},
+                  "with": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["field", "text"],
+                    "properties": {
+                      "field": {"type": "string", "minLength": 1},
+                      "text": {"type": "string", "minLength": 1}
+                    }
+                  },
+                  "name": {"$ref": "#/$defs/flowPath"},
+                  "is": {"$ref": "#/$defs/flowPath"}
+                }
+              }
+            },
+            "all_of": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "left", "right"],
+                "properties": {
+                  "type": {"type": "string", "minLength": 1},
+                  "with": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["field", "text"],
+                    "properties": {
+                      "field": {"type": "string", "minLength": 1},
+                      "text": {"type": "string", "minLength": 1}
+                    }
+                  },
+                  "left": {"$ref": "#/$defs/flowPath"},
+                  "right": {"$ref": "#/$defs/flowPath"}
+                }
+              }
+            },
+            "any_of": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "left", "right"],
+                "properties": {
+                  "type": {"type": "string", "minLength": 1},
+                  "with": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["field", "text"],
+                    "properties": {
+                      "field": {"type": "string", "minLength": 1},
+                      "text": {"type": "string", "minLength": 1}
+                    }
+                  },
+                  "left": {"$ref": "#/$defs/flowPath"},
+                  "right": {"$ref": "#/$defs/flowPath"}
+                }
+              }
+            },
+            "not": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "of"],
+                "properties": {
+                  "type": {"type": "string", "minLength": 1},
+                  "with": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["field", "text"],
+                    "properties": {
+                      "field": {"type": "string", "minLength": 1},
+                      "text": {"type": "string", "minLength": 1}
+                    }
+                  },
+                  "of": {"$ref": "#/$defs/flowPath"}
+                }
+              }
+            },
+            "choices": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "test", "then"],
+                "properties": {
+                  "type": {"type": "string", "minLength": 1},
+                  "with": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["field", "text"],
+                    "properties": {
+                      "field": {"type": "string", "minLength": 1},
+                      "text": {"type": "string", "minLength": 1}
+                    }
+                  },
+                  "test": {"$ref": "#/$defs/flowPath"},
+                  "then": {"$ref": "#/$defs/flowPath"},
+                  "else": {"$ref": "#/$defs/flowPath"}
+                }
+              }
+            },
+            "asserts": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "test"],
+                "properties": {
+                  "type": {"type": "string", "minLength": 1},
+                  "with": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["field", "text"],
+                    "properties": {
+                      "field": {"type": "string", "minLength": 1},
+                      "text": {"type": "string", "minLength": 1}
+                    }
+                  },
+                  "test": {"$ref": "#/$defs/flowPath"}
+                }
+              }
+            }
+          }
+        },
         "constant_access": {
           "type": "object",
           "additionalProperties": false,
@@ -148,7 +326,9 @@
                   "properties": {
                     "name":  {"type": "string"},
                     "open":  {"type": "string"},
-                    "close": {"type": "string"}
+                    "close": {"type": "string"},
+                    "code": {"type": "object", "additionalProperties": false, "required": ["open", "balance"], "properties": {"open": {"type": "string"}, "balance": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 2, "maxItems": 2}}, "description": "The parts of the section that are code again, as ${...} in a template string: a part starts at the end of a match of open in the section and ends where the count of balance[0] up and balance[1] down, outside the sections in the part, comes to zero. A rule reads it as it reads the text around the section."},
+                    "blank": {"type": "boolean", "description": "true for text the language ignores, as a comment: a text rule whose match does not name the section under reads_sections reads spaces in its place, so a match that runs through it takes no word of it."}
                   }
                 },
                 "description": "Spans of the file's text a text rule does not read unless its match names the section under reads_sections. Found in one pass from the start: the earliest opening wins, the first listed on a tie, and the section runs to the end of the first closing match after it, or to the end of the file. In close, a braced name stands for the text the named capture of open matched, escaped."
@@ -304,7 +484,27 @@
             "type": "object",
             "additionalProperties": {"type": ["string", "null"]},
             "description": "Each qualified name where the framework begins, with the node type that classifies a first-party descendant of it, any node type this pack or a pack it depends on declares, or null for none."
-          }
+          },
+            "members": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "separator"],
+                "properties": {
+                  "type": {"type": "string", "minLength": 1, "description": "The node type of a member, a type this pack or a pack it depends on declares."},
+                  "separator": {"type": "string", "minLength": 1, "description": "The text between the listed name and the rest of the member's name."}
+                }
+              },
+              "description": "Lists each name inside a listed one with it: a name in the id namespace of the member's type that starts with a listed name and the separator is a boundary of that type, as subprocess.Popen when names lists subprocess. The rutter then lists the module or the class, not each member. A member classifies nothing."
+            },
+            "names_from": {
+              "type": "array",
+              "minItems": 1,
+              "items": {"type": "string", "minLength": 1},
+              "description": "Node types whose found nodes give the group further names, each the node's id after its namespace: a package the project's own dependency file names. A node no rule found gives none."
+            }
         }
       },
       "description": "Named groups of the names where a framework begins. An edge end no rule found that lands on a listed name becomes a node in state boundary that this pack drew, with no location; the engine never reads that code. A boundary node enters the map because first-party code refers to it, never because a pack knows about it, so a listed name no edge reaches is not in the map. Every loaded pack's groups apply, and an id several groups list is one node with a provenance row per group."
@@ -340,6 +540,17 @@
   },
 
   "$defs": {
+    "flowPath": {
+      "oneOf": [
+        {"type": "string", "minLength": 1},
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {"oneOf": [{"type": "string", "minLength": 1}, {"type": "integer", "minimum": 1}]}
+        }
+      ],
+      "description": "The way from a node to one below it: a field or a node type, or a list of steps, each a field, a node type, or the place of a named child counted from 1."
+    },
     "exactVersion": {
       "type": "string",
       "pattern": "^\\d+\\.\\d+\\.\\d+$",

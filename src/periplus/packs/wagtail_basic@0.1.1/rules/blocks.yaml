@@ -1,0 +1,112 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The template a block is given where it is made: RichTextBlock(template='blocks/x.html'), a class
+# of the table wagtail_blocks, imported by name, blocks.RichTextBlock(...) on a module of the table
+# wagtail_block_modules, or wagtail.blocks.RichTextBlock(...) as a migration writes it. The
+# function, class, variable's module or method around the call gets django_renders to the template.
+# A block class of the project's own that is given template= gives nothing.
+node_types:
+
+- name: wagtail.block_call
+  description: "internal: a call that gives template=, <callee as written>|<template>"
+  id_namespace: wagtail.block_call
+  internal: true
+
+edge_kinds:
+
+- kind: wagtail_writes_block
+  cause: from
+  description: "internal step: the code writes that call"
+  from: py.name
+  to: wagtail.block_call
+
+rules:
+
+- rule: block_call
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<callee>(?:[A-Za-z_]\w*\.)*[A-Z]\w*Block)'}}
+    each: {child: arguments, of: [keyword_argument], pattern: 'template\s*=\s*[rR]?["''](?<tpl>[^"''\\]+)["'']'}
+  emits:
+  - {edge: {kind: wagtail_writes_block, from: enclosing_declaration, to: {template: '{callee}|{tpl}', types: [wagtail.block_call]}}}
+  confidence: declared
+
+- rule: block_by_name
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: wagtail_writes_block}
+    - {place: edge}
+    - {id_matches: '^wagtail\.block_call::(?<head>[A-Za-z_]\w*)\|(?<tpl>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: wagtail_blocks, capture: target}}
+    - &one_file_of_name
+      try:
+      - {node: 'django.template_ref::{tpl}'}
+      - {incoming_edge: django_template_named}
+      - {id_matches: '^django\.template::(?<file>.+)$'}
+      - {not: [{node: 'django.template_ref::{tpl}'}, {incoming_edge: django_template_named}, {id_matches: '^django\.template::(?!{file}$)'}]}
+      - {id_matches: '^django\.template::(?<tpl>.+)$'}
+  emits: [{edge: {kind: django_renders, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: block_by_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: wagtail_writes_block}
+    - {place: edge}
+    - {id_matches: '^wagtail\.block_call::(?<head>[A-Za-z_]\w*)\.[A-Za-z_]\w*\|(?<tpl>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: wagtail_block_modules, capture: target}}
+    - *one_file_of_name
+  emits: [{edge: {kind: django_renders, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: block_by_full_name
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: wagtail_writes_block}
+    - {place: edge}
+    - {id_matches: '^wagtail\.block_call::(?<full>(?<head>wagtail)\.[\w.]+)\|(?<tpl>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::wagtail$'}
+    - {in_table: {table: wagtail_blocks, capture: full}}
+    - *one_file_of_name
+  emits: [{edge: {kind: django_renders, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared

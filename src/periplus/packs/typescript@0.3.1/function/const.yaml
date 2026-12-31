@@ -1,0 +1,35 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A module's own const given what a call gives: const Panel = observer(() => ...), const Row =
+# styled('tr')(...) or const save = debounce(...). The code does not say what the call gives, so the
+# node is the const; a call or a tag of that name ends at it. A const inside a function makes none,
+# nor does one given useCallback, forwardRef or memo of React, which is a function
+# (function_hook_const.yaml).
+
+node_types:
+- name: typescript.const
+  description: "A module's const given what a call gives, as observer(...) or styled(...); what it holds is what that call returns"
+  parent: typescript.callable
+  id_namespace: typescript.callable
+
+rules:
+- rule: const_node
+  reads: file
+  in: [typescript_source]
+  match: &const
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^(?:export\s+)?const\s+(?<name>[\w$]+)(?![\w$])(?:\s*:\s*(?:[^=;{}]|=>|\{(?:[^{}]|\{[^{}]*\})*\})+?)?\s*=\s*(?!(?:async|function|await|new|typeof|void)\b|(?:React\.)?(?:forwardRef|memo|useCallback|useMemo)\b)[A-Za-z_$][\w$.]*(?:<[^()]*?>)?\('
+  id: {template: '{module}:{name}'}
+  line: {capture: name}
+  emits: [{node: {type: typescript.const}}]
+  confidence: declared
+- rule: const_edge
+  reads: file
+  in: [typescript_source]
+  match: *const
+  id: {template: '{module}'}
+  line: {capture: name}
+  emits: [{edge: {kind: declares_callable, from: this_node, to: {template: '{module}:{name}', types: [typescript.const]}}}]
+  confidence: declared

@@ -1,0 +1,350 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A handler or a middleware handed over as a struct field, r.GET("/", s.handler), where s is the
+# receiver of the method around the call, or a parameter or local go_basic types from what the
+# code writes: a written type, a composite literal, or the declared result of the function it is
+# assigned from. The struct, or one it embeds, declares the field, and the type declares no method
+# of that name. The route, the group, or the engine or group a Use call is on, gets the edge
+# handlers.yaml and middleware.yaml give any other value, gin_handled_by, gin_middleware or
+# gin_uses:
+# - to the type the field is declared with, when it is written as a name, as
+#   handler gin.HandlerFunc, mapped or unresolved;
+# - to a go.func_value, <function>|s.handler, an unknown boundary, when the type is written
+#   out, as handler func(c *gin.Context), and for a call of the field, s.handler(), whose result
+#   no declaration names. What the code assigns the field is not followed.
+# A method of the field's value, r.GET("/", s.users.List), gives the _method edge to the method the
+# field's type, or a struct it embeds, declares, to the method its interface lists, or, where
+# neither is mapped, to the method under the type's name, unresolved.
+node_types:
+- name: gin.self
+  description: "internal: the receiver name of a method, <method>|<name>"
+  id_namespace: gin.self
+  internal: true
+- name: gin.called_value
+  description: "internal: a gin.value written as a call, by the same name"
+  id_namespace: gin.called_value
+  internal: true
+
+edge_kinds:
+- kind: gin_names_field
+  cause: none
+  description: "internal step: the handler names that struct field"
+  from: gin.value
+  to: go.field
+
+rules:
+- rule: self
+  reads: file
+  in: [go_source]
+  match:
+    declaration: method_declaration
+    name_child: name
+    filetype: go
+    each: {child: receiver, of: [parameter_declaration], pattern: '(?s)(?<var>[A-Za-z_]\w*)\s+\*?\s*[A-Za-z_]\w*(?:\[[^\]]*\])?'}
+  id:
+    from: [pkg, receiver, declared_name]
+    template: '{pkg}.{receiver}.{declared_name}|{var}'
+    normalize:
+    - {replace: '\(\s*(?:\w+\s+)?\*?\s*', with: ''}
+    - {replace: '(?:\[[^\]]*\])?\s*\)', with: ''}
+  emits: [{node: {type: gin.self}}]
+  confidence: declared
+- rule: called_value
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|QUERY|Any|Handle|Match|NoRoute|NoMethod|Group|Use)'}]
+    each: {child: arguments, of: [call_expression], pattern: '(?s)(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){1,2})\s*\((?!.*\)\s*\.\s*\w+\s*\((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*\)$).*\)'}
+  id: {from: [pkg, go_file], template: '{pkg}|{go_file}:{line}|{value}'}
+  emits: [{node: {type: gin.called_value}}]
+  confidence: declared
+
+# The field x.f names, by what the code writes for x. A name the function gives two types names none.
+- rule: field_of_self
+  reads: map
+  match:
+    node_type: gin.value
+    where: [&dotted {id_matches: '^gin\.value::(?<v>[^|]+\|[^|]+\|(?<x>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)?)$'}]
+    follow:
+    - edge: gin_value_in
+    - id_matches: '^go\.method::(?<m>(?<owner>.+)\.[A-Za-z_]\w*)$'
+    - node: 'gin.self::{m}|{x}'
+    - node: 'go.struct::{owner}'
+    - ancestors: [go_embeds]
+    - id_matches: '^go\.struct::(?<holder>.+)$'
+    - node: 'go.field::{holder}.{f}'
+    unless_matched:
+    - [{node: 'go.method::{owner}.{f}'}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.(?:local::[^|]+\|{x}\|.+|short_local::[^|]+\|{x})$'}]
+  emits: [{edge: {kind: gin_names_field, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: field_of_local
+  reads: map
+  match:
+    node_type: gin.value
+    where: [*dotted]
+    follow:
+    - edge: gin_value_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.local::[^|]+\|{x}\|(?<owner>.+)$'
+    - node: 'go.struct::{owner}'
+    - ancestors: [go_embeds]
+    - id_matches: '^go\.struct::(?<holder>.+)$'
+    - node: 'go.field::{holder}.{f}'
+    unless_matched:
+    - [{node: 'go.method::{owner}.{f}'}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{x}\|(?!{owner}$).+$'}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}]
+  emits: [{edge: {kind: gin_names_field, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: field_of_composite
+  reads: map
+  match:
+    node_type: gin.value
+    where: [*dotted]
+    follow:
+    - edge: gin_value_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{x}$'
+    - edge: go_short_local_type
+    - id_matches: '^go\.value_type::(?<owner>.+)$'
+    - node: 'go.struct::{owner}'
+    - ancestors: [go_embeds]
+    - id_matches: '^go\.struct::(?<holder>.+)$'
+    - node: 'go.field::{holder}.{f}'
+    unless_matched:
+    - [{node: 'go.method::{owner}.{f}'}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_type}, {id_matches: '^go\.value_type::(?!{owner}$).+$'}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_call}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{x}\|.+$'}]
+  emits: [{edge: {kind: gin_names_field, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: field_of_call
+  reads: map
+  match:
+    node_type: gin.value
+    where: [*dotted]
+    follow:
+    - edge: gin_value_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{x}$'
+    - edge: go_short_local_call
+    - id_matches: '^go\.function::(?<called>.+)$'
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<owner>.+)$'
+    - node: 'go.struct::{owner}'
+    - ancestors: [go_embeds]
+    - id_matches: '^go\.struct::(?<holder>.+)$'
+    - node: 'go.field::{holder}.{f}'
+    unless_matched:
+    - [{node: 'go.method::{owner}.{f}'}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_call}, {id_matches: '^go\.\w+::(?!{called}$).+$'}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_type}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{x}\|.+$'}]
+  emits: [{edge: {kind: gin_names_field, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# s.List: the method List of the receiver's type, or of the nearest struct it embeds.
+- rule: method_of_self
+  reads: map
+  match:
+    node_type: gin.value
+    where: [{id_matches: '^gin\.value::(?<v>[^|]+\|[^|]+\|(?<x>[A-Za-z_]\w*)\.(?<method>[A-Za-z_]\w*))$'}]
+    follow:
+    - edge: gin_value_in
+    - id_matches: '^go\.method::(?<m>(?<type>.+)\.[A-Za-z_]\w*)$'
+    - node: 'gin.self::{m}|{x}'
+    - id_matches: '^gin\.self::(?<declarer>.+)\.[A-Za-z_]\w*\|'
+    - try:
+      - node: 'go.struct::{type}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<declarer>.+)$'
+      - node: 'go.method::{declarer}.{method}'
+    - node: 'go.method::{declarer}.{method}'
+    unless_matched:
+    - [{node: 'gin.value::{v}'}, {edge: gin_value_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.(?:local::[^|]+\|{x}\|.+|short_local::[^|]+\|{x})$'}]
+  emits: [{edge: {kind: gin_resolves_method, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# s.users.List: the method List of the field's type.
+- rule: method_of_field
+  reads: map
+  match:
+    node_type: gin.value
+    where: [&chained {id_matches: '^gin\.value::[^|]+\|[^|]+\|[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*)$'}]
+    follow:
+    - edge: gin_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<declarer>(?<type>.+))$'
+    - try:
+      - node: 'go.struct::{type}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<declarer>.+)$'
+      - node: 'go.method::{declarer}.{method}'
+    - node: 'go.method::{declarer}.{method}'
+  emits: [{edge: {kind: gin_resolves_method, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: interface_method_of_field
+  reads: map
+  match:
+    node_type: gin.value
+    where: [*chained]
+    follow:
+    - edge: gin_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - node: 'go.interface_method::{type}.{method}'
+  emits: [{edge: {kind: gin_resolves_method, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# The edges of the route, the group and the Use call.
+- rule: handler_field_type
+  reads: map
+  match:
+    node_type: gin.route
+    follow:
+    - incoming_edge: gin_last_at
+    - id_matches: '^gin\.last::(?<v>(?<pkg>[^|]+)\|(?<place>[^|]+:(?<line>\d+))\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*))$'
+    - node: 'gin.value::{v}'
+    - edge: gin_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    unless_matched:
+    - [{node: 'gin.called_value::{v}'}]
+  emits: [{edge: {kind: gin_handled_by, from: this_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: handler_field_value
+  reads: map
+  match:
+    node_type: gin.route
+    follow:
+    - incoming_edge: gin_last_at
+    - id_matches: '^gin\.last::(?<v>(?<pkg>[^|]+)\|(?<place>[^|]+:(?<line>\d+))\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?))$'
+    - node: 'gin.value::{v}'
+    - edge: gin_names_field
+    - node: 'gin.value::{v}'
+    - edge: gin_value_in
+    - id_matches: '^go\.(?:function|method)::(?<function>.+)$'
+    unless_matched:
+    - [{not: [{node: 'gin.called_value::{v}'}]}, {node: 'gin.value::{v}'}, {edge: gin_names_field}, {edge: go_field_value_type}]
+  emits: [{edge: {kind: gin_handled_by, from: this_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+- rule: handler_field_method
+  reads: map
+  match:
+    node_type: gin.route
+    follow:
+    - incoming_edge: gin_last_at
+    - id_matches: '^gin\.last::(?<v>(?<pkg>[^|]+)\|(?<place>[^|]+:(?<line>\d+))\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*)))$'
+    - node: 'gin.value::{v}'
+    - edge: gin_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    unless_matched:
+    - [{node: 'gin.value::{v}'}, {edge: gin_names_field}, {edge: go_field_value_type}, {id_matches: '^go\.value_type::(?<owner>.+)$'}, {try: [{node: 'go.struct::{owner}'}, {ancestors: [go_embeds]}, {id_matches: '^go\.struct::(?<owner>.+)$'}, {node: 'go.method::{owner}.{method}'}]}, {not: [{not: [{node: 'go.method::{owner}.{method}'}]}, {not: [{node: 'go.interface_method::{type}.{method}'}]}]}]
+  emits: [{edge: {kind: gin_handled_by_method, from: this_node, to: {template: '{type}.{method}', types: [go.method, go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: middleware_field_type
+  reads: map
+  match:
+    node_type: gin.chain
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<v>(?<pkg>[^|]+)\|(?<place>[^|]+:(?<line>\d+))\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*))$'
+    - edge: gin_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    unless_matched:
+    - [{node: 'gin.last::{v}'}]
+    - [{node: 'gin.called_value::{v}'}]
+  emits: [{edge: {kind: gin_middleware, from: this_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: middleware_field_value
+  reads: map
+  match:
+    node_type: gin.chain
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<v>(?<pkg>[^|]+)\|(?<place>[^|]+:(?<line>\d+))\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?))$'
+    - edge: gin_names_field
+    - node: 'gin.value::{v}'
+    - edge: gin_value_in
+    - id_matches: '^go\.(?:function|method)::(?<function>.+)$'
+    unless_matched:
+    - [{node: 'gin.last::{v}'}]
+    - [{not: [{node: 'gin.called_value::{v}'}]}, {node: 'gin.value::{v}'}, {edge: gin_names_field}, {edge: go_field_value_type}]
+  emits: [{edge: {kind: gin_middleware, from: this_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+- rule: middleware_field_method
+  reads: map
+  match:
+    node_type: gin.chain
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<v>(?<pkg>[^|]+)\|(?<place>[^|]+:(?<line>\d+))\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*)))$'
+    - edge: gin_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    unless_matched:
+    - [{node: 'gin.last::{v}'}]
+    - [{node: 'gin.value::{v}'}, {edge: gin_names_field}, {edge: go_field_value_type}, {id_matches: '^go\.value_type::(?<owner>.+)$'}, {try: [{node: 'go.struct::{owner}'}, {ancestors: [go_embeds]}, {id_matches: '^go\.struct::(?<owner>.+)$'}, {node: 'go.method::{owner}.{method}'}]}, {not: [{not: [{node: 'go.method::{owner}.{method}'}]}, {not: [{node: 'go.interface_method::{type}.{method}'}]}]}]
+  emits: [{edge: {kind: gin_middleware_method, from: this_node, to: {template: '{type}.{method}', types: [go.method, go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: uses_field_type
+  reads: map
+  match:
+    node_type: gin.use
+    where: [{id_matches: '^gin\.use::(?<use>.+)$'}]
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<v>(?<pkg>[^|]+)\|(?<place>[^|]+:(?<line>\d+))\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*))$'
+    - edge: gin_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - node: 'gin.use::{use}'
+    - incoming_edge: gin_receiver_of
+    - edge: gin_receiver_holder
+    unless_matched:
+    - [{node: 'gin.called_value::{v}'}]
+  emits: [{edge: {kind: gin_uses, from: matched_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: uses_field_value
+  reads: map
+  match:
+    node_type: gin.use
+    where: [{id_matches: '^gin\.use::(?<use>.+)$'}]
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<v>(?<pkg>[^|]+)\|(?<place>[^|]+:(?<line>\d+))\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?))$'
+    - edge: gin_names_field
+    - node: 'gin.value::{v}'
+    - edge: gin_value_in
+    - id_matches: '^go\.(?:function|method)::(?<function>.+)$'
+    - node: 'gin.use::{use}'
+    - incoming_edge: gin_receiver_of
+    - edge: gin_receiver_holder
+    unless_matched:
+    - [{not: [{node: 'gin.called_value::{v}'}]}, {node: 'gin.value::{v}'}, {edge: gin_names_field}, {edge: go_field_value_type}]
+  emits: [{edge: {kind: gin_uses, from: matched_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+- rule: uses_field_method
+  reads: map
+  match:
+    node_type: gin.use
+    where: [{id_matches: '^gin\.use::(?<use>.+)$'}]
+    follow:
+    - incoming_edge: gin_value_at
+    - id_matches: '^gin\.value::(?<v>(?<pkg>[^|]+)\|(?<place>[^|]+:(?<line>\d+))\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*)))$'
+    - edge: gin_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - node: 'gin.use::{use}'
+    - incoming_edge: gin_receiver_of
+    - edge: gin_receiver_holder
+    unless_matched:
+    - [{node: 'gin.value::{v}'}, {edge: gin_names_field}, {edge: go_field_value_type}, {id_matches: '^go\.value_type::(?<owner>.+)$'}, {try: [{node: 'go.struct::{owner}'}, {ancestors: [go_embeds]}, {id_matches: '^go\.struct::(?<owner>.+)$'}, {node: 'go.method::{owner}.{method}'}]}, {not: [{not: [{node: 'go.method::{owner}.{method}'}]}, {not: [{node: 'go.interface_method::{type}.{method}'}]}]}]
+  emits: [{edge: {kind: gin_uses_method, from: matched_node, to: {template: '{type}.{method}', types: [go.method, go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred

@@ -1,0 +1,57 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Static files. Each file below a static folder, of an ending the four rules below read, is
+# a django.static_file, named by its path below the first static folder of its path, as
+# {% static 'css/main.css' %} names it. The tag gives django_uses_static from the template,
+# unresolved when no such file is mapped, as one a library ships or one the settings exclude. Two
+# apps' files of one name are one node with both places: which one a finder takes first is not
+# read. A path a variable holds gives nothing, nor does static() in Python.
+node_types:
+
+- name: django.static_file
+  description: "a file below a static folder, by its path there, as {% static %} names it"
+  id_namespace: django.static_file
+
+edge_kinds:
+
+- kind: django_uses_static
+  cause: from
+  description: "the template names that static file, {% static 'css/main.css' %}"
+  from: django.template
+  to: django.static_file
+
+rules:
+
+- &static_file
+  rule: static_file
+  reads: file
+  in: [django_static]
+  match: {file: '**', filetype: static_asset}
+  id: {template: '{static_path}'}
+  emits: [{node: {type: django.static_file}}]
+  confidence: declared
+- <<: *static_file
+  rule: static_stylesheet
+  match: {file: '**', filetype: css_text}
+- <<: *static_file
+  rule: static_script
+  match: {file: '**', filetype: js_text}
+- <<: *static_file
+  rule: static_asset
+  match: {file: '**', filetype: typescript_asset}
+
+- rule: template_static
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: django_template, text: '\{%-?\s*static\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_uses_static, from: this_node, to: {template: '{name}', types: [django.static_file], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_static_html
+  reads: file
+  in: [django_templates]
+  match: {file: '**', filetype: wp_html, text: '\{%-?\s*static\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_uses_static, from: this_node, to: {template: '{name}', types: [django.static_file], on_miss: unresolved}}}]
+  confidence: declared

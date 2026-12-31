@@ -1,0 +1,640 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A class or a function a module writes and does not call: an annotation inside brackets, on a
+# variable or on *args; an argument, isinstance(x, Shop) or register(Shop, view=show); a value a name
+# is assigned, model = Shop; a parameter's default; what a function returns or yields; an item of a
+# list, a tuple, a set or a dictionary in one of those; a side of a comparison, x is Shop; a value in
+# an f-string, a lambda's body, a comprehension or what a for goes over; a condition; and the class before a dot,
+# Shop.objects or State.OPEN. A call inside brackets, rows[pick()], is a call and no such use. A
+# method or a property read on a class of the project without a call gets the edge too. Each is a py_uses edge from the function, method, class body or module around it.
+# calls.yaml, bases.yaml, decorators.yaml, exceptions.yaml and annotations.yaml read the other places
+# a class is written in; a plain annotation of a parameter or a return keeps the kind it has there.
+#
+# The name joins as an annotation's does: through the module's import, else the module's own name. A
+# name the function binds itself, a parameter or a local, is that value and gives nothing. A name of
+# the project joins only its class, its function or its variable, and the longest class a dotted name begins with. A name an import binds to something outside the map ends there,
+# but for one before a dot, where os in os.environ is the module. An annotation that names nothing the
+# module declares, imports or Python builds in is unresolved under the module.
+# The text of a string other than an annotation's is not read.
+
+node_types:
+- name: py.use
+  description: "internal: a name a module writes without calling it, by that name"
+  id_namespace: py.use
+  internal: true
+
+edge_kinds:
+- kind: py_uses
+  cause: from
+  description: "the module, class, function or method writes that class, function or variable without calling it, as an annotation, an argument, an assigned or returned value, a condition, or before a dot"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.name
+- kind: py_names_use
+  cause: none
+  description: "internal step: the code writes the name so, as a type, as a value or before a dot"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.use
+
+edge_attributes:
+- {name: written_as, on: [py_names_use], description: "type, value or owner, the place the name is written in"}
+
+rules:
+- rule: use_in_variable_annotation
+  reads: file
+  in: [python_source]
+  match: {reference: assignment, name_child: type, filetype: python, each: {child: type, through: &types [type, generic_type, type_parameter, binary_operator, subscript, list, union_type, member_type, constrained_type], of: [identifier, attribute], pattern: &dotted '(?<used>[A-Za-z_][\w.]*)'}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+- rule: use_in_parameter_annotation
+  reads: file
+  in: [python_source]
+  match: {reference: typed_parameter, name_child: type, filetype: python, where: [&nested {name_matches: {child: type, pattern: '(?s)(?:(?!(?:Optional|Union)\[[\w.,\s|]*\]$).*\[.*|(?:[^|]*\|){3,}.*)'}}], each: {child: type, through: *types, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+- rule: use_in_default_parameter_annotation
+  reads: file
+  in: [python_source]
+  match: {reference: typed_default_parameter, name_child: type, filetype: python, where: [*nested], each: {child: type, through: *types, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+- rule: use_in_argument
+  reads: file
+  in: [python_source]
+  match: {reference: call, name_child: function, filetype: python, each: {child: arguments, through: &values [argument_list, list, tuple, set, dictionary, pair, expression_list, parenthesized_expression, conditional_expression, boolean_operator, binary_operator, comparison_operator, not_operator, list_splat, subscript], of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_keyword_argument
+  reads: file
+  in: [python_source]
+  match: {reference: keyword_argument, name_child: name, filetype: python, where: [{name_matches: {child: name, pattern: '(?!metaclass$).*'}}], each: {child: value, through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_assigned_value
+  reads: file
+  in: [python_source]
+  match: {reference: assignment, name_child: left, filetype: python, each: {child: right, through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_default
+  reads: file
+  in: [python_source]
+  match: {reference: default_parameter, name_child: name, filetype: python, each: {child: value, through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_typed_default
+  reads: file
+  in: [python_source]
+  match: {reference: typed_default_parameter, name_child: name, filetype: python, each: {child: value, through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+# What a return statement gives has no field of its own, so each shape is named by its type.
+- rule: use_returned_identifier
+  reads: file
+  in: [python_source]
+  match: {reference: return_statement, name_child: identifier, filetype: python, where: [{name_matches: {child: identifier, pattern: '(?s).+'}}], each: {child: [identifier], through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_returned_attribute
+  reads: file
+  in: [python_source]
+  match: {reference: return_statement, name_child: attribute, filetype: python, where: [{name_matches: {child: attribute, pattern: '(?s).+'}}], each: {child: [attribute], through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_returned_expression_list
+  reads: file
+  in: [python_source]
+  match: {reference: return_statement, name_child: expression_list, filetype: python, where: [{name_matches: {child: expression_list, pattern: '(?s).+'}}], each: {child: [expression_list], through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_returned_list
+  reads: file
+  in: [python_source]
+  match: {reference: return_statement, name_child: list, filetype: python, where: [{name_matches: {child: list, pattern: '(?s).+'}}], each: {child: [list], through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_returned_tuple
+  reads: file
+  in: [python_source]
+  match: {reference: return_statement, name_child: tuple, filetype: python, where: [{name_matches: {child: tuple, pattern: '(?s).+'}}], each: {child: [tuple], through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_returned_dictionary
+  reads: file
+  in: [python_source]
+  match: {reference: return_statement, name_child: dictionary, filetype: python, where: [{name_matches: {child: dictionary, pattern: '(?s).+'}}], each: {child: [dictionary], through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_for
+  reads: file
+  in: [python_source]
+  match: {reference: for_statement, name_child: left, filetype: python, each: {child: right, through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_for_in
+  reads: file
+  in: [python_source]
+  match: {reference: for_in_clause, name_child: left, filetype: python, each: {child: right, through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_comparison
+  reads: file
+  in: [python_source]
+  match: {reference: comparison_operator, name_child: itself, filetype: python, each: {child: itself, through: [comparison_operator, interpolation, yield, tuple, list, set, dictionary, pair, conditional_expression, boolean_operator], of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+# A name alone in a condition, or a side of an and, an or or a not there; a comparison is above.
+- rule: use_in_if_condition
+  reads: file
+  in: [python_source]
+  match: {reference: if_statement, name_child: condition, filetype: python, each: {child: condition, through: [parenthesized_expression, boolean_operator, not_operator], of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_elif_condition
+  reads: file
+  in: [python_source]
+  match: {reference: elif_clause, name_child: condition, filetype: python, each: {child: condition, through: [parenthesized_expression, boolean_operator, not_operator], of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_while_condition
+  reads: file
+  in: [python_source]
+  match: {reference: while_statement, name_child: condition, filetype: python, each: {child: condition, through: [parenthesized_expression, boolean_operator, not_operator], of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_f_string
+  reads: file
+  in: [python_source]
+  match: {reference: interpolation, name_child: itself, filetype: python, each: {child: itself, through: [comparison_operator, interpolation, yield, tuple, list, set, dictionary, pair, conditional_expression, boolean_operator], of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_yield
+  reads: file
+  in: [python_source]
+  match: {reference: yield, name_child: itself, filetype: python, each: {child: itself, through: [comparison_operator, interpolation, yield, tuple, list, set, dictionary, pair, conditional_expression, boolean_operator], of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_lambda
+  reads: file
+  in: [python_source]
+  match: {reference: lambda, name_child: body, filetype: python, each: {child: body, through: *values, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_in_subscript
+  reads: file
+  in: [python_source]
+  match: {reference: subscript, name_child: value, filetype: python, each: {child: subscript, through: [slice, argument_list, list, tuple, set, dictionary, pair, expression_list, parenthesized_expression, conditional_expression, boolean_operator, binary_operator, comparison_operator, not_operator, list_splat, subscript], of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: value}}}}]
+  confidence: declared
+- rule: use_before_dot
+  reads: file
+  in: [python_source]
+  match: {reference: attribute, name_child: object, filetype: python, where: [{name_matches: {child: object, pattern: '(?!(?:self|cls)$)(?<used>[A-Za-z_]\w*)'}}]}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: owner}}}}]
+  confidence: declared
+# A string annotation that holds one name, inside brackets or on a variable: list['Shop'].
+- rule: use_in_variable_annotation_string
+  reads: file
+  in: [python_source]
+  match: {reference: assignment, name_child: type, filetype: python, where: [&names {name_matches: {child: type, pattern: '(?s)(?!.*\b(?:Literal|Annotated)\[).*'}}], each: {child: type, through: *types, of: [string], pattern: &quoted '[''"](?<used>[A-Za-z_][\w.]*)[''"]'}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+- rule: use_in_parameter_annotation_string
+  reads: file
+  in: [python_source]
+  match: {reference: typed_parameter, name_child: type, filetype: python, where: [*nested, *names], each: {child: type, through: *types, of: [string], pattern: *quoted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+- rule: use_in_default_parameter_annotation_string
+  reads: file
+  in: [python_source]
+  match: {reference: typed_default_parameter, name_child: type, filetype: python, where: [*nested, *names], each: {child: type, through: *types, of: [string], pattern: *quoted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+# A return's annotation: a name in brackets at any depth, and a union of four names or more. The
+# plainer ones are py_returns.
+- rule: use_in_return_annotation
+  reads: file
+  in: [python_source]
+  match: {reference: generic_type, name_child: identifier, filetype: python, where: [&returned {within: [{type: function_definition, field: return_type}]}, &not_literal {name_matches: {child: identifier, pattern: '(?!(?:Literal|Annotated)$).+'}}, &deeper {within: [type_parameter]}], each: {child: [type_parameter], through: *types, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+- rule: use_in_return_annotation_string
+  reads: file
+  in: [python_source]
+  match: {reference: generic_type, name_child: identifier, filetype: python, where: [*returned, *not_literal, *deeper], each: {child: [type_parameter], through: *types, of: [string], pattern: *quoted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+- rule: use_in_return_union
+  reads: file
+  in: [python_source]
+  match: {reference: type, name_child: binary_operator, filetype: python, where: [*returned, {name_matches: {child: binary_operator, pattern: '(?s)(?:(?:[^|]*\|){3,}|[^\[]*\[).*'}}], each: {child: [binary_operator], through: *types, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+- rule: use_in_return_union_with_brackets
+  reads: file
+  in: [python_source]
+  match: {reference: type, name_child: union_type, filetype: python, where: [*returned, {name_matches: {child: union_type, pattern: '(?s).*\[.*'}}], each: {child: [union_type], through: *types, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+# The names of a union inside the brackets, -> list[Shop | None].
+- rule: use_in_return_inner_union
+  reads: file
+  in: [python_source]
+  match: {reference: type, name_child: union_type, filetype: python, where: [*returned, *deeper, {name_matches: {child: union_type, pattern: '(?s).+'}}], each: {child: [union_type], through: *types, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+# The class before any brackets, Select in -> Select[Any] or List[Select[Any]]; and a dotted one,
+# -> orm.Query[Shop], with the names in its brackets. Optional and Union say nothing but that the
+# rest is a choice.
+- rule: use_in_return_inner_dotted_union
+  reads: file
+  in: [python_source]
+  match: {reference: type, name_child: binary_operator, filetype: python, where: [*returned, *deeper, {name_matches: {child: binary_operator, pattern: '(?s).+'}}], each: {child: [binary_operator], through: *types, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+# The class before any brackets, Select in -> Select[Any] or List[Select[Any]]; and a dotted one,
+# -> orm.Query[Shop], with the names in its brackets. Optional and Union say nothing but that the
+# rest is a choice.
+# The names in a list inside the brackets, Shop in -> Callable[[Shop], int].
+- rule: use_in_return_list
+  reads: file
+  in: [python_source]
+  match: {reference: type, name_child: list, filetype: python, where: [*returned, {name_matches: {child: list, pattern: '(?s).+'}}], each: {child: [list], through: *types, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+# The class before any brackets, Select in -> Select[Any] or List[Select[Any]]; and a dotted one,
+# -> orm.Query[Shop], with the names in its brackets. Optional and Union say nothing but that the
+# rest is a choice.
+- rule: use_in_return_subscripted
+  reads: file
+  in: [python_source]
+  match: {reference: generic_type, name_child: identifier, filetype: python, where: [*returned, {name_matches: {child: identifier, pattern: '(?!(?:Optional|Union)$)(?<used>\w+)'}}]}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+- rule: use_in_return_dotted_subscript
+  reads: file
+  in: [python_source]
+  match: {reference: type, name_child: subscript, filetype: python, where: [*returned, {name_matches: {child: subscript, pattern: '(?s).+'}}], each: {child: [subscript], through: *types, of: [identifier, attribute], pattern: *dotted}}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+# The annotation of *args and **kwargs, when it is a name.
+- rule: use_in_args_annotation
+  reads: file
+  in: [python_source]
+  match: {reference: typed_parameter, name_child: list_splat_pattern, filetype: python, where: [{name_matches: {child: list_splat_pattern, pattern: '.+'}}, &plain {name_matches: {child: type, pattern: '(?<used>[A-Za-z_][\w.]*)'}}]}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+- rule: use_in_kwargs_annotation
+  reads: file
+  in: [python_source]
+  match: {reference: typed_parameter, name_child: dictionary_splat_pattern, filetype: python, where: [{name_matches: {child: dictionary_splat_pattern, pattern: '.+'}}, *plain]}
+  emits: [{edge: {kind: py_names_use, from: enclosing_declaration, to: {template: '{used}', type: py.use}, attributes: {written_as: {template: type}}}}]
+  confidence: declared
+- rule: uses_imported_class
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {place: edge}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {prefixes: {of: '{target}{rest}', on: '.', as: class, node: 'py.class::{class}'}}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    - {node: 'py.class::{class}'}
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_imported_function
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {place: edge}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py::{target}{rest}'}
+    - {edge: py_defined_in}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    - {node: 'py::{target}{rest}'}
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_local_class
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {place: edge}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {prefixes: {of: '{head}{rest}', on: '.', as: class, node: 'py.class::{mod}.{class}'}}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    - {node: 'py.class::{mod}.{class}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_local_function
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {place: edge}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{mod}.{head}{rest}'}
+    - {edge: py_defined_in}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    - {node: 'py::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+# A variable an import binds, also one its package only passes on, read as a value or named in an
+# annotation: f(LIMIT), Kind.DENY, Row = dict[str, Any]; and the module's own, but for a name the class
+# body around it assigns, which may be the class's own there and makes nothing.
+# A function an enclosing one declares, handler in register(handler) written beside def handler():
+# it hides the module's function of that name, which the rules above leave out, and so does a class.
+- rule: uses_function_beside_it
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<caller>.+)$'}
+    - {edge: py_names_use}
+    - {place: edge}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)$'}
+    - {prefixes: {of: '{caller}', on: '.', as: around, node: 'py::{around}.{head}'}}
+    - {node: 'py::{around}'}
+    - {edge: py_defined_in}
+    - {node: 'py::{around}.{head}'}
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+# A class body names a method it declares, do_GET = do_generic.
+- rule: uses_method_of_its_class_body
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py\.class::(?<caller>.+)$'}
+    - {edge: py_names_use}
+    - {place: edge}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)$'}
+    - {node: 'py::{caller}.{head}'}
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_class_beside_it
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<caller>.+)$'}
+    - {edge: py_names_use}
+    - {place: edge}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)(?:\.[\w.]+)?$'}
+    - {prefixes: {of: '{caller}', on: '.', as: around, node: 'py.class::{around}.{head}'}}
+    - {node: 'py::{around}'}
+    - {edge: py_defined_in}
+    - {node: 'py.class::{around}.{head}'}
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_imported_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {place: edge}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.(?:class|variable))?::(?<target>.+)$'}
+    - {prefixes: {of: '{target}{rest}', on: '.', as: name, node: 'py.variable::{name}'}}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    - {not: [{node: '{user}'}, {id_matches: '^py\.class::(?<body>.+)$'}, {node: 'py.variable::{body}.{head}'}]}
+    - {node: 'py.variable::{name}'}
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_local_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {place: edge}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {prefixes: {of: '{head}{rest}', on: '.', as: name, node: 'py.variable::{mod}.{name}'}}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    - {not: [{node: '{user}'}, {id_matches: '^py\.class::(?<body>.+)$'}, {node: 'py.variable::{body}.{head}'}]}
+    - {node: 'py.variable::{mod}.{name}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_outside_name
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {edge_attribute: written_as}
+    - {place: edge}
+    - {in_table: {table: py_use_ends_outside, capture: written_as}}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - &no_reexport {not: [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    unless_matched:
+    - [{prefixes: {of: '{target}{rest}', on: '.', as: found, node: 'py.class::{found}'}}]
+    - [{prefixes: {of: '{target}{rest}', on: '.', as: found, node: 'py.variable::{found}'}}]
+    - [{node: 'py::{target}{rest}'}, {incoming_edge: py_defined_in}]
+    - [{prefixes: {of: '{target}{rest}', on: '.', as: found, node: 'py::{found}'}}, {edge: py_defined_in}]
+    - [{node: 'py.use::{head}{rest}'}, {id_matches: '^py\.use::[A-Za-z_]\w*\.(?<f>[A-Za-z_]\w*)'}, {node: 'py.binding::{target}:{f}'}]
+  emits: [{edge: {kind: py_uses, from: this_node, to: {template: '{target}{rest}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+# A name a module holds by its own import, views.Topic where views.py writes from .models import
+# Topic: the use reaches what that import names, and ends unresolved under that name.
+- rule: uses_class_through_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {place: edge}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<holds>.+)$'}
+    - {node: 'py.binding::{holds}:{f}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {prefixes: {of: '{target}{rest}', on: '.', as: class, node: 'py.class::{class}'}}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    - {node: 'py.class::{class}'}
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_function_through_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {place: edge}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<holds>.+)$'}
+    - {node: 'py.binding::{holds}:{f}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py::{target}{rest}'}
+    - {edge: py_defined_in}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    - {node: 'py::{target}{rest}'}
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_variable_through_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {edge_attribute: written_as}
+    - {place: edge}
+    - {in_table: {table: py_use_ends_outside, capture: written_as}}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<holds>.+)$'}
+    - {node: 'py.binding::{holds}:{f}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.(?:class|variable))?::(?<target>.+)$'}
+    - {prefixes: {of: '{target}{rest}', on: '.', as: name, node: 'py.variable::{name}'}}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    - {node: 'py.variable::{name}'}
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_outside_name_through_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {edge_attribute: written_as}
+    - {place: edge}
+    - {in_table: {table: py_use_ends_outside, capture: written_as}}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<holds>.+)$'}
+    - {node: 'py.binding::{holds}:{f}'}
+    - {edge: py_binds}
+    - {not: [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    unless_matched:
+    - [{prefixes: {of: '{target}{rest}', on: '.', as: found, node: 'py.class::{found}'}}]
+    - [{prefixes: {of: '{target}{rest}', on: '.', as: found, node: 'py.variable::{found}'}}]
+    - [{node: 'py::{target}{rest}'}, {incoming_edge: py_defined_in}]
+    - [{prefixes: {of: '{target}{rest}', on: '.', as: found, node: 'py::{found}'}}, {edge: py_defined_in}]
+  emits: [{edge: {kind: py_uses, from: this_node, to: {template: '{target}{rest}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: uses_undeclared_name
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py(?:\.class)?::(?<caller>.+))$'}
+    - {edge: py_names_use}
+    - {edge_attribute: written_as}
+    - {place: edge}
+    - {in_table: {table: py_annotation_name, capture: written_as}}
+    - {id_matches: '^py\.use::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: '{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{prefixes: {of: '{user}', on: '.', as: holder, node: 'py.type_parameter::{holder}|{head}'}}]}
+    unless:
+    - [{incoming_edge: py_contains}, {id_matches: '^py::'}]
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py::{mod}.{head}'}]
+    - [{node: 'py.class::{mod}.{head}'}]
+    - [{node: 'py.variable::{mod}.{head}'}]
+    - [{in_table: {table: builtins, capture: head}}]
+  emits: [{edge: {kind: py_uses, from: this_node, to: {template: '{mod}.{head}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred

@@ -1,0 +1,474 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Routes from add_url_rule('rule', ...) calls whose first argument is a string: a flask.route named
+# by its module, the object the call is written on and the rule, <module>:<object>|<rule>. Two
+# calls of one rule on one object in one module are one route.
+# The view is view_func=name, view_func=View.as_view('name') or the third positional argument,
+# joined by flask_routes_to to the function or class it names in the module, through its imports,
+# unresolved under the module when no file defines it. The endpoint is endpoint=, the second
+# positional string, or the as_view() name. The object the call is written on joins by
+# flask_route_on as a route decorator's does. methods= is read as written. A call whose rule is
+# not a string, add_url_rule(route, ...), is a flask.computed_route named by the code around it and
+# the object, <function>|<object>.add_url_rule, marked as decided at run time.
+node_types:
+
+- name: flask.computed_route
+  description: "an add_url_rule() call whose rule the code computes, <code around it>|<object>.add_url_rule: the URL is decided at run time"
+  id_namespace: flask.computed_route
+
+- name: flask.view_ref
+  description: "internal: the view an add_url_rule() call names, <module>:<name as written>"
+  id_namespace: flask.view_ref
+  internal: true
+
+- name: flask.url_rule_ref
+  description: "internal: an add_url_rule() call as written, <object>|<rule>, joined by the map rules below"
+  id_namespace: flask.url_rule_ref
+  internal: true
+
+- name: flask.endpoint_name
+  description: "internal: the endpoint a route names itself, as written"
+  id_namespace: flask.endpoint_name
+  internal: true
+
+edge_kinds:
+
+- kind: flask_names_view
+  cause: from
+  description: "internal step: the URL rule names that view as written"
+  from: flask.route
+  to: flask.view_ref
+
+- kind: flask_names_url_rule
+  cause: from
+  description: "internal step: the code calls add_url_rule() on that object"
+  from: py.name
+  to: flask.url_rule_ref
+
+- kind: flask_route_endpoint
+  cause: from
+  description: "internal step: the URL rule names its endpoint, endpoint= or the as_view() name"
+  from: flask.route
+  to: flask.endpoint_name
+
+rules:
+
+- rule: url_rule
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &url_rule '(?<![\w.])(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_url_rule\(\s*[rR]?["''](?<rule>[^"''\\\n]*)["'']'}
+  id: {template: '{module}:{owner}|{rule}'}
+  emits: [{node: {type: flask.route}}]
+  confidence: declared
+
+# The positional forms, add_url_rule('rule', 'endpoint', view).
+- rule: url_rule_endpoint_positional
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_url_rule\(\s*[rR]?["''](?<rule>[^"''\\\n]*)["'']\s*,\s*[rR]?["''](?<ep>[A-Za-z_][\w.]*)["'']'}
+  id: {template: '{module}:{owner}|{rule}'}
+  emits: [{edge: {kind: flask_route_endpoint, from: this_node, to: {template: '{ep}', types: [flask.endpoint_name]}}}]
+  confidence: declared
+
+- rule: url_rule_view_positional
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_url_rule\(\s*[rR]?["''](?<rule>[^"''\\\n]*)["'']\s*,\s*(?:[rR]?["''][^"''\\\n]*["'']|None)\s*,\s*(?<view>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*[,)]'}
+  id: {template: '{module}:{owner}|{rule}'}
+  emits: [{edge: {kind: flask_names_view, from: this_node, to: {template: '{module}:{view}', types: [flask.view_ref]}}}]
+  confidence: declared
+
+# A keyword inside the add_url_rule(...) call around it; outside one the id is empty.
+- rule: url_rule_endpoint
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])endpoint\s*=\s*[rR]?["''](?<ep>[A-Za-z_][\w.]*)["'']'}
+  values: &in_url_rule
+    r: {from: {enclosing: flask_url_rule_call, capture: rule}}
+    o: {from: {enclosing: flask_url_rule_call, capture: owner}}
+    inner: {template: '{module}:{o}|{r}', normalize: [{replace: '^[^|]*\|$', with: ''}]}
+  id: {template: '{inner}'}
+  emits: [{edge: {kind: flask_route_endpoint, from: this_node, to: {template: '{ep}', types: [flask.endpoint_name]}}}]
+  confidence: declared
+
+- rule: url_rule_methods
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])methods\s*=\s*[\[({](?<methods>[^\])}]*)[\])}]'}
+  values:
+    <<: *in_url_rule
+    listed: {template: '{methods}', normalize: [{replace: '[rR]?["'']', with: ''}, {replace: '\s*,\s*', with: ', '}, {replace: '^\s+|[\s,]+$', with: ''}]}
+  id: {template: '{inner}'}
+  emits: [{node: {type: flask.route}}, {attribute: {name: flask_methods, template: '{listed}'}}]
+  confidence: declared
+
+- rule: url_rule_as_view
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &as_view '(?<![\w.])view_func\s*=\s*(?<view>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.as_view\(\s*[rR]?["''](?<ep>[A-Za-z_][\w.]*)["'']'}
+  values: *in_url_rule
+  id: {template: '{inner}'}
+  emits: [{edge: {kind: flask_names_view, from: this_node, to: {template: '{module}:{view}', types: [flask.view_ref]}}}]
+  confidence: declared
+
+- rule: url_rule_as_view_endpoint
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *as_view}
+  values: *in_url_rule
+  id: {template: '{inner}'}
+  emits: [{edge: {kind: flask_route_endpoint, from: this_node, to: {template: '{ep}', types: [flask.endpoint_name]}}}]
+  confidence: declared
+
+- rule: url_rule_view_func
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])view_func\s*=\s*(?<view>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*[,)]'}
+  values: *in_url_rule
+  id: {template: '{inner}'}
+  emits: [{edge: {kind: flask_names_view, from: this_node, to: {template: '{module}:{view}', types: [flask.view_ref]}}}]
+  confidence: declared
+
+# The object the call is written on, from the code around the call.
+- rule: url_rule_ref
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_url_rule'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<rule>[^"''\\\n]*)["''].*'}}
+  emits: [{edge: {kind: flask_names_url_rule, from: enclosing_declaration, to: {template: '{owner}|{rule}', types: [flask.url_rule_ref]}}}]
+  confidence: declared
+
+# The view, joined as python_basic joins a call: through the module's imports, else to the
+# module's own function or class of that name.
+- rule: url_rule_view_imported
+  reads: map
+  match:
+    node_type: flask.route
+    follow:
+    - {edge: flask_names_view}
+    - {place: edge}
+    - &view_ref {id_matches: '^flask\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - &no_reexport {not: [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    # A function of the module that writes such a call and binds the name itself: the reference holds
+    # the module only, so no call of the module joins by that name.
+    - &own_name [{node: 'py::{mod}'}, {incoming_edge: py_defined_in}, {id_matches: '^(?<caller>.+)$'}, {edge: flask_names_url_rule}, {node: '{caller}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]
+  emits: [{edge: {kind: flask_routes_to, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: url_rule_view_local
+  reads: map
+  match:
+    node_type: flask.route
+    follow:
+    - {edge: flask_names_view}
+    - {place: edge}
+    - *view_ref
+    unless_matched:
+    - *own_name
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_routes_to, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.class, py.method, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+# The object the call is written on. user is the code that calls add_url_rule(), a module or a
+# function, and mod its module.
+- rule: url_rule_on_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &user {id_matches: '^py::(?<user>.+)$'}
+    - &user_module {try: [{edge: py_defined_in}]}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &user_back {node: 'py::{user}'}
+    - {edge: flask_names_url_rule}
+    - {place: edge}
+    - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>(?!\(\)$).*)$'}
+    - {not: [{node: 'py.local::{user}|{head}'}]}
+    - {not: [{node: 'py::{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+    - {edge: flask_holds}
+    unless_matched:
+    - [{node: 'flask.app::{user}.{head}'}]
+    - [{node: 'py::{user}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{head}\|'}]
+  emits: [{edge: {kind: flask_route_on, from: {template: '{mod}:{head}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: url_rule_on_imported_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *user_back
+    - {edge: flask_names_url_rule}
+    - {place: edge}
+    - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)+)\|(?<rule>(?!\(\)$).*)$'}
+    - {not: [{node: 'py.local::{user}|{head}'}]}
+    - {not: [{node: 'py::{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {node: 'py.variable::{target}{rest}'}
+    - {edge: flask_holds}
+  emits: [{edge: {kind: flask_route_on, from: {template: '{mod}:{head}{rest}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: url_rule_on_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *user_back
+    - {edge: flask_names_url_rule}
+    - {place: edge}
+    - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>(?!\(\)$).*)$'}
+    - {not: [{node: 'py.local::{user}|{head}'}]}
+    - {not: [{node: 'py::{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.variable::{mod}.{head}'}
+    - {edge: flask_holds}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'flask.app::{user}.{head}'}]
+    - [{node: 'py::{user}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{head}\|'}]
+  emits: [{edge: {kind: flask_route_on, from: {template: '{mod}:{head}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: url_rule_on_function_app
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *user_back
+    - {edge: flask_names_url_rule}
+    - {place: edge}
+    - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>(?!\(\)$).*)$'}
+    - {node: 'flask.app::{user}.{head}'}
+  emits: [{edge: {kind: flask_route_on, from: {template: '{mod}:{head}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: url_rule_on_function_blueprint
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *user_back
+    - {edge: flask_names_url_rule}
+    - {place: edge}
+    - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>(?!\(\)$).*)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_assigns_blueprint}
+    - {id_matches: '^flask\.local_holder::{head}\|(?<bp>.+)$'}
+    - {node: 'flask.blueprint::{bp}'}
+  emits: [{edge: {kind: flask_route_on, from: {template: '{mod}:{head}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+# Before the other map rules: add_url_rule() on an object the code does not state to be an
+# application or a blueprint is no route.
+- rule: url_rule_on_no_object
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<module>[\w.]+):(?<obj>[^|]+)\|(?<rule>.*)$'}]
+    unless:
+    - - {node: 'py::{module}'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {node: 'flask.app::{module}.{head}'}
+      - &made_by_flask
+        not:
+        - not:
+          - {id_matches: '^flask\.app::'}
+          - {id_matches: '^[\w.]+::(?<hscope>.+)\.[A-Za-z_]\w*$'}
+          - {node: 'py::{hscope}'}
+          - {try: [{edge: py_defined_in}]}
+          - {id_matches: '^py::(?<hmod>.+)$'}
+          - {not: [{not: [{node: 'py.binding::{hmod}:Flask'}, {edge: py_binds}, {id_matches: '^py::flask(?:\.app)?\.Flask$'}]}, {not: [{not: [{node: 'py.binding::{hmod}:Flask'}]}, {not: [{node: 'py.class::{hmod}.Flask'}]}, {node: 'py.binding::{hmod}:flask'}, {edge: py_binds}, {id_matches: '^py::flask$'}]}, {not: [{node: 'py.binding::{hmod}:app'}, {edge: py_binds}, {id_matches: '^py::flask\.app$'}]}]}
+        - not:
+          - {edge: flask_blueprint_in}
+          - {id_matches: '^py::(?<hmod>.+)$'}
+          - {not: [{not: [{node: 'py.binding::{hmod}:Blueprint'}, {edge: py_binds}, {id_matches: '^py::flask(?:\.blueprints)?\.Blueprint$'}]}, {not: [{not: [{node: 'py.binding::{hmod}:Blueprint'}]}, {not: [{node: 'py.class::{hmod}.Blueprint'}]}, {node: 'py.binding::{hmod}:flask'}, {edge: py_binds}, {id_matches: '^py::flask$'}]}, {not: [{node: 'py.binding::{hmod}:blueprints'}, {edge: py_binds}, {id_matches: '^py::flask\.blueprints$'}]}]}
+    - - {node: 'py::{module}'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {node: 'py::{module}'}
+      - {edge: flask_assigns_blueprint}
+      - {id_matches: '^flask\.local_holder::{head}\|(?<bname>.+)$'}
+      - {node: 'flask.blueprint::{bname}'}
+      - *made_by_flask
+    - - {node: 'py::{module}'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {node: 'py::{module}'}
+      - {edge: py_defined_in}
+      - {id_matches: '^py::(?<mod>.+)$'}
+      - {node: 'py::{module}'}
+      - {edge: py_names_parameter_type}
+      - {edge_attribute: parameter}
+      - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?<crest>(?:\.[A-Za-z_]\w*)*)$'}
+      - {node: 'py.binding::{mod}:{chead}'}
+      - {edge: py_binds}
+      - {id_matches: '^py::(?<target>flask.*)$'}
+      - {node: 'py::{target}{crest}'}
+      - {id_matches: '^py::flask(?:\.(?:app|blueprints))?\.(?:Flask|Blueprint)$'}
+      - {node: 'py::{module}'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::{parameter}\|{rule}$'}
+    - - {node: 'py::{module}'}
+      - {try: [{edge: py_defined_in}]}
+      - {id_matches: '^py::(?<mod>.+)$'}
+      - {node: 'py::{module}'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {node: 'py.variable::{mod}.{head}'}
+      - {edge: flask_holds}
+      - *made_by_flask
+    - - {node: 'py::{module}'}
+      - {try: [{edge: py_defined_in}]}
+      - {id_matches: '^py::(?<mod>.+)$'}
+      - {node: 'py::{module}'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|{rule}$'}
+      - {node: 'py.binding::{mod}:{head}'}
+      - {edge: py_binds}
+      - {id_matches: '^py(?:\.variable)?::(?<target>.+)$'}
+      - {node: 'py.variable::{target}{rest}'}
+      - {edge: flask_holds}
+      - *made_by_flask
+    - - {node: 'py::{module}'}
+      - {incoming_edge: py_defined_in}
+      - {id_matches: '^py::(?<scope>.+)$'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {node: 'flask.app::{scope}.{head}'}
+      - *made_by_flask
+    - - {node: 'py::{module}'}
+      - {incoming_edge: py_defined_in}
+      - {id_matches: '^py::(?<scope>.+)$'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {node: 'py::{scope}'}
+      - {edge: flask_assigns_blueprint}
+      - {id_matches: '^flask\.local_holder::{head}\|(?<bname>.+)$'}
+      - {node: 'flask.blueprint::{bname}'}
+      - *made_by_flask
+    - - {node: 'py::{module}'}
+      - {incoming_edge: py_defined_in}
+      - {id_matches: '^py::(?<scope>.+)$'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {node: 'py::{scope}'}
+      - {edge: py_defined_in}
+      - {id_matches: '^py::(?<mod>.+)$'}
+      - {node: 'py::{scope}'}
+      - {edge: py_names_parameter_type}
+      - {edge_attribute: parameter}
+      - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?<crest>(?:\.[A-Za-z_]\w*)*)$'}
+      - {node: 'py.binding::{mod}:{chead}'}
+      - {edge: py_binds}
+      - {id_matches: '^py::(?<target>flask.*)$'}
+      - {node: 'py::{target}{crest}'}
+      - {id_matches: '^py::flask(?:\.(?:app|blueprints))?\.(?:Flask|Blueprint)$'}
+      - {node: 'py::{module}'}
+      - {incoming_edge: py_defined_in}
+      - {id_matches: '^py::(?<scope>.+)$'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::{parameter}\|{rule}$'}
+    - - {node: 'py::{module}'}
+      - {incoming_edge: py_defined_in}
+      - {id_matches: '^py::(?<scope>.+)$'}
+      - {try: [{edge: py_defined_in}]}
+      - {id_matches: '^py::(?<mod>.+)$'}
+      - {node: 'py::{module}'}
+      - {incoming_edge: py_defined_in}
+      - {id_matches: '^py::(?<scope>.+)$'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {not: [{node: 'py::{scope}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+      - {node: 'py.variable::{mod}.{head}'}
+      - {edge: flask_holds}
+      - *made_by_flask
+    - - {node: 'py::{module}'}
+      - {incoming_edge: py_defined_in}
+      - {id_matches: '^py::(?<scope>.+)$'}
+      - {try: [{edge: py_defined_in}]}
+      - {id_matches: '^py::(?<mod>.+)$'}
+      - {node: 'py::{module}'}
+      - {incoming_edge: py_defined_in}
+      - {id_matches: '^py::(?<scope>.+)$'}
+      - {edge: flask_names_url_rule}
+      - {id_matches: '^flask\.url_rule_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.url_rule_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|{rule}$'}
+      - {not: [{node: 'py::{scope}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+      - {node: 'py.binding::{mod}:{head}'}
+      - {edge: py_binds}
+      - {id_matches: '^py(?:\.variable)?::(?<target>.+)$'}
+      - {node: 'py.variable::{target}{rest}'}
+      - {edge: flask_holds}
+      - *made_by_flask
+  emits: [{withhold: this_node}]
+  confidence: declared
+
+# A call whose rule the code computes.
+- rule: url_rule_computed_ref
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_url_rule'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?![rR]?["''\s]).*'}}
+  emits:
+  - {edge: {kind: flask_names_url_rule, from: enclosing_declaration, to: {template: '{owner}|()', types: [flask.url_rule_ref]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: url_rule_computed
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::(?<object>.+)$'}
+    - *user_back
+    - {edge: flask_names_url_rule}
+    - {place: edge}
+    - {id_matches: '^flask\.url_rule_ref::{object}\|\(\)$'}
+  id: {template: '{user}|{object}.add_url_rule'}
+  emits: [{node: {type: flask.computed_route}}, {attribute: {name: resolution, template: runtime}}]
+  confidence: declared

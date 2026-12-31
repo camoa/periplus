@@ -219,7 +219,7 @@ def test_a_section_whose_stage_did_not_run_says_so_rather_than_reading_empty(
 ) -> None:
     """ "Matching never ran" and "no pins matched" are different facts, and both forms carry which.
 
-    An empty ``Matched packs`` section is what a run with three unmatched pins also produces. A
+    An empty ``Matched rutters`` section is what a run with three unmatched pins also produces. A
     reader who cannot tell the two apart concludes that the pins matched nothing, when in fact no
     settings file declared any.
     """
@@ -229,7 +229,7 @@ def test_a_section_whose_stage_did_not_run_says_so_rather_than_reading_empty(
     config.mkdir()
     report = _resolve(tmp_path / "nowhere", config)
 
-    rows = _section(render_text(report), "Matched packs")
+    rows = _section(render_text(report), "Matched rutters")
     assert len(rows) == 1
     assert rows[0].strip().startswith("skipped - "), rows
 

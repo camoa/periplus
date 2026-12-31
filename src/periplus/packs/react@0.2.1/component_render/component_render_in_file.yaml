@@ -1,0 +1,82 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A capitalised JSX tag that names a function the same file declares, <Row/>, found by scope as
+# typescript's call/call_in_file.yaml finds a called name.
+
+node_types:
+# One tag inside one function: <module>:<the functions around it, joined by :>|<name>.
+- name: react.tag_name
+  description: "Internal: a capitalised JSX tag a function writes; a map rule joins it to the function of that name the file declares nearest around the tag"
+  id_namespace: react.tag_name
+  internal: true
+
+rules:
+- rule: tag_name
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?<![\w.)\]])<(?<callee>[A-Z]\w*)(?=[\s/>])'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{callee}'}
+  line: {capture: callee}
+  emits: [{node: {type: react.tag_name}}]
+  confidence: declared
+- rule: render_in_holder
+  reads: map
+  match:
+    node_type: react.tag_name
+    where: [{id_matches: '^react\.tag_name::(?<holder>(?<scope>(?<module>[^|:]+)(?::[^|:]+)*?))\|(?<callee>.+)$'}]
+    follow: [{node: 'typescript.callable::{holder}'}, {node: 'typescript.callable::{scope}:{callee}'}]
+    unless:
+    - [{node: 'typescript.local_name::{scope}|{callee}'}]
+    - [{node: 'typescript.local_name::{module}:|{callee}'}]
+  emits: [{edge: {kind: renders_component, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared
+- rule: render_one_out
+  reads: map
+  match:
+    node_type: react.tag_name
+    where: [{id_matches: '^react\.tag_name::(?<holder>(?<scope>(?<module>[^|:]+)(?::[^|:]+)*?):(?<n0>[^|:]+))\|(?<callee>.+)$'}]
+    follow: [{node: 'typescript.callable::{holder}'}, {node: 'typescript.callable::{scope}:{callee}'}]
+    unless:
+    - [{node: 'typescript.callable::{scope}:{n0}:{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}|{callee}'}]
+    - [{node: 'typescript.local_name::{module}:|{callee}'}]
+  emits: [{edge: {kind: renders_component, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared
+- rule: render_two_out
+  reads: map
+  match:
+    node_type: react.tag_name
+    where: [{id_matches: '^react\.tag_name::(?<holder>(?<scope>(?<module>[^|:]+)(?::[^|:]+)*?):(?<n0>[^|:]+):(?<n1>[^|:]+))\|(?<callee>.+)$'}]
+    follow: [{node: 'typescript.callable::{holder}'}, {node: 'typescript.callable::{scope}:{callee}'}]
+    unless:
+    - [{node: 'typescript.callable::{scope}:{n0}:{n1}:{callee}'}]
+    - [{node: 'typescript.callable::{scope}:{n0}:{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}:{n1}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}|{callee}'}]
+    - [{node: 'typescript.local_name::{module}:|{callee}'}]
+  emits: [{edge: {kind: renders_component, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared
+- rule: render_three_out
+  reads: map
+  match:
+    node_type: react.tag_name
+    where: [{id_matches: '^react\.tag_name::(?<holder>(?<scope>(?<module>[^|:]+)(?::[^|:]+)*?):(?<n0>[^|:]+):(?<n1>[^|:]+):(?<n2>[^|:]+))\|(?<callee>.+)$'}]
+    follow: [{node: 'typescript.callable::{holder}'}, {node: 'typescript.callable::{scope}:{callee}'}]
+    unless:
+    - [{node: 'typescript.callable::{scope}:{n0}:{n1}:{n2}:{callee}'}]
+    - [{node: 'typescript.callable::{scope}:{n0}:{n1}:{callee}'}]
+    - [{node: 'typescript.callable::{scope}:{n0}:{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}:{n1}:{n2}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}:{n1}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}|{callee}'}]
+    - [{node: 'typescript.local_name::{module}:|{callee}'}]
+  emits: [{edge: {kind: renders_component, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared

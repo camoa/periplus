@@ -12,6 +12,9 @@ SOURCE = """<?php
 namespace Drupal\\mymod\\Controller;
 
 class SiblingController {
+  protected \\Drupal\\Core\\Entity\\EntityTypeManagerInterface $entityTypeManager;
+  protected \\Symfony\\Component\\DependencyInjection\\ContainerInterface $container;
+
   public function page($type, $service) {
     $a = $this->entityTypeManager->getStorage('node');
     $b = $this->entityTypeManager->getStorage($type);
@@ -28,7 +31,7 @@ def _plant(root: Path) -> None:
     controller.mkdir(parents=True)
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n"
     )
     (root / MODULE / "mymod.info.yml").write_text("name: My module\ntype: module\n")
     (root / MODULE / "mymod.module").write_text("<?php\n")

@@ -799,7 +799,8 @@ rules:
   - edge:
       kind: uses
       from: this_node
-      to: {from: {capture: name}, types: [links.widget, links.gadget], on_miss: unresolved}
+      to: {from: {capture: name}, types: [links.widget, links.gadget],
+        on_miss: unresolved, on_miss_type: links.gadget}
   confidence: declared
 """
 
@@ -826,18 +827,18 @@ def test_an_end_listing_two_types_lands_on_the_type_the_name_is_mapped_under(
     assert reached == {
         ("links.gadget::knob", 3),
         ("links.widget::dial", 4),
-        ("links.widget::ghost", 5),
+        ("links.gadget::ghost", 5),
     }
     assert found["links.gadget::knob"]["state"] == "mapped"
     assert found["links.widget::dial"]["state"] == "mapped"
     assert "links.widget::knob" not in found
 
 
-def test_an_unknown_name_on_an_end_listing_two_types_is_unresolved_in_the_first_listing_both(
+def test_an_unknown_name_on_an_end_listing_two_types_is_unresolved_in_the_on_miss_type(
     links: dict[str, Any],
 ) -> None:
-    ghost = nodes(links)["links.widget::ghost"]
-    assert ghost["state"] == "unresolved" and ghost["type"] == "links.widget"
+    ghost = nodes(links)["links.gadget::ghost"]
+    assert ghost["state"] == "unresolved" and ghost["type"] == "links.gadget"
     assert ghost["unresolved_detail"]["searched_for"] == "ghost"
     assert ghost["unresolved_detail"]["types_tried"] == ["links.widget", "links.gadget"]
-    assert "links.gadget::ghost" not in nodes(links)
+    assert "links.widget::ghost" not in nodes(links)

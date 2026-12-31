@@ -1,7 +1,0 @@
-$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
-
-# The edge kind of ->hasPermission('literal') in a class. A permission held in a variable or read
-# from a call, such as $this->entityType->getAdminPermission(), is not read.
-
-edge_kinds:
-- {kind: checks_permission, cause: touch, from: [php.class, php.trait], to: drupal.permission, description: "The class calls hasPermission() with that permission, named in a string literal"}

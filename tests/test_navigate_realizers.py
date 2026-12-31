@@ -220,8 +220,8 @@ def test_a_printed_slice_reaches_the_overrides_within_two_hops(tmp_path: Path) -
 def test_a_printed_slice_says_realized_by(tmp_path: Path) -> None:
     lines = slicing.render_text(_piece(tmp_path, RUN)).splitlines()
 
-    assert "      realized by (implements_method) -> Base::send, Other::send" in lines
-    assert "      realized by (overrides) -> One::deliver, Two::deliver" in lines
+    assert "      realized by (implements_method) -> app.Base::send, app.Other::send" in lines
+    assert "      realized by (overrides) -> app.One::deliver, app.Two::deliver" in lines
 
 
 def test_a_written_slice_holds_the_forms(tmp_path: Path) -> None:

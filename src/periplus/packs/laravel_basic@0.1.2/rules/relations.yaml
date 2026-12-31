@@ -1,0 +1,247 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An Eloquent relationship, $this->belongsTo(Artist::class) and the other relation methods with a
+# related class first, read from the parse tree: an edge from the method that declares it to that
+# class, with the relation's name. The class is read as Name::class, self::class, static::class or
+# __CLASS__; a text name or a variable gives no edge and goes under skipped. morphTo names no class:
+# it ends at a node marked as decided at run time. The edge is made only when the class descends
+# from a class of laravel_models in pack.yaml, as Eloquent's Model, or is a trait such a class uses.
+
+node_types:
+- name: laravel.relation_call
+  description: "internal: a call on $this that may declare a relation, <class>::<method>::$this-><method called>, until its class is read as a model"
+  id_namespace: laravel.relation_call
+  internal: true
+- name: laravel.own_relation_call
+  description: "internal: a relation call on $this given __CLASS__, <class>::<method>::$this-><method called>"
+  id_namespace: laravel.own_relation_call
+  internal: true
+- name: laravel.morph_call
+  description: "internal: a morphTo() call on $this, <class>::<method>::$this->morphTo@<line>"
+  id_namespace: laravel.morph_call
+  internal: true
+- name: laravel.argument
+  description: "internal: what a call names in one argument, a text or the full name of a class, until the object the call is made on is read"
+  id_namespace: laravel.argument
+  internal: true
+- name: laravel.morph_target
+  description: "The model a $this->morphTo() relation reaches, which the row decides at run time, named by the class and its count there, such as App\\Models\\Comment::morphTo#1"
+  id_namespace: laravel.morph_target
+  place_in_id: {text: '@\d+$', written: '#{ordinal}'}
+- name: laravel.morph_alias
+  description: "A name a morph map gives a model class, as Relation::morphMap(['book' => Book::class]) writes it"
+  id_namespace: laravel.morph_alias
+
+edge_kinds:
+- kind: laravel_relation_call_names
+  cause: none
+  description: "internal step: the call names the related class"
+  from: laravel.relation_call
+  to: laravel.argument
+- kind: laravel_relates_to
+  cause: from
+  description: "the model's relation method relates the model to that class, as $this->hasMany(X::class) or another Eloquent relation names it, or to the run-time target of morphTo"
+  from: [php.function, php.method]
+  to: [php.class_like, laravel.morph_target]
+- kind: laravel_morph_alias_for
+  cause: none
+  description: "the morph alias stands for that model class in the morph columns, as the morph map pairs them"
+  from: laravel.morph_alias
+  to: php.class_like
+
+edge_attributes:
+- name: relation
+  on: [laravel_relates_to]
+  description: "the Eloquent relation method called, such as belongsTo or hasMany"
+
+rules:
+
+# Each 'book' => Book::class of Relation::morphMap([...]) or enforceMorphMap([...]), read as text:
+# the alias the morph columns store, with an edge to the model's class.
+- rule: morph_alias
+  reads: file
+  in: [source]
+  match: &morph_entry {file: '*', filetype: php_text, text: '[\[,\s](?<q>[''"])(?<alias>[\w.-]+)(?P=q)\s*=>\s*(?<class>\\?\w+(?:\\\w+)*)::class'}
+  values: &morph_guard
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: {from: {enclosing: file_import, capture: imported}, join: '|'}
+    at: {from: {enclosing: morph_map, capture: at}, join: '|'}
+    # Relation is Laravel's class, in full or imported.
+    in_map: {template: '{at}/{imports}', normalize: [{replace: '^(?:\\?Illuminate\\[\s\S]*|Relation/(?:[\s\S]*\|)?\\?Illuminate\\Database\\Eloquent\\Relations\\(?:Relation|\{(?:[^|}]*[\s,])?Relation\s*(?:,[^|}]*)?\})\s*(?:\|[\s\S]*)?)$', with: x}, {replace: '^(?!x$)[\s\S]*$', with: ''}]}
+    name: {template: '{in_map}|{alias}', normalize: [{replace: '^\|.*', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{name}'}
+  line: {capture: alias}
+  emits: [{node: {type: laravel.morph_alias}}]
+  confidence: declared
+
+- rule: morph_alias_model
+  reads: file
+  in: [source]
+  match: *morph_entry
+  values: *morph_guard
+  id: {template: '{name}'}
+  emits:
+  - edge:
+      kind: laravel_morph_alias_for
+      from: this_node
+      to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}, as_written], separator: '\', types: [php.class_like], on_miss: unresolved}
+  confidence: declared
+
+- rule: relation_call
+  reads: file
+  in: [source]
+  match: &relation
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$this'}
+    - name_matches: {child: name, pattern: 'hasOne|hasMany|belongsTo|belongsToMany|morphOne|morphMany|morphToMany|morphedByMany|hasOneThrough|hasManyThrough'}
+  id: &relation_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: laravel.relation_call}}]
+  confidence: declared
+- rule: relation_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>hasOne|hasMany|belongsTo|belongsToMany|morphOne|morphMany|morphToMany|morphedByMany|hasOneThrough|hasManyThrough)'
+    - name_matches: {child: object, pattern: '(?<on>\$this)'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: laravel_relation_call_names, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 0, qualified: true}, types: [laravel.argument]}}}]
+  confidence: declared
+- rule: relation_to_own_class_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$this'}
+    - name_matches: {child: name, pattern: 'hasOne|hasMany|belongsTo|belongsToMany|morphOne|morphMany|morphToMany|morphedByMany|hasOneThrough|hasManyThrough'}
+    - name_matches: {child: arguments, pattern: '\(\s*__CLASS__\s*[,)][\s\S]*'}
+  id:
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: laravel.own_relation_call}}]
+  confidence: declared
+- rule: morph_to_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$this'}
+    - name_matches: {child: name, pattern: 'morphTo'}
+  id:
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}@{line}"
+  emits: [{node: {type: laravel.morph_call}}]
+  confidence: declared
+- rule: relation_in_model
+  reads: map
+  match:
+    node_type: laravel.relation_call
+    where: [{id_matches: '^laravel\.relation_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<called>hasOne|hasMany|belongsTo|belongsToMany|morphOne|morphMany|morphToMany|morphedByMany|hasOneThrough|hasManyThrough))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: laravel_models, capture: base}
+    - node: 'laravel.relation_call::{call}'
+    - edge: laravel_relation_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: laravel_relates_to, from: matched_node, to: {template: '{name}', types: [php.class_like], on_miss: unresolved}, attributes: {relation: {template: '{called}'}}}}]
+  confidence: declared
+- rule: relation_in_model_trait
+  reads: map
+  match:
+    node_type: laravel.relation_call
+    where: [{id_matches: '^laravel\.relation_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<called>hasOne|hasMany|belongsTo|belongsToMany|morphOne|morphMany|morphToMany|morphedByMany|hasOneThrough|hasManyThrough))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - incoming_edge: mixes_in
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: laravel_models, capture: base}
+    - node: 'laravel.relation_call::{call}'
+    - edge: laravel_relation_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: laravel_relates_to, from: matched_node, to: {template: '{name}', types: [php.class_like], on_miss: unresolved}, attributes: {relation: {template: '{called}'}}}}]
+  confidence: declared
+- rule: relation_to_own_class_in_model
+  reads: map
+  match:
+    node_type: laravel.own_relation_call
+    where: [{id_matches: '^laravel\.own_relation_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<called>hasOne|hasMany|belongsTo|belongsToMany|morphOne|morphMany|morphToMany|morphedByMany|hasOneThrough|hasManyThrough))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: laravel_models, capture: base}
+    - node: 'laravel.own_relation_call::{call}'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: laravel_relates_to, from: matched_node, to: {template: '{class}', types: [php.class_like]}, attributes: {relation: {template: '{called}'}}}}]
+  confidence: declared
+- rule: relation_to_own_class_in_model_trait
+  reads: map
+  match:
+    node_type: laravel.own_relation_call
+    where: [{id_matches: '^laravel\.own_relation_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<called>hasOne|hasMany|belongsTo|belongsToMany|morphOne|morphMany|morphToMany|morphedByMany|hasOneThrough|hasManyThrough))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - incoming_edge: mixes_in
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: laravel_models, capture: base}
+    - node: 'laravel.own_relation_call::{call}'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: laravel_relates_to, from: matched_node, to: {template: '{class}', types: [php.class_like]}, attributes: {relation: {template: '{called}'}}}}]
+  confidence: declared
+- rule: morph_to_in_model
+  reads: map
+  match:
+    node_type: laravel.morph_call
+    where: [{id_matches: '^laravel\.morph_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<called>morphTo)@(?<line>\d+))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: laravel_models, capture: base}
+    - node: 'laravel.morph_call::{call}'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: laravel_relates_to, from: matched_node, to: {template: '{class}::morphTo@{line}', types: [laravel.morph_target], on_miss: unknown_boundary}, attributes: {relation: {template: '{called}'}}}}]
+  confidence: declared
+- rule: morph_to_in_model_trait
+  reads: map
+  match:
+    node_type: laravel.morph_call
+    where: [{id_matches: '^laravel\.morph_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<called>morphTo)@(?<line>\d+))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - incoming_edge: mixes_in
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: laravel_models, capture: base}
+    - node: 'laravel.morph_call::{call}'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: laravel_relates_to, from: matched_node, to: {template: '{class}::morphTo@{line}', types: [laravel.morph_target], on_miss: unknown_boundary}, attributes: {relation: {template: '{called}'}}}}]
+  confidence: declared

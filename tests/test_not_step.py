@@ -278,7 +278,7 @@ def test_an_undeclared_kind_inside_not_is_refused(tmp_path: Path) -> None:
     step = "not: [{edge: nowhere}]"
     report, _ = _map(tmp_path, CLIMB.replace("STEP", step), LINE + "ask Leaf go\n")
     assert any(
-        "the rule lookup follows the edge kind nowhere, which neither own nor a pack it depends "
+        "the rule lookup follows the edge kind nowhere, which neither own nor a rutter it depends "
         "on declares" in m
         for m in _refused(report)
     ), report

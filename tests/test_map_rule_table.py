@@ -152,8 +152,8 @@ def test_a_table_no_visible_pack_declares_is_refused(tmp_path: Path) -> None:
     report, document = _map(tmp_path, follow)
     assert _refused(
         report,
-        "the follow step in_table names the table colours, which no tables key of the pack or a "
-        "pack it depends on declares",
+        "the follow step in_table names the table colours, which no tables key of the rutter or a "
+        "rutter it depends on declares",
     ), report.problems
     assert document == {}
 
@@ -286,7 +286,7 @@ def test_a_row_naming_an_undeclared_type_is_refused(tmp_path: Path) -> None:
     report, document = _typed(tmp_path, manifest=manifest)
     assert (
         "own/rules/own.yaml: the rule joined takes the type of its to end from the table sorts, "
-        "whose row blue: own.paste names a type neither own nor a pack it depends on declares"
+        "whose row blue: own.paste names a type neither own nor a rutter it depends on declares"
     ) in _messages(report), report.problems
     assert document == {}
 
@@ -500,4 +500,28 @@ def test_a_type_placeholder_on_a_file_rule_is_refused_at_load(tmp_path: Path) ->
         "own/rules/own.yaml: the rule fe names its to end a {k}, and the edge touches allows "
         "own.dye, own.ink, own.paint there"
     ) in messages, report.problems
+    assert document == {}
+
+
+def test_a_table_typed_end_written_as_a_whole_id_is_checked_against_the_kind(
+    tmp_path: Path,
+) -> None:
+    """A whole-id template beside a table type is read when its namespace is one of the kind's
+    types, and refused at load when it is not. Read, the end claims the type the row names
+    alone: the blue row names own.ink beside an own.paint id, and the map refuses that edge."""
+    whole = (
+        "{edge: {kind: touches, from: this_node, to: {template: 'own.paint::{n}', "
+        "types: ['{sort}']}}}"
+    )
+    report, _ = _typed(tmp_path / "ok", emits=whole)
+    assert report.not_executed == (), report
+    assert [p.message.split(" ends at")[0] for p in report.problems] == [
+        "the edge touches from own.use::blue.sky to own.paint::sky"
+    ], report.problems
+    report, document = _typed(tmp_path / "bad", emits=whole.replace("own.paint::", "own.use::"))
+    assert _refused(
+        report,
+        "the template at the to end of touches names the id namespace own.use, which no type "
+        "the end allows has",
+    ), report.problems
     assert document == {}

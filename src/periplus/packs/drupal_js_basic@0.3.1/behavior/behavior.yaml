@@ -1,0 +1,268 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+node_types:
+# Below js_basic's js.function, so js_basic's call edges, and the map rules that read them, may
+# start at a behavior.
+- name: drupal.js_behavior
+  description: "A Drupal behavior: an object or function assigned to Drupal.behaviors.name in a script, named <script path>:<name>: two scripts that assign one name are two behaviors"
+  parent: js.function
+  id_namespace: drupal.js_behavior
+- name: drupal.js_behavior_name
+  description: "internal: a behavior's name, as a script assigns it or calls its attach()"
+  id_namespace: drupal.js_behavior_name
+  internal: true
+- name: css.file
+  description: "A stylesheet named by its path from the project folder: a .css file in a module or theme, or a file a library lists under css:"
+  id_namespace: css.file
+
+edge_kinds:
+- kind: attaches_behavior
+  cause: from
+  description: "the behavior runs that other behavior by calling Drupal.behaviors.other.attach(), in its own code or in a class it holds"
+  from: [drupal.js_behavior, drupal.js_class]
+  to: drupal.js_behavior
+- kind: library_includes_script
+  cause: from
+  description: "the library lists that script under js: in its libraries file"
+  from: drupal.library
+  to: js.file
+- kind: library_includes_stylesheet
+  cause: from
+  description: "the library lists that stylesheet under css:, in any group"
+  from: drupal.library
+  to: css.file
+- kind: script_declares_behavior
+  cause: none
+  description: "the script assigns that behavior to Drupal.behaviors"
+  from: js.file
+  to: drupal.js_behavior
+# drupal_basic's links_to_path cannot start at a script: drupal_basic does not depend on js_basic.
+- kind: script_links_to_path
+  cause: touch
+  description: "the script requests or opens that path, or builds its URL with Drupal.url(), written whole (url/script_url.yaml)"
+  from: js.file
+  to: drupal.url_path
+
+- {kind: assigns_behavior_name, cause: none, description: "internal step: the script assigns a behavior to that name", from: js.file, to: drupal.js_behavior_name}
+- {kind: attaches_behavior_named, cause: none, description: "internal step: the behavior calls attach() of the behavior of that name", from: [drupal.js_behavior, drupal.js_class], to: drupal.js_behavior_name}
+- {kind: calls_behavior_named, cause: none, description: "internal step: the code calls attach() of the behavior of that name", from: [js.function, js.file], to: drupal.js_behavior_name}
+
+rules:
+# Drupal.behaviors.name = {...}: the behavior name. An arrow function or a function expression on
+# the right is read by the rules below; any other value, such as a variable, makes nothing.
+# encloses_for: a call, a global's call or a member call js_basic reads inside the behavior, in
+# attach, detach or any other function of it, starts at the behavior, and js_basic makes no member
+# function there (pack.yaml, excluded_objects). The name test keeps the three node rules from
+# firing on another assignment, where they would mint no id and hide js_basic's member function.
+- rule: behavior_from_assignment
+  reads: file
+  in: [js_source]
+  match: {declaration: assignment_expression, name_child: left, body_child: object, filetype: javascript, where: [{has_child: object}, &behavior_name {name_matches: 'Drupal\.behaviors\.[A-Za-z_$][\w$]*'}], encloses_for: [js_basic]}
+  id: &behavior_id {from: [namespace, declared_name], template: '{namespace}:{declared_name}', normalize: [{replace: ':Drupal\.behaviors\.', with: ':'}]}
+  emits: [{node: {type: drupal.js_behavior}}]
+  confidence: declared
+- rule: behavior_from_assignment_in_file
+  reads: file
+  in: [js_source]
+  match: {declaration: assignment_expression, name_child: left, body_child: object, filetype: javascript, where: [{has_child: object}, *behavior_name]}
+  id: *behavior_id
+  emits: [{edge: {kind: script_declares_behavior, from: enclosing_file, to: this_node}}]
+  confidence: declared
+# Drupal.behaviors.name = (context) => {...}: the behavior name, as for an object.
+# body_child is object, not the function: a function body would end the enclosing-behavior walk
+# at every attach: function () {} or attach: () => {} pair, losing the edges inside it.
+- rule: behavior_from_arrow
+  reads: file
+  in: [js_source]
+  match: {declaration: assignment_expression, name_child: left, body_child: object, filetype: javascript, where: [{has_child: arrow_function}, *behavior_name], encloses_for: [js_basic]}
+  id: *behavior_id
+  emits: [{node: {type: drupal.js_behavior}}]
+  confidence: declared
+- rule: behavior_from_arrow_in_file
+  reads: file
+  in: [js_source]
+  match: {declaration: assignment_expression, name_child: left, body_child: object, filetype: javascript, where: [{has_child: arrow_function}, *behavior_name]}
+  id: *behavior_id
+  emits: [{edge: {kind: script_declares_behavior, from: enclosing_file, to: this_node}}]
+  confidence: declared
+# Drupal.behaviors.name = function (context) {...}: the behavior name, as for an object.
+- rule: behavior_from_function
+  reads: file
+  in: [js_source]
+  match: {declaration: assignment_expression, name_child: left, body_child: object, filetype: javascript, where: [{has_child: function_expression}, *behavior_name], encloses_for: [js_basic]}
+  id: *behavior_id
+  emits: [{node: {type: drupal.js_behavior}}]
+  confidence: declared
+- rule: behavior_from_function_in_file
+  reads: file
+  in: [js_source]
+  match: {declaration: assignment_expression, name_child: left, body_child: object, filetype: javascript, where: [{has_child: function_expression}, *behavior_name]}
+  id: *behavior_id
+  emits: [{edge: {kind: script_declares_behavior, from: enclosing_file, to: this_node}}]
+  confidence: declared
+# The name each behavior is assigned to, and each name whose attach() a script calls.
+- rule: behavior_name
+  reads: file
+  in: [js_source]
+  match: {declaration: assignment_expression, name_child: left, filetype: javascript, where: [*behavior_name]}
+  id: &name_id {from: declared_name, pattern: '^Drupal\.behaviors\.(?<behavior>[A-Za-z_$][\w$]*)$', template: '{behavior}'}
+  emits: [{node: {type: drupal.js_behavior_name}}]
+  confidence: declared
+- rule: behavior_name_called
+  reads: file
+  in: [js_source]
+  match: {declaration: call_expression, name_child: function, filetype: javascript}
+  id: {from: declared_name, pattern: '^Drupal\.behaviors\.(?<behavior>[A-Za-z_$][\w$]*)\.attach$', template: '{behavior}'}
+  emits: [{node: {type: drupal.js_behavior_name}}]
+  confidence: declared
+- rule: script_assigns_name
+  reads: file
+  in: [js_source]
+  match: {declaration: assignment_expression, name_child: left, filetype: javascript, where: [*behavior_name]}
+  id: *name_id
+  emits: [{edge: {kind: assigns_behavior_name, from: enclosing_file, to: this_node}}]
+  confidence: declared
+# Drupal.behaviors.other.attach(...) inside a behavior object: that behavior runs the other one.
+- rule: behavior_attach_name
+  reads: file
+  in: [js_source]
+  match: {declaration: call_expression, name_child: function, filetype: javascript}
+  id: {from: declared_name, pattern: '^Drupal\.behaviors\.(?<behavior>[A-Za-z_$][\w$]*)\.attach$', template: '{behavior}'}
+  emits: [{edge: {kind: attaches_behavior_named, from: enclosing_class, to: this_node}}]
+  confidence: declared
+# The same call, from a behavior, a function or a script, as js_basic's js_calls edge to the other
+# behavior, at the call's line. js_basic leaves the call's shared mark to this pack
+# (excluded_objects).
+- rule: behavior_attach_call_name
+  reads: file
+  in: [js_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: javascript
+    where: [{name_matches: 'Drupal\.behaviors\.(?<js_behavior>[A-Za-z_$][\w$]*)\.attach'}]
+  emits: [{edge: {kind: calls_behavior_named, from: enclosing_declaration, to: {template: '{js_behavior}', type: drupal.js_behavior_name}}}]
+  confidence: declared
+# The behavior a name means: the one the calling script assigns, else the one behavior of that name
+# in the map. When several scripts assign it, which one the page keeps is decided by the order it
+# loads them, so the end is unresolved under the name. Inferred, as js_basic's member calls are.
+- rule: behavior_attach_js_call
+  reads: map
+  match:
+    node_type: drupal.js_behavior_name
+    where: [&name {id_matches: '^drupal\.js_behavior_name::(?<name>(?<target>.+))$'}]
+    follow:
+    - {incoming_edge: calls_behavior_named}
+    - &place {place: edge}
+    - &caller {id_matches: '^(?<caller>[^:]+::(?<script>[^:]*).*)$'}
+    - &own {try: [{node: 'drupal.js_behavior::{script}:{name}'}, {id_matches: '^drupal\.js_behavior::(?<target>.+)$'}]}
+    - &only {try: [{not: [{node: 'drupal.js_behavior::{target}'}]}, {node: 'drupal.js_behavior_name::{name}'}, {incoming_edge: assigns_behavior_name}, {id_matches: '^js\.file::(?<one>.+)$'}, {not: [{node: 'drupal.js_behavior_name::{name}'}, {incoming_edge: assigns_behavior_name}, {id_matches: '^js\.file::(?!{one}$)'}]}, {node: 'drupal.js_behavior::{one}:{name}'}, {id_matches: '^drupal\.js_behavior::(?<target>.+)$'}]}
+    - &back {node: '{caller}'}
+  emits: [{edge: {kind: js_calls, from: matched_node, to: {template: '{target}', types: [drupal.js_behavior], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: behavior_attach_call
+  reads: map
+  match:
+    node_type: drupal.js_behavior_name
+    where: [*name]
+    follow: [{incoming_edge: attaches_behavior_named}, *place, *caller, *own, *only, *back]
+  emits: [{edge: {kind: attaches_behavior, from: matched_node, to: {template: '{target}', types: [drupal.js_behavior], on_miss: unresolved}}}]
+  confidence: inferred
+# A local script a library lists under js:. The key is the script's path from the libraries file's
+# folder, so that folder joined with the key is the script's path from the project folder. A key
+# that starts with one /, such as /core/misc/drupal.js, is joined to the Drupal root instead, by a
+# second edge in this rule, so a library with no such key leaves no skipped row. A file outside the
+# mapped folders gets a referenced node. A URL, //host/x, makes nothing.
+- rule: library_script
+  reads: file
+  in:
+  - module_root
+  - theme_root
+  match:
+    file: '*.libraries'
+    filetype: yml
+    each: '*'
+  id:
+    from:
+    - file_stem
+    - key
+    template: '{file_stem}/{key}'
+    normalize:
+    - replace: \.libraries/
+      with: /
+  emits:
+  - edge:
+      kind: library_includes_script
+      from: this_node
+      to:
+        from:
+        - each: js.*
+        template: '{libraries_dir}{key}'
+        where:
+        - not_matches: /*
+        - not_matches: http:*
+        - not_matches: https:*
+  - edge:
+      kind: library_includes_script
+      from: this_node
+      to:
+        from:
+        - each: js.*
+        template: '{drupal_root}{key}'
+        where:
+        - matches: /*
+        - not_matches: //*
+  confidence: declared
+# A local stylesheet a library lists under css:, in any group (base, layout, component, state,
+# theme). Read the same way as library_script; the id is the file's path from the project folder.
+- rule: library_stylesheet
+  reads: file
+  in:
+  - module_root
+  - theme_root
+  match:
+    file: '*.libraries'
+    filetype: yml
+    each: '*'
+  id:
+    from:
+    - file_stem
+    - key
+    template: '{file_stem}/{key}'
+    normalize:
+    - replace: \.libraries/
+      with: /
+  emits:
+  - edge:
+      kind: library_includes_stylesheet
+      from: this_node
+      to:
+        from:
+        - each: css.*.*
+        template: '{libraries_dir}{key}'
+        where:
+        - not_matches: /*
+        - not_matches: http:*
+        - not_matches: https:*
+  - edge:
+      kind: library_includes_stylesheet
+      from: this_node
+      to:
+        from:
+        - each: css.*.*
+        template: '{drupal_root}{key}'
+        where:
+        - matches: /*
+        - not_matches: //*
+  confidence: declared
+# Each .css file in a module or theme, named by its path from the project folder: the id a
+# library's css: entry builds, so a listed file that exists is a mapped node.
+- rule: stylesheet_file
+  reads: file
+  in:
+  - module_root
+  - theme_root
+  match: {file: '*', filetype: css_text}
+  id: {template: '{stylesheet}'}
+  emits: [{node: {type: css.file}}]
+  confidence: declared

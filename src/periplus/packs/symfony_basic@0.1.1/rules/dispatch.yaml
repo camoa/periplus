@@ -1,0 +1,127 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An event a class method dispatches through the event dispatcher, read as text:
+# $this->eventDispatcher->dispatch(new X(...), X::NAME), $dispatcher->dispatch($event, 'name') or
+# $this->dispatcher->dispatch(new X(...)). The event is the second argument, a class constant X::NAME
+# read through the file's use statements or a quoted name, and with none the class the first
+# argument creates, as events.yaml names an event a listener takes. An edge runs from the method
+# around the call to that event, unresolved when no listener or subscriber in the map names it.
+# Declared, and only when the object is a parameter, a property, or an untyped property assigned one
+# parameter, whose declared type is a class of symfony_event_dispatchers in pack.yaml, so a message
+# bus's dispatch() is not read, nor one on an object of a type the code does not state. A
+# framework constant is not turned into its text here, so KernelEvents::REQUEST stays as written; a
+# first argument held in a variable with no second argument, or a name built at run time, gives
+# nothing.
+
+node_types:
+- name: symfony.dispatch_call
+  description: "internal: a dispatch() call, <class>::<method>::<object>->dispatch, until its object is read"
+  id_namespace: symfony.dispatch_call
+  internal: true
+
+edge_kinds:
+- kind: symfony_dispatch_call_names
+  cause: none
+  description: "internal step: the call names the event"
+  from: symfony.dispatch_call
+  to: symfony.argument
+- kind: symfony_dispatches
+  cause: from
+  description: "the method dispatches that event through the event dispatcher, which runs the event's listeners"
+  from: php.method
+  to: symfony.event
+
+rules:
+
+- rule: dispatch_call
+  reads: file
+  in: [source]
+  match: &dispatch {file: '**', filetype: php_text, text: '(?<recv>\$(?:this\s*->\s*)?\w+)\s*->\s*dispatch\s*\(\s*(?:new\s+(?<evcls>\\?[A-Za-z_][\w\\]*)\s*(?:\((?:[^()]|\([^()]*\))*\))?|\$\w+)\s*(?:,\s*(?<key>\\?[A-Za-z_][\w\\]*::[A-Za-z_]\w*|''[^''\\]+''|"[^"\\]+"))?\s*\)'}
+  values: &dispatch_values
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    owner: {from: {enclosing: sf_class, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    fn: {from: {enclosing: sf_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    on: {from: {capture: recv}, normalize: [{replace: '\s+', with: ''}]}
+    ev: {template: '{key}§{evcls}', normalize: [{replace: '^§', with: ''}, {replace: '§[\s\S]*$', with: ''}, {replace: '^[''"]|[''"]$', with: ''}]}
+  id: &dispatch_id {template: '{ns}\{owner}::{fn}::{on}->dispatch', normalize: [{replace: '^\\', with: ''}]}
+  emits: [{node: {type: symfony.dispatch_call}}]
+  confidence: declared
+- rule: dispatch_call_names
+  reads: file
+  in: [source]
+  match: *dispatch
+  values: *dispatch_values
+  id: *dispatch_id
+  emits:
+  - edge: {kind: symfony_dispatch_call_names, from: this_node, to: {template: '{ev}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], separator: '::', types: [symfony.argument]}}
+  confidence: declared
+- rule: dispatch_on_parameter
+  reads: map
+  match:
+    node_type: symfony.dispatch_call
+    where: [{id_matches: '^symfony\.dispatch_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:dispatch))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_event_dispatchers, capture: type}
+    - node: 'symfony.dispatch_call::{call}'
+    - edge: symfony_dispatch_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: symfony_dispatches, from: matched_node, to: {template: '{name}', types: [symfony.event], on_miss: unresolved}}}]
+  confidence: declared
+- rule: dispatch_on_property
+  reads: map
+  match:
+    node_type: symfony.dispatch_call
+    where: [{id_matches: '^symfony\.dispatch_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:dispatch))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_event_dispatchers, capture: type}
+    - node: 'symfony.dispatch_call::{call}'
+    - edge: symfony_dispatch_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_dispatches, from: matched_node, to: {template: '{name}', types: [symfony.event], on_miss: unresolved}}}]
+  confidence: declared
+- rule: dispatch_on_assigned_property
+  reads: map
+  match:
+    node_type: symfony.dispatch_call
+    where: [{id_matches: '^symfony\.dispatch_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:dispatch))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_event_dispatchers, capture: type}
+    - node: 'symfony.dispatch_call::{call}'
+    - edge: symfony_dispatch_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: symfony_dispatches, from: matched_node, to: {template: '{name}', types: [symfony.event], on_miss: unresolved}}}]
+  confidence: declared

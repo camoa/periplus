@@ -1,0 +1,123 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The edge of each drupal.cache_tag_site, from the method or
+# function that owns it, at the tag's line; a site that waits for a check of
+# cache_tag_invalidate.yaml needs its mark cache_tag_receiver_known. A site from cache_tag_use.yaml gives uses_cache_tag, one
+# from cache_tag_invalidate.yaml gives invalidates_cache_tag. By the tag as written:
+#
+# - a quoted tag, 'node_list', ends at the drupal.cache_tag of that name, and so does a local
+#   variable whose one value is such a text or a constant (constant/local_text.yaml);
+# - a quoted start then a concatenation or an interpolation, 'node:' . $id or "node:$id", ends at
+#   the drupal.cache_tag_prefix of the start, node:;
+# - a variable, a property or an array element, $tags, ends at the drupal.runtime_cache_tag
+#   <owner>|<expression>, an unknown boundary.
+#
+# - a constant of the class itself, self::TAG or static::TAG, ends at the drupal.cache_tag of the
+#   text the class, or the nearest parent, interface or trait that declares it, writes for it.
+#
+# A tag or prefix with no node of its own, as one only an invalidation or an aliased mergeTags()
+# writes, ends unresolved. Anything else, as a call or a
+# constant of another class, Shop::TAG, gives no edge.
+
+rules:
+- &literal
+  rule: code_uses_cache_tag
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\w*\|(?<owner>[^|]+)\|[^|]*\|(?:[''"](?<tag>[^''"\s$\\{}]+)[''"]|\$(?<given>\w+))$'}]
+    follow: &tag_owner
+    - {try: [{id_matches: '^[^|]+\|php\.\w+::(?<in>[^|]+)\|'}, {node: 'drupal.local_written::{in}::${given}'}, {edge: written_text}, {id_matches: '^drupal\.(?:local|constant)_text::(?<tag>.+)$'}]}
+    - {not: [{id_matches: '^drupal\.cache_tag_site::.*\|\${given}$'}]}
+    - &owner {node: '{owner}'}
+    unless: &unchecked [[{id_matches: '^drupal\.cache_tag_site::\w+_(?:static|typed|alias|backend|views)\|'}, {not: [{edge: cache_tag_receiver_known}]}]]
+  emits: [{edge: {kind: uses_cache_tag, from: matched_node, to: {template: '{tag}', types: [drupal.cache_tag], on_miss: unresolved}}}]
+  confidence: declared
+# The tag's node, where a variable with one value names it.
+- rule: cache_tag_of_local
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\w*\|(?<owner>[^|]+)\|[^|]*\|\$(?<given>\w+)$'}]
+    follow: *tag_owner
+    unless: *unchecked
+  id: {template: '{tag}'}
+  emits: [{node: {type: drupal.cache_tag}}]
+  confidence: declared
+- <<: *literal
+  rule: code_uses_cache_tag_prefix
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '(?s)^drupal\.cache_tag_site::use\w*\|(?<owner>[^|]+)\|[^|]*\|[''"](?<prefix>[^''"\s$\\{}]+)(?:[''"] ?\..+|\{?\$.*")$'}]
+    follow: [*owner]
+    unless: *unchecked
+  emits: [{edge: {kind: uses_cache_tag, from: matched_node, to: {template: '{prefix}', types: [drupal.cache_tag_prefix], on_miss: unresolved}}}]
+- <<: *literal
+  rule: code_uses_runtime_cache_tag
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\w*\|(?<owner>php\.\w+::(?<holder>[^|]+))\|[^|]*\|(?<expr>\$\w+(?:\??->\w+|\[[^\]]*\])*)$'}]
+    follow: [*owner]
+    unless: &unchecked_or_local
+    - [{id_matches: '^drupal\.cache_tag_site::\w+_(?:static|typed|alias|backend|views)\|'}, {not: [{edge: cache_tag_receiver_known}]}]
+    - [{node: 'drupal.local_written::{holder}::{expr}'}]
+  emits: [{edge: {kind: uses_cache_tag, from: matched_node, to: {template: '{holder}|{expr}', types: [drupal.runtime_cache_tag], on_miss: unknown_boundary}}}]
+
+- <<: *literal
+  rule: code_invalidates_cache_tag
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::clear\w*\|(?<owner>[^|]+)\|[^|]*\|(?:[''"](?<tag>[^''"\s$\\{}]+)[''"]|\$(?<given>\w+))$'}]
+    follow: *tag_owner
+    unless: *unchecked
+  emits: [{edge: {kind: invalidates_cache_tag, from: matched_node, to: {template: '{tag}', types: [drupal.cache_tag], on_miss: unresolved}}}]
+- <<: *literal
+  rule: code_invalidates_cache_tag_prefix
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '(?s)^drupal\.cache_tag_site::clear\w*\|(?<owner>[^|]+)\|[^|]*\|[''"](?<prefix>[^''"\s$\\{}]+)(?:[''"] ?\..+|\{?\$.*")$'}]
+    follow: [*owner]
+    unless: *unchecked
+  emits: [{edge: {kind: invalidates_cache_tag, from: matched_node, to: {template: '{prefix}', types: [drupal.cache_tag_prefix], on_miss: unresolved}}}]
+- <<: *literal
+  rule: code_invalidates_runtime_cache_tag
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::clear\w*\|(?<owner>php\.\w+::(?<holder>[^|]+))\|[^|]*\|(?<expr>\$\w+(?:\??->\w+|\[[^\]]*\])*)$'}]
+    follow: [*owner]
+    unless: *unchecked_or_local
+  emits: [{edge: {kind: invalidates_cache_tag, from: matched_node, to: {template: '{holder}|{expr}', types: [drupal.runtime_cache_tag], on_miss: unknown_boundary}}}]
+
+# self::TAG and static::TAG, at the site's line; the tag's node where code adds it.
+- <<: *literal
+  rule: code_uses_cache_tag_of_own_constant
+  match: &use_constant
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^(?<site>drupal\.cache_tag_site::use\w*\|(?<owner>php\.method::(?<class>[^:|]+)::[^|]+)\|[^|]*\|(?:self|static)::(?<constant>\w+))$'}]
+    follow: &own_constant
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits, implements]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - {not: [{node: 'php.private_constant::{declarer}::{constant}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]}
+    - {node: 'drupal.class_constant::{declarer}::{constant}'}
+    - {edge: has_constant_text}
+    - {id_matches: '^drupal\.constant_text::(?<tag>.+)$'}
+    - {node: '{site}'}
+    - *owner
+    unless: *unchecked
+- rule: cache_tag_of_own_constant
+  reads: map
+  match: *use_constant
+  id: {template: '{tag}'}
+  emits: [{node: {type: drupal.cache_tag}}]
+  confidence: declared
+- <<: *literal
+  rule: code_invalidates_cache_tag_of_own_constant
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^(?<site>drupal\.cache_tag_site::clear\w*\|(?<owner>php\.method::(?<class>[^:|]+)::[^|]+)\|[^|]*\|(?:self|static)::(?<constant>\w+))$'}]
+    follow: *own_constant
+    unless: *unchecked
+  emits: [{edge: {kind: invalidates_cache_tag, from: matched_node, to: {template: '{tag}', types: [drupal.cache_tag], on_miss: unresolved}}}]

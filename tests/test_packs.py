@@ -1,4 +1,4 @@
-"""The pack search path: which roots are searched, what is under them, and what a pin matches.
+"""The rutter search path: which roots are searched, what is under them, and what a pin matches.
 
 Every test runs against a real temporary tree or against the real bundled root, because the two
 functions that reach the filesystem are filesystem functions by nature — a root's `exists`, an
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import importlib.resources
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -509,7 +510,7 @@ def test_all_bundled_packs_loaded_together_claim_no_ending_for_two_file_types() 
 def test_all_bundled_packs_loaded_together_pass_the_checks_map_runs_before_reading() -> None:
     """A project that pins every bundled pack and gives every value they declare is refused for
     nothing: no edge kind, node type, value or folder of one pack clashes with another's."""
-    from periplus.engine.check import blind_withholds, checked
+    from periplus.engine.check import blind_withholds, checked, dead_globs
     from periplus.engine.packload import declared_values
     from periplus.manifest import resolve_pack_order
     from periplus.packs import PackRoot
@@ -524,4 +525,12 @@ def test_all_bundled_packs_loaded_together_pass_the_checks_map_runs_before_readi
     values = {name: "x" for pack in packs for name in declared_values(pack)}
     rule_set, problems = checked(packs, values, dict.fromkeys(values, "settings.yml"))
     assert rule_set is not None
-    assert [p.message for p in [*problems, *blind_withholds(rule_set)]] == []
+    assert [p.message for p in [*problems, *blind_withholds(rule_set), *dead_globs(rule_set)]] == []
+
+
+def test_no_bundled_rutter_lists_a_known_false_result() -> None:
+    """A result known to be false is fixed or its rule removed, never written down and kept."""
+    shipped = Path(str(importlib.resources.files("periplus") / PACKS_DIRECTORY))
+    note = re.compile(r"^#.*\b(false results?:|known false)", re.IGNORECASE | re.MULTILINE)
+    noted = [str(path) for path in sorted(shipped.rglob("*.yaml")) if note.search(path.read_text())]
+    assert noted == []

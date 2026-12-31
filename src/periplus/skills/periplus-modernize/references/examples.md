@@ -195,7 +195,7 @@ main by type: php.function 1, php.method 1
 
 php.function::shop_cron  php.function  mapped  web/modules/custom/shop/shop.module:6  [deprecated]  [old code]
       | function shop_cron() {
-php.method::Drupal\\shop\\Controller\\ItemController::roles  php.method  mapped  web/modules/custom/shop/src/Controller/ItemController.php:16  [deprecated]
+php.method::Drupal\shop\Controller\ItemController::roles  php.method  mapped  web/modules/custom/shop/src/Controller/ItemController.php:16  [deprecated]
       | public function roles() {
 ```
 
@@ -207,7 +207,7 @@ main by type: php.function 1, php.method 1
 
 php.function::shop_cron  php.function  mapped  web/modules/custom/shop/shop.module:6  [deprecated]  [old code]
       | function shop_cron() {
-php.method::Drupal\\shop\\Controller\\ItemController::load  php.method  mapped  web/modules/custom/shop/src/Controller/ItemController.php:11  [old code]
+php.method::Drupal\shop\Controller\ItemController::load  php.method  mapped  web/modules/custom/shop/src/Controller/ItemController.php:11  [old code]
       | protected function load() {
 ```
 
@@ -215,13 +215,14 @@ php.method::Drupal\\shop\\Controller\\ItemController::load  php.method  mapped  
 
 ```text
 periplus affected shop_old.pattern::user_roles call
-set off by:   3 hops, 5 things; 0 hubs stopped
+set off by:   3 hops, 5 things
+how to read a row: B with KIND, indented under A, says A KIND B; KIND (rev) says B KIND A; :N is line N of the file of the row above
 user_roles call  shop_old.pattern  mapped  start  web/modules/custom/shop/shop.module:7
   shop_cron  php.function  mapped  uses_deprecated (rev)  :7  [deprecated]  [old code]
     cron  drupal.hook  mapped  implements_hook  :6
   ItemController::roles  php.method  mapped  uses_deprecated (rev)  web/modules/custom/shop/src/Controller/ItemController.php:17  [deprecated]
     shop.roles  drupal.route  mapped  handled_by (rev)  web/modules/custom/shop/shop.routing.yml:10
-      shop/roles  drupal.url_path  referenced  route_serves_path  :8
+      /shop/roles  drupal.url_path  referenced  route_serves_path  :8
 ```
 
 `periplus show 'shop_old.pattern::user_roles call'`, first lines:
@@ -373,7 +374,8 @@ go.method::example.com/app.Store.Save  go.method  mapped  store.go:7  [deprecate
 
 ```text
 periplus affected app_old.pattern::ioutil call
-set off by:   3 hops, 4 things; 0 hubs stopped
+set off by:   3 hops, 4 things
+how to read a row: B with KIND, indented under A, says A KIND B; KIND (rev) says B KIND A; :N is line N of the file of the row above
 ioutil call  app_old.pattern  referenced  start  no location
   readConfig  go.function  mapped  uses_deprecated (rev)  main.go:9  [deprecated]
     start  go.function  mapped  go_calls (rev)  :14
@@ -385,7 +387,7 @@ ioutil call  app_old.pattern  referenced  start  no location
 
 ```text
 periplus path go.function::example.com/app.main app_old.pattern::ioutil call
-1 shortest chain
+1 shortest chain by which the first depends on the last: each thing calls, uses or reads the next, or (<--) is changed by it
   chain 1:
     go.function::example.com/app.main --go_calls--> go.function::example.com/app.start  main.go:18
       | start()
@@ -410,7 +412,7 @@ Names a rule may use:
   ...
   span        typescript  function_body  captures name  from typescript
   ...
-  node type   react.component  parent typescript.callable  from react
+  node type   react.component  parent typescript.function  from react
   ...
   node type   typescript.callable  from typescript
   node type   typescript.function  parent typescript.callable  from typescript
@@ -523,10 +525,11 @@ typescript.callable::src/main:measure  typescript.function  mapped  src/main.tsx
 
 ```text
 periplus affected web_old.pattern::findDOMNode call
-set off by:   3 hops, 4 things; 0 hubs stopped
+set off by:   3 hops, 4 things
+how to read a row: B with KIND, indented under A, says A KIND B; KIND (rev) says B KIND A; :N is line N of the file of the row above
 findDOMNode call  web_old.pattern  referenced  start  no location
-  Panel:Panel  react.component  mapped  uses_deprecated (rev)  src/components/Panel.tsx:6  [deprecated]
-    Page:Page  react.component  mapped  renders_component (rev)  src/components/Page.tsx:4
+  src/components/Panel:Panel  react.component  mapped  uses_deprecated (rev)  src/components/Panel.tsx:6  [deprecated]
+    src/components/Page:Page  react.component  mapped  renders_component (rev)  src/components/Page.tsx:4
       start  typescript.function  mapped  renders_component (rev)  src/main.tsx:5
   measure  typescript.function  mapped  uses_deprecated (rev)  :9  [deprecated]
 ```

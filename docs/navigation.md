@@ -61,7 +61,7 @@ you want several answers about the same items at once.
 | `periplus join MAP MAP...` | What do any of these map files hold? |
 | `periplus common MAP MAP...` | What do all of these map files hold, as what two features share? |
 | `periplus minus MAP MAP...` | What does the first map file hold that no other does? |
-| `periplus diff OLD NEW` | Which things and edges were added, removed and changed from one map to another? |
+| `periplus diff OLD NEW` | Which things and edges were added, removed and changed from one map to another, and which only moved? |
 | `periplus export --format F` | Print the map as GraphML, DOT or Mermaid. |
 | `periplus single` | Print the map as one map file, a cover read with its sheets. |
 
@@ -96,8 +96,8 @@ map file that a rule's file pattern matches, such as one for `*.json`, counts as
 `fresh` exits 34.
 
 **JSON.** Every command takes `--format text|json` to pick the report (default `text`), except
-`export`. The JSON report has sorted keys and is described by the shipped
-`navigation.schema.json`, which `periplus spec` also emits. `export` prints the graph itself and
+`export` and `single`. The JSON report has sorted keys and is described by the shipped
+`navigation.schema.json`, which `periplus spec` also emits. `single` prints the map itself, and `export` the graph; `export`
 takes `--report text|json` for the warnings and problems it writes to standard error.
 
 **Ids and short names.** An `ID` argument is a node id or a short name. A short name is the id's
@@ -111,14 +111,20 @@ such as `access content`, prints whole and is named whole.
 - One that fits several nodes, all but one of them of a part type, names that one, with the
   same warning. `slice` does so only for `--from`, and searches such a word.
 - Any other that fits several nodes exits 31 and lists up to 20 of them, each with its type and
-  location. In JSON the problem's `detail` holds `id` (the text given), `total` (how many nodes
-  fit) and `candidates`, up to 20 objects with `id`, `type` and `location` (`null` when the node
-  has none).
+  location. Run the command again with the id of the one you mean. The likeliest comes first: a
+  node of exactly that name, then main things, parts, things not mapped or with no location, and
+  supporting code; in each group a class or a file before what it holds. In JSON the problem's
+  `detail` holds `id` (the text given), `total` (how many nodes fit), `find` (the command that
+  lists them all) and `candidates`, up to 20 objects with `id`, `type` and `location` (`null`
+  when the node has none).
 - One that fits none exits 31 with `hint: run periplus find TEXT`. `slice` searches such an
   argument as words instead, unless it came with `--from`.
 
-Most rows print a thing by its short name: the shortest tail of its id that names this node
-alone, else the full id. Any name a row prints can be pasted into the next command. The thing
+Most rows print a thing by a label: the shortest tail of its id that keeps the thing's own name
+whole and names this node alone, else the full id. A label starts after a `::` or a backslash, or
+after the name of the module or file that holds the thing: `helper` for `shop.tools.helper`. So a
+dotted name such as the service `config.factory` prints whole, never as `factory`. A function
+with no name prints with what holds it and its count there: `run::closure#1`. Any name a row prints can be pasted into the next command. The thing
 rows of `find` and the rows of `show` and `path` print full ids; `--full` makes the walks and
 `reach` print them too. Every JSON report carries full ids and full paths.
 
@@ -141,7 +147,7 @@ line, and nothing else:
   the touching things;
 - `pieces`: a blank line between two pieces;
 - `depth --entrances`: the entrances;
-- `diff`: the things added, removed and changed;
+- `diff`: the things added, removed and changed, and with `--moves` those that moved;
 - `only`, `hubs`, `members`, `in`, `at`, `undescribed`, `stale`, `order`, `join`, `common` and
   `minus`: the things of the result.
 
@@ -203,7 +209,7 @@ places with different values prints each value once, in the order of its places:
 `[key: #process, #pre_render]`; the map and `show --format json` hold which value is at which
 place. The JSON rows carry the edge's attributes as the map holds them, an empty object when it
 has none: `attributes` in `show`, `find`, the raw walks, `path` steps and `slice`, `via_attributes` in the walks
-by cause. `diff` names `attributes` among the fields of an edge that changed.
+by cause. `diff` names `attributes` among the fields of an edge that changed, then each changed attribute with its old and new value.
 
 **Supporting code.** A node in supporting code, one whose first file matches a pattern the map
 lists under `supporting_paths`, such as a test, ends its row with `[supporting code]`. The JSON
@@ -211,7 +217,8 @@ rows carry `supporting`.
 
 **Locations, source lines and descriptions.** A row of `find`, `neighbors`, `affected` or `path`,
 and an edge row of `show`, carries a location as `file:line`: where the edge is written, else the
-node's first location. A walk by cause prints `:line` when the row above is in the same file.
+node's first location. A walk by cause, `only`, `members`, `pieces` and `order` print `:line` when
+the row above is in the same file, and a line before the rows says so.
 Under a row of `find`, `path`, `show`, or `neighbors` or `affected` with `--raw`, marked `|`,
 comes the source line at that place, stripped and cut to 160 characters. It is left out when the
 file or the line cannot be read, as when the map is older than the tree, or when the file is not a
@@ -233,14 +240,22 @@ output is closed early, as by `| head`, stops quietly and exits 141. The command
 `depth`, `neighbors`, `affected`, `reach`, `only`, `hubs` and `slice` walk the map by cause. Each edge
 kind of a map made by Periplus 0.9 or later has a cause, which `periplus legend` prints:
 
-- `from`: the from end sets off the to end, as a function calls another.
-- `to`: the to end sets off the from end, as a hook runs the function that implements it.
+- `from`: the from end sets off or uses the to end, as a function calls another or reads a setting:
+  a change to the to end reaches the from end.
+- `to`: the to end sets off the from end, as a hook runs the function that implements it, or takes
+  what it holds from it, as a setting a function writes: a change to the from end reaches the to
+  end.
+- `both`: as `to`, and a change to the to end reaches the from end too, as an interface method and
+  the method that implements it, or a setting and the function that writes it.
 - `none`: structure, as a module contains a function. It is never followed.
 - `touch`: the from end only points at the to end without running it, as a link names a route.
   It is not followed either; `--touch` shows it.
 
 The walk off, what the items set off, follows a `from` kind forward and a `to` kind backward. The
-walk by, what sets the items off, does the opposite. A kind the map lists under no cause is
+walk by, what sets the items off, does the opposite. It also follows a `both` kind backward from the
+starts and from their own forms, so `affected` on an interface method lists its implementations and
+their callers. From an implementation it goes up to the interface method and its callers, not down
+to the other implementations; that row ends `[its users reach the one above through it]`. A kind the map lists under no cause is
 undeclared: the walk off follows it forward, the walk by backward, by its raw direction, and a last
 line names it: `undeclared kinds, walked by raw direction: K`.
 
@@ -269,15 +284,16 @@ Counts the node types, each with its parent type, and the edge kinds.
 
 ```
 periplus legend [--kind K]... [--type T]... [--all] [--map PATH] [--format text|json]
+periplus legend --missing [RUTTER] [--map PATH] [--format text|json]
 ```
 
 Says what the map holds and what it means. It lists the edge kinds, most edges first, each as
-`kind  count  from types -> to types` with the pack's description under it, then the node
+`kind  count  from types -> to types` with the rutter's description under it, then the node
 types, most nodes first, each as `type  count  parent: P` with its description. An end names its
 two most frequent types and counts the rest, `+N`. A kind the map lists under a cause ends its
-line with `cause: from`, `cause: to`, `cause: none` or `cause: touch`: which end sets off the
+line with `cause: from`, `cause: to`, `cause: both`, `cause: none` or `cause: touch`: which end sets off the
 other, neither, or the from end only points at the to end. A
-kind or type whose pack gives no description prints its line alone. Read it before a question, to learn which kind answers it: a kind that
+kind or type whose rutter gives no description prints its line alone. Read it before a question, to learn which kind answers it: a kind that
 is listed is a fact the map holds.
 
 The text aims at 3 KB. Over that, it leaves out the kinds and types with the fewest edges or
@@ -285,9 +301,17 @@ nodes, and ends with `N left out, ...`. `--all` prints every one. `--kind K` or 
 prints only that kind or type, in full: a kind with every type at each end and its count, a type
 with the kinds of the edges leaving it (`out:`) and reaching it (`in:`). A name the map holds no
 edge or node of is a warning. `--format json` prints `edge_kinds` (each with `kind`, `count`,
-`from`, `to`, `description` and `cause`, null for an undeclared kind), `node_types` (each with `type`, `count`, `parent`,
+`from`, `to`, `description` and `cause`, null for an undeclared kind, and `both`, true on a kind whose cause is
+`both`, which prints `cause` as `to`), `node_types` (each with `type`, `count`, `parent`,
 `description`, `out` and `in`), `left_out`, `warnings` and `problems`. The descriptions come from
 the map's `legend`, which `periplus map` writes from the packs.
+
+A thing no rule looks for is not in the map, and nothing in the map says so. `--missing` prints what
+each rutter of the map says it does not read, from the header of its `pack.yaml`: the parts that
+start `Not mapped yet` or `Missing results`, or the whole header when it has neither. With a name,
+as `--missing go_basic`, it prints that rutter's alone. Read it before you take a missing link for
+no link. A rutter that is no longer installed is a warning. In JSON: `rutters` (each with `rutter`,
+`lines` and `whole`), `warnings` and `problems`.
 
 ## Cheap counts
 
@@ -303,8 +327,8 @@ Says, in a few lines, how far the walk by cause goes from the `ID`s each way, so
 reached, the share of them within 2, 3 and 5 hops, and the hubs it stopped at, up to three named:
 
 ```
-sets off:    10 hops, 128 things; 8% within 2, 21% within 3, 57% within 5; 0 hubs stopped
-set off by:   2 hops, 2 things; 0 hubs stopped
+sets off:    10 hops, 128 things; 8% within 2, 21% within 3, 57% within 5
+set off by:   2 hops, 2 things
 ```
 
 A share is left out when the walk ends at or before its hop. With several `ID`s the two lines walk
@@ -314,8 +338,8 @@ at, so you can see which start drives the long walk:
 
 ```
 each start alone:
-  x::a  sets off 9 hops, 120 things, 0 hubs stopped; set off by 1 hop, 1 thing, 0 hubs stopped
-  x::b  sets off 2 hops, 5 things, 1 hub stopped; set off by 2 hops, 2 things, 0 hubs stopped
+  x::a  sets off 9 hops, 120 things; set off by 1 hop, 1 thing
+  x::b  sets off 2 hops, 5 things, 1 hub stopped; set off by 2 hops, 2 things
 ```
 
 With one `ID` there is no block. A `touching:` line follows when edges
@@ -338,8 +362,8 @@ pieces, three named and the rest counted:
 
 ```
 2 of 5 ids are entrances
-  x::e1  sets off 2 hops, 2 things, 0 hubs stopped; set off by 0 hops, 0 things, 0 hubs stopped
-  x::e2  sets off 2 hops, 2 things, 0 hubs stopped; set off by 0 hops, 0 things, 0 hubs stopped
+  x::e1  sets off 2 hops, 2 things; set off by 0 hops, 0 things
+  x::e2  sets off 2 hops, 2 things; set off by 0 hops, 0 things
 1 separate piece, nothing either way: x::s
 ```
 
@@ -414,8 +438,11 @@ periplus find [TEXT ...] [--any] [--type T]... [--path P]... [--mark TEXT]... [-
 Lists the things that hold the words of `TEXT`, then the edges that hold them. Several words
 need no quotes: `periplus find two words` and `periplus find 'two words'` print the same.
 `TEXT` is split at spaces. Each word must match a thing, in its id, a string
-attribute value or its description; `--any` keeps a thing that matches any one word. Matching ignores case, and a word matches inside
-a longer one. A string item of a list attribute counts; numbers, booleans and nested objects do
+attribute value or its description; `--any` keeps a thing that matches any one word. Matching
+ignores case, and a word matches inside a longer one. A name of several words matches in each
+spelling: `quota_manager`, `quota-manager`, `quota.manager` and `QuotaManager` find the same
+things, as each is split at its marks and capitals and the words are compared in order. Nothing
+looser matches, so `quotamanager` does not find `quota_manager`. A string item of a list attribute counts; numbers, booleans and nested objects do
 not.
 
 **Order.** Main things come first, then parts, then things not mapped or with no location, then
@@ -423,8 +450,9 @@ things in supporting code. A main thing is what `undescribed` counts as one: map
 in supporting code and not of a part type; see [undescribed](#undescribed). Inside each group the
 words are taken from the rarest, the one that matches the fewest things, to the commonest. A thing
 whose id or attribute holds the word comes before one whose description alone holds it; then the
-closer match comes first: the whole id, the name, a name that starts with the word, a name that
-holds it, the id, an attribute, the description. Ties go by id.
+closer match comes first: the whole id, the name or its last part, a name that starts with the
+word, a name that holds it, the id, an attribute, the description. Of equal matches a class or a
+file comes before what it holds, and then the ids decide.
 
 **Counts first.** The first line counts the things by group and the edges that hold the words,
 not every edge the things have, and the next lines count the main things, the other things and
@@ -432,6 +460,7 @@ the edges by type or kind:
 
 ```
 periplus find: 9 things (4 main, 3 parts, 1 in supporting code, 1 not mapped or with no location), 0 matching edges
+what the counts say: main is a thing to read by itself; a part is a small thing inside another, as a parameter; not mapped is a name the code uses that no rule found declared here, or a place whose name is made at run time; supporting code is under the paths the rutters list as such, as tests
 main by type: t.method 3, t.class 1
 not main by type: t.call 2, t.class 1, t.function 1, t.param 1
 ```
@@ -439,7 +468,9 @@ not main by type: t.call 2, t.class 1, t.function 1, t.param 1
 Each row is the id, the type, the state and the first location, then the source line and the
 description. The state is `mapped`, `boundary`, `unknown_boundary`, `unresolved` or `referenced`;
 the map schema defines each, and every command prints it the same way. A row matched by its
-description ends with `[description]`. A row matched by an attribute ends with `[attribute NAME]`,
+description ends with `[description]`. An unresolved `php.method::Outside\Base::m` says that the
+code calls `m` on a class whose written parent chain leaves the project at `Outside\Base`; the map
+does not know which class declares it. A row matched by an attribute ends with `[attribute NAME]`,
 the first matching name in sorted order, and prints `@ NAME: value` under the source line. A line
 `not main:` comes before the first row that is not a main thing.
 
@@ -456,7 +487,8 @@ not main, not listed: 5
 
 If the text still does not fit, the edges print as counts by kind, then the rows are cut, keeping
 at least one. A line after the counts then says how many show and gives the command that shows
-all: `showing 31 of 93 main things; all: periplus find login --limit 0`. `--parts` lists only the
+all: `showing 31 of 120 things (31 of 93 main and none of the other 27); all: periplus find login
+--limit 0`. `--parts` lists only the
 things that are not main, and `--type T` lists those types; neither folds its rows into counts.
 `--ids` prints every id whatever the budget, and the JSON lists every match.
 
@@ -615,19 +647,35 @@ kind forward, a `to` kind backward, and an undeclared kind forward. `--kind K` k
 kind `K`; a kind listed under `none` or `touch` given there is a warning.
 
 The text names the command and the starts, the first three and how many more, `+5 more`, then a
-line for the whole walk, `sets off: 10 hops, 128
-things; 0 hubs stopped`, then a tree. Each start prints first, then each thing under the thing it
+line for the walk, `sets off: 6 things within 1 hop; to the end 128 things within 10 hops`, then a
+tree. Each start prints first, then each thing under the thing it
 was reached from, indented two spaces a hop: its name, type and state, the kind of the edge that
 reached it, with `(rev)` when that edge was followed from its to end, its place, and its
-marks. The name is the short name. The place is `file:line`, or `:line` alone when the row just
+marks. One line before the rows, `how to read a row`, says what the kind, `(rev)` and `:line`
+mean; it names `(rev)` and `:line` only when a row holds them. An attribute with a blank value does
+not print. Under one thing, rows in supporting code print last. When two rows under one thing name one link at one line, as a call a rule joined to its
+target and the same call kept as the code writes it, only the first prints, and a line counts the
+rest, `+2 more name a link shown above again`; the totals, the JSON and `--full` hold them all. The
+name is the short name. The place is `file:line`, or `:line` alone when the row just
 above it, in print order whatever its indent, is in the same file. `--full` prints the full id and
 `file:line` on every row. No source line or description prints here; `periplus show ID` prints them. `--depth N` (1 or more, default 1) sets the hops shown, and
-`--depth all` shows every hop. Each hop not shown prints one count line instead, `hop 4: 37 things
-(php.method 20, php.class 17)`, so nothing is left out unsaid. When the text would pass the budget,
-20,000 characters by default, the farthest hops shown become count lines too, until it fits or
-only hop 1 is left. When anything is not shown as a row, the first line says so and gives the
+`--depth all` shows every hop. When the text would pass the budget, 20,000 characters by default,
+each of the farthest hops asked for prints one count line instead, `hop 4: 37 things (php.method 20,
+php.class 17)`, until the text fits or only hop 1 is left. A line `not shown:` counts what the
+defaults left out and names the flag that shows it: the things a row only points at, which
+`--touch` adds, and the things only a walk past a hub reaches, which `--through ID` or `--hub 0`
+adds. A walk that reached nothing says so in a line, `0 things: the map holds no link
+by which this sets off anything`. That is what the map holds, not proof about the code, so a second
+line, `one may be missing:`, counts what the map leaves open, when it does: the links that `neighbors`
+found to an `unresolved` or `unknown_boundary` end, and the places that write a start's short name
+where no rule could tell what it belongs to, as `page.get_tags` in a template, from [the inputs
+record](#fresh) beside the map. `affected` leaves out the links that leave a start, which say
+nothing about what uses it, and gives the line for a walk that reached things too. It names
+the command that lists each: a `show`, and a `periplus map` that builds the map again and keeps the
+report's rows of that name. When anything is not shown as a row, the first line says so and gives the
 command that shows all:
-`showing 40 of 128 (hops 1-3 of 10); all: periplus neighbors ID --depth all --limit 0`.
+`showing the 40 things within 3 hops, of 128 within 10 hops; all: periplus neighbors ID --depth
+all --limit 0`.
 
 `--touch` adds, under each start and each thing shown, what it points at by a `touch` kind, one hop
 out, each marked `[touch]` and never walked from. A count line counts the touching things of its
@@ -636,10 +684,13 @@ hop.
 `--format json` prints `command`, `direction` (`off`), `starts`, and `rows`: every thing within
 `--depth`, with no budget, each with `hop`, `id`, `type`, `state`, `via_kind`, `via_direction`
 (`forward` or `backward`), `from` (the thing it was reached from), `file`, `line`, `marks`,
-`supporting`, `hub` (its fan when the walk stopped there, else null) and `touch`. It adds `hops`
-(every hop of the whole walk with `things` and `by_type`), `total`, `last_hop`, `shown_hops`,
-`hubs` (`id`, `hop`, `fan`), `undeclared`, `again` (the command that shows all), `warnings` and
-`problems`.
+`supporting`, `hub` (its fan when the walk stopped there, else null) and `touch`. A row whose thing
+implements or declares the one above it, so that callers may reach it that way, also has
+`declares`, true. It adds `hops`
+(every hop of the whole walk with `things` and `by_type`), `total`, `zero` (null, or for a walk that
+reached nothing `unresolved`, `unknown_boundary` and `skipped`, the counts above), `last_hop`, `shown_hops`,
+`hubs` (`id`, `hop`, `fan`), `left_out` (`touch` and `past_hubs`, the counts of the line `not
+shown:`), `undeclared`, `again` (the command that shows all), `warnings` and `problems`.
 
 #### The raw walk
 
@@ -670,7 +721,13 @@ periplus affected ID --raw [--depth N|all] [--kind K]... [--limit N] [--map PATH
 ```
 
 The same report as `neighbors`, the other way: what sets the `ID`s off. It follows a `from` kind
-backward and a `to` kind forward, and an undeclared kind backward. Its line for the whole walk
+backward and a `to` kind forward, an undeclared kind backward, and a `both` kind both ways, as [the
+walk by cause](#the-walk-by-cause) says. A line `the name appears in N files the map did not read:`
+counts the project files that no rule read or an exclusion left out and that hold a start's name as
+a whole word, as the line that declares it writes it. It names the first three; the JSON
+`named_unread` lists all, and `named_unjoined` counts the places of the line `one may be missing:`. A name in a file is no link: open the file. The files are searched when
+you ask, those over 1 MB and those that are not text passed over, and only when
+[the inputs record](#fresh) is of this map. Its line for the whole walk
 starts `set off by:`, its JSON `direction` is `by`, and `--touch` adds what points at each thing
 shown. With `--raw` it follows the edges that arrive at `ID`; there a node brings the
 declarations it stands for, a row `realized by X by overrides`, so the callers of an abstract
@@ -745,17 +802,25 @@ this file`; both exit 0. A `FILE:LINE` without a line number of 1 or more exits 
 ### path
 
 ```
-periplus path FROM TO [--kind K] [--limit N] [--map PATH] [--format text|json]
+periplus path FROM TO [--kind K]... [--any-link] [--limit N] [--map PATH] [--format text|json]
 ```
 
-Prints every shortest chain of edges from `FROM` to `TO`, following each edge in its own
-direction. Each step names its edge's location, with the source line and the description of the
+Prints every shortest chain by which `FROM` sets off `TO`, by [the walk by
+cause](#the-walk-by-cause): each thing calls, uses or reads the next, or is changed by
+it. A step that follows an edge from its to end prints its arrow the other way,
+`a <--implements_hook-- b`. When there is no such
+chain, it prints the shortest chains of links of any kind, each edge followed in its own direction,
+and says in words what they are: `not a chain of calls: by contains, one thing does not set off the
+next`. `--any-link` prints those also when `FROM` does set off `TO`. A map with no cause list has
+only chains of links. Each step names its edge's location, with the source line and the description of the
 node it reaches under it. Each end of a step is followed by its marks,
 `a --calls--> b  [not installed]  file:line`. In JSON a step adds `location`, `source`,
-`description`, `from_marks` and `to_marks`. Without a chain it prints `no path` and a `hint:`
+`description`, `from_marks`, `to_marks` and `backward` (true for an edge followed from its to end),
+and the report adds `chain` (`sets_off` or `links`) and `joining_kinds`, the kinds of the listed
+links that set nothing off. Without a chain it prints `no path` and a `hint:`
 line naming the reverse `path` and a `show` of both ends, each id quoted for the shell when it
 holds a space or another shell character, with `--kind` added when it was given; an empty result
-exits 0, as `find` does. `--kind K` follows only edges of kind `K`; repeat it for several kinds.
+exits 0, as `find` does. `--kind K` follows only edges of kind `K`, in their own direction; repeat it for several kinds.
 
 ## Macros
 
@@ -827,8 +892,9 @@ node whose first file starts with `PREFIX`, and `--type T` keeps the members of 
 of type `T` and its subtypes. When the whole text matches nothing and its words do, the slice says
 so on its second line. Words that match nothing print `no matches`, and exit 0. When the start
 count leaves out nodes the words match, a line under the starts says how many and how to list
-them: `+N more nodes match the words: periplus find WORD --limit 0 for each of: user, login; start
-from any with periplus slice --from ID`.
+them: `+N more nodes match the words: periplus find user login --any --limit 0; start from any with
+periplus slice --from ID`. A name the map did not find, unresolved or known only at run time, is a
+start only when the words match nothing else.
 
 `--from ID...` starts from those ids alone, and searches no word: pick the starts with `find` and
 give them here, or `-` to read them from standard input; a repeated `--from` adds its ids. An id
@@ -849,7 +915,7 @@ aim. `periplus depth` says how far each walk goes before you ask for more. `--ki
 raw directions `slice` took before it walked by cause, exit 2 and name `off` and `by`.
 
 Under the starts and members, each walk prints one line, as `neighbors` and `affected` sum theirs
-up: `sets off:     12 hops, 88 things; 0 hubs stopped`. When the walk goes past the depth, the line
+up: `sets off:     12 hops, 88 things`. When the walk goes past the depth, the line
 adds what the slice holds and the command that prints the whole walk: `; this slice holds hops
 1-2: 13; all: periplus neighbors ID --depth all --limit 0`. A last line names the kinds the walks
 followed undeclared. A thing the walk stopped at prints `[hub: N links not walked]` on its line.
@@ -1020,23 +1086,76 @@ exits 30. `--out` naming one of the inputs exits 27. In JSON: `command`, `inputs
 ### diff
 
 ```
-periplus diff OLD NEW [--limit N] [--by-rule] [--ids [--change added|removed|changed]...] [--format text|json]
+periplus diff OLD NEW [--limit N] [--by-rule] [--moves] [--ids [--change added|removed|changed]...] [--format text|json]
 ```
 
 Says what changed from the map `OLD` to the map `NEW`, with the compare `join` uses: things and
-edges are matched by id and by kind, from and to. The text names the two maps, then the header
+edges are matched by id and by kind, from and to. A matched thing or edge whose only changed field
+is `locations` **moved**: its code moved to other lines. A move is not a change: `changed` always
+means a field other than `locations` changed, in every output of `diff`.
+
+The text names the two maps, then the header
 fields other than nodes, edges and counts whose values differ (`header: same` when none), then
-counts: things added, removed and changed, each by type, and edges added, removed and changed,
-each by kind. Each count line names the eight most frequent types or kinds and ends with `, and N
-more types` (or `kinds`); `--limit 0` names them all. Then each list: a thing with its type (a removed thing's type in `OLD`), an edge as
-`kind  from -> to`, and for a changed one the fields that differ, as `(locations, provenance)`.
+counts: things added, removed, changed and moved, the first three each by type, and edges the
+same, by kind. Each count line names the eight most frequent types or kinds and ends with `, and N
+more types` (or `kinds`); `--limit 0` names them all. Then each list: a thing with its type and its state (a removed thing's in `OLD`), an edge as
+`kind  from -> to` with the state of an end that is not mapped, and for a changed one, in place of
+the state, the fields that differ, as `(attributes, locations)`.
+Under a changed row, each changed field but `locations` gets a line with its old and new value,
+each printed as the map file writes it: an attribute by its name, as `methods: ["POST"] -> ["GET"]`,
+or `csrf: added "TRUE"`, or `path: removed "/q"`; any other field, such as `occurrences` or `type`,
+by its own name. What changed in its provenance alone, the rule that found it or the confidence, is
+no row: a line counts it, `changed in the rule or its confidence alone: 2 things`. `--by-rule` and
+the JSON hold it, `--by-rule` as `provenance pack/rule: OLD -> NEW`, each value that rule's rows
+without `pack` and `rule`.
 Each list shows `--limit` rows (default 50; `0` shows all). A cut list ends with `showing N of
 TOTAL`, and the report then ends with `--limit 0 prints every row`; the totals above it are never
-cut. `--ids` prints the ids of the things added, removed and changed, never cut; `--change`,
-repeated, keeps the changes named. `--change` without `--ids` exits 2. In JSON: `command`, `maps`
+cut. The moves are counted and not listed, and the report ends with `--moves lists the things and
+edges that only moved` when there were any; `--moves` lists them, after the changes, as `things
+moved` and `edges moved`. `--ids` prints the ids of the things added, removed and changed, never
+cut, and with `--moves` the moved ones too; `--change`,
+repeated, keeps the changes named, the moved things going with `changed`. `--change` without `--ids` exits 2. In JSON: `command`, `maps`
 (each with `path`, `things` and `edges`), `header`, `things` and `edges` (each with `added`,
-`removed` and `changed`, each a cut list whose items hold `id`, `type` and `fields`, or `kind`,
-`from`, `to` and `fields`), `things_by_type`, `edges_by_kind`, `warnings` and `problems`.
+`removed`, `changed`, `renumbered` and `moved`, each a cut list whose items hold `id`, `type`, `fields` and
+`details`, or `kind`, `from`, `to`, `fields` and `details`; a thing also holds
+`state`, and an edge `from_state` and `to_state`; one whose old id or ends differ holds them as
+`was`), `renamed` (each with `old`, `new`, `type`, how many `things` and `edges` went with it, and
+`files` when its file changed), `possibly_moved` (each with `how`, `old`, `new`, `type` and `files`),
+`things_by_type`, `edges_by_kind`,
+`warnings` and `problems`. Each entry of `details` holds `field`, `change` (`added`, `removed` or
+`changed`), `name` for an attribute or a `pack/rule`, and `old` and `new`, either left out when
+that map does not hold the value; it is empty for a record added, removed or moved. Without
+`--moves`, `renumbered` and `moved` hold no items, only their `total`, and `truncated` is true when
+there were any.
+
+The diff compares maps, not code: a body edited without a change the map records shows as a move,
+or not at all.
+
+A thing with no name of its own, as a closure, is named by what holds it and its number there,
+`run::closure#2`. Code that only moves keeps every id. A closure added before others in one
+function gives each after it another number, so `diff` pairs the numbered things of one holder by
+what the maps say of them, in document order, and names the one that is new, by the number it has
+in `NEW`, or gone, by the number it had in `OLD`. A pair whose number alone changed is
+**renumbered**: it is counted, as `4 renumbered`, and `--moves` lists it, as `ID  type  state  (was
+OLD ID)`. An edge whose end took another number is renumbered too, not changed. Where the maps say
+the same of several, the lines settle which is which. Two that changed places are renumbered.
+
+A thing gone and a new one in the same holder, of one type and with the same facts but for the last
+word of the id, are one thing **renamed**: `renamed: OLD -> NEW  type  (with 6 things and 19 edges
+named by it)`. What changed its id with it alone, such as its parameters and the calls of it, is
+in no list. Each thing renamed has its own line. Only a thing the project declares is renamed: a
+call that goes to another outside function shows as one end removed and one added.
+
+A rename beside another change of the same thing, and a thing moved to another holder or file,
+show as one removed and one added, with a line that says what they may be. `possibly moved: OLD ->
+NEW  type  (file A -> B)` is a thing gone and a new one that alone have that last word and that
+type. `possibly renamed:` is the only one of a holder and type that went and the only one that
+came. What such a thing holds goes with it unsaid. It is a guess for you to check, and both stay in
+the lists.
+
+An edge of a kind that passes no change on, as the one from a function to its call site, is not
+printed where the same list shows the thing it ties in: a line counts them, `and 2 edges between
+the things above and what holds them or they hold`. `--limit 0` and the JSON hold every edge.
 
 `--by-rule` lists the changes under the rule that made each record, for a rutter author who
 mapped once after several new rules. After the counts, `by rule: N rules`, then each rule as
@@ -1044,9 +1163,10 @@ mapped once after several new rules. After the counts, `by rule: N rules`, then 
 several rules made is listed under each. A record that other rules now make, and that is otherwise
 equal, is `reassigned` under the old rules and the new, and its row ends with
 `rules OLD -> NEW`; a provenance change that keeps the rules, such as a new confidence, stays
-`changed`. `--by-rule` with `--ids` exits 2. In JSON it adds `by_rule`: one entry per rule with
-`pack`, `rule`, and `things` and `edges`, each with `added`, `removed`, `changed` and
-`reassigned`, whose items also hold `provenance` with the `old` and `new` rows.
+`changed`. Each rule's counts end with its moves, which it lists, as `moved`, only with
+`--moves`. `--by-rule` with `--ids` exits 2. In JSON it adds `by_rule`: one entry per rule with
+`pack`, `rule`, and `things` and `edges`, each with `added`, `removed`, `changed`,
+`reassigned`, `renumbered` and `moved`, whose items also hold `provenance` with the `old` and `new` rows.
 
 Between two builds of one project, it is the change a pull request makes to the map. Save the
 earlier map with `periplus single --out FILE` first; never copy `.periplus/map.json` by hand. Between the
@@ -1228,7 +1348,10 @@ record beside the map: `.periplus/map.inputs.json` beside the default map, and `
 beside a map written with `--output NAME.json`. The record names each file a rule matches, with a
 digest of its bytes when a rule reads them. It also holds a digest of the effective settings and of
 each loaded rutter's files, the tool version, the map's own digest, and the settings file used, as
-a path from the project root. Commit it with the map. For a
+a path from the project root. Four more keys serve the walks, and `fresh` does not compare them: `skipped` counts the matches the
+run skipped in each file, `skipped_names` the names it skipped there, `not_read` lists the project
+files the map did not read, and `root` is the path from the record to the project root. `neighbors`
+and `affected` use them to say what may be missing from a reply. Commit the record with the map. For a
 map built with `periplus map --settings PATH`, give `fresh` the same `--settings PATH`; without it,
 `fresh` says which settings file the map was built with and what to run. `fresh` selects the files
 as `map` does, runs no rule, and compares. It names the files changed, added and removed, and says
@@ -1317,8 +1440,9 @@ $ periplus types
 periplus types
 
 Node types:
-  python.function  3  parent: none
-  python.module  3  parent: none
+  python.function  2  parent: python.name
+  python.module  3  parent: python.name
+  python.name  1  parent: none
   typer.app  1  parent: none
   typer.command  1  parent: none
 
@@ -1345,11 +1469,11 @@ python.function::shop.tools.helper  python.function  mapped  shop/tools.py:1
       | def helper():
 
 edges:
-  imports  cli -> tools  shop/cli.py:2  [source]
+  imports  shop.cli -> shop.tools  shop/cli.py:2  [source]
       | from shop.tools import helper
-  calls  cli -> helper  shop/cli.py:9  [source]
+  calls  shop.cli -> helper  shop/cli.py:9  [source]
       | helper()
-  contains  tools -> helper  shop/tools.py:1  [source]
+  contains  shop.tools -> helper  shop/tools.py:1  [source]
       | def helper():
 ```
 
@@ -1412,9 +1536,10 @@ edge is in the file of the row above:
 ```console
 $ periplus neighbors python.module::shop.cli --kind imports
 periplus neighbors python.module::shop.cli
-sets off:     1 hop, 2 things; 0 hubs stopped
-cli  python.module  mapped  start  shop/cli.py:1
-  tools  python.module  mapped  imports  :2
+sets off:     1 hop, 2 things
+how to read a row: B with KIND, indented under A, says A KIND B; :N is line N of the file of the row above
+shop.cli  python.module  mapped  start  shop/cli.py:1
+  shop.tools  python.module  mapped  imports  :2
   python.module::typer  python.module  referenced  imports  :1
 ```
 
@@ -1424,7 +1549,8 @@ The same walk with full ids and paths:
 ```console
 $ periplus neighbors python.module::shop.cli --kind imports --full
 periplus neighbors python.module::shop.cli
-sets off:     1 hop, 2 things; 0 hubs stopped
+sets off:     1 hop, 2 things
+how to read a row: B with KIND, indented under A, says A KIND B
 python.module::shop.cli  python.module  mapped  start  shop/cli.py:1
   python.module::shop.tools  python.module  mapped  imports  shop/cli.py:2
   python.module::typer  python.module  referenced  imports  shop/cli.py:1
@@ -1437,9 +1563,9 @@ The ids alone, for another command to read; the count goes to standard error:
 $ periplus neighbors python.module::shop.cli --ids
 python.module::shop.cli
 python.function::shop.tools.helper
-python.function::typer.Typer
 python.module::shop.tools
 python.module::typer
+python.name::typer.Typer
 5 ids
 ```
 
@@ -1450,9 +1576,10 @@ the helper, so the walk follows it backward, `(rev)`:
 ```console
 $ periplus affected helper
 periplus affected python.function::shop.tools.helper
-set off by:   1 hop, 1 thing; 0 hubs stopped
+set off by:   1 hop, 1 thing
+how to read a row: B with KIND, indented under A, says A KIND B; KIND (rev) says B KIND A
 helper  python.function  mapped  start  shop/tools.py:1
-  cli  python.module  mapped  calls (rev)  shop/cli.py:9
+  shop.cli  python.module  mapped  calls (rev)  shop/cli.py:9
 warning: resolved 'helper' to python.function::shop.tools.helper
 ```
 
@@ -1477,8 +1604,8 @@ Ask how far the walks from the module go before listing them:
 ```console
 $ periplus depth python.module::shop.cli
 periplus depth python.module::shop.cli
-sets off:     1 hop, 4 things; 0 hubs stopped
-set off by:   0 hops, 0 things; 0 hubs stopped
+sets off:     1 hop, 4 things
+set off by:   0 hops, 0 things
 ```
 
 What the module sets off that nothing else sets off. Nothing else in this project calls the
@@ -1488,12 +1615,13 @@ helper or imports the tools module, so all four are kept:
 ```console
 $ periplus only python.module::shop.cli
 periplus only python.module::shop.cli
-sets off:     1 hop, 4 things; 0 hubs stopped
+sets off:     1 hop, 4 things
 only through the starts: 4 of 4
+:N is line N of the file of the row above
   helper  python.function  mapped  hop 1  shop/tools.py:1
-  typer.Typer  python.function  unresolved  hop 1  no location
-  tools  python.module  mapped  hop 1  shop/tools.py:1
+  shop.tools  python.module  mapped  hop 1  :1
   python.module::typer  python.module  referenced  hop 1  no location
+  typer.Typer  python.name  unresolved  hop 1  no location
 ```
 
 All of the above for the module, in one reply: the `depth` report, the `only` line, then each walk
@@ -1505,21 +1633,23 @@ $ periplus reach python.module::shop.cli
 periplus reach python.module::shop.cli
 
 periplus depth python.module::shop.cli
-sets off:     1 hop, 4 things; 0 hubs stopped
-set off by:   0 hops, 0 things; 0 hubs stopped
+sets off:     1 hop, 4 things
+set off by:   0 hops, 0 things
 only through the starts: 4 of 4 things set off, tagged [only]; all: periplus only python.module::shop.cli
 
 periplus neighbors python.module::shop.cli
-sets off:     1 hop, 4 things; 0 hubs stopped
-cli  python.module  mapped  start  shop/cli.py:1
+sets off:     1 hop, 4 things
+how to read a row: B with KIND, indented under A, says A KIND B; :N is line N of the file of the row above
+shop.cli  python.module  mapped  start  shop/cli.py:1
   helper  python.function  mapped  calls  :9  [only]
-  typer.Typer  python.function  unresolved  calls  :4  [only]
-  tools  python.module  mapped  imports  :2  [only]
+  typer.Typer  python.name  unresolved  calls  :4  [only]
+  shop.tools  python.module  mapped  imports  :2  [only]
   python.module::typer  python.module  referenced  imports  :1  [only]
 
 periplus affected python.module::shop.cli
-set off by:   0 hops, 0 things; 0 hubs stopped
-cli  python.module  mapped  start  shop/cli.py:1
+set off by:   0 hops, 0 things
+0 things: the map holds no link by which anything sets this off
+shop.cli  python.module  mapped  start  shop/cli.py:1
 ```
 
 The walk from the module stops at no hub:
@@ -1538,7 +1668,7 @@ rutters do, `members` lists them by type:
 ```console
 $ periplus members python.module::shop.cli
 periplus members
-members of cli: 0
+members of shop.cli: 0
 ```
 
 Split three items into the groups edges join. The tools module contains the helper; nothing among
@@ -1549,9 +1679,10 @@ the three joins `greet`:
 $ periplus pieces helper greet python.module::shop.tools
 periplus pieces
 3 things in 2 pieces
+:N is line N of the file of the row above
 piece 1: 2 things
   helper  python.function  mapped  shop/tools.py:1
-  tools  python.module  mapped  :1
+  shop.tools  python.module  mapped  :1
 piece 2: 1 thing
   greet  python.function  mapped  shop/cli.py:8
 warning: resolved 'helper' to python.function::shop.tools.helper
@@ -1572,14 +1703,14 @@ not in the map:
   nope
 ```
 
-Find the chain from the module to the helper. Edges are followed in their own direction, so the
-reverse query finds none:
+Find the chain from the module to the helper. The helper sets nothing off, so the reverse query
+finds none:
 
 <!-- nav-run -->
 ```console
 $ periplus path python.module::shop.cli python.function::shop.tools.helper
 periplus path python.module::shop.cli python.function::shop.tools.helper
-1 shortest chain
+1 shortest chain by which the first depends on the last: each thing calls, uses or reads the next, or (<--) is changed by it
   chain 1:
     python.module::shop.cli --calls--> python.function::shop.tools.helper  shop/cli.py:9
       | helper()
@@ -1602,8 +1733,8 @@ the walk by stops at it:
 $ periplus slice helper
 periplus slice
 start helper  python.function  (given as 'helper')
-sets off:     0 hops, 0 things; 0 hubs stopped
-set off by:   1 hop, 1 thing; 0 hubs stopped
+sets off:     0 hops, 0 things
+set off by:   1 hop, 1 thing
 paths under: shop/
 
 piece 1 of 1: 2 things, starts: helper
@@ -1611,18 +1742,18 @@ piece 1 of 1: 2 things, starts: helper
 tools.py
   :1  helper  python.function
       | def helper():
-      calls <- cli
+      calls <- shop.cli
       +1 more link: contains <- 1; see periplus show helper --limit 0
 
 cli.py
-  :1  cli  python.module
+  :1  shop.cli  python.module
       | import typer
       calls -> helper
-      +4 more links: imports -> 2, calls -> 1, contains -> 1; see periplus show cli --limit 0
+      +4 more links: imports -> 2, calls -> 1, contains -> 1; see periplus show shop.cli --limit 0
 
 inventory: 2 nodes
   python.function 1: helper
-  python.module 1: cli
+  python.module 1: shop.cli
 warning: resolved 'helper' to python.function::shop.tools.helper
 ```
 
@@ -1646,35 +1777,39 @@ longer shows:
 ```console
 $ periplus slice python.module::shop.cli --limit 2
 periplus slice
-start cli  python.module  (given as 'python.module::shop.cli')
-sets off:     1 hop, 4 things; 0 hubs stopped
-set off by:   0 hops, 0 things; 0 hubs stopped
+start shop.cli  python.module  (given as 'python.module::shop.cli')
+sets off:     1 hop, 4 things
+set off by:   0 hops, 0 things
 paths under: shop/
 
-piece 1 of 1: 3 things, starts: cli
+piece 1 of 1: 3 things, starts: shop.cli
 
 cli.py
-  :1  cli  python.module
+  :1  shop.cli  python.module
       | import typer
-      calls -> helper (+1 outside the project: typer.Typer)
-      +3 more links: imports -> 2, contains -> 1; see periplus show cli --limit 0
+      calls -> helper
+      imports -> shop.tools
+      +3 more links: calls -> 1, contains -> 1, imports -> 1; see periplus show shop.cli --limit 0
 
 tools.py
   :1  helper  python.function
       | def helper():
-      calls <- cli
-      +1 more link: contains <- 1; see periplus show helper --limit 0
+      calls <- shop.cli
+  :1  shop.tools  python.module
+      | def helper():
+      contains -> helper
+      imports <- shop.cli
 
 inventory: 3 nodes
-  python.function 2: helper, typer.Typer
-  python.module 1: cli
+  python.function 1: helper
+  python.module 2: shop.cli, shop.tools
 showing 2 of 4 things past the starts
 left out by hop: 1: 2
-left out by kind: imports 2
-narrow with --kind K (kinds here: imports, calls), --direction off or --direction by
+left out by kind: calls 1, imports 1
+narrow with --kind K (kinds here: calls, imports), --direction off or --direction by
 in full, each part this slice holds:
-  sets off: periplus neighbors cli --depth 2 --limit 0
-  set off by: periplus affected cli --depth 2 --limit 0
+  sets off: periplus neighbors shop.cli --depth 2 --limit 0
+  set off by: periplus affected shop.cli --depth 2 --limit 0
 ```
 
 Start from plain words. Neither names a node, and the two together match nothing, so each word
@@ -1687,9 +1822,9 @@ $ periplus slice tool help --starts 1 --depth 1
 periplus slice
 no node matches 'tool help' as a whole; started from its words
 start helper  python.function  (words: 'tool' in id, 'help' in id)
-+1 more node matches the words: periplus find WORD --limit 0 for each of: tool, help; start from any with periplus slice --from ID
-sets off:     0 hops, 0 things; 0 hubs stopped
-set off by:   1 hop, 1 thing; 0 hubs stopped
++1 more node matches the words: periplus find tool help --any --limit 0; start from any with periplus slice --from ID
+sets off:     0 hops, 0 things
+set off by:   1 hop, 1 thing
 paths under: shop/
 
 piece 1 of 1: 2 things, starts: helper
@@ -1697,18 +1832,18 @@ piece 1 of 1: 2 things, starts: helper
 tools.py
   :1  helper  python.function
       | def helper():
-      calls <- cli
+      calls <- shop.cli
       +1 more link: contains <- 1; see periplus show helper --limit 0
 
 cli.py
-  :1  cli  python.module
+  :1  shop.cli  python.module
       | import typer
       calls -> helper
-      +4 more links: imports -> 2, calls -> 1, contains -> 1; see periplus show cli --limit 0
+      +4 more links: imports -> 2, calls -> 1, contains -> 1; see periplus show shop.cli --limit 0
 
 inventory: 2 nodes
   python.function 1: helper
-  python.module 1: cli
+  python.module 1: shop.cli
 ```
 
 List what the map holds in a file, line by line:
@@ -1718,7 +1853,7 @@ List what the map holds in a file, line by line:
 $ periplus in shop/cli.py
 periplus in
 shop/cli.py: 4 things
-  cli  python.module  mapped  :1
+  shop.cli  python.module  mapped  :1
   app  typer.app  mapped  :4
   hello  typer.command  mapped  :7
   greet  python.function  mapped  :8
@@ -1780,12 +1915,13 @@ module, and the app runs the command registered on it, so the command comes befo
 $ periplus order python.module::shop.cli python.module::shop.tools greet helper hello app
 periplus order
 6 things, 0 loops; each after what it calls or uses
+:N is line N of the file of the row above
   hello  typer.command  mapped  shop/cli.py:7
   app  typer.app  mapped  :4
   greet  python.function  mapped  :8
   helper  python.function  mapped  shop/tools.py:1
-  tools  python.module  mapped  :1
-  cli  python.module  mapped  shop/cli.py:1
+  shop.tools  python.module  mapped  :1
+  shop.cli  python.module  mapped  shop/cli.py:1
 warning: resolved 'greet' to python.function::shop.cli.greet
 warning: resolved 'helper' to python.function::shop.tools.helper
 warning: resolved 'hello' to typer.command::shop.cli.app:hello
@@ -1882,19 +2018,19 @@ periplus diff
 old: cli.map.json (3 things, 1 edge)
 new: hello.map.json (3 things, 0 edges)
 header: type_hierarchy
-things: 2 added, 2 removed, 0 changed
+things: 2 added, 2 removed, 0 changed, 0 moved
   added by type: python.function 1, typer.command 1
   removed by type: python.module 1, typer.app 1
-edges: 0 added, 1 removed, 0 changed
+edges: 0 added, 1 removed, 0 changed, 0 moved
   removed by kind: contains 1
 things added:
-  python.function::shop.tools.helper  python.function
-  typer.command::shop.cli.app:hello  typer.command
+  python.function::shop.tools.helper  python.function  mapped
+  typer.command::shop.cli.app:hello  typer.command  mapped
 things removed:
-  python.module::shop.cli  python.module
-  typer.app::shop.cli.app  typer.app
+  python.module::shop.cli  python.module  mapped
+  typer.app::shop.cli.app  typer.app  mapped
 edges removed:
-  contains  python.module::shop.cli -> python.function::shop.cli.greet
+  and 1 edge between the things above and what holds them or they hold: contains 1
 ```
 
 An id that is not in the map exits 31:
@@ -1903,7 +2039,7 @@ An id that is not in the map exits 31:
 ```console
 $ periplus show nope
 periplus show
-31 no node has the id 'nope'; periplus find searches the ids
+error 31: no node has the id 'nope'; periplus find searches the ids
   hint: run periplus find nope
 (exit 31)
 ```
@@ -1914,9 +2050,9 @@ A short name that fits two nodes lists them, and exits 31:
 ```console
 $ periplus show typer
 periplus show
-31 'typer' matches 2 nodes; give one of these ids
-  python.function::typer.Typer  python.function  no location
+error 31: 'typer' matches 2 nodes; run the command again with one of these ids, the likeliest first
   python.module::typer  python.module  no location
+  python.name::typer.Typer  python.name  no location
 (exit 31)
 ```
 

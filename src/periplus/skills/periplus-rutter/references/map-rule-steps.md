@@ -12,6 +12,7 @@ makes nothing for that node and leaves no mark. What a map rule is, and its pass
 | `edge: <kind>` | you move along an edge, from its `from` end to its `to` end |
 | `incoming_edge: <kind>` | you move along an edge backward, to each node it runs from |
 | `ancestors: [<kind>]` | a member may sit on the class or on its nearest ancestor |
+| `first_ancestor: {kinds, order, until}` | several bases may declare the member and the language says which one wins |
 | `node: <template>` | you know the id of the next node from the captures |
 | `id_matches: <pattern>` | you keep a node whose id fits, and capture parts of it |
 | `edge_attribute: <name>` | a file rule wrote a value on the edge you just walked |
@@ -162,6 +163,15 @@ whether any route is handled by the function.
 node those kinds reach that gives a result. `ask_finds_method` climbs `inherits` until a class
 declares the method.
 
+## `first_ancestor`
+
+`first_ancestor` walks the node and its ancestors in the order of the written bases, each base after
+every class that inherits from it (Python's C3), and stops at the first where a chain of `until`
+reaches something. The base edge must carry its number in the attribute `order` names, as
+`attributes: {position: {template: '{index}'}}` of a `match.each` rule gives it. The walk ends
+before a base whose place the numbers leave open, as two bases of one number. Add a chain that
+stops at a base outside the project: that base may declare the member, so the rule must not pass it.
+
 ## `node` and `id_matches`
 
 `node: <template>` moves to the node whose whole id the template gives from the captures, as
@@ -178,7 +188,11 @@ Both read the edge the step before them walked, so put them right after an `edge
 `incoming_edge` step, in either order.
 
 `edge_attribute: <name>` adds the value the edge holds for that edge attribute as the capture
-`<name>`, one result per value. It reads only what file rules wrote.
+`<name>`, one result per value. It reads only what file rules wrote. A value holds only at the
+lines that write it: `place: edge` then gives those lines alone, and a second `edge_attribute` the
+values written beside the first. For a value the edge may lack, write
+`{try: [{edge_attribute: <name>}]}` right after the edge step: the walk goes on without the
+capture where no value is written. Never write a default value in the file rule for that.
 
 `place: edge` puts what the fire makes at each location of that edge, not at the matched node.
 Use it when the fact sits on one line inside a large node, such as a route at line 1 of a routes
@@ -259,9 +273,9 @@ A shape the engine cannot run leaves the rule not executed, with exit 26. `perip
 and the map report's `not_executed` name it. Three faults planted in the example above read:
 
 ```text
-26  shop/rules/shop.yaml: the rule ask_finds_method cannot be executed: the follow step node shop.method::{decl}.{name} inside try names decl, which no id_matches captures before it
-26  shop/rules/shop.yaml: the rule route_handled_by cannot be executed: the follow step node shop.handler_name::{fn} inside unless names fn, which no id_matches captures before it; a chain that names a capture of follow goes in unless_matched
-26  shop/rules/shop.yaml: the rule route_handled_by cannot be executed: the follow step place comes right after an edge step
+error 26: shop/rules/shop.yaml: the rule ask_finds_method cannot be executed: the follow step node shop.method::{decl}.{name} inside try names decl, which no id_matches captures before it
+error 26: shop/rules/shop.yaml: the rule route_handled_by cannot be executed: the follow step node shop.handler_name::{fn} inside unless names fn, which no id_matches captures before it; a chain that names a capture of follow goes in unless_matched
+error 26: shop/rules/shop.yaml: the rule route_handled_by cannot be executed: the follow step place comes right after an edge step
 ```
 
 The first names a capture no step made. The second reads a capture of `follow` inside `unless`.

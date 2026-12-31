@@ -1,0 +1,125 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Manager calls. A call Model.objects.<method>(), as FooterText.objects.filter(...), on a class
+# the module imports or defines, or module.Model.objects.<method>() through a module it imports,
+# gives django_queries from the function, method, class or module around the call to that class,
+# at the call's line: the mapped class when it descends from a model class the table
+# django_models lists, or a boundary node when the table lists the class itself, as auth's User.
+# python_basic's py_calls edge to <class>.objects.<method> stays beside it. A manager
+# reached another way, as self.model.objects or a custom manager name, gives nothing, and so does
+# module.Model.objects where that module imports Model from outside the map.
+edge_kinds:
+
+- kind: django_queries
+  cause: from
+  description: "the code calls a manager method of that model class, Model.objects.<method>()"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.name
+
+rules:
+
+# X.objects.get(...) and any other method of the manager, where X is a model: a class of the
+# project that descends from a model class the table django_models lists, or one of those.
+- rule: queries_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.objects\.[A-Za-z_]\w*$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {ancestors: [py_inherits]}
+    - {edge: django_is_model}
+    - {node: 'py.class::{cls}'}
+  emits: [{edge: {kind: django_queries, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: queries_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<name>[A-Za-z_]\w*)\.objects\.[A-Za-z_]\w*$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<package>.+)$'}
+    - {node: 'py.class::{package}.{name}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {ancestors: [py_inherits]}
+    - {edge: django_is_model}
+    - {node: 'py.class::{cls}'}
+  emits: [{edge: {kind: django_queries, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: queries_module_reexported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.(?<name>[A-Za-z_]\w*)\.objects\.[A-Za-z_]\w*$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<package>.+)$'}
+    - {node: 'py.binding::{package}:{name}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {ancestors: [py_inherits]}
+    - {edge: django_is_model}
+    - {node: 'py.class::{cls}'}
+  emits: [{edge: {kind: django_queries, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: queries_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.objects\.[A-Za-z_]\w*$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.class::{mod}.{head}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {ancestors: [py_inherits]}
+    - {edge: django_is_model}
+    - {node: 'py.class::{cls}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_queries, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: queries_listed_model
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.objects\.[A-Za-z_]\w*$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: django_models, capture: target}}
+  emits: [{edge: {kind: django_queries, from: this_node, to: matched_node}}]
+  confidence: declared

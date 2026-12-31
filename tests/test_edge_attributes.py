@@ -216,7 +216,7 @@ def test_a_map_rule_writing_an_undeclared_edge_attribute_is_refused(tmp_path: Pa
         (
             ExitCode.PACK_RULES_UNREADABLE,
             "box/rules/more.yaml: the rule hooked writes the edge attribute slot, which neither "
-            "box nor a pack it depends on declares",
+            "box nor a rutter it depends on declares",
         )
     ]
 
@@ -248,7 +248,7 @@ def test_an_edge_attribute_on_an_undeclared_kind_is_refused(tmp_path: Path) -> N
     assert (
         ExitCode.PACK_RULES_UNREADABLE,
         "box/rules/attributes.yaml: the edge attribute slot lists pulls in on, which neither box "
-        "nor a pack it depends on declares",
+        "nor a rutter it depends on declares",
     ) in _refused(tmp_path)
 
 

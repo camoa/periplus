@@ -1,4 +1,4 @@
-"""Short names a reader can paste back: the shortest tail of an id that names that node alone."""
+"""Short names a reader can paste back: a tail of an id that names that node alone."""
 
 from __future__ import annotations
 
@@ -9,9 +9,17 @@ from periplus.navigate.mapfile import MapIndex, as_text
 
 __all__ = ["Names"]
 
-#: A character other than a letter, digit, underscore or whitespace, before one of the first three:
-#: a short name starts after it. A name with spaces is one phrase, so a space starts none.
-_CUT = re.compile(r"[^\w\s](?=\w)")
+#: A character other than a letter, digit, underscore or whitespace before one of the first three,
+#: or a ``::`` before a thing's own mark, as in ``run::$x``:
+#: ``resolve`` takes a tail that starts after it. A space starts none: a name with spaces is one
+#: phrase.
+_CUT = re.compile(r"[^\w\s](?=\w)|::(?=\S)")
+
+#: Between a holder and what it holds, or between the parts of a namespace: a label may start after.
+_JOINT = re.compile(r"::|\\")
+#: What no name holds: a position, as ``@12``, a count, as ``#1``, a mark of code, or a digit in
+#: front.
+_NAMELESS = re.compile(r"@\d|#\d|[{}();=]|\A\W*\d")
 
 #: Each closing bracket and its opening one.
 _BRACKETS = {"}": "{", ")": "(", "]": "["}
@@ -45,12 +53,10 @@ def _inside_brackets(name: str) -> list[bool]:
 
 
 class Names:
-    """The shortest name ``resolve`` takes back to each node: the tail of its id after its first
-    ``::``, starting after a character other than a letter, digit, underscore or whitespace, that
-    no other node's id ends with in the same way; the full id when none is unique. Also each
-    node's owner
-    and the node it nests inside.
-    Each table is built once a run, on first use."""
+    """The label a row prints for each node: the shortest tail of its id that keeps the thing's own
+    name whole (``_labels``) and that ``resolve`` takes back to this node alone; the full id when
+    none does. Also each node's owner and the node it nests inside. Each table is built once a
+    run, on first use."""
 
     def __init__(self, index: MapIndex) -> None:
         self.index = index
@@ -97,13 +103,45 @@ class Names:
         inside = _inside_brackets(name)
         return {name, *(name[c.end() :] for c in _CUT.finditer(name) if not inside[c.end()])}
 
-    @classmethod
-    def _tails(cls, node_id: str) -> list[str]:
-        """Each tail of the id's name that a short name may be, shortest first."""
-        return sorted(cls._tail_set(node_id), key=lambda t: (len(t), t))
+    def _labels(self, node_id: str) -> list[str]:
+        """Each tail of the id's name a row may print, shortest first, the whole name last.
+
+        A label never starts inside the thing's own name, so ``config.factory`` stays whole. It
+        starts after a ``::`` or a backslash, or after another separator when the text before it
+        names a thing of another type in the same file, as a module does in
+        ``shop.tools.helper``. A part with no name of its own, as ``closure#1``, keeps
+        the text of what holds it in front.
+        """
+        name = node_id.split("::", 1)[-1]
+        inside = _inside_brackets(name)
+        joints = {found.end() for found in _JOINT.finditer(name)}
+        starts = [
+            at
+            for at in sorted({0, *joints, *(c.end() for c in _CUT.finditer(name))}, reverse=True)
+            if not inside[at] and (at in joints or at == 0 or self._names_holder(node_id, name, at))
+        ]
+        return [name[at:] for at in starts if at == 0 or self._named(name[at:])]
+
+    @staticmethod
+    def _named(tail: str) -> bool:
+        """Whether the first part of ``tail`` is a name and not a position or a piece of code."""
+        return not _NAMELESS.search(tail.split("::", 1)[0])
+
+    def _names_holder(self, node_id: str, name: str, at: int) -> bool:
+        """Whether ``name`` before the separator in front of ``at`` names a thing of another type
+        in a file of ``node_id``."""
+        other = self._by_name().get(name[: at - 1])
+        if other is None:
+            return False
+        node, held_by = self.index.nodes[node_id], self.index.nodes[other]
+        if node["type"] == held_by["type"]:
+            return False
+        files = {loc["file"] for loc in node["locations"]}
+        return any(loc["file"] in files for loc in held_by["locations"])
 
     def short(self, node_id: str) -> str:
-        """The shortest unique tail of ``node_id``, or ``node_id`` itself."""
+        """The shortest label of ``node_id`` that ``resolve`` takes back to it alone, or
+        ``node_id`` itself."""
         if node_id not in self._short:
             if self._count is None:
                 self._count = Counter(
@@ -111,10 +149,10 @@ class Names:
                 )
             self._short[node_id] = next(
                 (
-                    tail
-                    for tail in self._tails(node_id)
-                    if self._count[tail.casefold()] == 1
-                    and (tail not in self.index.nodes or tail == node_id)
+                    label
+                    for label in self._labels(node_id)
+                    if self._count[label.casefold()] == 1
+                    and (label not in self.index.nodes or label == node_id)
                 ),
                 node_id,
             )

@@ -318,7 +318,8 @@ def test_the_report_counts_boundaries_and_unknown_boundaries(tmp_path: Path) -> 
     text = render_text(report)
     assert "\nBoundaries:\n  total 2\n  gen.function::config 1\n  spec.api::config 1\n" in text
     assert (
-        "\nUnknown boundaries:\n  total 2\n  by pack: gen 2\n  by reason: no rule 1, run-time 1\n"
+        "\nUnknown boundaries:\n  total 2\n  by rutter: gen 2\n"
+        "  by reason: chosen when the code runs 1, no rule says what it is 1\n"
     ) in text, text
     payload = json.loads(render_json(report))
     assert payload["boundaries"] == {
@@ -331,7 +332,7 @@ def test_the_report_counts_boundaries_and_unknown_boundaries(tmp_path: Path) -> 
     assert payload["unknown_boundaries"] == {
         "total": 2,
         "by_pack": {"gen": 2},
-        "by_reason": {"no rule": 1, "run-time": 1},
+        "by_reason": {"chosen when the code runs": 1, "no rule says what it is": 1},
     }
 
 
@@ -400,7 +401,7 @@ def test_a_boundary_type_a_rule_emits_as_a_node_is_refused(tmp_path: Path) -> No
         ),
         (
             ("boundary: true", "boundary: false"),
-            "the rule mark_0 marks its to end a boundary into spec.api, which no pack declares "
+            "the rule mark_0 marks its to end a boundary into spec.api, which no rutter declares "
             "boundary: true",
         ),
     ],

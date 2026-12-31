@@ -39,7 +39,7 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _split(root: Path, capsys: pytest.CaptureFixture[str]) -> tuple[Path, Path]:
     """The project mapped as a cover with sheets, and the same run as one file."""
-    pin(root, "go_basic@0.1.1")
+    pin(root, "go_basic@0.1.2")
     settings = root / ".periplus" / "settings.yml"
     settings.write_text(settings.read_text() + "values:\n  go_module: example.com/app\n")
     plant(root, GO)

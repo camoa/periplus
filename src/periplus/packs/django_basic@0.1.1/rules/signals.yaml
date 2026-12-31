@@ -1,0 +1,347 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Signals. A module-level name assigned Signal() or ModelSignal() is a django.signal.
+# @receiver(signal, sender=X) on a function or method gives django_receives from it to each
+# signal its first argument names, a name or each name of a list, and django_receives_from to
+# its sender= class. signal.connect(handler, sender=X) gives django_receives from the handler,
+# the module's own function or one its imports bind, to the signal; the connecting code keeps
+# python_basic's call. Each name is joined through the module's imports, else to the module's own
+# variable or class, else is unresolved under the module; Django's signals, such as
+# django.db.models.signals.post_save, end at a boundary node. connect()'s sender= keyword, a
+# handler written as a dotted name other than module.function, and a signal held in an attribute,
+# as self.signal.connect(), give no edge.
+node_types:
+
+- name: django.signal
+  description: "a signal the project declares: name = Signal() or ModelSignal()"
+  parent: py.variable
+
+- name: django.connect_ref
+  description: "internal: a signal.connect(handler) call, <module>|<signal>|<handler>, as written, joined by the map rules"
+  id_namespace: django.connect_ref
+  internal: true
+
+edge_kinds:
+
+- kind: django_receives
+  cause: to
+  description: "the function or method receives that signal: @receiver(signal) or signal.connect(function)"
+  from: [py.function, py.method]
+  to: py.name
+
+- kind: django_receives_from
+  cause: none
+  description: "the receiver takes the signal only from that sender, @receiver(..., sender=Model)"
+  from: [py.function, py.method]
+  to: py.name
+
+- kind: django_names_signal
+  cause: from
+  description: "internal step: the receiver's decorator names that signal as written"
+  from: [py.function, py.method]
+  to: django.model_ref
+
+- kind: django_names_sender
+  cause: from
+  description: "internal step: the receiver's decorator names that sender as written"
+  from: [py.function, py.method]
+  to: django.model_ref
+
+rules:
+
+# The joins. The receiver's module is the one its py_defined_in edge reaches.
+- rule: receives_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_signal}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - &no_reexport {not: [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]}
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+  emits: [{edge: {kind: django_receives, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.variable, py.class], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: receives_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_signal}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_receives, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.variable, py.class], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: receives_from_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_sender}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+  emits: [{edge: {kind: django_receives_from, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: receives_from_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_sender}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_receives_from, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.class, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+# connect(): the handler is the module's own function, or one an import binds, as
+# signals.on_delete after from . import signals; the signal is joined as above.
+- rule: connect_local_handler_imported_signal
+  reads: map
+  match:
+    node_type: django.connect_ref
+    where: [{id_matches: '^django\.connect_ref::(?<mod>[^|]+)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<handler>[A-Za-z_]\w*)$'}]
+    follow:
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+    - {node: 'py::{mod}.{handler}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{handler}'}]
+  emits: [{edge: {kind: django_receives, from: matched_node, to: {template: '{target}{rest}', types: [py.external, py.variable, py.class], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: connect_local_handler_local_signal
+  reads: map
+  match:
+    node_type: django.connect_ref
+    where: [{id_matches: '^django\.connect_ref::(?<mod>[^|]+)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<handler>[A-Za-z_]\w*)$'}]
+    follow:
+    - {node: 'py::{mod}.{handler}'}
+    unless:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py.binding::{mod}:{handler}'}]
+  emits: [{edge: {kind: django_receives, from: matched_node, to: {template: '{mod}.{head}{rest}', types: [py.variable, py.class], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: connect_bound_handler_imported_signal
+  reads: map
+  match:
+    node_type: django.connect_ref
+    where: [{id_matches: '^django\.connect_ref::(?<mod>[^|]+)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<hhead>[A-Za-z_]\w*)(?<hrest>(?:\.[A-Za-z_]\w*)?)$'}]
+    follow:
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+    - {node: 'py.binding::{mod}:{hhead}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py::(?<bound>.+)$'}
+    - {node: 'py::{bound}{hrest}'}
+  emits: [{edge: {kind: django_receives, from: matched_node, to: {template: '{target}{rest}', types: [py.external, py.variable, py.class], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: receiver_signal
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<callee>(?:[A-Za-z_]\w*\.)*(?:receiver))'}}
+    each: {child: arguments, of: [identifier, attribute], pattern: '(?<signal>[A-Za-z_][\w.]*)'}
+  emits:
+  - {edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'receiver|{callee}|{index}:{signal}', types: [django.call_ref]}}}
+  - {edge: {kind: django_mentions, from: enclosing_declaration, to: {template: '{index}:{signal}', type: django.model_ref}}}
+  confidence: declared
+
+# @receiver([a, b]): each name of the list, at position 1.
+- rule: receiver_signal_list
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<callee>(?:[A-Za-z_]\w*\.)*(?:receiver))'}}
+    each: {child: [arguments, list], of: [identifier, attribute], pattern: '(?<signal>[A-Za-z_][\w.]*)'}
+  emits:
+  - {edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'receiver|{callee}|1:{signal}', types: [django.call_ref]}}}
+  - {edge: {kind: django_mentions, from: enclosing_declaration, to: {template: '1:{signal}', type: django.model_ref}}}
+  confidence: declared
+
+- rule: receiver_sender
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<callee>(?:[A-Za-z_]\w*\.)*(?:receiver))'}}
+    each: {child: arguments, of: [keyword_argument], pattern: 'sender\s*=\s*(?<sender>[A-Za-z_][\w.]*)'}
+  emits:
+  - {edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'sender|{callee}|{sender}', types: [django.call_ref]}}}
+  - {edge: {kind: django_mentions, from: enclosing_declaration, to: {template: '{sender}', type: django.model_ref}}}
+  confidence: declared
+
+- rule: names_signal
+  reads: map
+  match:
+    node_type: py.name
+    follow: [{edge: django_calls}, {place: edge}, {id_matches: '^django\.call_ref::receiver\|[\w.]+\|(?<arg>\d+:[\w.]+)$'}]
+  emits: [{edge: {kind: django_names_signal, from: this_node, to: {template: '{arg}', types: [django.model_ref]}}}]
+  confidence: declared
+
+- rule: names_sender
+  reads: map
+  match:
+    node_type: py.name
+    follow: [{edge: django_calls}, {place: edge}, {id_matches: '^django\.call_ref::sender\|[\w.]+\|(?<arg>[\w.]+)$'}]
+  emits: [{edge: {kind: django_names_sender, from: this_node, to: {template: '{arg}', types: [django.model_ref]}}}]
+  confidence: declared
+
+# x = Signal(), where Signal is Django's.
+- rule: signal
+  reads: map
+  match:
+    node_type: py.variable
+    where: [{id_matches: '^py\.variable::(?<fq>.+)$'}]
+    follow: &is_signal
+    - {id_matches: '^py\.variable::(?<name>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<vmod>.+)$'}
+    - {node: 'py.variable::{name}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?:\.(?:dispatcher\.)?(?:Model)?Signal)?$'}
+    - {node: 'py.binding::{vmod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.(?:dispatch(?:\.dispatcher)?(?:\.Signal)?|db\.models\.signals(?:\.ModelSignal)?)$'}
+  id: {template: '{fq}'}
+  emits: [{node: {type: django.signal}}]
+  confidence: declared
+
+- rule: connect_call
+  reads: file
+  in: [python_source]
+  match:
+    file: '**'
+    filetype: python_text
+    text: '(?<![\w.])(?<signal>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.connect\(\s*(?<handler>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*[,)]'
+  id: {template: '{module}|{signal}|{handler}'}
+  emits: [{node: {type: django.connect_ref}}]
+  confidence: declared
+
+# Before the other map rules: x.connect(f) where x is neither a signal the table django_signals
+# lists nor a variable assigned Signal(), as a database's connect(), connects no signal.
+- rule: connect_on_no_signal
+  reads: map
+  match:
+    node_type: django.connect_ref
+    where: [{id_matches: '^django\.connect_ref::(?<mod>[^|]+)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|'}]
+    unless:
+    - - {node: 'py.binding::{mod}:{head}'}
+      - {edge: py_binds}
+      - {id_matches: '^py::(?<target>.+)$'}
+      - {in_table: {table: django_signals, capture: target}}
+    - - {id_matches: '^django\.connect_ref::(?<mod>[^|]+)\|(?<head>[A-Za-z_]\w*)\.(?<name>[A-Za-z_]\w*)\|'}
+      - {node: 'py.binding::{mod}:{head}'}
+      - {edge: py_binds}
+      - {id_matches: '^py::(?<target>.+)$'}
+      - {in_table: {table: django_signals_in, capture: target}}
+      - {in_table: {table: django_signals_names, capture: name}}
+    - - {node: 'py.binding::{mod}:{head}'}
+      - {edge: py_binds}
+      - {id_matches: '^py(?:\.variable)?::(?<target>.+)$'}
+      - {node: 'py.variable::{target}{rest}'}
+      - {edge: py_defined_in}
+      - {id_matches: '^py::(?<vmod>.+)$'}
+      - {node: 'py.variable::{target}{rest}'}
+      - {edge: py_names_instance}
+      - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?:\.(?:dispatcher\.)?(?:Model)?Signal)?$'}
+      - {node: 'py.binding::{vmod}:{chead}'}
+      - {edge: py_binds}
+      - {id_matches: '^py::django\.(?:dispatch(?:\.dispatcher)?(?:\.Signal)?|db\.models\.signals(?:\.ModelSignal)?)$'}
+    - - {node: 'py.variable::{mod}.{head}'}
+      - {edge: py_names_instance}
+      - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?:\.(?:dispatcher\.)?(?:Model)?Signal)?$'}
+      - {node: 'py.binding::{mod}:{chead}'}
+      - {edge: py_binds}
+      - {id_matches: '^py::django\.(?:dispatch(?:\.dispatcher)?(?:\.Signal)?|db\.models\.signals(?:\.ModelSignal)?)$'}
+  emits: [{withhold: this_node}]
+  confidence: declared
+
+# Before the other map rules: a call in a function where the name is the function's own, a parameter
+# or a local, or that of a function around it, names nothing of the module. The reference holds the
+# module and the names, so one such call takes back every call of the module written the same way.
+- rule: connect_of_a_local_signal
+  reads: map
+  match:
+    node_type: django.connect_ref
+    where: [{id_matches: '^django\.connect_ref::(?<mod>[^|]+)\|(?<signal>(?<head>[A-Za-z_]\w*)[^|]*)\|(?<hhead>[A-Za-z_]\w*)'}]
+    follow:
+    - {node: 'py.call_site::{mod}:{signal}.connect'}
+    - {incoming_edge: py_makes_call}
+    - {ancestors: [py_has_scope, py_scope_in]}
+    - {id_matches: '^py::(?<holder>.+)$'}
+    - {node: 'py.local::{holder}|{head}'}
+  emits: [{withhold: this_node}]
+  confidence: declared
+
+- rule: connect_of_a_local_handler
+  reads: map
+  match:
+    node_type: django.connect_ref
+    where: [{id_matches: '^django\.connect_ref::(?<mod>[^|]+)\|(?<signal>(?<head>[A-Za-z_]\w*)[^|]*)\|(?<hhead>[A-Za-z_]\w*)'}]
+    follow:
+    - {node: 'py.call_site::{mod}:{signal}.connect'}
+    - {incoming_edge: py_makes_call}
+    - {ancestors: [py_has_scope, py_scope_in]}
+    - {id_matches: '^py::(?<holder>.+)$'}
+    - {node: 'py.local::{holder}|{hhead}'}
+  emits: [{withhold: this_node}]
+  confidence: declared

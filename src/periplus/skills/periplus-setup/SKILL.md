@@ -72,7 +72,7 @@ it depends on, and which rutters load together in one project. For each stack yo
 
 ```yaml
 packs:
-  - js_basic@0.0.3
+  - js_basic@0.0.4
 ```
 
   Two stacks that a rutter joins need that rutter alone: for a Drupal back end with a Next.js
@@ -80,7 +80,7 @@ packs:
 
 - **Present, and no rutter covers it.** Say so plainly, and name the files the map will not
   hold. A Ruby project is one: no bundled rutter reads Ruby. The
-  [example rutters](https://github.com/camoa/periplus/blob/v0.16.0/examples/second-stack/packs)
+  [example rutters](https://github.com/camoa/periplus/blob/v0.17.0/examples/second-stack/packs)
   can be copied into `.periplus/packs`. A new rutter is the periplus-rutter skill's work. Never
   pin a rutter the project gives no evidence for.
 - **Bad-code rutters.** A bundled rutter whose name ends in `_bad_code`, such as
@@ -146,7 +146,7 @@ When it stops, the Problems section names the cause, and no map is written:
 
 - exit 17: no rutter is pinned. Go back to step 3.
 - exit 26 naming a settings value: add that value under `values`.
-- exit 33: no pinned rutter found a file. The section Packs that selected no file names each
+- exit 33: no pinned rutter found a file. The section Rutters that selected no file names each
   folder it looked in. Set the right ones under `folders`.
 - exit 5: a pin names a rutter version that is not installed, as after `periplus upgrade`. Run
   `periplus update`.
@@ -162,8 +162,8 @@ When it stops, the Problems section names the cause, and no map is written:
 
 The report lists every rule of every loaded rutter. Read one part whole at a time, as
 `sed -n '/^Problems:/,/^$/p' .periplus/map-report.txt`. Read these parts:
-Problems, Packs that selected no file, Files, Files no rule read, Files that did not parse
-cleanly, and Matches skipped. When Matches skipped runs past a screen, count its rows by rule
+Problems, Rutters that selected no file, Files, Files no rule read, Files outside every rutter's
+folders, Files that did not parse cleanly, and Matches skipped. When Matches skipped runs past a screen, count its rows by rule
 and reason in one command, and report the top counts with one example row each, never a reading
 of a sample:
 
@@ -180,8 +180,8 @@ in plain words:
 - any pinned rutter that found nothing, any skipped match and any file that did not parse;
 - that a map holds what its rutters look for, so a link no rule reads is not in it.
 
-[Reading the map report](https://github.com/camoa/periplus/blob/v0.16.0/docs/map-report-guide.md)
-explains each part, and [Judging a map](https://github.com/camoa/periplus/blob/v0.16.0/docs/mapping-quality.md)
+[Reading the map report](https://github.com/camoa/periplus/blob/v0.17.0/docs/map-report-guide.md)
+explains each part, and [Judging a map](https://github.com/camoa/periplus/blob/v0.17.0/docs/mapping-quality.md)
 says how far to trust it.
 
 ## 7. Say what to commit and what comes next

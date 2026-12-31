@@ -1,0 +1,212 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Every file in the config folders becomes a node, and a rule that understands more refines it.
+# Its dependencies key lists modules, configuration and themes, and its enforced key the same
+# three lists; an enforced dependency is a dependency, each cited at its item's line. A file with
+# no top-level uuid, in the site's exported configuration folder, is simple configuration,
+# provided by the module its name starts with; a configuration entity (it has a uuid) has no owner
+# edge. Drupal strips the uuid from a module's config/install and config/optional files, so the
+# test cannot tell the two apart there and those files get no owner edge. core.* names no module.
+# The owner is the theme of that name when the map holds one, mapped or referenced, as
+# mytheme.settings of a custom theme or claro.settings of a theme core.extension lists, by
+# config_provided_by_theme; else the mapped or referenced module of that name, by
+# config_provided_by; else an unresolved drupal.config_owner_name of that name, by
+# config_owner_unidentified: the name is written, and no rutter says yet whether it is a module, a
+# theme or a profile. Drupal keeps module and theme names
+# apart, so a name the map holds as both makes both edges. core.extension's theme list gives
+# installs_theme to each theme it names. The two owner kinds group: the file belongs to its owner.
+node_types:
+- name: drupal.config_object
+  description: "a configuration file in a config folder, named by its file name, as node.type.article"
+  id_namespace: drupal.config
+# The owner a simple configuration file's name gives, before the map says whether it is a module
+# or a theme.
+- name: drupal.config_owner
+  description: "the module or theme name a simple configuration file's name starts with, before the map says which of the two it is"
+  id_namespace: drupal.config_owner
+  internal: true
+- name: drupal.config_owner_name
+  description: "the extension name a simple configuration file's name starts with, when the map holds no module or theme of that name"
+  id_namespace: drupal.config_owner_name
+
+edge_kinds:
+- kind: config_depends
+  cause: from
+  description: "the config file lists that configuration object under its dependencies key"
+  from: drupal.config_object
+  to: drupal.config_object
+- kind: depends_on_module
+  cause: from
+  description: "the module or config file lists that module as a dependency, in its info.yml file or its dependencies key"
+  from:
+  - drupal.module
+  - drupal.config_object
+  to: drupal.module
+- kind: depends_on_theme
+  cause: from
+  description: "the config file lists that theme under its dependencies, enforced or not"
+  from: drupal.config_object
+  to: drupal.theme
+- kind: config_provided_by
+  description: "the simple configuration file belongs to that module, by naming convention: its file name starts with the module name"
+  from: drupal.config_object
+  to: drupal.module
+  groups: true
+- kind: config_provided_by_theme
+  description: "the simple configuration file belongs to that theme, by naming convention: its file name starts with the theme name, as mytheme.settings"
+  from: drupal.config_object
+  to: drupal.theme
+  groups: true
+- kind: config_owner_named
+  cause: none
+  description: "the simple configuration file's name starts with that owner name, before the map says whether it is a module or a theme"
+  from: drupal.config_object
+  to: drupal.config_owner
+- kind: config_owner_unidentified
+  cause: none
+  description: "the simple configuration file's name starts with that extension name, and the map holds no module or theme of it"
+  from: drupal.config_object
+  to: drupal.config_owner_name
+- kind: installs_theme
+  cause: none
+  description: "core.extension lists that theme as installed"
+  from: drupal.config_object
+  to: drupal.theme
+
+rules:
+- rule: any_config_file
+  reads: file
+  in:
+  - config
+  - module_config
+  match:
+    file: '*'
+    filetype: yaml
+  id:
+    from: file_stem
+  emits:
+  - node:
+      type: drupal.config_object
+  confidence: declared
+- rule: any_config_file_edges
+  reads: file
+  in:
+  - config
+  - module_config
+  match:
+    file: '*'
+    filetype: yaml
+  id:
+    from: file_stem
+  emits:
+  - edge:
+      kind: config_depends
+      from: this_node
+      to:
+        from:
+          key: dependencies.config
+        each: true
+        type: drupal.config_object
+        on_miss: unresolved
+  - edge:
+      kind: depends_on_module
+      from: this_node
+      to:
+        from:
+          key: dependencies.module
+        each: true
+  - edge:
+      kind: config_depends
+      from: this_node
+      to:
+        from:
+          key: dependencies.enforced.config
+        each: true
+        type: drupal.config_object
+        on_miss: unresolved
+  - edge:
+      kind: depends_on_module
+      from: this_node
+      to:
+        from:
+          key: dependencies.enforced.module
+        each: true
+  - edge:
+      kind: depends_on_theme
+      from: this_node
+      to:
+        from:
+          key: dependencies.theme
+        each: true
+  - edge:
+      kind: depends_on_theme
+      from: this_node
+      to:
+        from:
+          key: dependencies.enforced.theme
+        each: true
+  confidence: declared
+- rule: simple_config_owner
+  reads: file
+  in:
+  - config
+  match:
+    file: '*'
+    filetype: yml
+    where:
+    - key:
+        name: uuid
+        equals: null
+  id:
+    from: file_stem
+  emits:
+  - edge:
+      kind: config_owner_named
+      from: this_node
+      to:
+        from: []
+        template: '{config_owner}'
+  confidence: declared
+- rule: core_extension_installs_theme
+  reads: file
+  in: [config]
+  match: {file: core.extension, filetype: yaml}
+  id: {from: file_stem}
+  emits: [{edge: {kind: installs_theme, from: this_node, to: {from: [{each: theme.*}], template: '{key}', type: drupal.theme}}}]
+  confidence: declared
+- rule: simple_config_provided_by_theme
+  reads: map
+  match:
+    node_type: drupal.config_object
+    follow:
+    - edge: config_owner_named
+    - id_matches: '^drupal\.config_owner::(?<owner>.+)$'
+    - node: 'drupal.theme::{owner}'
+  emits: [{edge: {kind: config_provided_by_theme, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: simple_config_provided_by_module
+  reads: map
+  match:
+    node_type: drupal.config_object
+    follow:
+    - edge: config_owner_named
+    - id_matches: '^drupal\.config_owner::(?<owner>.+)$'
+    - node: 'drupal.module::{owner}'
+  emits: [{edge: {kind: config_provided_by, from: this_node, to: matched_node}}]
+  confidence: declared
+# notheme is captured only where the map holds no theme of the name, and nomodule only where it
+# holds no module.
+- rule: simple_config_owner_unidentified
+  reads: map
+  match:
+    node_type: drupal.config_object
+    follow:
+    - edge: config_owner_named
+    - id_matches: '^drupal\.config_owner::(?<owner>.+)$'
+    - try: [{node: 'drupal.theme::{owner}'}]
+    - id_matches: '^(?:drupal\.theme::|drupal\.config_owner::(?<notheme>))'
+    - node: 'drupal.config_owner::{owner}'
+    - try: [{node: 'drupal.module::{owner}'}]
+    - id_matches: '^(?:drupal\.module::|drupal\.config_owner::(?<nomodule>))'
+  emits: [{edge: {kind: config_owner_unidentified, from: this_node, to: {template: '{owner}{notheme}{nomodule}', type: drupal.config_owner_name, on_miss: unresolved}}}]
+  confidence: declared

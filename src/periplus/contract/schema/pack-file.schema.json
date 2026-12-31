@@ -67,6 +67,13 @@
         "$ref": "#/$defs/rule"
       }
     },
+    "withheld_words": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[A-Za-z]{2,}(?![\\s\\S])"},
+      "description": "Words that say a value beside them is not for the map, as password or token: letters only, any case, found inside a longer name too. While a rutter that lists them is loaded, the map writes no copies_value attribute on a thing whose name holds one, and writes … in place of the quoted text an id or a text attribute holds right after such a name, as in setPassword('…') and 'api_key' => '…'. why: the map is committed and shared, and a value in a configuration file or a call may be a password."
+    },
     "units": {
       "type": "array",
       "items": {
@@ -115,9 +122,20 @@
       "properties": {
         "edge": {"type": "string", "description": "Move to each node an edge of this declared kind runs to from the current node."},
         "incoming_edge": {"type": "string", "description": "Move to each node an edge of this declared kind runs from to the current node, in id order."},
-        "edge_attribute": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "Right after an edge or incoming_edge step, or a place step on that edge: the value the edge just walked holds for the edge attribute of this name joins the values under that name, one result for each value it holds; an edge that holds none gives nothing."},
+        "edge_attribute": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "Right after an edge or incoming_edge step, or a place step on that edge: the value the edge just walked holds for the edge attribute of this name joins the values under that name, one result for each value it holds; an edge that holds none gives nothing. As the first step of a try right after the edge step, it reads that edge, and the later steps also run without the value for the places that write none."},
         "place": {"enum": ["edge"], "description": "Right after an edge or incoming_edge step, or an edge_attribute step on that edge, in follow only: what the fire makes sits at each location of the edge just walked, in place of each location of the matched node. A later place step replaces an earlier one, and a place step inside a try that reaches nothing places nothing. A map rule that withholds takes none."},
         "ancestors": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Run the steps after this one from the current node, else from the nearest node reached by edges of these declared kinds, breadth first, that gives a result: a member found on a class or else on its nearest ancestor."},
+        "first_ancestor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kinds", "order", "until"],
+          "properties": {
+            "kinds": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The declared edge kinds that run from a node to each of its bases."},
+            "order": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "The edge attribute on those kinds that holds a base's number among the bases as written, such as the {index} of match.each or split."},
+            "until": {"type": "array", "minItems": 1, "items": {"type": "array", "minItems": 1, "items": {"type": "object", "minProperties": 1, "maxProperties": 1}}, "description": "Chains of follow steps run from each ancestor with the captures before the step; the first ancestor any of them reaches a node from ends the walk. A chain's captures stay inside it, and a place step in one is refused."}
+          },
+          "description": "Move to one ancestor, the current node counted first: the first one an until chain holds for, in the order the C3 merge gives, where a node comes before its bases, and bases keep the order they are written in. The steps after it run from that ancestor alone, so a later step that refuses it ends the walk. Nothing when no chain holds, or, past the current node, when one of several bases has no number or another's, or the merge cannot order them."
+        },
         "try": {"items": {"type": "object", "minProperties": 1, "maxProperties": 1}, "description": "A list of follow steps of the kinds above, try included. The steps inside and after it run from the current node, and if they reach nothing the later steps run with the captures it had, so a lookup that may fail (a method on an ancestor the map does not hold) leaves the end to on_miss. An id_matches inside a try that reaches a node rebinds its captures. The engine, not this schema, refuses a value that is not a list or an empty list."},
         "not": {"items": {"type": "object", "minProperties": 1, "maxProperties": 1}, "description": "A list of follow steps of the kinds above, not included, run as a side walk from the current node with the captures before it. When the side walk reaches a node, the current node is refused: the walk gives nothing here and an ancestors step before it moves on to its next candidate. Otherwise the steps after it run from the same node. Its captures are not known after it, and a place step inside it is refused. The engine, not this schema, refuses a value that is not a list or an empty list."},
         "in_table": {
@@ -229,6 +247,42 @@
           "default": false,
           "description": "Map rules read nodes of this type and of every type below it, and the written map leaves them out, with every edge that has an end on one."
         },
+        "place_in_id": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["text", "written"],
+          "description": "For a type whose rules build the id from the place a thing is found at, its line or column, as a function with no name: the map writes the id without the place, so code that only moves keeps its ids. The rules read and join by the id with the place; the engine rewrites it once, after the last rule, in every id that starts with it too. why: one blank line at the top of a file gave every such thing below it a new id, and a comparison of two maps showed them all removed and added.",
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A pattern for the part of the id, after its namespace, that states the place. An id it does not find is kept."
+            },
+            "written": {
+              "type": "string",
+              "description": "What stands in its place. {holder} is the name of the thing at the other end of an edge listed under holder; {ordinal} counts, from 1 and by file, line and column, the ids of the namespace that are otherwise the same. A written id without {ordinal} that comes again ends in #2, #3 and so on."
+            },
+            "holder": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"type": "string"},
+              "description": "The edge kinds that lead to the holder, tried in order. A kind that leads to several things is passed over; when none leads to one, the holder is the file."
+            }
+          }
+        },
+        "own_name": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["of", "separator", "type"],
+          "description": "For a type of names outside the mapped code: an edge end of this type that no rule finds takes the type `type` instead when its name, cut at the first separator, starts as a mapped node of the type `of` does. So a missed name under one of the project's own modules is not called an outside name.",
+          "properties": {
+            "of": {"$ref": "#/$defs/typeName", "description": "The type whose mapped nodes, or those of a type below it, give the project's own first parts."},
+            "separator": {"type": "string", "minLength": 1},
+            "type": {"$ref": "#/$defs/typeName", "description": "The type the end takes; of the same id namespace, since the end's id stays."},
+            "along": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}, "description": "Edge kinds along which a thing takes over names, as a class does from its parent. An end no rule finds moves to the node these edges lead to, from the one its name starts as, that holds the rest of the name: the kinds are tried in the order listed, each holder's own line to its end first. Where two nodes one kind leads to both hold it, the end keeps its name and its first type."}
+          }
+        },
         "container": {
           "type": "boolean"
         },
@@ -286,6 +340,10 @@
             }
           },
           "description": "Edge kinds that do not group which the value also travels along, besides the grouping kinds, each in the direction given; needs spreads: true. The walk takes these steps and grouping steps together, transitively, with the same nearest-holder rule. why: a class's methods hang from it by an edge from the class, not by a grouping edge, and stayed unmarked."
+        },
+        "copies_value": {
+          "type": "boolean",
+          "description": "true when the attribute copies a value the code or a data file writes, not a name: the engine never writes it on a thing whose id, after its namespace, holds one of the withheld_words of a loaded rutter. The pack, or one it depends on, must list withheld_words."
         },
         "mark": {
           "type": "string",
@@ -359,8 +417,8 @@
           "description": "true when the edge says its from end is a concrete form of its to end, as a method implements an interface method or overrides an abstract one; to when its to end is the concrete form of its from end, as a route is carried out by its controller method or a service by its class. The map lists such kinds under realizing_kinds and realizing_to_kinds, and a walk that reaches the declared end adds the concrete ends at the same hop. why: the code behind an interface method sat four hops from its caller, and a walk of two never showed it."
         },
         "cause": {
-          "enum": ["from", "to", "none", "touch"],
-          "description": "Which end sets off the other. from: the from end sets off or uses the to end, as a function calls another. to: the to end sets off the from end, as a hook runs the function that implements it. none: neither, the edge says what a thing is or where it belongs, as a field belongs to its storage. touch: the from end only points at the to end without running it, as a link to a page or a name written as text. Left out, groups: true means none, realizes: true means to, realizes: to means from, and any other kind is undeclared; nothing implies touch. The map lists each kind under cause_from_kinds, cause_to_kinds, cause_none_kinds or cause_touch_kinds; an undeclared kind is in none of them. A grouping kind that declares a cause other than none is refused. why: a walk that follows every edge forward goes the wrong way along a link that runs backward, and through links that only group."
+          "enum": ["from", "to", "both", "none", "touch"],
+          "description": "Which end sets off the other. from: the from end sets off or uses the to end, as a function calls another. to: the to end sets off the from end, as a hook runs the function that implements it, or takes what it holds from it, as a setting a function writes. So a change passes from the to end to the from end under from, and the other way under to. both: as to, and a change to the to end reaches the from end too, as an interface method and the method that implements it, or a setting and the function that writes it. none: neither, the edge says what a thing is or where it belongs, as a field belongs to its storage. touch: the from end only points at the to end without running it, as a link to a page or a name written as text. Left out, groups: true means none, realizes: true means both, realizes: to means from, and any other kind is undeclared; nothing implies touch. The map lists each kind under cause_from_kinds, cause_to_kinds, cause_none_kinds or cause_touch_kinds, one of cause both under cause_to_kinds and cause_both_kinds; an undeclared kind is in none of them. A grouping kind that declares a cause other than none is refused. why: a walk that follows every edge forward goes the wrong way along a link that runs backward, and through links that only group."
         }
       }
     },
@@ -735,7 +793,7 @@
                       "minItems": 1
                     }
                   ],
-                  "description": "Where the children are: a string names a field only; a list is a path walked from the matched node, each step but the last the child in that field or else the first named child of that node type. The last step reaches the members of that field, or else the first named child of that type. When a member is of an of type, every member is a child, so a field that repeats gives one fire per member; otherwise the children are the named children of the first member."
+                  "description": "Where the children are: a string names a field only, but itself, the matched node, whose own children are read; a list is a path walked from the matched node, each step but the last the child in that field or else the first named child of that node type. The last step reaches the members of that field, or else the first named child of that type. When a member is of an of type, every member is a child, so a field that repeats gives one fire per member; otherwise the children are the named children of the first member."
                 },
                 "of": {
                   "type": "array",
@@ -745,6 +803,15 @@
                   },
                   "minItems": 1,
                   "description": "The tree node types of the children the rule fires on."
+                },
+                "through": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1,
+                  "description": "The tree node types the rule walks through, to any depth, from the nodes child reaches. The children are then every node of an of type found on the way, in document order, and index is its number among them; a node of any other type is not entered, the first one included. A type in both lists fires and is entered. Without it only one level is read."
                 },
                 "pattern": {
                   "type": "string",
@@ -771,7 +838,7 @@
             {"type": "string", "minLength": 1},
             {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1}
           ],
-          "description": "Which child holds the declared name. A string names a field only, so a child with no field name is named by a list. On a declaration rule, a list is a path of one step or more walked from the matched node, each step the child in that field or else the first named child of that node type, and the declared name is the leaf's text; [name] reads a name that has no field, and a rule on the node that repeats, such as one element of a statement that declares several, fires once per element. On a reference rule, a list is one field or two, each read the same way: the first is the written name, and the second's text follows it once resolved; the engine refuses a third."
+          "description": "Which child holds the declared name. A string names a field only, so a child with no field name is named by a list. On a declaration rule, a list is a path of one step or more walked from the matched node, each step the child in that field or else the first named child of that node type, and the declared name is the leaf's text; [name] reads a name that has no field, and a rule on the node that repeats, such as one element of a statement that declares several, fires once per element. On a reference rule, a list is one field or two, each read the same way: the first is the written name, and the second's text follows it once resolved; the engine refuses a third. On a reference rule, the string itself is the matched node, for a name that is a node of its own wherever it is written, such as a type."
         },
         "reference": {
           "type": "string",
@@ -800,6 +867,15 @@
         "body_child": {
           "type": "string",
           "description": "Which child holds the body. Differs per construct, and getting it wrong makes a whole family of declarations invisible without an error."
+        },
+        "outside_body": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Beside body_child: the node types of the children written where the declaration stands, as the arguments of new class(...). What they hold belongs to the holder around it."
         },
         "holder": {
           "type": "string",
@@ -1006,6 +1082,54 @@
           "type": "string",
           "description": "A required direct child of the matched node, by tree node type. Executed on a declaration rule: a match without such a child is passed. Go tells a struct from an interface this way: both are type_spec, and only the child differs."
         },
+        "tested": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["child"],
+          "properties": {
+            "child": {"type": "string", "minLength": 1},
+            "as": {"type": "string", "pattern": "^[A-Za-z_]\\w*$"}
+          },
+          "description": "On a reference rule: the nearest condition that holds at the match and tests the text of that child says one thing of it, as an if around the code, a branch before it that leaves, the left side of an and, or an assert, with no binding of the name between. as names a capture for what it says, as written. The manifest's grammar.flow says how the language writes each."
+        },
+        "not_tested": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["child"],
+          "properties": {"child": {"type": "string", "minLength": 1}},
+          "description": "On a reference rule: no such condition tests the text of that child at the match."
+        },
+        "bound_by": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["child", "types"],
+          "properties": {
+            "child": {"type": "string", "minLength": 1},
+            "types": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+            "as": {"type": "string", "pattern": "^[A-Za-z_]\\w*$"}
+          },
+          "description": "On a reference rule: every binding that may have given the name in that child its value is a node of one of the types. The one binding of the name in its scope counts anywhere; of several, the nearest before the match in the same run of statements, or in one around it, when no other may come between; else all of them. as names a capture for the bound value as written, and the condition then holds only where the bindings write one."
+        },
+        "maybe_bound_by": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["child", "types"],
+          "properties": {
+            "child": {"type": "string", "minLength": 1},
+            "types": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+          },
+          "description": "On a reference rule: one of the bindings that may have given the name in that child its value is a node of one of the types."
+        },
+        "ever_bound_by": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["child", "types"],
+          "properties": {
+            "child": {"type": "string", "minLength": 1},
+            "types": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+          },
+          "description": "On a reference rule: a node of one of the types binds the name in that child somewhere in its scope, before the match or after it."
+        },
         "within": {
           "type": "array",
           "items": {"$ref": "#/$defs/withinEntry"},
@@ -1172,7 +1296,7 @@
       ]
     },
     "idSource": {
-      "description": "A source of a declaration rule's id: any name. declared_name, namespace, qualified_name, enclosing_type and enclosing_method are filled by the engine, a path value of the rule's file type or a settings value by its name, and any other name is the field of the matched node of that name, read as name_child reads it. enclosing_method is the declared name of the member of the enclosing type that holds the match, at which a rule of the pack or of a pack it depends on mints a node. enclosing_type is the nearest holder's full name, or its id when the holder's rule has no full name or names enclosing_type in its id, as a method or an anonymous class. In a from list, {qualified: <field>} reads that field and resolves its text through the file's imports and namespace, as a written name at a reference rule's end is; a text that resolves to nothing is used as written, and the template names it by the field name. The five engine names, then path values and settings values, shadow a node field of the same name, so such a field cannot be named. line is the line the engine gives the fire, so no source is named line. A name that is none of these and no field of the grammar, or a field the grammar rules out on the matched node type, is refused at load. A source absent for a match makes nothing, and the rule's report lists it once per file under skipped. Every other rule kind, and every other place a source is named, takes a listed source only.",
+      "description": "A source of a declaration rule's id: any name. declared_name, namespace, qualified_name, enclosing_type and enclosing_method are filled by the engine, a path value of the rule's file type or a settings value by its name, and any other name is the field of the matched node of that name, read as name_child reads it. enclosing_method is the declared name of the member of the enclosing type that holds the match, at which a rule of the pack or of a pack it depends on mints a node. enclosing_type is the nearest holder's full name, or its id when the holder's rule has no full name or names enclosing_type in its id, as a method or an anonymous class. In a from list, {qualified: <field>} reads that field and resolves its text through the file's imports and namespace, as a written name at a reference rule's end is; a text that resolves to nothing is used as written, and the template names it by the field name. The five engine names, then path values and settings values, shadow a node field of the same name, so such a field cannot be named. line is the line the engine gives the fire, so no source is named line. A name that is none of these and no field of the grammar, or a field the grammar rules out on the matched node type, is refused at load. A source absent for a match makes nothing, and the rule's report lists it once per file under skipped. A data rule's id may read {key: <path>}, the text at that key of the document, which its template names {value}. Every other rule kind, and every other place a source is named, takes a listed source only.",
       "anyOf": [
         {
           "type": "string",
@@ -1522,7 +1646,7 @@
               "type": "array",
               "items": {"type": "string"},
               "minItems": 1,
-              "description": "In place of type: the candidate types, in order. The end lands on the first whose node of the resolved name a rule maps; when none is mapped, on_miss applies and the end takes the first type. On a map rule's template end the one item may be {name}, a name an in_table follow step's value gives: the end takes the type that table holds for the key. Every value of the table, the rows other packs add included, must be a type the pack may name and the edge kind allows at that end, or the map is refused before any file is read. The in_table step that gives the name sits outside any try, no later step captures the same name, and such an end takes no boundary."
+              "description": "In place of type: the candidate types, in order. The end lands on the first whose node of the resolved name a rule maps; when none is mapped, on_miss applies and the end takes the type on_miss_type names, else the nearest parent type with an id namespace that they share; types that share none are refused without on_miss_type. On a map rule's template end the one item may be {name}, a name an in_table follow step's value gives: the end takes the type that table holds for the key. Every value of the table, the rows other packs add included, must be a type the pack may name and the edge kind allows at that end, or the map is refused before any file is read. The in_table step that gives the name sits outside any try, no later step captures the same name, and such an end takes no boundary."
             },
             "pattern": {
               "type": "string",
@@ -1550,7 +1674,11 @@
             },
             "on_miss_name": {
               "enum": ["fallback"],
-              "description": "fallback: when no candidate is mapped, the end takes on_miss under the fallback name's first candidate id, and the unresolved node searches for the fallback name. The order tried stays: the first name under each candidate type, then the fallback name under each. Without it the mark goes under the first name. Needs on_miss and fallback in the same end; the engine refuses it otherwise, naming the rule. A fallback name equal to the first name leaves one name to mark."
+              "description": "fallback: when no candidate is mapped, the end takes on_miss under the fallback name, and the unresolved node searches for the fallback name. The order tried stays: the first name under each candidate type, then the fallback name under each. Without it the mark goes under the first name. Needs on_miss and fallback in the same end; the engine refuses it otherwise, naming the rule. A fallback name equal to the first name leaves one name to mark."
+            },
+            "on_miss_type": {
+              "$ref": "#/$defs/typeName",
+              "description": "The type the end has when no rule finds it, in place of type or of the nearest parent the listed types share: a type that says no more than the code writes. The end then takes this type's id namespace. It is a type with an id namespace, on a chain with a type the edge kind allows at that end, and needs type or types in the same end."
             },
             "on_miss": {
               "enum": ["unresolved", "unknown_boundary"],
@@ -1680,6 +1808,22 @@
             "skip_when_field_set": {
               "type": "string",
               "description": "A fact: a declaration or clause where the field it names is set binds nothing."
+            },
+            "keep_when_field_matches": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["fact", "pattern"],
+              "properties": {
+                "fact": {"type": "string", "description": "A fact the entry declares."},
+                "pattern": {"type": "string", "description": "A Python `re` pattern the whole text of the fact's field fits."}
+              },
+              "description": "The mirror of skip_when_field_set: a clause binds only when the field the fact names, on the clause or else on the declaration, is set and its whole text fits the pattern. '.+' keeps any text."
+            },
+            "from_first_clause": {
+              "type": "array",
+              "items": {"type": "string"},
+              "minItems": 1,
+              "description": "Facts an import without a group writes once, on its first clause, for every clause: skip_when_field_set and keep_when_field_matches read the first clause's field for a later clause that has none. Each fact is one of those two keys' facts."
             },
             "table": {
               "type": "string",

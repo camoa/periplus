@@ -26,27 +26,27 @@ $ periplus find account --type php.class --no-edges
 periplus find: 2 things (2 main), 0 matching edges
 main by type: php.class 2
 
-php.type::Acme\\Billing\\Account  php.class  mapped  src/Billing/Account.php:5
+php.type::Acme\Billing\Account  php.class  mapped  src/Billing/Account.php:5
       | class Account
-php.type::Acme\\User\\Account  php.class  mapped  src/User/Account.php:5
+php.type::Acme\User\Account  php.class  mapped  src/User/Account.php:5
       | class Account
 ```
 
 `--type` keeps one type. Without it, the search lists 13 things and 13 links.
 
 A short name that fits several main things is refused, and Periplus does not pick one.
-`periplus show Account` exits with code 31 and lists the 6 ids it fits. A longer name can fit one
+`periplus show Account` exits with code 31 and lists the 6 ids it fits, the two classes first. A longer name can fit one
 main thing and some parts, because other ids end in the same text. Then the main thing is meant.
 Here a parameter type ends in the class name, and `show` takes the class:
 
 ```
 $ periplus show 'Acme\Billing\Account'
-periplus show php.type::Acme\\Billing\\Account
+periplus show php.type::Acme\Billing\Account
 type: php.class
 state: mapped
 location: src/Billing/Account.php:5
 ...
-warning: resolved 'Acme\\Billing\\Account' to php.type::Acme\\Billing\\Account
+warning: resolved 'Acme\Billing\Account' to php.type::Acme\Billing\Account
 ```
 
 Give the full id, such as `php.type::Acme\Billing\Account`, with single backslashes.
@@ -86,7 +86,7 @@ location: src/Billing/Account.php:5
 
 Outgoing (1):
   contains:
-    php.method::Acme\\Billing\\Account::balance  php.method  mapped  src/Billing/Account.php:7  ...
+    php.method::Acme\Billing\Account::balance  php.method  mapped  src/Billing/Account.php:7  ...
 ```
 
 Here the code shows that the user account changes a password hash, and that the billing account
@@ -130,7 +130,7 @@ $ periplus find customer
 periplus find: 1 thing (1 main), 0 matching edges
 main by type: php.class 1
 
-php.type::Acme\\Billing\\Account  php.class  mapped  src/Billing/Account.php:5  [description]
+php.type::Acme\Billing\Account  php.class  mapped  src/Billing/Account.php:5  [description]
       | class Account
       # The billing account of a customer organisation, with the total of its open invoices.
 ```
@@ -170,15 +170,15 @@ periplus find: 2 things (2 main), 0 matching edges
 main by type: php.class 2
 terms matching the words: 2
   customer: The organisation that is invoiced and pays.
-    word: account; origin: person; ids: php.type::Acme\\Billing\\Account
+    word: account; origin: person; ids: php.type::Acme\Billing\Account
   user-account: How one person signs in, with a password.
-    word: account; origin: code; ids: php.type::Acme\\User\\Account
+    word: account; origin: code; ids: php.type::Acme\User\Account
   'account' has 2 meanings: customer, user-account
 
-php.type::Acme\\Billing\\Account  php.class  mapped  src/Billing/Account.php:5  [term customer]
+php.type::Acme\Billing\Account  php.class  mapped  src/Billing/Account.php:5  [term customer]
       | class Account
       # The billing account of a customer organisation, with the total of its open invoices.
-php.type::Acme\\User\\Account  php.class  mapped  src/User/Account.php:5  [term user-account]
+php.type::Acme\User\Account  php.class  mapped  src/User/Account.php:5  [term user-account]
       | class Account
       # The sign-in account of one person, with the password they log in with.
 ```
@@ -191,9 +191,9 @@ periplus find: 1 thing (1 main), 0 matching edges
 main by type: php.class 1
 terms matching the words: 1
   customer: The organisation that is invoiced and pays.
-    old name: client; origin: person; ids: php.type::Acme\\Billing\\Account
+    old name: client; origin: person; ids: php.type::Acme\Billing\Account
 
-php.type::Acme\\Billing\\Account  php.class  mapped  src/Billing/Account.php:5  [term customer]
+php.type::Acme\Billing\Account  php.class  mapped  src/Billing/Account.php:5  [term customer]
       | class Account
       # The billing account of a customer organisation, with the total of its open invoices.
 ```

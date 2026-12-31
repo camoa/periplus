@@ -22,7 +22,13 @@ and an optional `follow`, a list of steps from that node:
 - `edge_attribute: <name>`, right after an `edge` or `incoming_edge` step or a step that reads the
   same edge, adds the value the edge just walked holds for that edge attribute as the capture
   `<name>`, one result for each value it holds; an edge without it gives nothing. It reads what
-  file rules wrote, never what a map rule wrote.
+  file rules wrote, never what a map rule wrote. The value holds only at the lines that write it:
+  a `place` step on the same edge then gives those lines, and a second `edge_attribute` the values
+  written beside the first, never a value of another line. A value the edge may lack goes in a
+  `try` right after the edge step, `[{edge: listens}, {try: [{edge_attribute: priority}]}]`: the
+  walk goes on without the capture for the lines that write no value, and an attribute whose
+  template names it is left out. So a file rule never writes a default in place of a value the
+  code does not write.
   `[{edge: manages_plugin_type}, {edge_attribute: subdirectory}]` carries a plugin manager's
   discovery folder to the edge the rule makes.
 - `place: edge`, right after an `edge` or `incoming_edge` step or an `edge_attribute` step on the
@@ -38,6 +44,18 @@ and an optional `follow`, a list of steps from that node:
   ([A fire at the line of the edge it walked](#a-fire-at-the-line-of-the-edge-it-walked)).
 - `ancestors: [<kind>]` runs the steps after it from the current node, else from the nearest
   node those kinds reach that gives a result: a member found on a class or its nearest ancestor.
+- `first_ancestor: {kinds: [<kind>], order: <attribute>, until: [[<steps>], ...]}` walks a node and
+  its ancestors in the one order a language gives them, and stops at the first where a chain of
+  `until` reaches something; the steps after it run from that node alone. The order is Python's: a
+  class, then its bases as written, each base after every class that inherits from it (C3).
+  `order` names the edge attribute that holds a base's number among the written ones; an edge
+  between two mapped nodes may be written by a map rule. When two bases share a number,
+  the walk ends where one of them may come next; when one has no number, it ends at the class
+  itself. Bases with no such order give nothing. A chain that also stops at a base
+  the project does not hold keeps a rule from passing over it to a farther class:
+  `until: [[{id_matches: '^my\.class::(?<c>.+)$'}, {node: 'my.fn::{c}.{m}'}], [{id_matches: '^my\.outside::'}]]`.
+  A capture made inside `until` stays there. An undeclared kind or attribute leaves the rule not
+  executed.
 - `node: <template>` moves to the node whose whole id the template gives from the captures.
 - `id_matches: <pattern>` keeps a node whose whole id the pattern fits, and adds its captures.
   Each `{name}` in it is first filled with that capture, as literal text, so
@@ -117,7 +135,8 @@ match:
 
 An `unless` or `unless_matched` chain, and the side walk of a `not` step, reads the map as it
 stood when the pass began, so an edge a later pass makes does not take back what the rule already
-made. A rule that emits only attributes
+made. An edge to an end no file rule found or named, as an `on_miss` mark, is the one exception:
+the engine takes it back when the finished map refuses it. A rule that emits only attributes
 runs in one last pass, so its chains see every edge the passes made
 ([Say where an expected edge was not found](#say-where-an-expected-edge-was-not-found)).
 After the last pass, the engine runs every map rule once more over the finished map, changing
@@ -613,7 +632,7 @@ a step in `follow` is refused as well, with the schema's reason:
 ```
 the rule item_in_area cannot be executed: the node template of the follow step prefixes does not name {area}
 the rule item_in_area cannot be executed: the follow step prefixes {path} gives the capture path, which a step before it already captures
-the rule item_in_area cannot be executed: a step inside try is not a follow step the pack schema allows: prefixes: 'on' is a required property
+the rule item_in_area cannot be executed: a step inside try is not a follow step the rutter schema allows: prefixes: 'on' is a required property
 ```
 
 ## A table in place of one rule per row
@@ -653,13 +672,13 @@ it depends on declares, and one the edge kind allows at that end. A row that is 
 with exit 23 and names the row and the rutter that added it:
 
 ```
-the rule use_of_sort takes the type of its to end from the table sorts, whose row green: desk.leaf names a type neither desk nor a pack it depends on declares
+the rule use_of_sort takes the type of its to end from the table sorts, whose row green: desk.leaf names a type neither desk nor a rutter it depends on declares
 ```
 
 A table no visible rutter declares leaves the rule not executed:
 
 ```
-the rule use_of_sort cannot be executed: the follow step in_table names the table colours, which no tables key of the pack or a pack it depends on declares
+the rule use_of_sort cannot be executed: the follow step in_table names the table colours, which no tables key of the rutter or a rutter it depends on declares
 ```
 
 The step that gives a type sits outside any `try`, because a `try` can leave the capture unset:
@@ -819,7 +838,8 @@ rules:
 ```
 
 The node sits where any fire of a map rule sits: at each location of the node the rule matched,
-or of the edge a `place: edge` step walked. Add the lines `ask Bike start` and `class Bike` to
+or of the edge a `place: edge` step walked. When the walk took an edge from or to the matched node
+and that edge is written at some of the node's locations, the fire sits at those alone. Add the lines `ask Bike start` and `class Bike` to
 the fleet file above. `Bike` holds no part, so the map holds `fleet.call::Bike.start` at the
 ask's line, and the report lists the rule in its own last pass:
 
@@ -998,7 +1018,7 @@ A map rule that fires zero times while its walks reach nodes a withhold rule too
 in the report under `withheld_walks`. When the rule is meant to lose those nodes, name the
 withhold rule in its `yields_to`, as `<pack>/<rule>`, so the report lists it only for nodes
 another withhold rule took out. The map does not change. A name may be a rule of the rule's own
-pack or of a pack it depends on. Here `hook_of_name` expects `registered_hook` to take out the
+pack or of a rutter it depends on. Here `hook_of_name` expects `registered_hook` to take out the
 hooks of registered functions:
 
 ```yaml
@@ -1017,7 +1037,7 @@ A name that is no rule of those packs, or a rule that withholds nothing, leaves 
 executed:
 
 ```text
-kit/rules/kit.yaml: the rule hook_of_name cannot be executed: yields_to names kit/hook, which is no rule of kit or of a pack it depends on
+kit/rules/kit.yaml: the rule hook_of_name cannot be executed: yields_to names kit/hook, which is no rule of kit or of a rutter it depends on
 kit/rules/kit.yaml: the rule hook_of_name cannot be executed: yields_to names kit/fn, which is no withhold rule the engine runs
 ```
 
@@ -1027,9 +1047,10 @@ A node type marked `internal: true` serves the map rules and stays out of the wr
 rules emit its nodes and map rules read them like any others, so a map rule can join through a
 call site and emit the edge the call site stands for. When the map is written, each node of an
 internal type, or of a type below one, is left out, with every edge that has an end on it. A node
-of another type stays, even when every edge it had is gone. When the map leaves anything out, the
-Map section of the report prints `internal: <n> nodes and <m> edges left out`; the JSON report's
-`internal` holds both counts on every run.
+a rule found of another type stays, even when every edge it had is gone. An end no rule found is in
+the map only because an edge names it, so it goes with its last edge. When the map leaves anything
+out, the Map section of the report prints `internal: <n> nodes and <m> edges left out`; the JSON
+report's `internal` holds both counts on every run.
 
 ## Join an internal node to its real target
 
@@ -1044,3 +1065,70 @@ Three bundled rule files show the pattern: `role/role_call.yaml` of `drupal_basi
 hub joined to the role's configuration; `member/member_call.yaml` of `js_basic`, a member call
 joined to the member function its script declares; and `edges/var_type_as_written.yaml` of
 `php_basic`, a name kept as written and as resolved, joined to whichever the map holds.
+
+## Give a fire to the scope around its declaration
+
+A file rule's `enclosing_declaration` is the nearest declaration around the match. Sometimes the
+code that runs the match is one level further out. A decorator's call, as `@router.get("/x")`,
+runs where the definition is written, not inside the function it decorates. Two steps give the
+call to that scope. A file rule emits a step edge from the declaration to the call site, with
+`cause: none`. A map rule walks from each scope to the declarations it holds, then along the step
+edge, and emits the real edge from the scope, at the step edge's place.
+
+`python_basic` does this in `uses/calls.yaml`. The step kind runs from the definition to the call
+site:
+
+```yaml python_basic@0.1.3/types/edge_kinds.yaml
+- kind: py_decorator_holds_call
+  cause: none
+  description: "a decorator of the class, function or method holds that call site; the module, class or function around the definition makes the call, by py_makes_call"
+  from: [py.class, py.function, py.method]
+  to: py.call_site
+```
+
+The file rule reads only calls in a decorator; its twin with `not_within: [decorator]` keeps the
+plain calls. Two map rules then move the step to the scope. `decorator_call_by_module` starts at
+the module and walks to each definition defined in it that no class or function contains.
+`decorator_call_by_holder` starts at a class or function and walks to each definition it contains:
+
+```yaml python_basic@0.1.3/uses/calls.yaml
+- rule: call_in_decorator
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    whole_written: true
+    filetype: python
+    where: [{name_matches: {child: function, pattern: '(?s)(?!super\(\)\.)(?!.*[)\]](?:\s*\.\s*[A-Za-z_]\w*)+$).*'}}, {within: [decorator]}]
+  emits: [{edge: {kind: py_decorator_holds_call, from: enclosing_declaration, to: {types: [py.call_site], resolve: [prefix_with: namespace], separator: ':'}}}]
+  confidence: declared
+- rule: decorator_call_by_module
+  reads: map
+  match:
+    node_type: py.module
+    follow:
+    - {incoming_edge: py_defined_in}
+    - {not: [{incoming_edge: py_contains}]}
+    - {edge: py_decorator_holds_call}
+    - {place: edge}
+  emits: [{edge: {kind: py_makes_call, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: decorator_call_by_holder
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {edge: py_contains}
+    - {edge: py_decorator_holds_call}
+    - {place: edge}
+  emits: [{edge: {kind: py_makes_call, from: this_node, to: matched_node}}]
+  confidence: declared
+```
+
+`{place: edge}` puts the new edge at the decorator's line, not at the scope's. The call site is a
+node a file rule found, so the joins that follow `py_makes_call` in a later pass read it. An
+internal step node with a template end in its place would not work: an end a map rule composed is
+never read. `periplus validate python_basic` reports no problem. On a module with
+`@router.get("/x")` above a function, the map holds `py_makes_call` from the module to the call
+site, at the decorator's line, and the step edge from the function.

@@ -10,7 +10,7 @@ from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
 
 FOLDER = "web/modules/custom/mymodule"
-JS_PACKS = "  - drupal_basic@0.6.1\n  - js_basic@0.0.3\n  - drupal_js_basic@0.3.0\n"
+JS_PACKS = "  - drupal_basic@0.6.2\n  - js_basic@0.0.4\n  - drupal_js_basic@0.3.1\n"
 
 LOCAL_PACK = """\
 pack: localjs
@@ -50,14 +50,14 @@ rules:
   reads: file
   in: [js_source]
   match: {declaration: assignment_expression, name_child: left, body_child: object, filetype: javascript, where: [{has_child: object}]}
-  id: {from: declared_name, pattern: '^Drupal\\.behaviors\\.(?<behavior>[A-Za-z_$][\\w$]*)$', template: '{behavior}'}
+  id: {from: declared_name, pattern: '^Drupal\\.behaviors\\.(?<behavior>[A-Za-z_$][\\w$]*)$', template: '{script}:{behavior}'}
   emits: [{node: {type: drupal.js_behavior}}]
   confidence: declared
 - rule: local_behavior_in_file
   reads: file
   in: [js_source]
   match: {declaration: assignment_expression, name_child: left, body_child: object, filetype: javascript, where: [{has_child: object}]}
-  id: {from: declared_name, pattern: '^Drupal\\.behaviors\\.(?<behavior>[A-Za-z_$][\\w$]*)$', template: '{behavior}'}
+  id: {from: declared_name, pattern: '^Drupal\\.behaviors\\.(?<behavior>[A-Za-z_$][\\w$]*)$', template: '{script}:{behavior}'}
   emits: [{edge: {kind: script_declares_behavior, from: enclosing_file, to: this_node}}]
   confidence: declared
 - rule: local_library_script
@@ -232,7 +232,7 @@ def test_a_project_local_pack_writes_the_same_file_links_as_the_bundled_rutters(
 
     _, bundled = _map(tmp_path, "bundled.json")
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n  - js_basic@0.0.3\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n  - js_basic@0.0.4\n"
         "  - localjs@0.0.1\n"
     )
     _, local = _map(tmp_path, "local.json")
@@ -251,6 +251,7 @@ def test_a_project_local_pack_writes_the_same_file_links_as_the_bundled_rutters(
     script = f"js.file::{FOLDER}/js/form.js"
     edges = shape(bundled)[1]
     assert ("library_includes_script", "drupal.library::mymodule/form", script) in edges
-    assert ("script_declares_behavior", script, "drupal.js_behavior::mymoduleForm") in edges
+    behavior = f"drupal.js_behavior::{FOLDER}/js/form.js:mymoduleForm"
+    assert ("script_declares_behavior", script, behavior) in edges
     assert ("script_declares_function", script, f"js.function::{FOLDER}/js/form.js:helper") in edges
     assert not any("example.com" in e[2] for e in edges), edges

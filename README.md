@@ -11,7 +11,7 @@ A deterministic, framework-aware semantic code graph, for people and AI agents.
 [![Latest tag](https://img.shields.io/github/v/tag/camoa/periplus)](https://github.com/camoa/periplus/tags)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)](pyproject.toml)
 
-Status: **beta**, version 0.16.0.
+Status: **beta**, version 0.17.0.
 
 </div>
 
@@ -56,7 +56,7 @@ What they learn is kept as rules and descriptions.
   was found, and each thing found in the code carries its own. A thing only named by a link has
   none. A reference a rule found and could not resolve, or that is decided at run time, is in the
   map and marked. A thing or link that no rule looks for is not in the map, and nothing marks its
-  absence.
+  absence: `periplus legend --missing` prints what each rutter says it does not read.
 - **Descriptions** say in plain words what a thing does. They sit beside the map in their own
   file, so facts and words stay apart. `periplus stamp` ties a description of a thing to that
   thing's code, so a stamped description shows as stale once the code changes. Descriptions of
@@ -172,7 +172,7 @@ periplus --version
 To install a tagged version from the repository:
 
 ```
-uv tool install git+https://github.com/camoa/periplus@v0.16.0
+uv tool install git+https://github.com/camoa/periplus@v0.17.0
 ```
 
 To install from a local copy of this repository:
@@ -242,7 +242,7 @@ the development tools into `.venv`.
 
 ### 2. Pin a rutter
 
-Run `periplus init` in the project folder. It creates `.periplus/`, a pack folder and a commented
+Run `periplus init` in the project folder. It creates `.periplus/`, a folder for the project's own rutters and a commented
 settings file. It pins each bundled rutter whose detector matches the project, and writes the
 folders it found where a rutter's default folder does not exist:
 
@@ -258,7 +258,7 @@ version. A pin such as `drupal_basic@latest` follows the installed version inste
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.6.1
+  - drupal_basic@0.6.2
 folders:
   config: ./config/default
 ```
@@ -266,7 +266,7 @@ folders:
 The `folders` line moves the config folder from `drupal_basic`'s default, `./config/sync`. Leave
 it out when your site uses the default.
 
-In a Drupal project, `periplus init` pins `drupal_basic@0.6.1` when `composer.json` names
+In a Drupal project, `periplus init` pins `drupal_basic@0.6.2` when `composer.json` names
 `drupal/core` or `web/core/lib/Drupal.php` exists. It also pins it for a module, theme or install
 profile with its `*.info.yml` file at the root, which is mapped from the folder that holds it, as
 [Questions and answers](docs/faq.md#how-do-i-map-a-drupal-module-that-is-its-own-repository)
@@ -307,7 +307,7 @@ Beside it, it writes `.periplus/map.inputs.json`, the record that `periplus fres
 whether the map still matches the code; commit both. A map with two or more units, such as
 modules or packages, is written as a cover at `.periplus/map.json` and one file per unit in
 `.periplus/map/`; commit that folder too ([A map in sheets](docs/settings-and-exit-codes.md#a-map-in-sheets)). It also prints a run report. It names each rule and how often it fired, and the files
-no rule read. A pinned rutter that selected no file is listed first, under `Packs that selected no
+no rule read. A pinned rutter that selected no file is listed first, under `Rutters that selected no
 file`, with the folders it looked in. Exit 33 means no rutter selected any file: `map` writes no
 map, leaves an existing one as it was, and asks you to declare where the code is under `folders`
 in `.periplus/settings.yml`. The report also names folders it could not list, files that did not parse, and rules it
@@ -366,16 +366,28 @@ each node found in the code carries its own. A node only named by an edge has no
 the rutter and rule that found it, and the rule's declared confidence: `declared`, `inferred` or
 `mentioned`, strongest first.
 
+The map is made to be committed and shared, so it holds names and places, not a site's own
+values. It never copies the value of an exported configuration key, an environment variable or a
+connection string. Where it does copy a value the code itself ships, as a module's default, it leaves the value out when the name beside it holds a word such as `key`, `secret`, `token` or
+`password`. A literal the code writes with no such name beside it can stand in an id, so a
+password written in code that way is not known as one.
+
 The engine writes five states:
 
-- `mapped`: a rule found the thing in a file the project holds.
-- `boundary`: the thing is outside the mapped code, and a rule says what it is.
-- `unknown_boundary`: the thing leaves the mapped code and no rule says what it is, or it is a
-  call site whose target is built at run time. The node records why.
-- `unresolved`: a rule looked for a name inside the mapped code and no rule maps it. The node
-  records what was searched.
-- `referenced`: a file names the thing, but no rule read where it is defined. An entity type
-  Drupal core declares, such as `node`, is an example: core's code is not mapped.
+- `mapped`: a rule found the thing in a file of the project.
+- `boundary`: the thing is outside the project's code, and something says what it is: a rutter
+  lists it or the module it is in, or a dependency file of the project names its package. For a
+  name inside such a module or package, the map does not check that it is there.
+- `unresolved`: the code writes the name and a rule looked for it. Nothing in the project declares
+  it, and no rutter or dependency file lists it. The node records what was searched.
+- `unknown_boundary`: the code does not say which thing it is. It is chosen when the code runs, as
+  in `$this->$name()`, or a rule reached an end it cannot name, such as a method of a value whose
+  type the code does not write. The node records why.
+- `referenced`: a file names the thing, and no rule looked for where it is declared. An entity type
+  Drupal core declares, such as `node`, is an example.
+
+An unresolved name is not an error in the map. It shows a wrong name in the code, or a rule, a
+rutter or a list entry that is missing. The map never fills it with a guess.
 
 An unresolved node from a map of a Drupal site, shortened: a method calls `my_module_format()`,
 which no mapped file declares.
@@ -386,6 +398,11 @@ which no mapped file declares.
  "unresolved_detail": {"rule": "php_basic/calls_function", "found": "no mapped node of this name",
    "searched_for": "my_module_format", "types_tried": ["php.function"]}}
 ```
+
+The id of an unresolved method says which class the search stopped at, not which class declares
+the method. `php.method::Outside\Base::m`, unresolved, says: the code calls `m` on a class whose
+written parent chain leaves the project at `Outside\Base`, and the map does not know which class
+declares it.
 
 **Determinism.** The same code, settings and rutters, on the same version of Periplus, give the
 same map, byte for byte. The design aims for identical maps on every machine.
@@ -428,7 +445,8 @@ What the map holds depends on the rutters loaded. A rutter is one of three kinds
 
 - **Ships with the package**, and loads by its pin alone:
   - Languages and file types: `php_basic`, `js_basic`, `go_basic`, `python_basic`, `typescript`,
-    `react`, `nextjs`, `yaml_basic` and `twig_basic`.
+    `react`, `nextjs`, `yaml_basic` and `twig_basic`, plus `js_typescript_basic`, pinned when the
+    project's JavaScript calls its TypeScript.
   - Drupal: `drupal_basic`, `drupal_js_basic` and `drupal_more`, plus 16 rutters for contributed
     modules, each pinned beside `drupal_basic` when the site uses that module.
   - Other PHP frameworks: `laravel_basic`, `symfony_basic` and `wordpress_basic`, plus
@@ -460,16 +478,16 @@ project, read what the map cannot explain, and write the next rule.
 2. Run `periplus map --output map.json --format json >report.json`. A map needs at least one
    pinned rutter, and with none it stops at exit 17.
 3. Read the unknowns. In the report, `unread` lists the files in the rules' folders that no rule
-   read. `skipped` lists each match whose rule could not build a node or edge it emits, with the
+   read, and `outside` the project files no rule's folder covers. `skipped` lists each match whose rule could not build a node or edge it emits, with the
    reason. `made_nothing` lists the data rules whose own filters left out every value they
    reached. `not_executed` lists the rules the engine cannot run, and why. In the map,
-   `counts.nodes_by_state` counts the `referenced` nodes, which a file names but no rule maps. It
-   also counts the `unresolved` nodes, which a rule looked for and did not find.
+   `counts.nodes_by_state` counts the `referenced` nodes, which a file names and no rule looked
+   for. It also counts the `unresolved` nodes, which a rule looked for and did not find.
 4. Write a rule for those names in a rutter under `.periplus/packs/`. Pin a new rutter under
    `packs` in the settings. To build on a bundled rutter, name it in `depends`, as
    `depends: [php_basic]`. Your rutter may then use its folders, file types and types, and add
    rules. The bundled rutter's own files stay as installed.
-5. Run `periplus validate <pack>`. It names each file and place that disagrees with the schemas,
+5. Run `periplus validate <rutter>`. It names each file and place that disagrees with the schemas,
    and reports what `periplus map` refuses the rutter for before it reads a file. A rutter that
    does not validate stops the map.
 6. Map again. The unknowns you covered disappear. Go back to step 3.
@@ -581,13 +599,13 @@ edge chores.chore::laundry  waits_for  chores.chore::dishes    lists/home.chores
 edge chores.chore::floors   waits_for  chores.chore::sweeping  lists/home.chores:4
 ```
 
-`sweeping` is `referenced`: line 4 names it, and no rule maps it. That is the kind of unknown
+`sweeping` is `referenced`: line 4 names it, and no rule looked for where it is declared. That is the kind of unknown
 that step 3 of the loop finds.
 
 ### What to read next
 
 - `periplus spec` prints the contract: the schemas, the rule format, the engine, and what the
-  format cannot say yet. `periplus spec <pack>` adds what one rutter declares and inherits.
+  format cannot say yet. `periplus spec <rutter>` adds what one rutter declares and inherits.
 - [Writing a rutter](docs/rutter-author-guide.md) is the guide to start with: the files of a
   rutter, one rule of each shape, and how to check a rutter. The
   [docs index](docs/README.md#how-to-guides) lists the other guide pages and what each covers.
@@ -632,9 +650,9 @@ commands that read the map are in [Read the map](#read-the-map) and the
 
 ```
 periplus init                      # create .periplus/ and a settings file, pinning the rutters and folders it finds
-periplus status                    # report the settings, where each value came from, and the pack search path
-periplus spec [PACK] [--summary]   # print the rutter contract, and what one rutter declares and inherits
-periplus validate PACK             # check one rutter against the schemas and what map refuses it for
+periplus status                    # report the settings, where each value came from, and the rutter search path
+periplus spec [RUTTER] [--summary] # print the rutter contract, and what one rutter declares and inherits
+periplus validate RUTTER           # check one rutter against the schemas and what map refuses it for
 periplus update                    # move each pin to the installed version, then check the project's own rutters
 periplus map                       # map this project and write .periplus/map.json, with a run report
 periplus check-map                 # check every node and edge of the map against the map schema
@@ -648,7 +666,7 @@ periplus upgrade [--check]         # upgrade Periplus from PyPI and refresh the 
 `periplus update` leaves project-local and unknown pins as they are, then loads each project-local
 rutter as `validate` does and prints `checked <pin>: loads` or each problem with its code; it exits
 with the lowest problem code. Every command but `init`, `skills`,
-`grammars`, `upgrade` and `export` takes `--format json`. `periplus upgrade` and the grammar install reach the
+`grammars`, `upgrade`, `export` and `single` takes `--format json`. `periplus upgrade` and the grammar install reach the
 network. `map`, `validate`, `init` and `update` install a missing grammar unless `PERIPLUS_NO_INSTALL=1`,
 or `--no-install` on `map`, `validate` and `update`, turns it off; `update` installs only when it moves a pin, and `upgrade`
 installs the grammars of the project it runs in. `periplus upgrade` exits 35 when it cannot read PyPI, cannot tell how Periplus was installed, the
@@ -689,7 +707,7 @@ what to do. The ones met most often:
 The pytest suite tests the engine and the bundled rutters. The acceptance scripts in
 `scripts/demo.d` each map a small project and compare the result with what it expects. The CI
 workflow behind the checks badge runs pytest on Python 3.11 to 3.14, ruff and mypy, and validates
-every bundled pack. It does not run the acceptance scripts, and it never maps a Go project.
+every bundled rutter. It does not run the acceptance scripts, and it never maps a Go project.
 `scripts/demo.d/99s-map-determinism.sh` maps one project in separate processes under different
 hash seeds and locales, and compares the bytes of the maps. No check compares maps built on two
 machines.
@@ -714,8 +732,9 @@ not map yet.
   matches. When one match runs past `pattern_time_limit` seconds, `periplus map` stops with exit 36
   and names the rutter, the rule, the pattern and the file. On Windows, which has no `setitimer`,
   nothing stops it.
-- **An unresolved end takes its first candidate type.** For example, `pathlib.Path` becomes a
-  `python.function`. The map states a type it cannot know.
+- **An unresolved end keeps no guessed type.** An end that may be one of several types takes the
+  parent type they share, or the type its rule names with `on_miss_type`. `periplus validate`
+  refuses an end whose types share no parent and that names none.
 - **Every run is a full run.** There is no incremental run.
 
 ## License

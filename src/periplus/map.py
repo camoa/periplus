@@ -15,8 +15,10 @@ import posixpath
 import re
 import sys
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
+from functools import cache
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -28,10 +30,12 @@ from periplus.engine.emit import EdgeIllegal, LeftOut, TypeCollision, build_docu
 from periplus.engine.packload import RuleSet
 from periplus.engine.rules import (
     PATTERN_KEYS,
+    FoundEdge,
     MapPass,
     ReadEarly,
     WithheldWalks,
     file_rule_matches,
+    last_words,
     rules_without_files,
     run_file_rules,
     run_map_rules,
@@ -46,8 +50,10 @@ from periplus.engine.select import (
     files_in,
     folder_problems,
     optional_folders,
+    outside_files,
     resolve_folders,
     unknown_folder_settings,
+    written_maps,
 )
 from periplus.engine.slow import (
     DEFAULT_PATTERN_TIME_LIMIT,
@@ -56,6 +62,8 @@ from periplus.engine.slow import (
     SlowWatch,
 )
 from periplus.engine.source import read_file
+from periplus.engine.taken_over import ends_taken_over
+from periplus.engine.written import without_copied_values, written
 from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.grammars import provide
 from periplus.layout import PROJECT_MARKER, SETTINGS_FILENAME
@@ -66,11 +74,12 @@ from periplus.mapshared import _section as _section
 from periplus.mapshared import first_error
 from periplus.mapshared import short_digest as short_digest
 from periplus.navigate.mapfile import MapIndex, sheet_folder_problem
+from periplus.navigate.mapfile import inputs_path as inputs_path
 from periplus.navigate.names import Names
 from periplus.navigate.nesting import Places
 from periplus.packs import folder_digest
 from periplus.preflight import DependencyStatus
-from periplus.report import _escape, _json_problem, _json_value, amount
+from periplus.report import _escape, _json_problem, _json_value, amount, error_line
 from periplus.resolution import ResolutionReport, folder_overrides, resolve, settings_values
 from periplus.settings import ResolvedSettings, SettingsSource
 from periplus.sheets import (
@@ -140,12 +149,6 @@ def write_document(
     return ()
 
 
-def inputs_path(map_path: Path) -> Path:
-    """The inputs record of the map at ``map_path``: beside it, named as the map with a last
-    ``.json`` replaced by ``.inputs.json``, or with ``.inputs.json`` added."""
-    return map_path.with_name(map_path.name.removesuffix(".json") + ".inputs.json")
-
-
 def inputs_of(prepared: Prepared, files: Mapping[str, bool]) -> dict[str, Any]:
     """What a map is built from: each file a rule matches, the effective settings, each loaded
     rutter's files and the tool version, each as a digest, and the settings file used; every path
@@ -192,9 +195,106 @@ def settings_digest(resolved: ResolvedSettings) -> str:
     return short_digest(json.dumps(settings, sort_keys=True).encode("utf-8"))
 
 
-def write_inputs(target: Path, prepared: Prepared) -> tuple[Problem, ...]:
+#: A skipped row that says the map has no edge for a written name, the name in back quotes.
+_NO_EDGE = re.compile(r".*`(?P<written>[^`]+)`.* the map has no\s?edge", re.DOTALL)
+_AFTER = re.compile(r"\W+$")
+#: What a name is written on, before its last word: ``a.b.``, ``$a->`` or ``A::``, or nothing.
+_BEFORE = r"(?<![\w$])((?:[\w$]+(?:\(\))?(?:\??\.|\??->|::))*\$?)"
+#: A written name that ends in a word: what ``f()`` or ``$a['k']`` gives has no name of its own.
+_ENDS_IN_NAME = re.compile(r"(\w+)$")
+
+
+def _unjoined(why: str) -> str | None:
+    """The last word of the name a skipped row says the map has no edge for."""
+    said = _NO_EDGE.fullmatch(why)
+    last = _ENDS_IN_NAME.search(said["written"]) if said else None
+    return last[1] if last else None
+
+
+def _skipped_names(skipped: Iterable[tuple[str, int, str, str]]) -> dict[str, dict[str, int]]:
+    """By the last word of each name a skipped row has no edge for, how many rows of each file."""
+    names: dict[str, dict[str, int]] = {}
+    for file, _, _, why in skipped:
+        if last := _unjoined(why):
+            files = names.setdefault(last, {})
+            files[file] = files.get(file, 0) + 1
+    return names
+
+
+def _joined_elsewhere(
+    skipped: Sequence[tuple[str, int, str, str]],
+    edges: Iterable[tuple[str, int, Collection[str], str]],
+    line_of: Callable[[str, int], str],
+) -> list[tuple[str, int, str, str]]:
+    """The skipped rows but those that say the map has no edge for a name another rule joined.
+    Each edge gives its file and line, the last words of the names it was written as, and its end.
+    A name of one word goes when an edge at its line has that word. One written on a receiver,
+    ``a.Close``, may stand beside another's ``Close``: it goes when one edge was written so, or
+    when the line writes no more names of that last word than it has such ends."""
+    ends: dict[tuple[str, int, str], dict[str, Collection[str]]] = {}
+    for file, line, words, end in edges:
+        for word in words:
+            ends.setdefault((file, line, word), {})[end] = words
+    left = []
+    for row in skipped:
+        file, line, _, why = row
+        last = _unjoined(why)
+        found = ends.get((file, line, last), {}) if last else {}
+        if last and found:
+            of = re.search(rf"(\w+)\W+{re.escape(last)}`", why)
+            written = f"{of[1]}.{last}" if of else last
+            names = set(re.findall(rf"{_BEFORE}{re.escape(last)}(?!\w)", line_of(file, line)))
+            if (
+                of is None
+                or any(written in words for words in found.values())
+                or len(names) <= len(found)
+            ):
+                continue
+        left.append(row)
+    return left
+
+
+def _written_as(
+    document: Mapping[str, Any], found: Iterable[FoundEdge]
+) -> Iterator[tuple[str, int, Collection[str], str]]:
+    """Each place of each edge the map writes, with the ``last_words`` of its end, and, where a map
+    rule made it from another name, such as the local name of an import, that name's."""
+    read: dict[tuple[str, str, int, str], set[str]] = {}
+    for edge in found:
+        if edge.read_as:
+            at = (edge.kind, edge.file, edge.line, edge.target.partition("::")[2])
+            read.setdefault(at, set()).update(edge.read_as)
+    for edge in document["edges"]:
+        own = last_words(_AFTER.sub("", edge["to"].split("#")[0]))
+        for place in edge["locations"]:
+            at = (edge["kind"], place["file"], place["line"], edge["to"].partition("::")[2])
+            words = read.get(at, set())
+            yield place["file"], place["line"], words | {*own}, edge["to"]
+
+
+def _line_reader(root: Path) -> Callable[[str, int], str]:
+    """A function that gives a line of a project file, each file read once; empty for none."""
+
+    @cache
+    def lines(file: str) -> list[str]:
+        try:
+            return (root / file).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return []
+
+    return lambda file, line: "".join(lines(file)[line - 1 : line])
+
+
+def write_inputs(
+    target: Path,
+    prepared: Prepared,
+    skipped: Collection[tuple[str, int, str, str]],
+    not_read: Sequence[str] = (),
+) -> tuple[Problem, ...]:
     """Write the inputs record of the map written at ``target`` beside it, with the digest of the
-    map's own bytes; the problem, if it cannot be written or an input cannot be read."""
+    map's own bytes, how many matches of each file the run ``skipped``, those that say the map has
+    no edge for a name by its last word, the files the run did not read and the project folder from
+    the map's; the problem, if it cannot be written or an input cannot be read."""
     record = inputs_path(target)
     try:
         files = file_rule_matches(
@@ -204,7 +304,14 @@ def write_inputs(target: Path, prepared: Prepared) -> tuple[Problem, ...]:
             prepared.folders,
             prepared.selection,
         )
-        written = {**inputs_of(prepared, files), "map": short_digest(target.read_bytes())}
+        written = {
+            **inputs_of(prepared, files),
+            "map": short_digest(target.read_bytes()),
+            "skipped": Counter(row[0] for row in skipped),
+            "skipped_names": _skipped_names(skipped),
+            "not_read": list(not_read),
+            "root": os.path.relpath(prepared.root, target.parent).replace(os.sep, "/"),
+        }
         record.write_text(
             json.dumps(written, sort_keys=True, indent=2, ensure_ascii=True) + "\n",
             encoding="utf-8",
@@ -232,12 +339,17 @@ class MapReport:
     differing: tuple[tuple[str, str], ...] = ()
     selected: int = 0
     excluded: int = 0
+    #: Each pattern that took files out, who wrote it and how many files, the most first; a file
+    #: counts for the first pattern that takes it.
+    excluded_by: tuple[tuple[str | None, str, int], ...] = ()
     parse_errors: tuple[str, ...] = ()
     skipped: tuple[tuple[str, int, str, str], ...] = ()
     #: The files below the rules' folders, after excludes, that no executed rule selected.
     unread: tuple[str, ...] = ()
     #: The folders below the rules' folders that the unread walk could not list.
     unlisted: tuple[str, ...] = ()
+    #: The files outside every rule's folder, by the topmost folder no rule covers, and how many.
+    outside: tuple[tuple[str, int], ...] = ()
     #: Each pass of the map rules, the last one adding nothing; empty when no map rule runs.
     map_passes: tuple[MapPass, ...] = ()
     #: The nodes and the edges of an internal type the written map leaves out.
@@ -357,6 +469,15 @@ def _selection(packs: tuple[LoadedPack, ...], settings: ResolvedSettings) -> Sel
     )
 
 
+def _excluded_by(
+    removed: Iterable[str], selection: Selection
+) -> tuple[tuple[str | None, str, int], ...]:
+    """Each pattern that took out a file of ``removed``, who wrote it, and how many it took."""
+    counted = Counter(selection.excluder(path) for path in removed)
+    rows = ((glob, by, files) for (glob, by), files in counted.items())
+    return tuple(sorted(rows, key=lambda row: (-row[2], row[0] or "", row[1])))
+
+
 def prepare(
     start: Path,
     env: Mapping[str, str],
@@ -471,24 +592,32 @@ def run(
         with SlowWatch(slow_after, seconds, PATTERN_KEYS) as watch:
             found = run_file_rules(prepared.listings, rule_set, packs, folders, selection, watch)
         found_nodes, found_edges, fires, opened, read, removed, broken, skipped, filtered = found
+        found_nodes = without_copied_values(
+            found_nodes, rule_set.attributes, rule_set.withheld_words
+        )
         listings, pinned = prepared.listings, prepared.pinned
         empty = _empty_packs(listings, rule_set, packs, pinned, folders, read, overrides, selection)
         added = added_folders(packs, overrides)
         directories = sorted({path for name in prepared.wanted for path in folders[name]})
         listed, unlisted = files_in(listings, directories, selection)
-        unread = sorted(set(listed) - read)
+        beyond = outside_files(listings, [*listed, *read], selection)
+        outside = tuple((folder, len(files)) for folder, files in beyond.items())
+        unread = sorted(set(listed) - read - written_maps(listed))
+        not_read = sorted({*unread, *removed, *chain.from_iterable(beyond.values())})
         if not read:
             message = (
                 "no file was selected, so no map was written and any existing map was left as it "
-                "was: every pinned pack looked only in folders that hold none of its files; "
+                "was: every pinned rutter looked only in folders that hold none of its files; "
                 f"declare where the code is under folders in {PROJECT_MARKER}/{SETTINGS_FILENAME}"
             )
             return replace(
                 _failed([Problem(ExitCode.NOTHING_SELECTED, message, {"setting": "folders"})]),
                 packs=tuple(sorted((p.name.pack, p.name.version) for p in packs)),
                 excluded=len(removed),
+                excluded_by=_excluded_by(removed, selection),
                 unread=tuple(unread),
                 unlisted=tuple(unlisted),
+                outside=outside,
                 empty_packs=empty,
                 added_folders=added,
             )
@@ -497,9 +626,13 @@ def run(
             found_nodes, found_edges, withheld, taken = withhold_found(
                 rule_set, found_nodes, found_edges, watch
             )
+            known = {node.id for node in found_nodes}
+            found_edges = ends_taken_over(found_edges, found_edges, known, rule_set.types)
             map_nodes, map_edges, map_fires, map_passes, unread_by_map, read_early, walks = (
                 run_map_rules(rule_set, found_nodes, found_edges, withheld=taken, watch=watch)
             )
+        known.update(node.id for node in map_nodes)
+        map_edges = ends_taken_over(map_edges, [*found_edges, *map_edges], known, rule_set.types)
         fires.update(withheld)
         skipped.extend(unread_by_map)
         fires.update(map_fires)
@@ -508,9 +641,9 @@ def run(
         made_nothing = tuple(
             sorted(key for key in filtered if key not in made and key[1] not in listing)
         )
+        map_nodes = without_copied_values(map_nodes, rule_set.attributes, rule_set.withheld_words)
         document, left_out = build_document(
-            [*found_nodes, *map_nodes],
-            [*found_edges, *map_edges],
+            *written([*found_nodes, *map_nodes], [*found_edges, *map_edges], rule_set),
             rule_set.types,
             rule_set.edge_kinds,
             packs,
@@ -534,7 +667,7 @@ def run(
     if undeclared:
         more = f", and {len(undeclared) - 1} more" if len(undeclared) > 1 else ""
         message = (
-            "the built map holds an id whose namespace no loaded pack declares "
+            "the built map holds an id whose namespace no loaded rutter declares "
             f"(UNDECLARED_ID_NAMESPACE): {undeclared[0]}{more}"
         )
         detail = {"problem": "UNDECLARED_ID_NAMESPACE", "id": undeclared[0]}
@@ -545,7 +678,12 @@ def run(
     unwritten = write_document(document, target, None if output else rule_set.units)
     if unwritten:
         return _failed(unwritten)
-    unrecorded = write_inputs(target, prepared)
+    skipped = _joined_elsewhere(
+        skipped,
+        _written_as(document, map_edges),
+        _line_reader(root),
+    )
+    unrecorded = write_inputs(target, prepared, skipped, not_read)
     return MapReport(
         map_path=str(target),
         nodes=len(document["nodes"]),
@@ -562,10 +700,12 @@ def run(
         differing=_differing(document),
         selected=len(read),
         excluded=len(removed),
+        excluded_by=_excluded_by(removed, selection),
         parse_errors=tuple(broken),
         skipped=tuple(sorted(skipped)),
         unread=tuple(unread),
         unlisted=tuple(unlisted),
+        outside=outside,
         map_passes=tuple(map_passes),
         made_nothing=made_nothing,
         read_early=tuple(read_early),
@@ -639,6 +779,11 @@ def _boundaries(document: Mapping[str, Any]) -> tuple[tuple[str, int], ...]:
     return tuple(sorted(found, key=lambda row: (-row[1], row[0])))
 
 
+#: Why a node is an unknown boundary, as the report words it.
+_NO_RULE = "no rule says what it is"
+_RUN_TIME = "chosen when the code runs"
+
+
 def _unknown(document: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
     """Each unknown boundary node as its marking pack and reason, sorted. A run-time call site's
     pack is the first that set its ``resolution``; another node's is its detail's rule's."""
@@ -647,10 +792,10 @@ def _unknown(document: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
         if node["state"] != "unknown_boundary":
             continue
         if "unresolved_detail" in node:
-            found.append((node["unresolved_detail"]["rule"].partition("/")[0], "no rule"))
+            found.append((node["unresolved_detail"]["rule"].partition("/")[0], _NO_RULE))
         else:
             packs = sorted(p["pack"] for p in node["provenance"] if "resolution" in p["sets"])
-            found.append((packs[0], "run-time"))
+            found.append((packs[0], _RUN_TIME))
     return tuple(sorted(found))
 
 
@@ -732,7 +877,7 @@ def _opening_lines(report: MapReport) -> list[str]:
     lines: list[str] = []
     if report.empty_packs:
         lines += _section(
-            "Packs that selected no file",
+            "Rutters that selected no file",
             [
                 f"{_escape(pack)}: "
                 + "; ".join(
@@ -788,7 +933,7 @@ def _boundary_lines(report: MapReport) -> list[str]:
             f"total {len(report.unknown)}",
             *(
                 [
-                    f"by pack: {_counted([p for p, _ in report.unknown])}",
+                    f"by rutter: {_counted([p for p, _ in report.unknown])}",
                     f"by reason: {_counted([r for _, r in report.unknown])}",
                 ]
                 if report.unknown
@@ -825,6 +970,14 @@ def render_text(report: MapReport) -> str:
             f"{'excluded':<10}{report.excluded}",
             f"{'unread':<10}{len(report.unread)}",
             f"{'unlisted':<10}{len(report.unlisted)}",
+            f"{'outside':<10}{sum(files for _, files in report.outside)}",
+        ],
+    )
+    lines += _section(
+        "Files excluded, by the pattern that took them out",
+        [
+            f"{_escape(by)} {files}" if glob is None else f"{_escape(glob)} {files}, {_escape(by)}"
+            for glob, by, files in report.excluded_by
         ],
     )
     endings = Counter(
@@ -845,8 +998,12 @@ def render_text(report: MapReport) -> str:
     if len(report.unlisted) > 20:
         listed.append(f"and {len(report.unlisted) - 20} more; the JSON report lists them all")
     lines += _section("Folders that could not be listed", listed)
+    lines += _section(
+        "Files outside every rutter's folders, by folder",
+        [f"{_escape(folder)} {files}" for folder, files in report.outside],
+    )
     lines += _section("Files that did not parse cleanly", [_escape(f) for f in report.parse_errors])
-    lines += _section("Packs", [f"{_escape(p)} {_escape(v)}" for p, v in report.packs])
+    lines += _section("Rutters", [f"{_escape(p)} {_escape(v)}" for p, v in report.packs])
     lines += _section(
         "Rules executed",
         [f"{_escape(p)} {_escape(r)} fired {n}" for p, r, n in report.executed],
@@ -911,7 +1068,7 @@ def render_text(report: MapReport) -> str:
     )
     lines += _section(
         "Problems",
-        [f"{int(p.code)} {_escape(p.message)}" for p in report.problems],
+        [error_line(p) for p in report.problems],
     )
     return "\n".join(lines) + "\n"
 
@@ -960,8 +1117,12 @@ def render_json(report: MapReport) -> str:
         "differing": [{"node": n, "attribute": a} for n, a in report.differing],
         "selected": report.selected,
         "excluded": report.excluded,
+        "excluded_by": [
+            {"pattern": glob, "by": by, "files": files} for glob, by, files in report.excluded_by
+        ],
         "unread": list(report.unread),
         "unlisted": list(report.unlisted),
+        "outside": [{"folder": folder, "files": files} for folder, files in report.outside],
         "map_passes": [
             {"pass": n, "fired": [{"pack": p, "rule": r, "fires": k} for p, r, k in rows]}
             for n, rows in report.map_passes

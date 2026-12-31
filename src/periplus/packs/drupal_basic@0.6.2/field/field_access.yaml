@@ -1,0 +1,256 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Code that names a field: ->get('field_x'), ->set('field_x', ...) and ->hasField('field_x') in a
+# PHP method or function, and <variable>.field_x inside {{ }} or {% %} in a template. Each links to
+# the internal field-name hub (field/field_name.yaml).
+#
+# accesses_field, to the field's storage, comes only where the entity type is written:
+# - in a template of an entity's own theme hook, node--article.html.twig, on the variable that hook
+#   is given its entity in, node.field_x (the table twig_entity_variables), and on content.field_x
+#   (the table template_entity_hooks); a field no mapped storage holds is unresolved there. Where a
+#   mapped hook_preprocess_HOOK of that hook, or of a suggestion the template's name starts with,
+#   sets the variable itself, $variables['node'] = ..., the
+#   variable is what that code says, so the read keeps its edge to the field's name only;
+# - in PHP by field/field_read_on_entity.yaml, on a variable whose entity type the code writes.
+# Any other read keeps its edge to the field's name and no more: a field name that only one entity
+# type holds does not say which entity the variable is.
+#
+# The argument is a text literal, or a class constant a mapped file declares as text; a constant of
+# core or contrib leaves a skipped row, and a variable, an expression, a double-quoted text holding
+# $ and a text holding a backslash give nothing. field/field_constant_call.yaml reads self::X and
+# static::X. A template reads x.field_y only: x['field_y'] and
+# a name built in Twig give nothing.
+
+node_types:
+# One read of a field in a template: <template>:<variable>.<field>, at each line it is written.
+- name: drupal.template_field_read
+  description: "Internal: one read of a field written as variable.field_x in a Twig template, at its line, joined in the map to the field it names"
+  id_namespace: drupal.template_field_read
+  internal: true
+# One call that names a field as a text literal or a class constant in PHP, at its line:
+# php.method::<class>::<method>|<name><arguments>, or php.function::<function>|<name><arguments>.
+- name: drupal.code_field_read
+  description: "Internal: one ->get(), ->set() or ->hasField() call with a text literal or a class constant in a method or function, at its line, joined in the map to the field it names"
+  id_namespace: drupal.code_field_read
+  internal: true
+# A variable a function or method sets, as php.function::<function>|<variable>.
+- name: drupal.variable_set
+  description: "Internal: a function or method assigns $variables['x'], <function or method>|<variable>"
+  id_namespace: drupal.variable_set
+  internal: true
+- name: drupal.template_hook_name
+  description: "Internal: a template's name as its theme hook, node__article for node--article.html.twig"
+  id_namespace: drupal.template_hook_name
+  internal: true
+# What a read's variable or its template's hook names: entity.<entity type> from a table, else
+# the name as written.
+- name: drupal.field_entity_hint
+  description: "Internal: what a template field read's variable or template name points at, entity.<type> from a lookup table, else the name as written"
+  id_namespace: drupal.field_entity_hint
+  internal: true
+
+edge_kinds:
+- kind: names_field
+  cause: none
+  description: "The method, function, call or template read names that field: a literal or constant in ->get(), ->set() or ->hasField(), or x.field_y in Twig"
+  from: [php.method, php.function, drupal.code_field_read, drupal.template_field_read]
+  to: drupal.field_name
+- kind: read_on_entity
+  cause: none
+  description: "The template field read's variable or template name points at that entity hint, an entity type from a lookup table or the name as written"
+  from: drupal.template_field_read
+  to: drupal.field_entity_hint
+- kind: read_in_hook
+  cause: none
+  description: "The template field read stands in the template of that theme hook or suggestion"
+  from: drupal.template_field_read
+  to: drupal.template_hook_name
+- kind: accesses_field
+  cause: from
+  description: "The method, function or template names that field storage's machine name in ->get(), ->set(), ->hasField() or Twig"
+  from: [php.method, php.function, drupal.template]
+  to: drupal.field_storage
+
+rules:
+# A text literal: a drupal.code_field_read node at the call's line, which the code_read rules
+# below join to the field the text names. A call on a config factory or a config object, the
+# shapes config/config_call.yaml reads, names no field: the object ends in such a shape. That
+# shape is a variable or a property ending in config, as $config or $this->config; a config
+# factory; or \Drupal::config(), $this->config(), or get() or getEditable() on a config factory.
+- rule: field_read_in_method
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - &read_name {name_matches: {child: name, pattern: 'get|set|hasField'}}
+    - &not_config {name_matches: {child: object, pattern: '(?s)(?!.*?(?:\$\w*[cC]onfig|.*->\w*[cC]onfig|.*(?:configFactory|config_factory)(?:\(\))?|(?:\$container|\$this->container|\\?Drupal::getContainer\(\))->get\([''"]config\.factory[''"]\)|\\?Drupal::service\([''"]config\.factory[''"]\)|\\?Drupal::config\((?:[^()]|\([^()]*\))*\)|\$this->config\((?:[^()]|\([^()]*\))*\)|(?:.*(?:configFactory|config_factory)(?:\(\))?|(?:\$container|\$this->container|\\?Drupal::getContainer\(\))->get\([''"]config\.factory[''"]\)|\\?Drupal::service\([''"]config\.factory[''"]\))->(?:get|getEditable)\((?:[^()]|\([^()]*\))*\))\Z).*'}}
+    - &read_text {name_matches: {child: arguments, pattern: '(?s)\(\s*[''"][^''"$\\]*[''"]\s*(?:,.*)?\)'}}
+    - within: [method_declaration]
+  id:
+    from: [enclosing_type, enclosing_method, declared_name, arguments]
+    template: 'php.method::{enclosing_type}::{enclosing_method}|{declared_name}{arguments}'
+  emits: &read_node [{node: {type: drupal.code_field_read}}]
+  confidence: declared
+
+- rule: field_read_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where: [*read_name, *not_config, *read_text]
+  id:
+    from: [enclosing_type, declared_name, arguments]
+    template: 'php.function::{enclosing_type}|{declared_name}{arguments}'
+  emits: *read_node
+  confidence: declared
+
+# A constant of a named class, read as the text a mapped file declares it with, on any object:
+# names_field from the method or function around the call, at its line. In a method, the call is
+# also a drupal.code_field_read node at its line, which field/field_constant_call.yaml reads for
+# self::X and static::X.
+- rule: field_constant_read_in_method
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: [*read_name, &read_constant {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:\\?[A-Za-z_][\w\\]*|self|static)::[A-Z_][A-Z0-9_]*\s*(?:,.*)?\)'}}, {within: [method_declaration]}]
+  id:
+    from: [enclosing_type, enclosing_method, declared_name, arguments]
+    template: 'php.method::{enclosing_type}::{enclosing_method}|{declared_name}{arguments}'
+  emits: *read_node
+  confidence: declared
+
+# The edge passes over a request's parameter bag, ->attributes, ->query, ->request, ->headers,
+# ->cookies, ->server or ->files, which holds request values and no field, so a core constant
+# there, as RouteObjectInterface::ROUTE_OBJECT, lists no skipped row.
+- rule: field_named_by_constant_in_call
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: 'get|set|hasField'}
+    - *read_constant
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?!(?:self|static)::).*'}}
+    - {name_matches: {child: object, pattern: '(?s)(?!.*->(?:attributes|query|request|headers|cookies|server|files)$).*'}}
+  emits: [{edge: {kind: names_field, from: enclosing_declaration, to: {from: {argument: 0}, types: [drupal.field_name]}}}]
+  confidence: declared
+
+# A template read: the read node, its field-name hub, and what its variable names.
+- rule: field_read_in_template
+  reads: file
+  in: [module_root, theme_root]
+  match: {file: '*.html', filetype: drupal_template_text, text: '\b(?<var>[A-Za-z_]\w*)\.(?<field>field_\w+)'}
+  values:
+    in_twig: {from: {enclosing: twig_expression, capture: mark}}
+  id: {template: '{in_twig}|{template_file}:{var}.{field}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: drupal.template_field_read}}]
+  confidence: declared
+
+- rule: field_read_names_field
+  reads: file
+  in: [module_root, theme_root]
+  match: {file: '*.html', filetype: drupal_template_text, text: '\b(?<var>[A-Za-z_]\w*)\.(?<field>field_\w+)'}
+  values:
+    in_twig: {from: {enclosing: twig_expression, capture: mark}}
+  id: {template: '{in_twig}|{template_file}:{var}.{field}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{edge: {kind: names_field, from: this_node, to: {from: {capture: field}, type: drupal.field_name}}}]
+  confidence: declared
+
+# node.field_x in node--....html.twig or node.html.twig: the entity type the table gives that
+# hook's variable.
+- rule: field_read_on_template_variable
+  reads: file
+  in: [module_root, theme_root]
+  match: {file: '*--*.html', filetype: drupal_template_text, text: '\b(?<var>[A-Za-z_]\w*)\.(?<field>field_\w+)'}
+  values:
+    in_twig: {from: {enclosing: twig_expression, capture: mark}}
+  id: {template: '{in_twig}|{template_file}:{var}.{field}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{edge: {kind: read_on_entity, from: this_node, to: {template: '{hook_suggestion}/{var}', separator: ' ', resolve: [lookup_last_segment_in: twig_entity_variables, as_written], type: drupal.field_entity_hint}}}]
+  confidence: declared
+
+- rule: field_read_on_core_template_variable
+  reads: file
+  in: [module_root, theme_root]
+  match: {file: '*.html', filetype: drupal_template_text, text: '\b(?<var>[A-Za-z_]\w*)\.(?<field>field_\w+)'}
+  values:
+    in_twig: {from: {enclosing: twig_expression, capture: mark}}
+  id: {template: '{in_twig}|{template_file}:{var}.{field}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{edge: {kind: read_on_entity, from: this_node, to: {template: '{core_hook}/{var}', separator: ' ', resolve: [lookup_last_segment_in: twig_entity_variables, as_written], type: drupal.field_entity_hint}}}]
+  confidence: declared
+
+# content.field_x in <hook>--....html.twig: the hook's entity type.
+- rule: field_read_on_template_hook
+  reads: file
+  in: [module_root, theme_root]
+  match: {file: '*--*.html', filetype: drupal_template_text, text: '\bcontent\.(?<field>field_\w+)'}
+  values:
+    in_twig: {from: {enclosing: twig_expression, capture: mark}}
+  id: {template: '{in_twig}|{template_file}:content.{field}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{edge: {kind: read_on_entity, from: this_node, to: {template: '{hook_suggestion}', resolve: [lookup_last_segment_in: template_entity_hooks, as_written], type: drupal.field_entity_hint}}}]
+  confidence: declared
+
+# $variables['node'] = ... in a function or a method, and the theme hook of each template that
+# reads a field, by which the last rule finds the preprocess that sets the variable it reads.
+- rule: variable_set_in_function
+  reads: file
+  in: [source]
+  match: &sets_variable
+    file: '**'
+    filetype: php_text
+    text: '\$variables\[\s*[''"](?<var>\w+)[''"]\s*\]\s*=(?![=>])'
+  values:
+    fn_name: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    fn_class: {from: {enclosing: class_like_body, capture: class}, join: '|'}
+    function: {template: '{fn_class}§{fn_name}', normalize: [{replace: '^[^§]+§.*$', with: ''}, {replace: '^§', with: ''}]}
+  id: {template: 'php.function::{function}|{var}'}
+  emits: [{node: {type: drupal.variable_set}}]
+  confidence: declared
+
+- rule: variable_set_in_method
+  reads: file
+  in: [source]
+  match: *sets_variable
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+    method: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: 'php.method::{own_class}::{method}|{var}'}
+  emits: [{node: {type: drupal.variable_set}}]
+  confidence: declared
+
+- rule: field_read_in_template_hook
+  reads: file
+  in: [module_root, theme_root]
+  match: {file: '*.html', filetype: drupal_template_text, text: '\b(?<var>[A-Za-z_]\w*)\.(?<field>field_\w+)'}
+  values:
+    in_twig: {from: {enclosing: twig_expression, capture: mark}}
+    hook: {template: '{template_name}', normalize: [{replace: '-', with: _}]}
+  id: {template: '{in_twig}|{template_file}:{var}.{field}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{edge: {kind: read_in_hook, from: this_node, to: {template: '{hook}', type: drupal.template_hook_name}}}]
+  confidence: declared
+
+# A template read whose entity type is known: that entity type's storage, else a mark.
+- rule: template_accesses_entity_field
+  reads: map
+  match:
+    node_type: drupal.template_field_read
+    where: [{id_matches: '^(?<read>drupal\.template_field_read::(?<template>[^:]+):(?<var>\w+)\.(?<field>\w+))$'}]
+    follow:
+    - edge: read_on_entity
+    - id_matches: '^drupal\.field_entity_hint::entity\.(?<entity>\w+)$'
+    - node: 'drupal.template::{template}'
+    unless_matched:
+    - [{node: '{read}'}, {edge: read_in_hook}, {id_matches: '^drupal\.template_hook_name::(?<hooks>.+)$'}, {prefixes: {of: '{hooks}', on: __, as: hook, every: true, node: 'drupal.hook::preprocess_{hook}'}}, {incoming_edge: implements_hook}, {id_matches: '^(?<fn>.+)$'}, {node: 'drupal.variable_set::{fn}|{var}'}]
+  emits: [{edge: {kind: accesses_field, from: matched_node, to: {template: 'field.storage.{entity}.{field}', type: drupal.field_storage, on_miss: unresolved}}}]
+  confidence: inferred

@@ -15,6 +15,7 @@ from typing import Any
 
 import jsonschema
 import pytest
+from test_demo_a_support import NO_HOLDER
 
 from periplus.engine import packload
 from periplus.map import MapReport, run
@@ -118,13 +119,15 @@ function journal() {}
 """
 
 
-def _map(root: Path, child: str = "arguments", of: str = "argument") -> tuple[MapReport, Any]:
+def _map(
+    root: Path, child: str = "arguments", of: str = "argument", rules: str = RULES
+) -> tuple[MapReport, Any]:
     pack = root / ".periplus" / "packs" / "acme@0.0.1"
     (pack / "rules").mkdir(parents=True)
     (root / ".periplus" / "settings.yml").write_text("periplus_version: 0\npacks: [acme@0.0.1]\n")
     (pack / "pack.yaml").write_text(PACK)
     (pack / "rules" / "each.yaml").write_text(
-        RULES.replace("EACH", EACH).replace("CHILD", child).replace("[argument]", f"[{of}]")
+        rules.replace("EACH", EACH).replace("CHILD", child).replace("[argument]", f"[{of}]")
     )
     (root / "inv.php").write_text(SOURCE)
     report = run(
@@ -244,7 +247,7 @@ def _item(each: object, shape: str = "declaration", **extra: Any) -> dict[str, A
 GOOD = {"child": "arguments", "of": ["argument"], "pattern": "'(?<item>\\w+)'"}
 _SHAPE = (
     "match.each of a declaration or reference rule is {child: <field or path>, of: [<node "
-    "types>], pattern: <pattern>}"
+    "types>], pattern: <pattern>}, and maybe through: [<node types>]"
 )
 _GROUPS = "the pattern of match.each has not exactly one named group"
 _BOTH = "a rule takes at most one of match.each, a docblock source with each: true, and a split"
@@ -505,7 +508,7 @@ def test_a_cause_of_the_matched_node_is_listed_once_not_once_per_child(tmp_path:
     """keys(x, y) has no enclosing declaration: one row at the call's line."""
     report = _map_js(tmp_path, JS_RULES.replace("CHILD", "decorator"))
     assert [row for row in report.skipped if row[2] == "key"] == [
-        ("inv.js", 9, "key", "no enclosing declaration is mapped")
+        ("inv.js", 9, "key", NO_HOLDER)
     ], report.skipped
 
 
@@ -543,3 +546,31 @@ def test_a_group_named_as_a_path_value_is_refused(tmp_path: Path, rule: str, rea
     assert len(messages) == 1 and messages[0].endswith(f"shadow cannot be executed: {reason}"), (
         messages
     )
+
+
+def test_child_itself_fires_once_per_child_of_the_matched_node(tmp_path: Path) -> None:
+    """The arguments of a call are the matched node here, so no child holds them; the climb to
+    ``within`` starts at that node."""
+    call = """\
+  match:
+    reference: function_call_expression
+    name_child: function
+    filetype: php
+    where: [{name_matches: {child: function, pattern: stock}}]
+    each: EACH
+"""
+    listed = """\
+  match:
+    reference: arguments
+    name_child: argument
+    filetype: php
+    where: [{within: [{type: function_call_expression, field: arguments, direct: true,
+      with: {field: function, text: stock}}]}]
+    each: EACH
+"""
+    assert RULES.count(call) == 1
+    _, document = _map(tmp_path, "itself", rules=RULES.replace(call, listed))
+    assert _edges(document) == [
+        ("acme.fn::total", "acme.item::journal", 5, "3"),
+        ("acme.fn::total", "acme.item::ledger", 4, "1"),
+    ]

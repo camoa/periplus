@@ -1,0 +1,184 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# x.Error() where the code states that x is Go's predeclared error: a go_calls edge to
+# error.Error, the method of that interface, a boundary node. x is an error when the function
+# declares it with that type, as a parameter err error or var err error, or when every := of the
+# function that ends with the name x, as err := f() or v, err := pkg.F(), calls a function of the
+# map whose declared results end with error. An x that any := takes from elsewhere, as a library's
+# function, is left to untyped_calls.yaml, whatever its name.
+node_types:
+- name: go.error_local
+  description: "internal: a parameter or local declared with the type error, <file>:<line>|<name>"
+  id_namespace: go.error_local
+  internal: true
+- name: go.last_local
+  description: "internal: the last name a := gives a value, <file>:<line>|<name>"
+  id_namespace: go.last_local
+  internal: true
+- name: go.error_result
+  description: "internal: a function whose declared results end with error"
+  id_namespace: go.error_result
+  internal: true
+
+edge_kinds:
+- kind: go_error_local_in
+  cause: none
+  description: "internal step: the parameter or local belongs to that function or method"
+  from: [go.error_local, go.last_local]
+  to: [go.function, go.method]
+- kind: go_last_local_of
+  cause: none
+  description: "internal step: the name is the last one that := gives a value"
+  from: go.last_local
+  to: go.short_local
+
+rules:
+- rule: error_parameter
+  reads: file
+  in: [go_source]
+  match: &error_parameter
+    declaration: parameter_declaration
+    name_child: name
+    filetype: go
+    where:
+    - within: [{type: function_declaration, field: parameters}, {type: method_declaration, field: parameters}]
+    - name_matches: {child: type, pattern: error}
+    each: &names {child: name, of: [identifier], pattern: '(?!_$)(?<local>\w+)'}
+  id: &error_local_id {from: go_file, template: '{go_file}:{line}|{local}'}
+  emits: [{node: {type: go.error_local}}]
+  confidence: declared
+- rule: error_parameter_in
+  reads: file
+  in: [go_source]
+  match: *error_parameter
+  id: *error_local_id
+  emits: [{edge: {kind: go_error_local_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: error_parameter_type
+  reads: file
+  in: [go_source]
+  match: *error_parameter
+  id: &error_type_id {from: [go_file, declared_name], template: '{go_file}|{declared_name}|error', normalize: [{replace: '^.*\|', with: ''}]}
+  emits: [{node: {type: go.value_type}}]
+  confidence: declared
+- rule: error_variable
+  reads: file
+  in: [go_source]
+  match: &error_variable
+    declaration: var_spec
+    name_child: name
+    filetype: go
+    where:
+    - within: [{type: function_declaration, field: body}, {type: method_declaration, field: body}]
+    - name_matches: {child: type, pattern: error}
+    each: *names
+  id: *error_local_id
+  emits: [{node: {type: go.error_local}}]
+  confidence: declared
+- rule: error_variable_in
+  reads: file
+  in: [go_source]
+  match: *error_variable
+  id: *error_local_id
+  emits: [{edge: {kind: go_error_local_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: error_variable_type
+  reads: file
+  in: [go_source]
+  match: *error_variable
+  id: *error_type_id
+  emits: [{node: {type: go.value_type}}]
+  confidence: declared
+
+- rule: last_local
+  reads: file
+  in: [go_source]
+  match: &last_local
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*'}, {within: [function_declaration, method_declaration]}]
+  id: &last_local_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}', normalize: [{replace: '\|[\s\S]*,\s*', with: '|'}]}
+  emits: [{node: {type: go.last_local}}]
+  confidence: declared
+- rule: last_local_in
+  reads: file
+  in: [go_source]
+  match: *last_local
+  id: *last_local_id
+  emits: [{edge: {kind: go_error_local_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: last_local_of
+  reads: file
+  in: [go_source]
+  match: *last_local
+  id: *last_local_id
+  emits: [{edge: {kind: go_last_local_of, from: this_node, to: {declared: go.short_local}}}]
+  confidence: declared
+- rule: error_result
+  reads: file
+  in: [go_source]
+  match: &error_result
+    declaration: function_declaration
+    name_child: name
+    filetype: go
+    where: [{name_matches: {child: result, pattern: '(?s)error|\((?:.*[\s,(])?error\s*,?\s*\)'}}]
+  id: {from: [pkg, declared_name], template: '{pkg}.{declared_name}'}
+  emits: [{node: {type: go.error_result}}]
+  confidence: declared
+- rule: error_result_type
+  reads: file
+  in: [go_source]
+  match: *error_result
+  id: *error_type_id
+  emits: [{node: {type: go.value_type}}]
+  confidence: declared
+
+- rule: error_local_value
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [&error_site {id_matches: '^go\.value_call::(?<site>[^|]+\|(?<variable>\w+)\.Error)$'}]
+    follow:
+    - edge: go_typed_call_in
+    - incoming_edge: go_error_local_in
+    - id_matches: '^go\.error_local::[^|]+\|{variable}$'
+    unless_matched:
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_error_local_in}, {id_matches: '^go\.last_local::[^|]+\|{variable}$'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{variable}(?:\||$)'}]
+  emits: [{edge: {kind: go_value_type, from: this_node, to: {template: error, type: go.value_type}}}]
+  confidence: declared
+- rule: error_result_value
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [*error_site]
+    follow:
+    - edge: go_typed_call_in
+    - incoming_edge: go_error_local_in
+    - id_matches: '^go\.last_local::[^|]+\|{variable}$'
+    - &returns_error {edge: go_last_local_of}
+    - &called {edge: go_short_local_call}
+    - &function {id_matches: '^go\.function::(?<function>.+)$'}
+    - &declared_error {node: 'go.error_result::{function}'}
+    unless_matched:
+    - - node: 'go.value_call::{site}'
+      - edge: go_typed_call_in
+      - incoming_edge: go_error_local_in
+      - id_matches: '^go\.last_local::[^|]+\|{variable}$'
+      - not: [*returns_error, *called, {id_matches: '^go\.function::(?<other>.+)$'}, {node: 'go.error_result::{other}'}]
+    - [{node: 'go.value_call::{site}'}, {edge: go_typed_call_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{variable}\|'}]
+  emits: [{edge: {kind: go_value_type, from: this_node, to: {template: error, type: go.value_type}}}]
+  confidence: declared
+- rule: error_calls
+  reads: map
+  match:
+    node_type: go.value_call
+    where: [*error_site]
+    follow:
+    - edge: go_value_type
+    - id_matches: '^go\.value_type::error$'
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: 'error.Error', types: [go.interface_method], on_miss: unresolved}}}]
+  confidence: declared

@@ -38,7 +38,7 @@ from periplus.errors import ExitCode, Problem
 from periplus.layout import PROJECT_MARKER, SETTINGS_FILENAME
 from periplus.packs import LATEST, PackCandidate, parse_pack_name, version_key
 from periplus.preflight import DependencyStatus
-from periplus.report import _escape, _json_problem
+from periplus.report import _escape, _json_problem, error_line
 from periplus.resolution import resolve
 
 __all__ = [
@@ -58,7 +58,7 @@ __all__ = [
 #: indentation of ``- `` rather than imposing one.
 _FIRST_ITEM = re.compile(r"^packs:[^\n]*\n(?:[ \t]*(?:#[^\n]*)?\n)*?( *)- ", re.MULTILINE)
 
-_OWN = "shipped from the project's own packs"
+_OWN = "shipped from the project's own rutters"
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,7 +278,7 @@ def render_checked(report: UpdateReport) -> str:
     for checked in report.checked:
         pin = _escape(checked.pin)
         lines += [
-            f"checked {pin}: {int(p.code)}  {_escape(p.message)}" for p in checked.problems
+            f"checked {pin}: {error_line(p)}" for p in checked.problems
         ] or [f"checked {pin}: loads"]
     return "".join(f"{line}\n" for line in lines)
 

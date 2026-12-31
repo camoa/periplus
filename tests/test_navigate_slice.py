@@ -261,7 +261,7 @@ def test_the_map_file_is_unchanged_by_the_shared_counts_and_write_functions_wo1(
     root = tmp_path
     (root / ".periplus").mkdir(exist_ok=True)
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks: [php_basic@0.5.1]\n", encoding="utf-8"
+        "periplus_version: 0\npacks: [php_basic@0.5.2]\n", encoding="utf-8"
     )
     (root / "src").mkdir()
     (root / "src" / "Greeter.php").write_text(
@@ -286,13 +286,14 @@ def test_the_map_file_is_unchanged_by_the_shared_counts_and_write_functions_wo1(
     assert {k: v for k, v in document.items() if k != "generated_by"} == {
         "periplus_map_version": 0,
         "cause_none_kinds": ["contains"],
-        "packs": [{"pack": "php_basic", "version": "0.5.1"}],
+        "packs": [{"pack": "php_basic", "version": "0.5.2"}],
         "settings": ".periplus/settings.yml",
         "roots": ["."],
         "type_hierarchy": [
-            {"parent": None, "type": "php.callable"},
+            {"parent": "php.declaration", "type": "php.callable"},
             {"parent": "php.class_like", "type": "php.class"},
-            {"parent": None, "type": "php.class_like"},
+            {"parent": "php.declaration", "type": "php.class_like"},
+            {"parent": None, "type": "php.declaration"},
             {"parent": "php.callable", "type": "php.method"},
         ],
         "counts": {
@@ -335,8 +336,9 @@ def test_the_map_file_is_unchanged_by_the_shared_counts_and_write_functions_wo1(
             },
             "node_types": {
                 "php.class": "a PHP class",
-                "php.method": "a method declared in a PHP class, interface, trait or enum, named"
-                " by the type it sits in",
+                "php.method": "a method, named by the PHP type that declares it; if unresolved, the"
+                " code calls it on a class whose written parents leave the project at that type,"
+                " and the map does not know which class declares it",
             },
         },
         "supporting_paths": ["**/tests/**"],

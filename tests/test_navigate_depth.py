@@ -44,12 +44,12 @@ def test_each_direction_prints_hops_things_and_the_shares_that_add_something(
 
     assert lines[0] == "periplus depth x::n0"
     assert lines[1] == (
-        "sets off:     6 hops, 6 things; 33% within 2, 50% within 3, 83% within 5; 0 hubs stopped"
+        "sets off:     6 hops, 6 things; 33% within 2, 50% within 3, 83% within 5"
     )
 
 
 def test_a_share_the_walk_ends_before_is_left_out(tmp_path: Path) -> None:
-    assert _lines(tmp_path, "x::n0")[2] == "set off by:   1 hop, 1 thing; 0 hubs stopped"
+    assert _lines(tmp_path, "x::n0")[2] == "set off by:   1 hop, 1 thing"
 
 
 def test_the_hubs_stopped_at_are_counted_and_up_to_three_named(tmp_path: Path) -> None:
@@ -64,7 +64,7 @@ def test_through_walks_a_hub(tmp_path: Path) -> None:
     edges = [("calls", "x::a", "x::h", 1)] + [("calls", "x::h", f"x::k{m}", 2) for m in range(3)]
     line = _lines(tmp_path, "x::a", edges=edges, hub=2, through=["x::h"])[1]
 
-    assert line.startswith("sets off:     2 hops, 4 things;")
+    assert line.startswith("sets off:     2 hops, 4 things")
 
 
 def test_the_touching_line_counts_what_points_at_the_start_by_kind(tmp_path: Path) -> None:
@@ -107,8 +107,8 @@ def test_one_start_prints_the_two_lines_alone(tmp_path: Path) -> None:
 
     assert depth.render_text(report) == (
         "periplus depth x::n0\n"
-        "sets off:     6 hops, 6 things; 33% within 2, 50% within 3, 83% within 5; 0 hubs stopped\n"
-        "set off by:   1 hop, 1 thing; 0 hubs stopped\n"
+        "sets off:     6 hops, 6 things; 33% within 2, 50% within 3, 83% within 5\n"
+        "set off by:   1 hop, 1 thing\n"
     )
 
 
@@ -117,13 +117,13 @@ def test_several_starts_add_a_row_per_start_alone_in_the_order_given(tmp_path: P
     lines = _lines(tmp_path, "x::n3", "x::n0", edges=edges)
 
     assert lines[1].startswith("sets off:     3 hops, 5 things;")
-    assert lines[2] == "set off by:   2 hops, 3 things; 0 hubs stopped"
+    assert lines[2] == "set off by:   2 hops, 3 things"
     assert lines[3:6] == [
         "each start alone:",
-        "  x::n3  sets off 3 hops, 3 things, 0 hubs stopped;"
-        " set off by 4 hops, 4 things, 0 hubs stopped",
-        "  x::n0  sets off 6 hops, 6 things, 0 hubs stopped;"
-        " set off by 1 hop, 1 thing, 0 hubs stopped",
+        "  x::n3  sets off 3 hops, 3 things;"
+        " set off by 4 hops, 4 things",
+        "  x::n0  sets off 6 hops, 6 things;"
+        " set off by 1 hop, 1 thing",
     ]
     assert lines[6].startswith("touching:")
 
@@ -135,7 +135,7 @@ def test_a_row_counts_the_hubs_that_start_stopped_at(tmp_path: Path) -> None:
     lines = _lines(tmp_path, "x::a", "x::b", edges=edges, hub=2)
 
     assert lines[4].startswith("  x::a  sets off 1 hop, 4 things, 4 hubs stopped;")
-    assert lines[5].startswith("  x::b  sets off 1 hop, 1 thing, 0 hubs stopped;")
+    assert lines[5].startswith("  x::b  sets off 1 hop, 1 thing;")
 
 
 def test_the_json_holds_each_start_alone_for_one_start_or_several(tmp_path: Path) -> None:
@@ -221,10 +221,10 @@ def test_entrances_prints_only_the_ids_nothing_sets_off_with_their_rows(
     assert code == 0
     assert out == (
         "2 of 5 ids are entrances\n"
-        "  x::e1  sets off 2 hops, 2 things, 0 hubs stopped;"
-        " set off by 0 hops, 0 things, 0 hubs stopped\n"
-        "  x::e2  sets off 2 hops, 2 things, 0 hubs stopped;"
-        " set off by 0 hops, 0 things, 0 hubs stopped\n"
+        "  x::e1  sets off 2 hops, 2 things;"
+        " set off by 0 hops, 0 things\n"
+        "  x::e2  sets off 2 hops, 2 things;"
+        " set off by 0 hops, 0 things\n"
         "1 separate piece, nothing either way: x::s\n"
     )
 
@@ -306,19 +306,19 @@ def test_without_entrances_the_output_is_as_before(tmp_path: Path, capsys: Any) 
 
     assert text == (
         "periplus depth x::e1 x::e2 x::m +2 more\n"
-        "sets off:     0 hops, 0 things; 0 hubs stopped\n"
-        "set off by:   0 hops, 0 things; 0 hubs stopped\n"
+        "sets off:     0 hops, 0 things\n"
+        "set off by:   0 hops, 0 things\n"
         "each start alone:\n"
-        "  x::e1    sets off 2 hops, 2 things, 0 hubs stopped;"
-        " set off by 0 hops, 0 things, 0 hubs stopped\n"
-        "  x::e2    sets off 2 hops, 2 things, 0 hubs stopped;"
-        " set off by 0 hops, 0 things, 0 hubs stopped\n"
-        "  x::m     sets off 1 hop, 1 thing, 0 hubs stopped;"
-        " set off by 1 hop, 2 things, 0 hubs stopped\n"
-        "  x::leaf  sets off 0 hops, 0 things, 0 hubs stopped;"
-        " set off by 2 hops, 3 things, 0 hubs stopped\n"
-        "  x::s     sets off 0 hops, 0 things, 0 hubs stopped;"
-        " set off by 0 hops, 0 things, 0 hubs stopped\n"
+        "  x::e1    sets off 2 hops, 2 things;"
+        " set off by 0 hops, 0 things\n"
+        "  x::e2    sets off 2 hops, 2 things;"
+        " set off by 0 hops, 0 things\n"
+        "  x::m     sets off 1 hop, 1 thing;"
+        " set off by 1 hop, 2 things\n"
+        "  x::leaf  sets off 0 hops, 0 things;"
+        " set off by 2 hops, 3 things\n"
+        "  x::s     sets off 0 hops, 0 things;"
+        " set off by 0 hops, 0 things\n"
     )
     assert sorted(document) == [
         "declares_causes",
@@ -372,9 +372,9 @@ def test_entrances_walks_an_entrance_up_to_a_hub_and_from_a_hub_start(
     assert out == (
         "2 of 4 ids are entrances\n"
         "  x::a  sets off 1 hop, 1 thing, 1 hub stopped;"
-        " set off by 0 hops, 0 things, 0 hubs stopped\n"
-        "  x::g  sets off 1 hop, 3 things, 0 hubs stopped;"
-        " set off by 0 hops, 0 things, 0 hubs stopped\n"
+        " set off by 0 hops, 0 things\n"
+        "  x::g  sets off 1 hop, 3 things;"
+        " set off by 0 hops, 0 things\n"
         "0 separate pieces, nothing either way\n"
     )
 

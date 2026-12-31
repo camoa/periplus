@@ -1,0 +1,87 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# fetch('/api/items'), the platform's own fetch of a URL written whole as text: a path with no
+# host is the application's own. The route handler is the one of exactly that URL, else unresolved.
+# A URL with a part in ${...} names no one handler, so it gives nothing. A file
+# that imports or declares a fetch of its own calls that one, and gives nothing here
+# (typescript's url_name/url_name.yaml).
+
+node_types:
+- name: nextjs.fetch_call
+  description: "internal: a URL fetch() is given, <module>|<functions around the call, empty for the module's own edge>|<URL>"
+  id_namespace: nextjs.fetch_call
+  internal: true
+
+edge_kinds:
+- kind: nextjs_fetch_call_in
+  cause: none
+  description: "internal step: the fetch() call is written in that module or function"
+  from: nextjs.fetch_call
+  to: [typescript.module, typescript.function]
+
+rules:
+- rule: fetch_call
+  reads: file
+  in: [typescript_source]
+  match: &fetch_call
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])fetch\(\s*[`''"](?<url>/(?:[^/`''"\s$][^`''"\s$]*)?)[`''"]'
+  values: &fetch_call_values
+    target: {template: '{url}', normalize: [{replace: '[?#].*$', with: ''}, {replace: '(?<=.)/$', with: ''}]}
+  id: &fetch_call_id {template: '{module}||{target}'}
+  line: {capture: url}
+  emits: [{node: {type: nextjs.fetch_call}}]
+  confidence: declared
+- rule: fetch_call_in
+  reads: file
+  in: [typescript_source]
+  match: *fetch_call
+  values: *fetch_call_values
+  id: *fetch_call_id
+  line: {capture: url}
+  emits: [{edge: {kind: nextjs_fetch_call_in, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: fetch_call_in_function
+  reads: file
+  in: [typescript_source]
+  match: &fetch_call_in_function
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])fetch\(\s*[`''"](?<url>/(?:[^/`''"\s$][^`''"\s$]*)?)[`''"]'
+  values: &fetch_call_in_function_values
+    target: {template: '{url}', normalize: [{replace: '[?#].*$', with: ''}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: &fetch_call_in_function_id {template: '{module}|{fn}|{target}'}
+  line: {capture: url}
+  emits: [{node: {type: nextjs.fetch_call}}]
+  confidence: declared
+- rule: fetch_call_in_function_in
+  reads: file
+  in: [typescript_source]
+  match: *fetch_call_in_function
+  values: *fetch_call_in_function_values
+  id: *fetch_call_in_function_id
+  line: {capture: url}
+  emits: [{edge: {kind: nextjs_fetch_call_in, from: this_node, to: {template: '{module}:{fn}', types: [typescript.function]}}}]
+  confidence: declared
+- rule: fetch_own_route
+  reads: map
+  match:
+    node_type: nextjs.fetch_call
+    where: [{id_matches: '^nextjs\.fetch_call::(?<module>[^|]+)\|\|(?<target>/.*)$'}]
+    unless: [[{node: 'typescript.own_fetch::{module}'}]]
+    follow: [{edge: nextjs_fetch_call_in}, {place: edge}]
+  emits: [{edge: {kind: calls_route, from: matched_node, to: {template: '{target}', types: [nextjs.route_handler], on_miss: unresolved}}}]
+  confidence: declared
+- rule: fetch_own_route_in_function
+  reads: map
+  match:
+    node_type: nextjs.fetch_call
+    where: [{id_matches: '^nextjs\.fetch_call::(?<module>[^|]+)\|[^|]+\|(?<target>/.*)$'}]
+    unless: [[{node: 'typescript.own_fetch::{module}'}]]
+    follow: [{edge: nextjs_fetch_call_in}, {place: edge}]
+  emits: [{edge: {kind: function_calls_route, from: matched_node, to: {template: '{target}', types: [nextjs.route_handler], on_miss: unresolved}}}]
+  confidence: declared

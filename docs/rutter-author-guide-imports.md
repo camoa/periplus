@@ -22,7 +22,7 @@ holds `prefix_from_group: true`, and `group_ast` names the group's node. Under `
 `use A\B\{C, D as E};` binds `C` to `A\B\C` and `E` to `A\B\D`. A member written `function f` or
 `const X` sets the `use_kind` fact on its own clause, so `skip_when_field_set` binds nothing for
 it, as for a whole `use function` or `use const`: the default table binds type names only.
-`php_basic`'s second entry binds every clause into the table `function`
+`php_basic`'s second entry binds the function imports into the table `function`
 ([Named import tables](#named-import-tables)).
 `drupal_basic`'s text rules read the same members as text, inside the span `use_group`
 (`event/use_binding.yaml`).
@@ -45,11 +45,11 @@ the package fmt. Put `prefix_bare_with` first when a bare name can never be a pa
 language, as `go_basic` does for Go.
 
 `match.whole_written: true` on a reference rule makes a name whose node holds a node of a type not
-in `written_names`, at any depth, go under `skipped` as not a written name. So a chained call, as
+in `written_names`, at any depth, go under `skipped` as not a plain written name. So a chained call, as
 `Strings::make()()`, makes nothing even when its node type is listed as a written name.
 
 A reference that the steps resolve on no edge of the rule makes nothing, counts no fire and goes
-under `skipped`: no resolution step holds for its `name_child`. `Missing\thing()` with no import of
+under `skipped`: nothing here declares or imports the name in a way the rule reads. `Missing\thing()` with no import of
 `Missing` is one, under the two steps above. In a rule with two edges, when the steps hold on one
 edge and fail on the other, only the edge they hold on is made. The reference counts a fire, and no
 row under `skipped` names the other edge.
@@ -97,15 +97,18 @@ imports:
     prefix_from_group: true
     strip_prefix: "\\"
     skip_when_field_set: use_kind
+    from_first_clause: [use_kind]
 - ast: namespace_use_declaration
   group_ast: namespace_use_group
   clause: namespace_use_clause
-  facts: {alias: alias}
+  facts: {alias: alias, use_kind: type}
   bind:
     table: function
     name: [alias, last_segment]
     prefix_from_group: true
     strip_prefix: "\\"
+    keep_when_field_matches: {fact: use_kind, pattern: '(?i)function'}
+    from_first_clause: [use_kind]
 rules:
 - rule: function
   reads: file
@@ -124,9 +127,23 @@ rules:
 ```
 
 With both imports above, `Foo()` lands on `Lib\Fn\Foo` and `new Foo()`, from a rule whose end names
-no table, on `Lib\Str\Foo`. The second entry has no skip, so it binds the class import into
-`function` too. That holds here because the function import comes later and wins. An entry cannot
-yet bind only the clauses where a field is set.
+no table, on `Lib\Str\Foo`.
+
+`bind.keep_when_field_matches` is the mirror of `skip_when_field_set`. A clause binds only when the
+field its `fact` names is set and the field's whole text fits its `pattern`; `'.+'` keeps any text.
+The second entry above so binds `use function` alone: with only `use Lib\Str\Foo;` in the file,
+`Foo()` is the namespace's own function, not `Lib\Str\Foo`.
+
+Some grammars write a fact of the whole import once, on its first clause: in `use function A\b,
+A\c;` only `A\b` holds the keyword. `bind.from_first_clause` lists such facts. For a later clause
+of an import without a group, the two conditions above then read the first clause's field. A member
+of a group states its own.
+
+A wrong use refuses each tree rule that reads the imports, at load, with exit 26: a fact the entry
+does not declare, as `the bind of the imports entry for namespace_use_declaration in
+fn_tables/rules/calls.yaml names the fact kind under keep_when_field_matches, which its facts do
+not declare`; a pattern that does not compile; and a fact under `from_first_clause` that `neither
+skip_when_field_set nor keep_when_field_matches reads`.
 
 ## A call's argument and its name
 
@@ -141,9 +158,9 @@ grammar's steps do not run on it, and the end's own steps do. A variable, missin
 makes nothing and goes under `skipped`, on an end and on an id alike. With `qualified: true`
 beside it, the end takes the class an argument such as `Name::class` names, resolved through the
 imports ([A class a call's argument names](rutter-author-guide-abilities.md#a-class-a-calls-argument-names)).
-`laravel_basic` reads a view name so:
+`laravel_basic` reads a view name so, and a map rule then joins the argument to its view:
 
-```yaml laravel_basic@0.1.1/rules/views.yaml
+```yaml laravel_basic@0.1.2/rules/views.yaml
 - rule: view_call
   reads: file
   in: [source]
@@ -154,9 +171,9 @@ imports ([A class a call's argument names](rutter-author-guide-abilities.md#a-cl
     where: [{name_matches: '(?i)\\?view'}]
   emits:
   - edge:
-      kind: renders
+      kind: laravel_view_call_names
       from: enclosing_declaration
-      to: {from: {argument: 0}, types: [laravel.view], on_miss: unresolved}
+      to: {from: {argument: 0}, types: [laravel.argument]}
   confidence: declared
 ```
 
@@ -177,7 +194,7 @@ Keys under `identity` say how the grammar writes a call's arguments. They are re
 
 `php_basic` wraps each argument and names it:
 
-```yaml php_basic@0.5.1/pack.yaml
+```yaml php_basic@0.5.2/pack.yaml
 # A call's arguments: their field, one argument and the field of its name, and the text
 # literals with the node of their text. view('a') holds 'a' at position 0.
 call_arguments: arguments
@@ -189,7 +206,7 @@ call_literal_content: [string_content]
 
 `go_basic` has no wrapper, and two literals, each with its own node of text:
 
-```yaml go_basic@0.1.1/pack.yaml
+```yaml go_basic@0.1.2/pack.yaml
 # A call's arguments are the named children of its arguments field, by position. Its text
 # literals are an interpreted and a raw string, each with its own node of text.
 call_arguments: arguments

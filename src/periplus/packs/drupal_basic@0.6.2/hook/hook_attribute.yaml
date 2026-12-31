@@ -1,0 +1,128 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method that implements a hook by the Hook attribute. The hook is named by the attribute's first
+# argument, or by the argument named hook, and is a referenced node; the method is the node
+# php_basic finds. Two rules, one per way of naming it.
+#
+# The entity type a hook the attribute names acts on, as #[Hook('node_presave')], comes from the
+# map rules of hook.yaml.
+
+rules:
+- rule: hook_from_attribute
+  reads: file
+  in:
+  - source
+  match:
+    attribute: Drupal\Core\Hook\Attribute\Hook
+    filetype: php
+    where:
+    - applies_to: method_declaration
+  emits:
+  - edge:
+      kind: implements_hook
+      from: enclosing_method
+      to:
+        from:
+          attribute_argument: '0'
+  confidence: declared
+- rule: hook_from_named_attribute
+  reads: file
+  in:
+  - source
+  match:
+    attribute: Drupal\Core\Hook\Attribute\Hook
+    filetype: php
+    where:
+    - applies_to: method_declaration
+  emits:
+  - edge:
+      kind: implements_hook
+      from: enclosing_method
+      to:
+        from:
+          attribute_argument: hook
+  confidence: declared
+# The Hook attribute on a class, which Drupal 11.1 and later read as a hook implementation by the
+# class's method: the method its argument method names, as #[Hook('x', method: 'm')] or
+# #[Hook('x', 'm')], or __invoke when it names none, as #[Hook('x')]. One rule per form. Read as
+# text, since the method is named only in the attribute. The class is the one written below
+# the attribute, in the namespace Drupal's PSR-4 layout gives the file. The attribute is followed by other attributes or by the class
+# line, with final, abstract or readonly. It may be written with its namespace,
+# #[\Drupal\Core\Hook\Attribute\Hook(...)], and its named arguments in any order: a rule for the
+# hook named after method, as #[Hook(method: 'm', hook: 'x')], and one for __invoke with the hook
+# named after module or order, as #[Hook(module: 'y', hook: 'x')].
+- rule: hook_from_class_attribute_named_method
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    ending: [php, api.php, post_update.php, deploy.php]
+    text: '#\[(?<q>\\Drupal\\Core\\Hook\\Attribute\\)?Hook\((?:\s*(?:module|order)\s*:(?:[^,()\[\]]|\([^()]*\)|\[[^\[\]]*\])*,)*\s*(?:hook:\s*)?[''"](?<hook>\w+)[''"](?:[^\[\]]|\[[^\[\]]*\])*?\bmethod:\s*[''"](?<method>\w+)[''"](?:[^\[\]]|\[[^\[\]]*\])*\](?=\s*(?:#\[(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<at_class>\w+))'
+  values: &core_hook
+    imports: {from: {enclosing: core_import, capture: imported}, join: '|', normalize: [{replace: '\s+', with: ' '}]}
+    core: {template: '{hook}/{q}|{imports}', normalize: [{replace: '^[^/]*/(?:\\.*|\|(?:.*\|)?(?:Drupal\\Core\\Hook\\Attribute\\Hook|Drupal\\\{(?:[^|}]*[\s,])?Core\\Hook\\Attribute\\Hook\s*(?:,[^|}]*)?\}|Drupal\\Core\\\{(?:[^|}]*[\s,])?Hook\\Attribute\\Hook\s*(?:,[^|}]*)?\}|Drupal\\Core\\Hook\\\{(?:[^|}]*[\s,])?Attribute\\Hook\s*(?:,[^|}]*)?\}|Drupal\\Core\\Hook\\Attribute\\\{(?:[^|}]*[\s,])?Hook\s*(?:,[^|}]*)?\})(?:\|.*)?)$', with: x}, {replace: '^(?!x$).*$', with: ''}]}
+  id: &core_hook_id {template: '{core}|{hook}', normalize: [{replace: '^x\|', with: ''}]}
+  line: {capture: hook}
+  emits: &class_hook_edge
+  - edge:
+      kind: implements_hook
+      from: {template: '{psr4_namespace}{at_class}::{method}', types: [php.method]}
+      to: this_node
+  confidence: inferred
+- rule: hook_from_class_attribute_second_argument
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    ending: [php, api.php, post_update.php, deploy.php]
+    text: '#\[(?<q>\\Drupal\\Core\\Hook\\Attribute\\)?Hook\(\s*(?:hook:\s*)?[''"](?<hook>\w+)[''"]\s*,\s*[''"](?<method>\w+)[''"](?:[^\[\]]|\[[^\[\]]*\])*\](?=\s*(?:#\[(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<at_class>\w+))'
+  values: *core_hook
+  id: *core_hook_id
+  line: {capture: hook}
+  emits: *class_hook_edge
+  confidence: inferred
+- rule: hook_from_class_attribute_invoke
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    ending: [php, api.php, post_update.php, deploy.php]
+    text: '#\[(?<q>\\Drupal\\Core\\Hook\\Attribute\\)?Hook\(\s*(?:hook:\s*)?[''"](?<hook>\w+)[''"]\s*(?:,\s*(?:module|order):(?:[^\[\]()]|\[[^\[\]]*\]|\([^()]*\))*)?\)\s*\](?=\s*(?:#\[(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<at_class>\w+))'
+  values:
+    <<: *core_hook
+    method: {template: '__invoke'}
+  id: *core_hook_id
+  line: {capture: hook}
+  emits: *class_hook_edge
+  confidence: inferred
+- rule: hook_from_class_attribute_method_first
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    ending: [php, api.php, post_update.php, deploy.php]
+    text: '#\[(?<q>\\Drupal\\Core\\Hook\\Attribute\\)?Hook\((?:[^\[\]]|\[[^\[\]]*\])*?\bmethod:\s*[''"](?<method>\w+)[''"](?:[^\[\]]|\[[^\[\]]*\])*?\bhook:\s*[''"](?<hook>\w+)[''"](?:[^\[\]]|\[[^\[\]]*\])*\](?=\s*(?:#\[(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<at_class>\w+))'
+  values: *core_hook
+  id: *core_hook_id
+  line: {capture: hook}
+  emits: *class_hook_edge
+  confidence: inferred
+- rule: hook_from_class_attribute_invoke_named
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    ending: [php, api.php, post_update.php, deploy.php]
+    text: '#\[(?<q>\\Drupal\\Core\\Hook\\Attribute\\)?Hook\((?:\s*(?:module|order)\s*:(?:[^,()\[\]]|\([^()]*\)|\[[^\[\]]*\])*,)+\s*hook:\s*[''"](?<hook>\w+)[''"]\s*(?:,\s*(?:module|order)\s*:(?:[^,()\[\]]|\([^()]*\)|\[[^\[\]]*\])*)*,?\s*\)\s*\](?=\s*(?:#\[(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<at_class>\w+))'
+  values:
+    <<: *core_hook
+    method: {template: '__invoke'}
+  id: *core_hook_id
+  line: {capture: hook}
+  emits: *class_hook_edge
+  confidence: inferred

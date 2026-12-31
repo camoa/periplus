@@ -115,7 +115,7 @@ def _reaches(document) -> list[tuple[str, str]]:
 
 def _undeclared(report, kind: str) -> bool:
     return any(
-        f"the rule joined follows the edge kind {kind}, which neither own nor a pack it depends "
+        f"the rule joined follows the edge kind {kind}, which neither own nor a rutter it depends "
         "on declares" in p.message
         for p in report.problems
     )

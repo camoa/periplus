@@ -1,0 +1,10 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A module's function, top-level or nested.
+
+edge_kinds:
+- kind: declares_callable
+  cause: none
+  description: "the module declares that function or const, at the top level or nested in another function"
+  from: typescript.module
+  to: [typescript.function, typescript.const]

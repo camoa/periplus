@@ -1,0 +1,141 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A name a controller method takes as a parameter and gives on unchanged. private function
+# list(string $route, int $page) { return $this->redirectToRoute($route); } links to the route its
+# caller names, so $this->list('orders', 1) is a symfony_links_route edge from the method that calls
+# list(), at that name's line; render($view), renderView($view) and generateUrl($route) are read the
+# same way. The names shown are the example's: a method counts by what its body writes.
+#
+# One step only, by a call on $this, self:: or static:: that gives a text, to a method of the same
+# class, of one it extends or of a trait, in a class that descends from a class of
+# symfony_controller_bases. The body gives the parameter whole, as the first argument: one it
+# assigns, joins to a text, as $route . '_feed', or gives by a condition is not followed. Nor is a
+# class constant or a named argument, name: 'x', in the caller, or a method called on another object.
+node_types:
+- name: symfony.taken
+  description: "internal: a parameter of a method by its place from 1, <method>|<place>|<name>"
+  id_namespace: symfony.taken
+  internal: true
+- name: symfony.passed
+  description: "internal: a call on $this given a parameter unchanged, <method called>|<parameter>"
+  id_namespace: symfony.passed
+  internal: true
+- name: symfony.given
+  description: "internal: a text a call on $this gives, <method called>|<place>|<text>"
+  id_namespace: symfony.given
+  internal: true
+
+edge_kinds:
+- {kind: symfony_takes, cause: none, description: "internal step: the method has that parameter", from: php.method, to: symfony.taken}
+- {kind: symfony_passes, cause: none, description: "internal step: the method gives its parameter to that call", from: php.method, to: symfony.passed}
+- {kind: symfony_gives, cause: none, description: "internal step: the method calls that method with that text", from: php.method, to: symfony.given}
+
+rules:
+- &parameter
+  rule: parameter_place
+  reads: file
+  in: [source]
+  match:
+    declaration: method_declaration
+    name_child: name
+    filetype: php
+    where: [{not_within: [anonymous_class]}]
+    each: {child: parameters, of: [simple_parameter], pattern: '(?s)[^$]*\$(?<parameter>\w+).*'}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}|{index}|{parameter}'}
+  emits: [{node: {type: symfony.taken}}]
+  confidence: declared
+- {<<: *parameter, rule: takes_parameter, emits: [{edge: {kind: symfony_takes, from: {declared: php.method}, to: this_node}}]}
+- rule: passes_parameter
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>redirectToRoute|generateUrl|render|renderView)'}
+    - {name_matches: {child: object, pattern: '\$this'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*\$(?<p>\w+)\s*[,)].*'}}
+    - {within: [{type: method_declaration, field: body, with: {field: parameters, text: '(?s).*\${p}\b.*'}}]}
+    - {not_within: [{type: method_declaration, field: body, with: {field: body, text: '(?s).*(?:\${p}\s*(?:[-+*/.|&^%]|\?\?|\*\*|<<|>>)?=(?![=>])|\${p}(?:\+\+|--)|(?:\+\+|--)\${p}\b|\bas\s+(?:[^()]*=>\s*)?&?\${p}\b|&\s*\${p}\b|\[[^\[\]]*\${p}\b[^\[\]]*\]\s*=(?![=>])|\bcatch\s*\([^()]*\${p}\b|\b(?:static|global)\s[^;]*\${p}\b).*'}}, {type: anonymous_function, field: body, with: {field: parameters, text: '(?s).*\${p}\b.*'}}, {type: arrow_function, field: body, with: {field: parameters, text: '(?s).*\${p}\b.*'}}]}
+  emits: [{edge: {kind: symfony_passes, from: enclosing_declaration, to: {template: '{called}|{p}', types: [symfony.passed]}}}]
+  confidence: declared
+- &gives
+  rule: gives_text_on_this
+  reads: file
+  in: [source]
+  match: &call_on_this
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where: [{name_matches: '(?<called>\w+)'}, {name_matches: {child: object, pattern: '\$this'}}, &in_method {within: [method_declaration]}]
+    each: {child: arguments, of: [argument], pattern: '[''"](?<text>[^''"\\$]+)[''"]'}
+  emits: [{edge: {kind: symfony_gives, from: enclosing_declaration, to: {template: '{called}|{index}|{text}', types: [symfony.given]}}}]
+  confidence: declared
+- {<<: *gives, rule: gives_text_on_self, match: {<<: *call_on_this, reference: scoped_call_expression, where: [{name_matches: '(?<called>\w+)'}, {name_matches: {child: scope, pattern: 'self|static'}}, *in_method]}}
+
+# The joins, from the method that gives its parameter on.
+- rule: passed_on_route
+  reads: map
+  match:
+    node_type: php.method
+    where: [{id_matches: '^php\.method::(?<class>[^:]+)::(?<method>\w+)$'}]
+    follow:
+    - {edge: symfony_passes}
+    - {id_matches: '^symfony\.passed::(?:redirectToRoute|generateUrl)\|(?<p>\w+)$'}
+    - {node: 'php.type::{class}'}
+    - {ancestors: [inherits]}
+    - {edge: inherits}
+    - {id_matches: '^php\.type::(?<base>.+)$'}
+    - {in_table: {table: symfony_controller_bases, capture: base}}
+    - {node: 'php.method::{class}::{method}'}
+    - {edge: symfony_takes}
+    - {id_matches: '^symfony\.taken::[^|]+\|(?<at>\d+)\|{p}$'}
+    - {node: 'php.method::{class}::{method}'}
+    - {incoming_edge: calls}
+    - {id_matches: '^php\.method::(?<cc>.+)::(?<cm>\w+)$'}
+    # The method $this-> reaches: of the caller's class, else of one it extends or a trait's.
+    - {node: 'php.type::{cc}'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::{class}$'}
+    - {not: [{node: 'php.method::{cc}::{method}'}, {not: [{id_matches: '^php\.method::{class}::'}]}]}
+    - {node: 'php.method::{cc}::{cm}'}
+    - {edge: symfony_gives}
+    - {place: edge}
+    - {id_matches: '^symfony\.given::{method}\|{at}\|(?<name>.+)$'}
+    - {node: 'php.method::{cc}::{cm}'}
+  emits: [{edge: {kind: symfony_links_route, from: matched_node, to: {template: '{name}', types: [symfony.route], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: passed_on_template
+  reads: map
+  match:
+    node_type: php.method
+    where: [{id_matches: '^php\.method::(?<class>[^:]+)::(?<method>\w+)$'}]
+    follow:
+    - {edge: symfony_passes}
+    - {id_matches: '^symfony\.passed::(?:render|renderView)\|(?<p>\w+)$'}
+    - {node: 'php.type::{class}'}
+    - {ancestors: [inherits]}
+    - {edge: inherits}
+    - {id_matches: '^php\.type::(?<base>.+)$'}
+    - {in_table: {table: symfony_controller_bases, capture: base}}
+    - {node: 'php.method::{class}::{method}'}
+    - {edge: symfony_takes}
+    - {id_matches: '^symfony\.taken::[^|]+\|(?<at>\d+)\|{p}$'}
+    - {node: 'php.method::{class}::{method}'}
+    - {incoming_edge: calls}
+    - {id_matches: '^php\.method::(?<cc>.+)::(?<cm>\w+)$'}
+    # The method $this-> reaches: of the caller's class, else of one it extends or a trait's.
+    - {node: 'php.type::{cc}'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::{class}$'}
+    - {not: [{node: 'php.method::{cc}::{method}'}, {not: [{id_matches: '^php\.method::{class}::'}]}]}
+    - {node: 'php.method::{cc}::{cm}'}
+    - {edge: symfony_gives}
+    - {place: edge}
+    - {id_matches: '^symfony\.given::{method}\|{at}\|(?<name>.+)$'}
+    - {node: 'php.method::{cc}::{cm}'}
+  emits: [{edge: {kind: symfony_renders, from: matched_node, to: {template: '{name}', types: [symfony.template], on_miss: unresolved}}}]
+  confidence: inferred

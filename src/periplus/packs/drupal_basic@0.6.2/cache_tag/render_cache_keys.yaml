@@ -1,0 +1,77 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The keys a render array is cached under, 'keys' in a '#cache' array, as cache_metadata_site.yaml
+# keeps them: a sets_render_cache_keys edge from the method or function. Core joins the keys with a
+# colon, so ['shop', 'top'] is the drupal.render_cache_keys shop:top; core adds the cache contexts
+# when the code runs. A list that starts with texts and goes on with anything else, ['shop', $id],
+# ends at the drupal.render_cache_keys_prefix shop:, and any other value at the
+# drupal.runtime_render_cache_keys <method or function>|<expression>, an unknown boundary.
+
+node_types:
+- name: drupal.render_cache_keys
+  id_namespace: drupal.render_cache_keys
+  description: "the keys a render array is cached under, joined with a colon as core joins them, as shop:top for ['shop', 'top']"
+- name: drupal.render_cache_keys_prefix
+  id_namespace: drupal.render_cache_keys_prefix
+  description: "the written start of render cache keys the code completes at run time, as shop: for ['shop', $id]"
+- name: drupal.runtime_render_cache_keys
+  parent: drupal.render_cache_keys
+  id_namespace: drupal.runtime_render_cache_keys
+  description: "render cache keys only known when the code runs, <method or function>|<expression>"
+
+edge_kinds:
+- kind: sets_render_cache_keys
+  cause: none
+  from: [php.method, php.function]
+  to: [drupal.render_cache_keys, drupal.render_cache_keys_prefix]
+  description: "the method or function caches the render array it builds under those keys"
+
+rules:
+- &keys
+  rule: code_sets_render_cache_keys
+  reads: map
+  match: &literal
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\|(?<owner>[^|]+)\|\|keys (?:\[|array ?\() ?[''"](?<keys>[^''"$\\]+)[''"] ?,? ?[\])]$'}]
+    follow: &owner [{node: '{owner}'}]
+  emits: [{edge: {kind: sets_render_cache_keys, from: matched_node, to: {template: '{keys}', types: [drupal.render_cache_keys]}}}]
+  confidence: declared
+- rule: render_cache_keys
+  reads: map
+  match: *literal
+  id: {template: '{keys}'}
+  emits: [{node: {type: drupal.render_cache_keys}}]
+  confidence: declared
+- <<: *keys
+  rule: code_sets_render_cache_keys_prefix
+  match: &started
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\|(?<owner>[^|]+)\|\|keys (?:\[|array ?\() ?[''"](?<prefix>[^''"$\\]+)[''"] ?, ?[^\]) ].*$'}]
+    follow: *owner
+  emits: [{edge: {kind: sets_render_cache_keys, from: matched_node, to: {template: '{prefix}:', types: [drupal.render_cache_keys_prefix]}}}]
+- rule: render_cache_keys_prefix
+  reads: map
+  match: *started
+  id: {template: '{prefix}:'}
+  emits: [{node: {type: drupal.render_cache_keys_prefix}}]
+  confidence: declared
+- <<: *keys
+  rule: code_sets_render_cache_keys_built
+  match: &built
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\|(?<owner>[^|]+)\|\|keys (?:\[|array ?\() ?(?:''(?=[^'']*'' ?\.)|"(?=[^"$]*(?:\$|" ?\.)))(?<prefix>[^''"$\\{]+)(?:[''"]|\{?\$).*$'}]
+    follow: *owner
+  emits: [{edge: {kind: sets_render_cache_keys, from: matched_node, to: {template: '{prefix}', types: [drupal.render_cache_keys_prefix]}}}]
+- rule: render_cache_keys_built
+  reads: map
+  match: *built
+  id: {template: '{prefix}'}
+  emits: [{node: {type: drupal.render_cache_keys_prefix}}]
+  confidence: declared
+- <<: *keys
+  rule: code_sets_runtime_render_cache_keys
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\|(?<owner>php\.\w+::(?<holder>[^|]+))\|\|keys (?!(?:\[|array ?\() ?(?:''[^''\\]|"[^"$\\{]))(?<expression>.+)$'}]
+    follow: *owner
+  emits: [{edge: {kind: sets_render_cache_keys, from: matched_node, to: {template: '{holder}|{expression}', types: [drupal.runtime_render_cache_keys], on_miss: unknown_boundary}}}]

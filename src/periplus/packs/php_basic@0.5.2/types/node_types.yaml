@@ -1,0 +1,89 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The node types this pack declares. Finding them is in types/find_declarations.yaml.
+#
+# A function and a class may share a name in PHP, so functions and methods each have their own id
+# namespace and do not share the class-likes' one.
+# Words that say the value beside a name may be a secret, as password in setPassword('x'): the map
+# writes … for the value.
+withheld_words: [key, secret, token, password, pass, pwd, credential, auth, private, salt, dsn]
+
+node_types:
+
+- name: php.declaration
+  description: "any PHP class, interface, trait, enum, function or method; abstract, so no rule finds a node of it: an edge end that may be a class or a method, and is neither in the map, has this type"
+  abstract: true
+  id_namespace: php.declaration
+
+- name: php.class_like
+  description: "any PHP class, interface, trait or enum; a name the code writes has this type itself when nothing says which of these it is"
+  abstract: true
+  parent: php.declaration
+  id_namespace: php.type
+  # A class with no name, new class {}: the rules name it by its line and column, as X@12.5.
+  place_in_id: {text: '@\d+\.\d+$', written: '@class#{ordinal}'}
+
+- name: php.class
+  description: "a PHP class"
+  parent: php.class_like
+
+- name: php.interface
+  description: "a PHP interface"
+  parent: php.class_like
+
+- name: php.trait
+  description: "a PHP trait"
+  parent: php.class_like
+
+- name: php.enum
+  description: "a PHP enum"
+  parent: php.class_like
+
+- name: php.callable
+  description: "any PHP function or method; abstract, so no rule finds a node of it: an edge end that may be either, and is neither in the map, has this type"
+  abstract: true
+  parent: php.declaration
+  id_namespace: php.callable
+
+- name: php.function
+  description: "a PHP function declared outside any class"
+  parent: php.callable
+  id_namespace: php.function
+
+- name: php.method
+  description: "a method, named by the PHP type that declares it; if unresolved, the code calls it on a class whose written parents leave the project at that type, and the map does not know which class declares it"
+  parent: php.callable
+  id_namespace: php.method
+  own_name: {of: php.class_like, separator: '::', type: php.undeclared_method, along: [mixes_in, inherits, implements]}
+- name: php.undeclared_method
+  description: "a method the code calls on a class of the project, which neither that class nor a parent, an interface or a trait of the project declares: a class outside the project gives it, or none does"
+  parent: php.method
+  id_namespace: php.method
+
+# The parts of a call through a property of the enclosing object, $this->mailer->send(), that
+# edges/find_structure.yaml joins in the map rule calls_through_assigned_property. Each is found at
+# its own line by a rule in types/find_declarations.yaml; its id is shaped there.
+# The node type php.property_type is declared in types/find_declarations.yaml.
+- name: php.property
+  description: "a property declared in a PHP class or trait"
+  id_namespace: php.property
+
+- name: php.parameter
+  description: "a parameter of a PHP method or function, outside closures"
+  id_namespace: php.parameter
+
+- name: php.parameter_type
+  description: "the class a PHP parameter's signature names as its type, Foo $x or ?Foo $x"
+  id_namespace: php.parameter_type
+
+- name: php.member_assignment
+  description: "an assignment to a property of the object, $this->name = ..., one node per class and property"
+  id_namespace: php.member_assignment
+
+- name: php.member_assignment_value
+  description: "the text assigned to $this->name in one method, one node per distinct text"
+  id_namespace: php.member_assignment_value
+
+- name: php.call_site
+  description: "a call kept at its line inside a method or function, for a rule to join to its target or mark as built at run time"
+  id_namespace: php.call_site

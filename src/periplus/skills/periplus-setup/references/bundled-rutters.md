@@ -3,7 +3,7 @@
 `periplus status` lists every rutter on disk under Candidates, with the version to pin. A pinned
 rutter loads the rutters it depends on, so pin only the one you want. Depth: **deep** maps a
 whole stack in detail, **start** maps the main things only, **add-on** is one module or one link
-between stacks. [Bundled rutters](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutters.md)
+between stacks. [Bundled rutters](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutters.md)
 says in full what each maps.
 
 Each rutter's `pack.yaml` opens with a comment that says what it maps and what it does not map
@@ -22,7 +22,8 @@ run to thousands of lines of names. After the map, `periplus legend` says what e
 | `python_basic` | start | Python modules, packages, classes, functions, methods, variables, imports, bases, decorators and calls | none |
 | `python_bad_code` | add-on | Opt-in marks on a Python project's own code: deprecated and removed standard-library modules, functions and classes, soft-deprecated calls, and bad practice such as `eval()`, a bare `except:` and `pickle.loads()` | `python_basic` |
 | `typescript` | start | TypeScript modules, imports and functions; needs the value `typescript_alias_root` | none |
-| `react` | start | React components and hooks, what a component renders and the hooks it uses | `typescript` |
+| `js_typescript_basic` | add-on | Calls from a JavaScript script to a function of a TypeScript module it imports; `periplus init` never pins it | `js_basic`, `typescript` |
+| `react` | start | React components and what renders them; a hook is a plain function | `typescript` |
 | `nextjs` | start | Next.js App Router pages, layouts, route handlers, middleware, and the routes code fetches or links to | `react` |
 | `yaml_basic`, `twig_basic` | – | Claim `.yml`, `.yaml` and `.twig` files for the rutters that depend on them | none |
 
@@ -30,9 +31,9 @@ run to thousands of lines of names. After the map, `periplus legend` says what e
 
 | Rutter | Depth | Maps | Depends on |
 |---|---|---|---|
-| `drupal_basic` | deep | A Drupal site: configuration, modules, themes, services, routes, hooks, plugins, templates, forms, entity types and more | `php_basic`, `yaml_basic`, `twig_basic` |
+| `drupal_basic` | deep | A Drupal site: configuration, modules, themes, services, routes, permission checks, hooks, plugins, templates, forms, entity types and more | `php_basic`, `yaml_basic`, `twig_basic` |
 | `drupal_js_basic` | add-on | Drupal behaviors, `drupalSettings`, libraries and the paths scripts request | `js_basic`, `drupal_basic` |
-| `drupal_more` | add-on | Base fields, reference targets, entity handlers, Advanced Queue jobs and permission checks | `drupal_basic`, `advancedqueue_basic` |
+| `drupal_more` | add-on | Base fields, reference targets, entity handlers and Advanced Queue jobs | `drupal_basic`, `advancedqueue_basic` |
 | `drupal_bad_code` | add-on | Opt-in marks on the site's own code: deprecated core APIs, bad practice and old code | `drupal_basic`, `twig_basic` |
 | `drupal_next` | add-on | A Next.js front end joined to Drupal: each front-end call to a Drupal endpoint, and the route that serves it | `drupal_basic`, `php_basic`, `typescript`, `react`, `nextjs` |
 
@@ -78,9 +79,9 @@ pinned rutter lists ends unresolved.
 
 ## Which load together
 
-For a common pair, pin one rutter. `periplus map` lists under Packs every rutter that loaded:
+For a common pair, pin one rutter. `periplus map` lists under Rutters every rutter that loaded:
 
-| The project has | Pin | Packs lists |
+| The project has | Pin | Rutters lists |
 |---|---|---|
 | a Drupal back end and a Next.js front end | `drupal_next` | `drupal_basic`, `drupal_next`, `nextjs`, `php_basic`, `react`, `twig_basic`, `typescript`, `yaml_basic` |
 | a Drupal site with its own scripts | `drupal_js_basic` | `drupal_basic`, `drupal_js_basic`, `js_basic`, `php_basic`, `twig_basic`, `yaml_basic` |
@@ -100,7 +101,8 @@ For a common pair, pin one rutter. `periplus map` lists under Packs every rutter
   exit 26. [settings](settings.md#typescript_alias_root) says how to spot a wrong value. Its front end is read where
   `typescript` and `nextjs` look; `periplus init` does not detect a front end in a subfolder,
   so pin `drupal_next` by hand.
-- `drupal_next` joins a call whose Drupal path is written in it: `drupal.fetch('/path')`, or
+- `drupal_next` joins a call whose Drupal path is written in it: `drupal.fetch('/path')` on a client the code makes with
+  `new NextDrupal(...)`, whatever its name, or
   `fetch` of a template that starts with the Drupal base URL, from `process.env.NEXT_PUBLIC_DRUPAL_BASE_URL`
   or a variable the same file assigns from it. A call inside a named inner function is reached
   from the outer one when it calls it or hands it over, as `onClick={load}`. A plain

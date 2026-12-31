@@ -1,0 +1,76 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# shell=True in a call of one of the five functions of the subprocess module that take it, the
+# table py_shell_callable: the command runs through the system shell, and quoting it against shell
+# injection is the caller's work, as the subprocess documentation's security section says. Bad
+# practice. Declared: the module's import says the name called is that function, written in full
+# after import subprocess, under any name, or bound by from subprocess import run. shell=True in a
+# call of any other function says nothing about a shell, and python_basic keeps the call. The
+# functions that always run a shell, as os.system(), are rows of py_bad_name (calls.yaml).
+
+node_types:
+- {name: python_bad_code.shell_call, id_namespace: python_bad_code.shell_call, internal: true, description: "internal: a call given shell=True, by the name called as written"}
+
+edge_kinds:
+- {kind: py_bc_calls_with_shell, cause: none, description: "internal step: the code makes that call with shell=True", from: py.name, to: python_bad_code.shell_call}
+
+rules:
+- rule: call_with_shell_true
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<callee>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'}]
+    each: {child: arguments, of: [keyword_argument], pattern: '(?<flag>shell)\s*=\s*True'}
+  emits: [{edge: {kind: py_bc_calls_with_shell, from: enclosing_declaration, to: {template: '{callee}', types: [python_bad_code.shell_call]}}}]
+  confidence: declared
+- rule: shell_true_argument
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_bc_calls_with_shell}
+    - {place: edge}
+    - {id_matches: '^python_bad_code\.shell_call::(?<head>[A-Za-z_]\w*)\.(?<fn>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {in_table: {table: py_shell_callable, capture: fn}}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::subprocess$'}
+    - {not: [{edge: py_defined_in}]}
+    - {not: [{incoming_edge: py_defined_in}]}
+  emits: &emits
+  - {edge: {kind: py_uses_bad_practice, from: this_node, to: {template: 'shell=True', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: 'a list of arguments and the default shell=False'}, py_source: {template: 'Doc/library/subprocess.rst:789 in CPython 3.16.0a3+dev (e67114d12f)'}}}}
+  - {attribute: {name: py_bad_practice, template: 'yes'}}
+  confidence: declared
+- rule: shell_true_argument_bound
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_bc_calls_with_shell}
+    - {place: edge}
+    - {id_matches: '^python_bad_code\.shell_call::(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::subprocess\.(?<fn>[A-Za-z_]\w*)$'}
+    - {in_table: {table: py_shell_callable, capture: fn}}
+    - {not: [{edge: py_defined_in}]}
+    - {not: [{incoming_edge: py_defined_in}]}
+  emits: *emits
+  confidence: declared

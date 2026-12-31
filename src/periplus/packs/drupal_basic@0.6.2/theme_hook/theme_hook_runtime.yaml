@@ -1,0 +1,100 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# '#theme' => $theme and $build['#theme'] = $theme: the hook's name is in a variable. When the
+# variable's one value in that method or function is a text the code writes
+# (constant/local_text.yaml), the edge ends at the hook of that name. Otherwise the name is known
+# only at run time: the edge ends at a drupal.runtime_theme_hook node, <method or function>::$theme,
+# an unknown boundary. A method's own parameter is such a name too; the callers that write it
+# have their own edges (theme_hook/theme_hook_parameter.yaml).
+#
+# Limits: a name a call or an expression gives, '#theme' => $this->hook() or 'card_' . $kind, makes
+# nothing.
+node_types:
+- name: drupal.runtime_theme_hook
+  description: "a theme hook a render array names by a variable, known only at run time, <method or function>::$<variable>"
+  id_namespace: drupal.runtime_theme_hook
+- name: drupal.theme_name_variable
+  description: "internal: a variable a render array gives '#theme', <method or function>::$<variable>"
+  id_namespace: drupal.theme_name_variable
+  internal: true
+
+edge_kinds:
+- kind: gives_theme_variable
+  cause: none
+  description: "internal step: the method or function gives '#theme' that variable"
+  from: [php.method, php.function]
+  to: drupal.theme_name_variable
+- kind: renders_runtime_theme_hook
+  cause: from
+  description: "the method or function holds a render array whose '#theme' is a variable, so the hook is known only at run time"
+  from: [php.method, php.function]
+  to: drupal.runtime_theme_hook
+
+rules:
+- &method_variable
+  rule: theme_variable_in_method
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: &variable '(?:[\[,(\s][''"]#theme[''"]\s*=>|\[\s*[''"]#theme[''"]\s*\]\s*=(?!=))\s*\$(?<var>(?!this\b)[A-Za-z_]\w*)\s*(?=[,\];)])'
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+    method: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{own_class}::{method}::${var}'}
+  line: {capture: var}
+  emits: [{edge: {kind: gives_theme_variable, from: {template: '{own_class}::{method}', types: [php.method]}, to: this_node}}]
+  confidence: declared
+
+- <<: *method_variable
+  rule: theme_variable_of_method
+  emits: [{node: {type: drupal.theme_name_variable}}]
+
+- &function_variable
+  rule: theme_variable_in_function
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    ending: [module, install, inc, theme, profile]
+    text: *variable
+  values:
+    fn_name: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    fn_class: {from: {enclosing: class_like_body, capture: class}, join: '|'}
+    function: {template: '{fn_class}§{fn_name}', normalize: [{replace: '^[^§]+§.*$', with: ''}, {replace: '^§', with: ''}]}
+  id: {template: '{function}::${var}'}
+  line: {capture: var}
+  emits: [{edge: {kind: gives_theme_variable, from: {template: '{function}', types: [php.function]}, to: this_node}}]
+  confidence: declared
+
+- <<: *function_variable
+  rule: theme_variable_of_function
+  emits: [{node: {type: drupal.theme_name_variable}}]
+
+- rule: theme_variable_text
+  reads: map
+  match:
+    node_type: drupal.theme_name_variable
+    where: [{id_matches: &use '^drupal\.theme_name_variable::(?<use>.+)$'}]
+    follow:
+    - node: 'drupal.local_written::{use}'
+    - edge: written_text
+    - id_matches: '^drupal\.(?:local|constant)_text::(?<hook>[A-Za-z][A-Za-z0-9_]*)$'
+    - node: 'drupal.theme_name_variable::{use}'
+    - incoming_edge: gives_theme_variable
+  emits: [{edge: {kind: renders_theme_hook, from: matched_node, to: {template: '{hook}', types: [drupal.theme_hook], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: theme_variable_runtime
+  reads: map
+  match:
+    node_type: drupal.theme_name_variable
+    where: [{id_matches: *use}]
+    follow: [{incoming_edge: gives_theme_variable}]
+    unless: [[{node: 'drupal.local_written::{use}'}, {edge: written_text}]]
+  emits:
+  - edge: {kind: renders_runtime_theme_hook, from: matched_node, to: {template: '{use}', types: [drupal.runtime_theme_hook], on_miss: unknown_boundary}}
+  confidence: declared

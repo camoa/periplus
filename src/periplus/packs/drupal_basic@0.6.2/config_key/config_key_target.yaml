@@ -1,0 +1,51 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A form element that names its configuration key. '#config_target' => 'x.settings:a.b', and new
+# ConfigTarget('x.settings', 'a.b') with both given as text, load the element's default from the
+# key and save the submitted value to it: targets_config_key from the method that builds the
+# element, at the name's line. ConfigTarget is core's class, resolved through the file's imports.
+#
+# Limits: the array form is read as text in a class under src, as config/config_target.yaml reads
+# it. A ConfigTarget whose second argument is a list of keys, a variable or a constant gives nothing.
+
+edge_kinds:
+- kind: targets_config_key
+  cause: from
+  from: php.method
+  to: drupal.config_key
+  description: "the form element the method builds loads and saves that configuration key, by '#config_target'"
+
+rules:
+- rule: config_target_key_text
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '[\[,(\s][''"]#config_target[''"]\s*=>\s*[''"](?<config>[A-Za-z0-9_]+(?:\.[A-Za-z0-9_-]+)+):(?<key>[^''"\s$\\]+)[''"]'
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+    method: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{own_class}::{method}'}
+  line: {capture: config}
+  emits: [{edge: {kind: targets_config_key, from: this_node, to: {template: '{config}:{key}', types: [drupal.config_key], on_miss: unresolved}}}]
+  confidence: declared
+
+- &target_object
+  rule: config_target_key_object
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [name]
+    filetype: php
+    where: &target_where
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"](?<config>[A-Za-z0-9_]+(?:\.[A-Za-z0-9_-]+)+)[''"]\s*,\s*[''"](?<key>[^''"\s$\\]+)[''"]\s*[,)].*'}
+    - in_table: {table: config_target_types, fill: qualified_name}
+    - within: [method_declaration]
+  emits: [{edge: {kind: targets_config_key, from: enclosing_declaration, to: {template: '{config}:{key}', types: [drupal.config_key], on_miss: unresolved}}}]
+  confidence: declared
+- <<: *target_object
+  rule: config_target_key_qualified_object
+  match: {reference: object_creation_expression, name_child: [qualified_name], filetype: php, where: *target_where}

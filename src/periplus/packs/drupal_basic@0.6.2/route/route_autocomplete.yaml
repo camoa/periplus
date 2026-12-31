@@ -1,0 +1,35 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# '#autocomplete_route_name' => 'my.route' in a form element: core's FormElement builds the field's
+# autocomplete URL from the route that key names, so the method or function around it gets a
+# links_to_route edge to the route, as for Url::fromRoute (route_call.yaml). A route no mapped
+# routing file declares ends at a referenced node. A name that is not a text gives nothing.
+
+rules:
+- &in_array
+  rule: autocomplete_route_in_array
+  reads: file
+  in: [source]
+  match:
+    reference: array_element_initializer
+    name_child: [string]
+    filetype: php
+    where: [&key {name_matches: {child: string, pattern: '''#autocomplete_route_name'''}}, {name_matches: {child: string, nth: 2, pattern: '''(?<route>[^''\s\\]+)'''}}]
+  emits: [{edge: {kind: links_to_route, from: enclosing_declaration, to: {template: '{route}', types: [drupal.route]}}}]
+  confidence: declared
+- <<: *in_array
+  rule: autocomplete_route_in_double_quotes
+  match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*key, {name_matches: {child: encapsed_string, pattern: '"(?<route>[^"\s\\${}]+)"'}}]}
+- <<: *in_array
+  rule: autocomplete_route_under_quoted_key
+  match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [&quoted_key {name_matches: {child: encapsed_string, pattern: '"#autocomplete_route_name"'}}, {name_matches: {child: string, pattern: '''(?<route>[^''\s\\]+)'''}}]}
+- <<: *in_array
+  rule: autocomplete_route_in_double_quotes_under_quoted_key
+  match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*quoted_key, {name_matches: {child: encapsed_string, nth: 2, pattern: '"(?<route>[^"\s\\${}]+)"'}}]}
+- <<: *in_array
+  rule: autocomplete_route_assigned
+  match:
+    reference: assignment_expression
+    name_child: left
+    filetype: php
+    where: [{name_matches: '(?s).*\[\s*[''"]#autocomplete_route_name[''"]\s*\]'}, {name_matches: {child: right, pattern: '[''"](?<route>[^''"\s\\${}]+)[''"]'}}]

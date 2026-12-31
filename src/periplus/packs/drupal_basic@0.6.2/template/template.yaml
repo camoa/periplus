@@ -1,0 +1,138 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A template, by its path from the project folder: a module's node--article.html.twig and a theme's
+# are two nodes. template_name.yaml joins a name code writes to the file. A template links a route
+# when it calls path() or url() with the route's name.
+
+node_types:
+- name: drupal.template
+  description: "a Twig template, or a Twig file of macros, by its path from the project folder"
+  id_namespace: drupal.template
+
+edge_kinds:
+- kind: template_links_route
+  cause: touch
+  description: "the template calls path() or url() with that route's name, or writes a path whose shape matches that route's path"
+  from: drupal.template
+  to: drupal.route
+- kind: template_includes
+  cause: from
+  description: "the template includes, extends, embeds or imports that template, named in a string by its file name"
+  from: drupal.template
+  to: [drupal.template, drupal.runtime_template]
+- kind: template_includes_component
+  cause: from
+  description: "the template includes or embeds that component, named in a string as <theme>:<name>"
+  from: drupal.template
+  to: drupal.component
+- kind: component_includes_template
+  cause: from
+  description: "the component includes, extends, embeds or imports that template, named in a string by its file name"
+  from: drupal.component
+  to: [drupal.template, drupal.runtime_template]
+- kind: component_includes_component
+  cause: from
+  description: "the component includes or embeds that component, named in a string as <theme>:<name>"
+  from: drupal.component
+  to: drupal.component
+
+rules:
+- rule: template_file
+  reads: file
+  in:
+  - module_root
+  - theme_root
+  match:
+    file: '*.html'
+    filetype: drupal_template_text
+  id:
+    template: '{template_file}'
+  emits:
+  - node:
+      type: drupal.template
+  confidence: declared
+
+# A template another template includes: include, extends, embed, import or from naming a
+# .html.twig file, as a tag or as the include() function, is an edge from the template to the
+# one the name gives. The name is the file's stem, so '@theme/partials/card.html.twig' and
+# 'card.html.twig' both name card. A component named '<theme>:<name>' in an include or embed is
+# an edge to the component <name>. Read as text, like template_route_link.yaml; a call inside a
+# Twig comment makes nothing. A name that no mapped template or component has ends at a
+# referenced node.
+- rule: template_included_in_template
+  reads: file
+  in:
+  - module_root
+  - theme_root
+  match:
+    file: '*.html'
+    filetype: drupal_template_text
+    text: '\b(?:include|extends|embed|import|from)\b\s*\(?\s*[''"](?<name>[^''":]+\.html\.twig)[''"](?=(?:[^"''{}%]|%(?!\})|\{(?![{%#])|\}(?!\})|"(?:[^"}%\\]|\\.|\}(?!\})|%(?!\}))*"|''(?:[^''}%\\]|\\.|\}(?!\})|%(?!\}))*'')*[}%]\})'
+  id:
+    template: '{template_file}'
+  emits:
+  - edge:
+      kind: template_names_template
+      from: this_node
+      to: {template: '{name}', types: [drupal.template_ref]}
+  confidence: declared
+
+- rule: component_included_in_template
+  reads: file
+  in:
+  - module_root
+  - theme_root
+  match:
+    file: '*.html'
+    filetype: drupal_template_text
+    text: '\b(?:include|embed)\b\s*\(?\s*[''"][A-Za-z_][\w-]*:(?<name>[A-Za-z_][\w-]*)[''"](?=(?:[^"''{}%]|%(?!\})|\{(?![{%#])|\}(?!\})|"(?:[^"}%\\]|\\.|\}(?!\})|%(?!\}))*"|''(?:[^''}%\\]|\\.|\}(?!\})|%(?!\}))*'')*[}%]\})'
+  id:
+    template: '{template_file}'
+  emits:
+  - edge:
+      kind: template_includes_component
+      from: this_node
+      to:
+        from:
+          capture: name
+  confidence: declared
+
+# The same includes in a component's <name>.twig, an edge from the component. A file with no
+# component_name, such as a <name>.html.twig template, makes nothing.
+- rule: template_included_in_component
+  reads: file
+  in:
+  - module_root
+  - theme_root
+  match:
+    file: '*'
+    filetype: drupal_template_text
+    text: '\b(?:include|extends|embed|import|from)\b\s*\(?\s*[''"](?<name>[^''":]+\.html\.twig)[''"](?=(?:[^"''{}%]|%(?!\})|\{(?![{%#])|\}(?!\})|"(?:[^"}%\\]|\\.|\}(?!\})|%(?!\}))*"|''(?:[^''}%\\]|\\.|\}(?!\})|%(?!\}))*'')*[}%]\})'
+  id:
+    template: '{component_name}'
+  emits:
+  - edge:
+      kind: component_names_template
+      from: this_node
+      to: {template: '{name}', types: [drupal.template_ref]}
+  confidence: declared
+
+- rule: component_included_in_component
+  reads: file
+  in:
+  - module_root
+  - theme_root
+  match:
+    file: '*'
+    filetype: drupal_template_text
+    text: '\b(?:include|embed)\b\s*\(?\s*[''"][A-Za-z_][\w-]*:(?<name>[A-Za-z_][\w-]*)[''"](?=(?:[^"''{}%]|%(?!\})|\{(?![{%#])|\}(?!\})|"(?:[^"}%\\]|\\.|\}(?!\})|%(?!\}))*"|''(?:[^''}%\\]|\\.|\}(?!\})|%(?!\}))*'')*[}%]\})'
+  id:
+    template: '{component_name}'
+  emits:
+  - edge:
+      kind: component_includes_component
+      from: this_node
+      to:
+        from:
+          capture: name
+  confidence: declared

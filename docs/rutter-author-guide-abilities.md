@@ -2,7 +2,7 @@
 
 A tree rule can test the text of any child of its match, not only the name. A tree declaration
 rule can also require that its id source fit a pattern, and start or end an edge at the node
-another rule declares at the same match. No worked example below is Drupal. In the Periplus repository, [`tests/test_demo_b_tree_rules.py`](../tests/test_demo_b_tree_rules.py), [`tests/test_declared_end.py`](../tests/test_declared_end.py) and [`tests/test_property_type_sources.py`](../tests/test_property_type_sources.py) map planted rutters that use these abilities; an installed package holds no tests. An annotation rule can fire on every entry of a group nested in a docblock annotation, and a text rule or a docblock source on every item of a list written in one value. The last two sections read a class constant as a call's argument: as the text it is declared with, and as the class it names.
+another rule declares at the same match. No worked example below is Drupal. In the Periplus repository, [`tests/test_demo_b_tree_rules.py`](../tests/test_demo_b_tree_rules.py), [`tests/test_declared_end.py`](../tests/test_declared_end.py) and [`tests/test_property_type_sources.py`](../tests/test_property_type_sources.py) map planted rutters that use these abilities; an installed package holds no tests. An annotation rule can fire on every entry of a group nested in a docblock annotation, and a text rule or a docblock source on every item of a list written in one value. Two sections read a class constant as a call's argument: as the text it is declared with, and as the class it names. The last three name a record by its line, read what the code writes about a name at one place, and keep a copied value out of the map.
 
 ## A call tested on its class and its method
 
@@ -14,7 +14,7 @@ on `laravel_basic` and tests both:
 ```yaml
 periplus_version: 0
 packs:
-  - laravel_basic@0.1.1
+  - laravel_basic@0.1.2
   - facades@0.0.1
 ```
 
@@ -125,8 +125,9 @@ over two lines, and `resources/views/emails/welcome.blade.php` exists:
 
 ```
 $ periplus neighbors Welcome::content
-periplus neighbors php.method::App\\Mail\\Welcome::content
-sets off:     1 hop, 1 thing; 0 hubs stopped
+periplus neighbors php.method::App\Mail\Welcome::content
+sets off:     1 hop, 1 thing
+how to read a row: B with KIND, indented under A, says A KIND B; :N is line N of the file of the row above
 content  php.method  mapped  start  app/Mail/Welcome.php:7
   emails.welcome  laravel.view  mapped  renders  :11
 ```
@@ -134,6 +135,74 @@ content  php.method  mapped  start  app/Mail/Welcome.php:7
 The `subject` entry fails the first condition, so it makes nothing. Without `nth`, the mapping
 form tests the first child of that type. A match with fewer children of that type fails the
 condition.
+
+### A name that is the matched node: name_child itself
+
+Some grammars give a name a node type of its own, as Go's `type_identifier`, and put it under a
+different parent in each place the code may write it: a parameter, a field, a composite literal, a
+conversion. A rule per parent misses the parent nobody thought of. `name_child: itself` on a
+reference rule reads the matched node as the name, so one rule reads every place. This rutter
+extends `go_basic` and links each function to the types it writes:
+
+<!-- example name-itself: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs:
+  - go_basic@0.1.2
+  - kit@0.0.1
+values: {go_module: example.com/shop}
+```
+
+<!-- example name-itself: .periplus/packs/kit@0.0.1/pack.yaml -->
+```yaml
+pack: kit
+version: 0.0.1
+depends: [go_basic]
+```
+
+<!-- example name-itself: .periplus/packs/kit@0.0.1/rules/types.yaml -->
+```yaml
+node_types:
+- {name: kit.type_name, id_namespace: kit.type_name}
+edge_kinds:
+- {kind: writes_type, from: [go.function, go.package], to: kit.type_name, description: the function writes that type name}
+rules:
+- rule: writes_type
+  reads: file
+  in: [go_source]
+  match:
+    reference: type_identifier
+    name_child: itself
+    filetype: go
+    where:
+    - name_matches: '(?<type>\w+)'
+    - not_within: [{type: type_spec, field: name, direct: true}]
+  emits: [{edge: {kind: writes_type, from: enclosing_declaration, to: {template: '{type}', types: [kit.type_name]}}}]
+  confidence: declared
+```
+
+<!-- example name-itself: shop/shop.go -->
+```go
+package shop
+
+type Item struct{}
+
+func Sell(in []Item) any {
+	return map[string]*Item{}
+}
+```
+
+`periplus validate kit` reports no problem. The map holds one `writes_type` edge from
+`go.function::example.com/shop/shop.Sell` to `kit.type_name::Item`, at lines 5 and 6, and one each
+to `any` and `string`. `within` and `not_within` still test the node's parents, so the declaration's
+own name is left out.
+`itself` stands alone; in a list the rule is refused with exit 26:
+
+```text
+kit/rules/types.yaml: the rule writes_type cannot be executed: name_child: itself is the whole matched node, so it stands alone
+```
+
+On a declaration rule `itself` is a field the grammar does not have, and the rule is refused so.
 
 ## An id that must start with a setting
 
@@ -145,7 +214,7 @@ settings value, and the id pattern names it in braces:
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.5.1
+  - php_basic@0.5.2
   - wp_prefix@0.0.1
 values:
   plugin: acme
@@ -298,7 +367,7 @@ the rules' fires are exactly these:
 <!-- example declared map -->
 ```text
 edge php.function::mymod_cron runs_task tag.task::cron mymod.module:3
-skipped mymod.module:7 runs edge runs_task: no value for {declared: tag.task}
+skipped mymod.module:7 runs no runs_task edge: no rule makes a tag.task of the code there
 fires task 1
 fires runs 2
 ```
@@ -381,6 +450,10 @@ parent up to its nearest holder, that holder included; the match's own type is n
 the grammar of the rule's file type when the rutter loads: a name the grammar does not define,
 such as a misspelt one, refuses the rule with exit 26, and the message names the rule, the key and
 the name.
+`outside_body: [<node type>, ...]` beside `body_child` names the children of a holder that are
+written where the holder stands: with `outside_body: [arguments]` on `anonymous_class`, a call in the
+arguments of `new class($this->clock->now()) { ... }` belongs to the method around it, not to the
+class. A type the grammar lacks, and the key without `body_child`, refuse the rule.
 With no holder, the nodes run up to the file's root, or to a node that holds a body no rule fires
 on. Nothing else stops them. An arrow function whose body is an expression holds no such body,
 so in `x.z = () => a.b` the climb from `a.b` reaches the outer assignment through its right side;
@@ -410,7 +483,7 @@ read. This rutter extends `go_basic` and links each function to the fields of `c
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.1.1
+  - go_basic@0.1.2
   - kit@0.0.1
 values:
   go_module: example.com/app
@@ -504,7 +577,7 @@ operator child tells them apart. This rutter extends `js_basic` and keeps a dele
 ```yaml
 periplus_version: 0
 packs:
-  - js_basic@0.0.3
+  - js_basic@0.0.4
   - kit@0.0.1
 ```
 
@@ -596,7 +669,7 @@ capture; `{2}` and `{1,3}` stay quantifiers, and `\{` stays a brace. This rutter
 ```yaml
 periplus_version: 0
 packs:
-  - js_basic@0.0.3
+  - js_basic@0.0.4
   - kit@0.0.1
 ```
 
@@ -783,8 +856,8 @@ node probe.method::App\Box::run@12::go mapped src/Box.php:13
 edge probe.method::App\Box::run method_in probe.class::App\Box src/Box.php:7
 edge probe.function::App\Box::run::helper function_in probe.method::App\Box::run src/Box.php:9
 edge probe.method::App\Box::run@12::go method_in probe.class::App\Box::run@12 src/Box.php:13
-skipped src/Box.php:21 method the id source enclosing_type is absent: the holder at line 20 mints no id
-skipped src/Box.php:21 method_in_class the id source enclosing_type is absent: the holder at line 20 mints no id
+skipped src/Box.php:21 method it is written inside the code that starts at line 20, which has no name the map can use, so its enclosing type is not known and it is left out
+skipped src/Box.php:21 method_in_class it is written inside the code that starts at line 20, which has no name the map can use, so its enclosing type is not known and it is left out
 ```
 
 The anonymous class at line 20 has no holder, so it has no `enclosing_type` and mints no id.
@@ -830,7 +903,7 @@ With `function helper($p)` in `App\Box::run()`, the map holds
 holder hands on the id it mints. Add `body_child: body` to `method` and `run` becomes the nearest
 holder of `helper`, so no member of it holds `helper` and `nested_function` makes nothing. It lists
 `the id source enclosing_method is absent: no member of App\Box::run holds it` at line 9, and
-`parameter` lists `the id source enclosing_type is absent: the holder at line 9 mints no id`.
+`parameter` lists the row of a holder that mints no id, at line 9.
 
 ## A name below the match, and a value from the docblock
 
@@ -847,7 +920,7 @@ for the list example:
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.5.1
+  - php_basic@0.5.2
   - acme@0.0.1
 ```
 
@@ -1079,14 +1152,50 @@ one pattern reads the key of all three:
 `rest_pattern`, outside `of`, and a computed key `[k]: v` does not fit the pattern; each makes
 nothing.
 
-`each` reads the children of one node. The two branches of a ternary are two fields of the matched
-node itself, not the children of one child, so `each` does not reach them.
+### Every node under a child, at any depth: through
+
+A list may hold lists, to any depth. `through: [<node types>]` in `match.each` names the types the
+rule walks through on its way down from the nodes `child` reaches. It then fires on every node of an
+`of` type found there, in document order, and `{index}` counts those nodes. A node of any other type
+is not entered, the first one included, and a type in both lists fires and is entered. This rule, in
+a rutter that depends on `python_basic`, gives each name an assignment binds:
+
+```yaml loc@0.0.1/rules/loc.yaml
+node_types:
+- {name: loc.bound, id_namespace: loc.bound, description: a name an assignment binds}
+rules:
+- rule: bound
+  reads: file
+  in: [python_source]
+  match:
+    declaration: assignment
+    name_child: left
+    filetype: python
+    each:
+      child: left
+      through: [pattern_list, tuple_pattern, list_pattern, list_splat_pattern]
+      of: [identifier]
+      pattern: '(?<name>\w+)'
+  id: {from: namespace, template: '{namespace}|{line}|{index}|{name}'}
+  emits: [{node: {type: loc.bound}}]
+  confidence: declared
+```
+
+In a module `m`, `a, (b, [c, *d]), x[i], y.k = z` gives `m|1|1|a`, `m|1|2|b`, `m|1|3|c` and
+`m|1|4|d`. `x[i]` is a `subscript` and `y.k` an `attribute`, which `through` does not list, so their
+names make nothing. A type the grammar lacks is refused at load: "match.each.through names basket,
+no node type of the php grammar".
+
+`each` without `through` reads the children of one node. `child: itself` reads the children of the
+matched node: the two branches of a ternary, or the bases of a class, where the rule matches the
+list of bases so that its edges start at the class.
 
 Each of these is refused before any file is read, by `periplus validate` and `periplus map` alike:
 
 - On a declaration or reference rule, a `match.each` that is not a mapping of `child`, `of` and
-  `pattern` alone, or with an empty `child`, step or `of`: "match.each of a declaration or
-  reference rule is {child: <field or path>, of: [<node types>], pattern: <pattern>}". The schema
+  `pattern`, with or without `through`, or with an empty `child`, step, `of` or `through`:
+  "match.each of a declaration or reference rule is {child: <field or path>, of: [<node types>],
+  pattern: <pattern>}, and maybe through: [<node types>]". The schema
   refuses these shapes too, and a mapping on any other rule.
 - A pattern with no named group or more than one: "the pattern of match.each has not exactly one
   named group".
@@ -1095,7 +1204,7 @@ Each of these is refused before any file is read, by `periplus validate` and `pe
   engine or another source of the rule gives", with the name.
 - `match.each` beside a docblock source with `each: true` or a `split`: "a rule takes at most one
   of match.each, a docblock source with each: true, and a split".
-- An `of` type or a `child` the grammar does not define, or a `child` field the matched node type
+- An `of` type, a `through` type or a `child` the grammar does not define, or a `child` field the matched node type
   never has, as the other tree names are refused.
 
 ### Every item of a list in one value
@@ -1624,7 +1733,9 @@ annotation:
 ```
 
 An annotation is the `sigil`, its name and its body between the `arguments` marks, at the start of
-a comment line after the `line_prefix` pattern. A group is a value between the `groups` marks.
+a comment line after the `line_prefix` pattern. White space and the characters of `margin` may
+stand between the name and the body: `@Route (` reads as `@Route(`. A group is a value between the
+`groups` marks.
 `quote`, `key_value` and `entry_separator` are one character each; `margin` holds the characters
 stripped around a key or a value. A quoted text cannot hold its own quote mark: such a value is
 not read. Every key is required.
@@ -1646,7 +1757,7 @@ same grammar
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.1.1
+  - go_basic@0.1.2
   - routes@0.0.1
 values:
   go_module: example.com/app
@@ -1734,12 +1845,13 @@ This section is not a worked example. Its block is copied from the Drupal pack's
 constant, `getStorage(MyType::ENTITY_TYPE)`, declared once as text. Two keys of the manifest's
 `grammar` block let the argument read it:
 
-```yaml drupal_basic@0.6.1/pack.yaml
+```yaml drupal_basic@0.6.2/pack.yaml
 # A call argument written MyType::ENTITY_TYPE, self::X or static::X stands for the text that
 # constant is declared with, when a mapped file declares it as one text literal. A constant read
 # as parent::X, of core, of contrib, or declared by an expression gives the row "argument N is a
-# class constant with no declared text". Name::class, read with {argument: N, qualified: true},
-# stands for the full name of Name, and self::class and static::class for the enclosing class.
+# class constant whose class gives it no written text in the project". Name::class, read with
+# {argument: N, qualified: true}, stands for the full name of Name, and self::class and
+# static::class for the enclosing class.
 constant_access:
   node: class_constant_access_expression
   scope: [name, qualified_name, relative_scope]
@@ -1763,11 +1875,10 @@ the file's imports and namespace resolve to that class.
 
 A scope that is not a written name, such as `self`, `static` or `parent`, stands for the enclosing
 class only when `enclosing` lists its text. Drupal lists `self` and `static`. So `parent::X` gives
-no edge and leaves the skipped row `argument N is a class constant with no declared text`, as does
-a constant that only a parent class declares, one of core or contrib, or one declared by an
+no edge and leaves the skipped row `argument N is a class constant whose class gives it
+no written text in the project`, as does a constant that only a parent class declares, one of core or contrib, or one declared by an
 expression. An id from a call's argument reads a constant the same way. A constant in an
-attribute's value or at an attribute edge's end goes through the same reading, but no test or check
-exercises those two yet.
+attribute's value or at an attribute edge's end is read the same way.
 
 ## A class a call's argument names
 
@@ -1786,7 +1897,7 @@ This rutter declares the grammar keys for PHP itself, beside `php_basic`, and re
 ```yaml
 periplus_version: 0
 packs:
-  - php_basic@0.5.1
+  - php_basic@0.5.2
   - acme@0.0.1
 ```
 
@@ -1933,6 +2044,58 @@ it. Use `{line}` only for records with no stable key, one per line. Prefer a key
 record's own text where one exists. The map stays deterministic: the same files give the same
 ids.
 
+### An id that keeps when the code moves: place_in_id
+
+A closure has no name, so a rule tells two apart by their line and column. `place_in_id` on the
+node type says which part of the id is that place, and what the map writes there:
+
+```yaml acme@0.0.1/rules/closures.yaml
+node_types:
+- {name: acme.owner, id_namespace: acme.owner}
+- name: acme.closure
+  id_namespace: acme.closure
+  place_in_id: {text: '^.*$', written: '{holder}|closure#{ordinal}', holder: [closure_in]}
+edge_kinds:
+- {kind: closure_in, cause: none, from: acme.closure, to: acme.owner}
+rules:
+- rule: owner
+  reads: file
+  in: [src]
+  match: {file: '*', filetype: tab, text: '(?m)^owner (?<owner>\w+)$'}
+  id: {from: {capture: owner}}
+  emits: [{node: {type: acme.owner}}]
+  confidence: declared
+- rule: closure
+  reads: file
+  in: [src]
+  match: {file: '*', filetype: tab, text: '(?m)^closure in (?<owner>\w+)$'}
+  id: {template: '{owner}:{line}'}
+  emits: [{node: {type: acme.closure}}]
+  confidence: declared
+- rule: closure_in
+  reads: file
+  in: [src]
+  match: {file: '*', filetype: tab, text: '(?m)^closure in (?<owner>\w+)$'}
+  id: {template: '{owner}:{line}'}
+  emits: [{edge: {kind: closure_in, from: this_node, to: {template: '{owner}', types: [acme.owner]}}}]
+  confidence: declared
+```
+
+Two lines `closure in run` give `acme.closure::run|closure#1` and `acme.closure::run|closure#2`,
+wherever they stand. `text` is a pattern for the part that states the place. In `written`,
+`{holder}` is the name of the thing at the other end of an edge listed under `holder`, else the
+file, and `{ordinal}` counts by file, line and column the ids that are otherwise the same. A
+`written` without `{ordinal}` ends in `#2`, `#3` when it comes again.
+
+The rules still join by the id with the place: the engine writes the new one after the last rule,
+in every id that starts with it. A thing added before another of the same holder takes its number,
+so the later ones move up by one. `periplus diff` then shows the later ones as changed, and says
+that a number in a name counts from the top.
+
+Each of these is refused at load, exit 19: a pattern that does not compile or that matches empty
+text, a name in `written` the engine does not give, `{holder}` with no `holder` or `holder` with
+no `{holder}`, and an edge kind no rutter declares.
+
 Each of these is refused before any file is read:
 
 - A map rule's template naming `line`: "a template names line, which a map rule does not give:
@@ -1988,7 +2151,9 @@ In `Acme\Box::run()`, the line `        $a = [fn() => 1, fn() => 2];` at line 6 
 With `{line}` alone they would be one node, `acme.closure::Acme\Box::run::closure@6`.
 
 An id holding a column changes when text before it on its line changes, as one holding a line
-does when a line above it moves. Use it only where the line alone merges two things.
+does when a line above it moves. Use it only where the line alone merges two things, and give the
+type a [`place_in_id`](#an-id-that-keeps-when-the-code-moves-place_in_id), so the map holds
+neither.
 
 Each of these is refused before any file is read:
 
@@ -2003,3 +2168,181 @@ Each of these is refused before any file is read:
 Only a declaration rule's id template gives a column. A text rule's template, a reference rule's
 end and a declaration rule's attribute naming `{column}` are refused at load, each with its own
 message about the names it may use.
+
+## What holds at a place: tested, bound_by and grammar.flow
+
+A variable is not one thing through a method. A test, `if ($x instanceof B)`, says more of it in
+one branch, and a second assignment gives it another value. A reference rule asks what the code
+writes at the match with five conditions. Each names the child that holds the name:
+
+- `tested: {child, as}` passes when the nearest condition around or before the match that tests the
+  name says one thing of it. That is an `if` or a ternary around the match, a branch before it that
+  leaves, the left side of an `and`, or an assert. `as` names a capture for what it says, as
+  written. A binding of the name between the test and the match takes the test back.
+- `not_tested: {child}` passes when no such condition tests the name.
+- `bound_by: {child, types, as}` passes when every binding that may have given the name its value
+  there is a tree node of one of the types. The only binding in the scope counts anywhere. Of
+  several, the nearest one before the match in the same run of statements counts, or in a run
+  around it, when no other may come between; else all of them. `as` names a capture for the bound
+  value as written, and the condition then holds only where the bindings write one value.
+- `maybe_bound_by: {child, types}` passes when one of those bindings is of the types.
+- `ever_bound_by: {child, types}` passes when the scope holds such a binding at any place.
+
+The engine knows no language. The manifest's `grammar.flow` says which tree nodes are scopes,
+loops, branches that leave, bindings and tests, and the paths to the parts of each. A path is a
+field or a node type, or a list of steps, where a number counts the named children from 1. A
+binding with `around: true` counts in the node it stands in alone, before it too, as the name a
+Python comprehension's `for` gives. An entry
+with `with: {field, text}` is only a node whose child in that field has that whole text. A rule
+with one of the conditions under a grammar with no `flow` block is refused, and so is a node type,
+a field or a text the grammar cannot have.
+
+<!-- example flow: .periplus/settings.yml -->
+```yaml
+periplus_version: 0
+packs: [probe@0.0.1]
+```
+
+<!-- example flow: .periplus/packs/probe@0.0.1/pack.yaml -->
+```yaml
+pack: probe
+version: 0.0.1
+depends: []
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: php
+  grammar_version: "0.24.1"
+  flow:
+    scopes: [function_definition]
+    leaves: [return_statement]
+    wraps: [parenthesized_expression]
+    through: [formal_parameters]
+    binds:
+    - {type: assignment_expression, name: left, value: right}
+    - {type: simple_parameter, name: name, value: type}
+    tests:
+    - {type: binary_expression, with: {field: operator, text: instanceof}, name: left, is: right}
+    not: [{type: unary_op_expression, of: argument}]
+    choices: [{type: if_statement, test: condition, then: body, else: alternative}]
+folders:
+  source: ./**
+files:
+  extensions: [php]
+identity:
+  qualified_name: {parts: [namespace, declared_name], separator: "\\"}
+  namespace: {declaration: namespace_definition, name_child: name}
+  written_names: [name, qualified_name, namespace_name]
+```
+
+<!-- example flow: .periplus/packs/probe@0.0.1/rules/calls.yaml -->
+```yaml
+node_types:
+- {name: probe.function, id_namespace: probe.function}
+- {name: probe.type, id_namespace: probe.type}
+edge_kinds:
+- {kind: calls_on, from: probe.function, to: probe.type}
+- {kind: calls_on_given, from: probe.function, to: probe.type}
+rules:
+- rule: function
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: probe.function}}]
+  confidence: declared
+- rule: calls_on
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where: [{tested: {child: object, as: class}}]
+  emits: [{edge: {kind: calls_on, from: enclosing_declaration, to: {template: '{class}', type: probe.type, on_miss: unresolved}}}]
+  confidence: declared
+- rule: calls_on_given
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - not_tested: {child: object}
+    - bound_by: {child: object, types: [simple_parameter], as: class}
+  emits: [{edge: {kind: calls_on_given, from: enclosing_declaration, to: {template: '{class}', type: probe.type, on_miss: unresolved}}}]
+  confidence: declared
+```
+
+<!-- example flow: src/pay.php -->
+```php
+<?php
+function pay(Order $order)
+{
+    $order->open();
+    if (!$order instanceof PaidOrder) {
+        return;
+    }
+    $order->close();
+    $order = next_order();
+    $order->open();
+}
+```
+
+The map holds these:
+
+<!-- example flow map -->
+```text
+node probe.function::pay mapped src/pay.php:2
+node probe.type::Order unresolved
+node probe.type::PaidOrder unresolved
+edge probe.function::pay calls_on probe.type::PaidOrder src/pay.php:8
+edge probe.function::pay calls_on_given probe.type::Order src/pay.php:4
+```
+
+The call on line 10 has neither edge: the assignment on line 9 takes the test back, and no
+parameter gives `$order` its value there.
+
+A reference edge may have a template at both ends, `from: {template: '{a}'}, to: {template: '{b}'}`.
+It sits at the line where the last capture the `from` template names is written.
+
+## A value the map must not hold: copies_value and withheld_words
+
+A map is committed and shared, and a value in a configuration file or a call may be a password. An
+attribute that copies a value, not a name, says so with `copies_value: true`, and the rutter lists
+the words that mark a value as not for the map:
+
+```yaml acme@0.0.1/rules/defaults.yaml
+withheld_words: [key, password, secret, token]
+node_types:
+- {name: acme.option, id_namespace: acme.option}
+attributes:
+- {name: acme_default, on: [acme.option], copies_value: true, description: "the value the file writes"}
+rules:
+- rule: option
+  reads: file
+  in: [src]
+  match: {file: '*', filetype: tab, text: '(?m)^set (?<option>\S+) (?<value>\S+)$'}
+  id: {from: {capture: option}}
+  emits:
+  - node: {type: acme.option}
+  - attribute: {name: acme_default, from: {capture: value}}
+  confidence: declared
+```
+
+`set color red` gives `acme.option::color` the attribute `red`. `set api_key abc` gives
+`acme.option::api_key` with its place and no attribute: a listed word stands in its name. Any case
+counts, and a word inside a longer name does too.
+
+While a loaded rutter lists the words, the engine also hides a quoted value written right after
+such a name in any id and any text attribute: `setPassword('abc')` is `setPassword('…')`, and
+`'api_key' => 'abc'` is `'api_key' => '…'`. Two ids that differ in the hidden value alone stay two,
+the second with `#2`. A user and password in a web address become `…@`.
+
+A `copies_value` attribute whose rutter, and those it depends on, list no words is refused at load:
+"the attribute acme_default of acme copies a value, and neither acme nor a rutter it depends on
+lists withheld_words". A word holds letters only, two or more.
+
+It is a guard for names that say what they hold. A password under a name with no listed word is
+not known as one, so do not copy the values of a file that holds a site's own settings at all.

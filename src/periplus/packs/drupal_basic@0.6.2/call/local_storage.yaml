@@ -1,0 +1,191 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A local variable that holds the storage of an entity type, or an entity a storage gives, when
+# the code writes both: $storage = $this->entityTypeManager->getStorage('invoice'), and
+# $invoice = $storage->load($id), or the two in one expression. The manager is written in full,
+# \Drupal::entityTypeManager(), or is an object whose written type or listed core member is the
+# entity type manager, by the manager_get edge of call/typed_receivers.yaml,
+# call/core_member_receivers.yaml and call/manager_from_container.yaml. local_storage and local_entity join the variable to the value
+# that names the entity type; the rules of field/field_read_on_entity.yaml and the create rules
+# below read the type from that value's text. create() on such a storage gives creates_entity_type
+# (call/entity_create_static.yaml), at the call's line.
+#
+# A variable assigned another value anywhere in the method or function, or that is also its
+# parameter, gives nothing: the map does not know which value holds. So do loadMultiple() and
+# loadByProperties(), which give a list, a storage held in a property, and an entity type named by
+# a variable.
+
+edge_kinds:
+- kind: local_storage
+  cause: none
+  description: "internal step: the local variable holds the storage of the entity type that value names"
+  from: php.local_variable
+  to: php.local_value
+- kind: local_entity
+  cause: none
+  description: "internal step: the local variable holds an entity from the storage of the entity type that value names"
+  from: php.local_variable
+  to: php.local_value
+
+node_types:
+- name: drupal.storage_create
+  description: "internal: create() called on the getStorage('x') call of an object, <method or function>|<object>|<x>"
+  id_namespace: drupal.storage_create
+  internal: true
+
+rules:
+- rule: local_storage_of_typed_manager
+  reads: map
+  match:
+    node_type: php.local_variable
+    where: [&local {id_matches: '^php\.local_variable::(?<holder>.+)::\$(?<var>\w+)$'}]
+    follow:
+    - edge: local_assigned
+    - &value {id_matches: '(?s)^php\.local_value::(?<value>.+)$'}
+    - id_matches: '(?s)^php\.local_value::[^=]+=(?<object>\$(?:this->)?\w+(?:\(\))?(?:->get\(\s*[''"](?:entity_type\.manager|config\.factory)[''"]\s*\))?)\s*->\s*getStorage\(\s*[''"](?<type>\w+)[''"]\s*\)$'
+    - &typed_get {node: 'drupal.typed_call::{holder}::{object}->getStorage(''{type}'')'}
+    - &is_manager {edge: manager_get}
+    - &back {node: 'php.local_value::{value}'}
+    unless: &also_parameter [[{node: 'php.parameter::{holder}::${var}'}]]
+    unless_matched: &another_value [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: &storage [{edge: {kind: local_storage, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: local_storage_of_written_manager
+  reads: map
+  match:
+    node_type: php.local_variable
+    where: [*local]
+    follow:
+    - edge: local_assigned
+    - *value
+    - id_matches: '(?s)^php\.local_value::[^=]+=\\?Drupal::entityTypeManager\(\)\s*->\s*getStorage\(\s*[''"]\w+[''"]\s*\)$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    unless: *also_parameter
+    unless_matched: *another_value
+  emits: *storage
+  confidence: declared
+
+- rule: local_entity_of_typed_manager
+  reads: map
+  match:
+    node_type: php.local_variable
+    where: [*local]
+    follow:
+    - edge: local_assigned
+    - *value
+    - id_matches: '(?s)^php\.local_value::[^=]+=(?<object>\$(?:this->)?\w+(?:\(\))?(?:->get\(\s*[''"](?:entity_type\.manager|config\.factory)[''"]\s*\))?)\s*->\s*getStorage\(\s*[''"](?<type>\w+)[''"]\s*\)\s*->\s*(?:load|loadUnchanged|create)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)$'
+    - *typed_get
+    - *is_manager
+    - *back
+    unless: *also_parameter
+    unless_matched: *another_value
+  emits: &entity [{edge: {kind: local_entity, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: local_entity_of_written_manager
+  reads: map
+  match:
+    node_type: php.local_variable
+    where: [*local]
+    follow:
+    - edge: local_assigned
+    - *value
+    - id_matches: '(?s)^php\.local_value::[^=]+=\\?Drupal::entityTypeManager\(\)\s*->\s*getStorage\(\s*[''"]\w+[''"]\s*\)\s*->\s*(?:load|loadUnchanged|create)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    unless: *also_parameter
+    unless_matched: *another_value
+  emits: *entity
+  confidence: declared
+
+# $invoice = $storage->load($id), with $storage a variable the first two rules read.
+- rule: local_entity_of_local_storage
+  reads: map
+  match:
+    node_type: php.local_variable
+    where: [*local]
+    follow:
+    - edge: local_assigned
+    - *value
+    - id_matches: '(?s)^php\.local_value::[^=]+=\$(?<storage>\w+)\s*->\s*(?:load|loadUnchanged|create)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)$'
+    - node: 'php.local_variable::{holder}::${storage}'
+    - edge: local_storage
+    unless: *also_parameter
+    unless_matched: *another_value
+  emits: *entity
+  confidence: declared
+
+# $storage->create([...]), at php_basic's call site, in a method and in a function.
+- rule: storage_create_on_local
+  reads: map
+  match:
+    node_type: php.call_site
+    where: [{id_matches: '^php\.call_site::(?<site>(?<holder>.+)::\$(?<var>(?!this\b)\w+)\??->create)$'}]
+    follow:
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_storage
+    - &named_type {id_matches: '(?s)getStorage\(\s*[''"](?<type>\w+)[''"]\s*\)'}
+    - node: 'php.call_site::{site}'
+    - edge: call_site_in
+  emits: &creates [{edge: {kind: creates_entity_type, from: matched_node, to: {template: '{type}', types: [drupal.entity_type]}}}]
+  confidence: declared
+
+# ->getStorage('invoice')->create([...]) in one expression, on the manager written in full.
+- rule: storage_create_chained
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: create
+    - name_matches: {child: object, pattern: '(?s)\\?Drupal::entityTypeManager\(\)\s*->\s*getStorage\(\s*[''"](?<et>[a-z0-9_]+)[''"]\s*\)'}
+  emits: [{edge: {kind: creates_entity_type, from: enclosing_declaration, to: {template: '{et}', types: [drupal.entity_type]}}}]
+  confidence: declared
+
+# The same on a typed object, $this->entityTypeManager->getStorage('invoice')->create([...]).
+- rule: storage_create_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: class_declaration
+    where: &create_where
+    - name_matches: {child: name, pattern: create}
+    - name_matches: {child: object, pattern: '(?s)\$(?:this\s*->\s*)?\w+(?:\(\))?(?:->get\(\s*[''"](?:entity_type\.manager|config\.factory)[''"]\s*\))?\s*->\s*getStorage\(\s*[''"][a-z0-9_]+[''"]\s*\)'}
+  id:
+    from: [enclosing_type, enclosing_method, object]
+    template: '{enclosing_type}::{enclosing_method}|{object}'
+    normalize: &create_steps [{replace: '\s+', with: ''}, {replace: '->getStorage\([''"]', with: '|'}, {replace: '[''"]\)$', with: ''}]
+  emits: [{node: {type: drupal.storage_create}}]
+  confidence: declared
+
+- rule: storage_create_call_in_function
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where: *create_where
+  id:
+    from: [enclosing_type, object]
+    template: '{enclosing_type}|{object}'
+    normalize: *create_steps
+  emits: [{node: {type: drupal.storage_create}}]
+  confidence: declared
+
+- rule: storage_create_on_typed_manager
+  reads: map
+  match:
+    node_type: drupal.storage_create
+    where: [{id_matches: '^drupal\.storage_create::(?<holder>[^|]+)\|(?<object>[^|]+)\|(?<type>.+)$'}]
+    follow:
+    - *typed_get
+    - *is_manager
+  emits: *creates
+  confidence: declared

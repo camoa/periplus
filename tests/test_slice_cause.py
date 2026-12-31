@@ -160,7 +160,7 @@ def test_a_hub_stops_the_walk_and_through_walks_it(tmp_path: Path) -> None:
     lines = slicing.render_text(stopped).splitlines()
 
     assert HUB in stopped.held and not set(KS) & set(stopped.held)
-    assert "  :1  hub  t.service  [hub: 3 links not walked]" in lines
+    assert "  :1  app.hub  t.service  [hub: 3 links not walked]" in lines
     assert lines[2] == f"sets off:     3 hops, 4 things; 1 hub stopped ({HUB})"
     assert set(KS) <= set(_slice(site, F, depth=None, hub=2, through=(HUB,)).held)
 
@@ -171,8 +171,8 @@ def test_the_depth_holds_the_nearest_hops_and_names_the_whole_walk(tmp_path: Pat
 
     assert set(report.held) == {F, C, G, HUB}
     assert lines[2] == (
-        "sets off:     3 hops, 7 things; 0 hubs stopped; this slice holds hop 1: 2;"
-        " all: periplus neighbors F --depth all --limit 0"
+        "sets off:     3 hops, 7 things; this slice holds hop 1: 2;"
+        " all: periplus neighbors app.F --depth all --limit 0"
     )
 
 

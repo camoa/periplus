@@ -62,7 +62,7 @@ those keys.
 
 A pack file's top-level `units` lists node types. Each name must be a type the pack declares or a
 pack it depends on declares; any other name fails the run with exit 19, as `app/rules/units.yaml:
-units lists no.such, which neither app nor a pack it depends on declares`. The folder of each
+units lists no.such, which neither app nor a rutter it depends on declares`. The folder of each
 location of each mapped node of a listed type, or of a type below it, is a unit folder. A file
 belongs to the nearest unit folder at or above it, and a unit folder inside another is a unit of
 its own. Units add no node or edge; they decide only whether and how the map is split (step 7).
@@ -128,7 +128,15 @@ An endpoint naming no node becomes one: `boundary` when a pack's `boundary` list
 type is declared `boundary: true`, or when an edge's end has `boundary`; `unresolved` or
 `unknown_boundary` when an edge's end has that `on_miss`; `referenced` when nothing marks it. When
 marks differ, mapped beats boundary, boundary beats unresolved, and unresolved beats
-unknown_boundary, whatever the rule and file order. A node a rule found whose `resolution`
+unknown_boundary, whatever the rule and file order. Its type is the end's one type; for an end that
+lists several, the nearest parent type they share that has an id namespace, or the end's
+`on_miss_type`. A type with `own_name` then types a name under one of the project's own names as the
+type that key gives, and with `along` moves the end to the node that declares the name. An endpoint's node leaves the map with the last edge that
+names it, as when every such edge has an internal node at its other end. Such a node's type is one
+its edges claim whose id namespace is the namespace its id begins with; a type of any other namespace is never
+its type. A template end that writes a whole id, as `go.struct::{t}`, so gives a node of the type
+that namespace names. An end whose namespace none of the claimed types has stops the run with
+exit 22. A node a rule found whose `resolution`
 attribute is `runtime` reads `unknown_boundary`. Doing this took dangling edges in one real map from 792 of 884 to
 zero. A boundary group gives a `type`, the `ancestry` edge kinds and its `names`; a listed node
 takes the group's type, no location, and the drawing pack's provenance. A name's value is a node
@@ -136,6 +144,10 @@ type: a mapped class whose ancestry edges reach the name through mapped classes 
 it, or keeps its type with a skipped row when its type and the value lie on no one chain.
 
 ### 7. Emit
+
+Before the map is written, an id with a place whose type has `place_in_id` takes its written form,
+in the node, in every id that starts with it and in every edge. No rule reads that form. A value
+beside a name that holds one of the `withheld_words` is left out, or written `…` inside a text.
 
 Canonical JSON. Keys in a fixed order, arrays sorted by a declared key, LF, no trailing
 whitespace, no timestamps, no absolute paths.
@@ -253,6 +265,59 @@ A run fails, loudly, on any of these. None of them may be a warning.
   map.
 - A grammar version that does not match what the pack pinned, or a pinned grammar that is
   missing: exit 28, and the message names `periplus grammars install`.
+- A template end that writes a whole id under a namespace no type the end allows has: its `type`
+  or `types`, else its kind's types at that end or a type below one. Exit 26: "the template at the
+  to end of <kind> names the id namespace <namespace>, which no type the end allows has".
+- Two `within` conditions of a tree rule that name only holder types, the types a holder rule
+  the rule's pack sees fires on, and share none. The climb from a match reads one holder, its
+  nearest, so no match passes both. Exit 26: "the within conditions name only holder types, <A>
+  and <B>, with none in common, and the climb from a match stops at its nearest holder, so no
+  match passes both".
+- A reference rule's `name_child` list that holds `itself`. Exit 26: "name_child: itself is the
+  whole matched node, so it stands alone".
+- A `name_matches` condition written as a pattern alone beside a `name_child` path. The pattern
+  tests a `name_child` of one field or node type. Exit 26: "a name_matches condition written as a
+  pattern alone tests a name_child of one field or node type, and this name_child is a path;
+  write it as {child, pattern}".
+
+- A composed end that names no `type` or `types`, whose kind's types at that end include two
+  that share the end's id namespace and lie on no one type chain. Exit 26: "the template at the
+  <side> end of <kind> names the id namespace <namespace>, which <A> and <B> share and which lie
+  on no one type chain: name the end's type with type or types".
+
+A template end that names its one `type`, as `{template: '{t}', type: go.struct}`, takes that
+type's namespace, as `types: [go.struct]` does, so the kind's types at that end need not share
+one. An end that names its type claims that type alone, not its kind's types at that end.
+
+- An end that lists several `types` sharing no parent type with an id namespace, with no
+  `on_miss_type`: there is no type to give an end no rule finds, and the engine picks none. Exit 26:
+  "the <side> end of <kind> lists <A> and <B>, which share no parent type with an id namespace, so
+  an end no rule finds has no type: name it with on_miss_type".
+
+- An `on_miss_type` that has no id namespace, that lies on no type chain with a type the kind allows
+  at that end, or that stands in an end with no `type` or `types`, with a whole id, or with a type
+  from a table. Exit 26, naming the rule and the end.
+
+- A data rule's id read from a key of the document whose key path holds a star, or whose template
+  does not name `{value}`; the same source on a rule that is no data rule. Exit 26: "an id from a
+  key names one key: <path> holds a star", "the template of an id from a key does not name {value},
+  the key's text", "only the id of a data rule is read from a key of the document".
+
+- `line` or `values` on a map rule, an `id` on a map rule that emits no node, and a `template` beside
+  the `from` of an attribute of an attribute or annotation rule: that kind of rule reads none of
+  them. Exit 26: "a map rule takes no line and no values", "a map rule emits one node with a type
+  and an id from one template, or edges and attributes and no id", "an attribute of an attribute rule
+  is not a name and an attribute_argument".
+
+- An edge of a data rule with `this_node` at neither end. Exit 26: "an edge of a data rule joins
+  this_node to one other end".
+
+- An `each.through` that names no node type of the grammar. Exit 26: "match.each.through names
+  <type>, no node type of the <name> grammar".
+
+- An end that names no type on a kind whose abstract type stands for types of different id
+  namespaces: no rule finds a node of the abstract type, so its own namespace finds nothing. Exit 26:
+  "the types at the <side> end of <kind> do not share one id namespace".
 
 `periplus validate` runs the same checks before any source file is read, over every pinned
 rutter when the project pins the one named. A rutter with a schema error is refused before its
@@ -266,6 +331,15 @@ listed once.
 - How many passes the fixpoint took.
 - Every rule that matched nothing. A rule that fires zero times is either dead or broken,
   and the difference matters.
+- Each skipped match with its true cause, in a sentence that quotes the source text the rule stopped
+  at, on one line and cut at 60 characters. A reference rule's template end fills a `name_matches`
+  group that took no part as empty, as a text rule's template does. A template that still lacks a
+  value lists "this code is in no type the map holds, so an edge has nothing to start at" when it names `enclosing_type` and the match has
+  none, and "the code does not say the <names> of <the name as written>, so the map has no edge" otherwise.
+- Every fact a map rule made that it would not make on the finished map, or would make there and
+  did not, with the fact that made the difference. A fact one rule made at several places in one
+  pass is one fact: it is taken out at all of them together and named once, never by one place
+  picked over another.
 - Every unresolved node, with what the rule looked for and what it found. "Unresolved" alone
   is a shrug. The entry has to read as "add an anchor for this symbol", not "unknown".
 

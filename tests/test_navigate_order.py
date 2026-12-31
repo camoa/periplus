@@ -58,6 +58,7 @@ def test_each_thing_comes_after_what_it_uses_ties_by_place(tmp_path: Path) -> No
     assert order.render_text(report).splitlines() == [
         "periplus order",
         "10 things, 1 loop; each after what it calls or uses",
+        ":N is line N of the file of the row above",
         "  c  t.f  mapped  a.py:2  [loop 1]",
         "  b  t.f  mapped  :5  [loop 1]",
         "  d  t.f  mapped  b.py:9",

@@ -1,0 +1,85 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An artisan command, named by the first word of its $signature: protected $signature =
+# 'app:prune {--dry-run}' is the command app:prune, with a laravel_command_class edge to its class,
+# named by the file's namespace and class. And each Schedule::job(new X) in a route file, as
+# routes/console.php writes it: a schedule entry named by its file and its count there, console#1, with an edge to the
+# job's class.
+
+node_types:
+- name: laravel.command
+  description: "An artisan command, named by the first word of its class's $signature, such as app:prune"
+  id_namespace: laravel.command
+- name: laravel.schedule
+  description: "A Schedule:: entry in a route file, named by its file and its count there, such as console#1"
+  id_namespace: laravel.schedule
+  place_in_id: {text: ':\d+$', written: '#{ordinal}'}
+
+edge_kinds:
+- kind: laravel_command_class
+  cause: from
+  description: "the artisan command is that PHP class, the class whose $signature names it"
+  from: laravel.command
+  to: php.class_like
+- kind: laravel_schedules_job
+  cause: from
+  description: "the schedule entry queues that job class on its schedule, written Schedule::job(new X)"
+  from: laravel.schedule
+  to: php.class_like
+
+rules:
+
+- rule: command_signature
+  reads: file
+  in: [laravel_commands]
+  match: {file: '*', filetype: php_text, text: '\$signature\s*=\s*[''"]\s*(?<name>[^\s''"{]+)'}
+  id: {from: {capture: name}}
+  line: {capture: name}
+  emits: [{node: {type: laravel.command}}]
+  confidence: declared
+
+- rule: command_class
+  reads: file
+  in: [laravel_commands]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?sm)\bnamespace\s+(?<ns>[\w\\]+)\s*;.*?^(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+)\b.*?\$signature\s*=\s*[''"]\s*(?<name>[^\s''"{]+)'
+  id: {from: {capture: name}}
+  line: {capture: cls}
+  emits:
+  - edge:
+      kind: laravel_command_class
+      from: this_node
+      to: {template: '{ns}\{cls}', types: [php.class], on_miss: unresolved}
+  confidence: declared
+
+- rule: schedule_entry
+  reads: file
+  in: [routes]
+  match: {file: '*', filetype: php_text, text: '(?<![\w$>:\\])(?<q>\\(?:Illuminate\\Support\\Facades\\)?)?(?<an>Schedule)::(?<what>job|command|call|exec)\('}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: &imports {from: {enclosing: file_import, capture: imported}, join: '|'}
+    core: &core {template: '{an}/{q}|{ns}|{imports}', normalize: [{replace: '^(?:(\w+)/(?:\\[^|]*\|[\s\S]*|[^|\\][^|]*\|\|[\s\S]*|\|[^|]*\|(?:[\s\S]*\|)?\\?Illuminate\\Support\\Facades\\(?:\1|\{(?:[^|}]*[\s,])?\1\s*(?:,[^|}]*)?\})\s*(?:\|[\s\S]*)?)|(\w+)/\|\|(?![\s\S]*(?:\\|\sas\s+|[{,]\s*)\2\s*(?:[,}|]|$))[\s\S]*|(\w+)/\|[^|]*\|(?:[\s\S]*\|)?\\?\3\s*(?:\|[\s\S]*)?)$', with: x}, {replace: '^(?!x$)[\s\S]*$', with: ''}]}
+    gated: {template: '{core}|{route_file}:{line}', normalize: [{replace: '^x\|', with: ''}, {replace: '^\|[\s\S]*$', with: ''}]}
+  id: {template: '{gated}'}
+  emits: [{node: {type: laravel.schedule}}]
+  confidence: declared
+
+- rule: schedule_job
+  reads: file
+  in: [routes]
+  match: {file: '*', filetype: php_text, text: '(?<![\w$>:\\])(?<q>\\(?:Illuminate\\Support\\Facades\\)?)?(?<an>Schedule)::job\(\s*new\s+(?<class>\\?\w+(?:\\\w+)*)'}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: *imports
+    core: *core
+    gated: {template: '{core}|{route_file}:{line}', normalize: [{replace: '^x\|', with: ''}, {replace: '^\|[\s\S]*$', with: ''}]}
+  id: {template: '{gated}'}
+  emits:
+  - edge:
+      kind: laravel_schedules_job
+      from: this_node
+      to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}, as_written], separator: '\', types: [php.class], on_miss: unresolved}
+  confidence: declared

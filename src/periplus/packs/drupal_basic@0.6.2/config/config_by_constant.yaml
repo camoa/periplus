@@ -1,0 +1,197 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A configuration object named by a class constant, $this->configFactory->get(SettingsForm::NAME),
+# where a mapped file declares the constant as text and the code types the object as core's config
+# factory: a declared parameter or property type, or the one parameter a property is assigned
+# from. get gives reads_config_object and getEditable edits_config_object, as config_call.yaml. The
+# same call on any other object gives nothing, and php_basic keeps its call site. self::NAME and
+# static::NAME are read by call/inherited_constant.yaml.
+
+node_types:
+- name: drupal.constant_config_call
+  description: "internal: get() or getEditable() called with a class constant, <class>::<method>::<object>-><method called>"
+  id_namespace: drupal.constant_config_call
+  internal: true
+- name: drupal.config_name
+  description: "internal: the configuration object a class constant names in a get() or getEditable() call"
+  id_namespace: drupal.config_name
+  internal: true
+
+edge_kinds:
+- kind: names_config_by_constant
+  cause: none
+  description: "internal step: the call's first argument is a class constant that holds that text"
+  from: drupal.constant_config_call
+  to: drupal.config_name
+
+rules:
+- rule: constant_config_call
+  reads: file
+  in: [source]
+  match: &constant_config
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$this->\w+|\$(?!this\b)\w+'}
+    - name_matches: {child: name, pattern: 'get|getEditable'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?!(?:self|static|parent)::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*\s*[,)].*'}
+  id: &constant_config_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: drupal.constant_config_call}}]
+  confidence: declared
+- rule: constant_config_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>get|getEditable)'
+    - name_matches: {child: object, pattern: '(?<on>\$this->\w+|\$(?!this\b)\w+)'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?!(?:self|static|parent)::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*\s*[,)].*'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: names_config_by_constant, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 0}, types: [drupal.config_name]}}}]
+  confidence: declared
+- rule: config_read_constant_on_parameter
+  reads: map
+  match:
+    node_type: drupal.constant_config_call
+    where: [{id_matches: '^drupal\.constant_config_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:get))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.constant_config_call::{call}'
+    - edge: names_config_by_constant
+    - place: edge
+    - id_matches: '^drupal\.config_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: reads_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: config_read_constant_on_property
+  reads: map
+  match:
+    node_type: drupal.constant_config_call
+    where: [{id_matches: '^drupal\.constant_config_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:get))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.constant_config_call::{call}'
+    - edge: names_config_by_constant
+    - place: edge
+    - id_matches: '^drupal\.config_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: reads_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: config_read_constant_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.constant_config_call
+    where: [{id_matches: '^drupal\.constant_config_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:get))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.constant_config_call::{call}'
+    - edge: names_config_by_constant
+    - place: edge
+    - id_matches: '^drupal\.config_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: reads_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: config_edit_constant_on_parameter
+  reads: map
+  match:
+    node_type: drupal.constant_config_call
+    where: [{id_matches: '^drupal\.constant_config_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:getEditable))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.constant_config_call::{call}'
+    - edge: names_config_by_constant
+    - place: edge
+    - id_matches: '^drupal\.config_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: edits_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: config_edit_constant_on_property
+  reads: map
+  match:
+    node_type: drupal.constant_config_call
+    where: [{id_matches: '^drupal\.constant_config_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:getEditable))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.constant_config_call::{call}'
+    - edge: names_config_by_constant
+    - place: edge
+    - id_matches: '^drupal\.config_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: edits_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: config_edit_constant_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.constant_config_call
+    where: [{id_matches: '^drupal\.constant_config_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:getEditable))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.constant_config_call::{call}'
+    - edge: names_config_by_constant
+    - place: edge
+    - id_matches: '^drupal\.config_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: edits_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared

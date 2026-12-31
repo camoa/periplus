@@ -17,6 +17,7 @@ import periplus
 
 MODULE_DIR = "web/modules/custom/mymodule"
 OWN_MODULE = "drupal.module::mymodule"
+MARKUP = "php.type::Drupal\\Core\\StringTranslation\\TranslatableMarkup"
 MODULE_INFO = {
     f"{MODULE_DIR}/mymodule.info.yml": (
         "name: My module\ntype: module\ncore_version_requirement: ^10\n"
@@ -27,7 +28,7 @@ MODULE_INFO = {
 def _map(root: Path, pack: str, files: dict[str, str | bytes]) -> tuple[Any, dict[str, Any]]:
     plant(root, {**MODULE_INFO, **files})
     (bundled,) = (Path(periplus.__file__).parent / "packs").glob(f"{pack}@*")
-    pin(root, "drupal_basic@0.6.1", bundled.name)
+    pin(root, "drupal_basic@0.6.2", bundled.name)
     report, document = map_project(root)
     assert report.problems == () and report.not_executed == (), report
     return report, document
@@ -77,7 +78,7 @@ def test_config_type_file_makes_a_bundle_and_a_settings_file_does_not(
         f"drupal.config::{stem}.my_type": ("mapped", None),
         f"drupal.entity_type::{entity}": ("referenced", None),
         "drupal.module::mymodule": ("mapped", None),
-        f"drupal.module::{owner}": ("referenced", None),
+        f"drupal.config_owner_name::{owner}": ("unresolved", None),
     }
     assert edges(document) == {
         ("bundle_of", f"drupal.bundle::{bundle}.my_type", f"drupal.entity_type::{entity}"),
@@ -88,8 +89,16 @@ def test_config_type_file_makes_a_bundle_and_a_settings_file_does_not(
             f"drupal.bundle::{bundle}.my_other_type",
             f"drupal.config::{stem}.my_other_type",
         ),
-        ("config_provided_by", f"drupal.config::{owner}.settings", f"drupal.module::{owner}"),
-        ("config_provided_by", f"drupal.config::{stem}.my_type", f"drupal.module::{owner}"),
+        (
+            "config_owner_unidentified",
+            f"drupal.config::{owner}.settings",
+            f"drupal.config_owner_name::{owner}",
+        ),
+        (
+            "config_owner_unidentified",
+            f"drupal.config::{stem}.my_type",
+            f"drupal.config_owner_name::{owner}",
+        ),
         ("config_in_module", f"drupal.config::{stem}.my_other_type", "drupal.module::mymodule"),
     }
 
@@ -221,7 +230,7 @@ def test_eck_entity_type_and_bundle_files_make_a_content_entity_type_and_bundles
         "drupal.config::eck.eck_type.my_entity.my_type": ("mapped", None),
         "drupal.entity_type::my_entity": ("mapped", "My entity"),
         "drupal.module::mymodule": ("mapped", None),
-        "drupal.module::eck": ("referenced", None),
+        "drupal.config_owner_name::eck": ("unresolved", None),
     }
     assert nodes(document)["drupal.entity_type::my_entity"]["type"] == "drupal.content_entity_type"
     assert edges(document) == {
@@ -238,14 +247,14 @@ def test_eck_entity_type_and_bundle_files_make_a_content_entity_type_and_bundles
             "drupal.config::eck.eck_type.my_entity.my_other_type",
         ),
         (
-            "config_provided_by",
+            "config_owner_unidentified",
             "drupal.config::eck.eck_entity_type.my_entity",
-            "drupal.module::eck",
+            "drupal.config_owner_name::eck",
         ),
         (
-            "config_provided_by",
+            "config_owner_unidentified",
             "drupal.config::eck.eck_type.my_entity.my_type",
-            "drupal.module::eck",
+            "drupal.config_owner_name::eck",
         ),
         (
             "config_in_module",
@@ -311,8 +320,9 @@ def test_advancedqueue_job_type_from_attribute_and_annotation_but_not_a_constant
         cls + "ComputedJob": ("php.class", "mapped"),
         cls + "MyJob": ("php.class", "mapped"),
         cls + "OldJob": ("php.class", "mapped"),
-        base: ("php.class_like", "referenced"),
-        attribute: ("php.class_like", "referenced"),
+        base: ("php.class_like", "unresolved"),
+        attribute: ("php.class_like", "unresolved"),
+        MARKUP: ("php.class_like", "unresolved"),
         # OldJob's @AdvancedQueueJobType joins the type the rutter's own table rows name.
         "drupal.plugin_type::Drupal\\advancedqueue\\Annotation\\AdvancedQueueJobType": (
             "drupal.plugin_type",
@@ -331,7 +341,10 @@ def test_advancedqueue_job_type_from_attribute_and_annotation_but_not_a_constant
         ("inherits", cls + "OldJob", base),
         ("inherits", cls + "ComputedJob", base),
         ("has_attribute", cls + "MyJob", attribute),
+        ("uses_type", cls + "MyJob", attribute),
+        ("uses_type", cls + "MyJob", MARKUP),
         ("has_attribute", cls + "ComputedJob", attribute),
+        ("uses_type", cls + "ComputedJob", attribute),
         ("declares_constant", cls + "ComputedJob", const),
         ("reads_constant", cls + "ComputedJob", const),
         ("class_in_module", cls + "MyJob", "drupal.module::mymodule"),
@@ -344,7 +357,7 @@ def test_advancedqueue_job_type_from_attribute_and_annotation_but_not_a_constant
         (
             f"{folder}/ComputedJob.php",
             "queue_job_type_from_attribute",
-            "argument id is a class constant with no declared text",
+            "argument id is a class constant whose class gives it no written text in the project",
         ),
     ]
 
@@ -406,10 +419,11 @@ def test_ai_agent_and_function_call_plugins_from_attributes_including_a_constant
             "mapped",
         ),
         "drupal.plugin.ai_function_call::computed": ("drupal.ai_function_call", "mapped"),
-        agent_base: ("php.class_like", "referenced"),
-        function_base: ("php.class_like", "referenced"),
-        agent_attribute: ("php.class_like", "referenced"),
-        function_attribute: ("php.class_like", "referenced"),
+        agent_base: ("php.class_like", "unresolved"),
+        function_base: ("php.class_like", "unresolved"),
+        agent_attribute: ("php.class_like", "unresolved"),
+        function_attribute: ("php.class_like", "unresolved"),
+        MARKUP: ("php.class_like", "unresolved"),
         cls + "AiAgent\\MyAgent": ("php.class", "mapped"),
         cls + "AiFunctionCall\\ComputedFunction": ("php.class", "mapped"),
         cls + "AiFunctionCall\\MyFunction": ("php.class", "mapped"),
@@ -430,8 +444,13 @@ def test_ai_agent_and_function_call_plugins_from_attributes_including_a_constant
         ("inherits", cls + "AiFunctionCall\\MyFunction", function_base),
         ("inherits", cls + "AiFunctionCall\\ComputedFunction", function_base),
         ("has_attribute", cls + "AiAgent\\MyAgent", agent_attribute),
+        ("uses_type", cls + "AiAgent\\MyAgent", agent_attribute),
+        ("uses_type", cls + "AiAgent\\MyAgent", MARKUP),
         ("has_attribute", cls + "AiFunctionCall\\MyFunction", function_attribute),
+        ("uses_type", cls + "AiFunctionCall\\MyFunction", function_attribute),
+        ("uses_type", cls + "AiFunctionCall\\MyFunction", MARKUP),
         ("has_attribute", cls + "AiFunctionCall\\ComputedFunction", function_attribute),
+        ("uses_type", cls + "AiFunctionCall\\ComputedFunction", function_attribute),
         ("declares_constant", cls + "AiFunctionCall\\ComputedFunction", const),
         ("reads_constant", cls + "AiFunctionCall\\ComputedFunction", const),
         ("class_in_module", cls + "AiAgent\\MyAgent", "drupal.module::mymodule"),
@@ -490,9 +509,9 @@ def test_drush_command_from_attribute_and_docblock_tag_but_not_a_positional_name
         other_method: ("php.method", "mapped"),
         mine: ("php.class", "mapped"),
         other: ("php.class", "mapped"),
-        base: ("php.class_like", "referenced"),
-        drush_command: ("php.class_like", "referenced"),
-        annotated_command: ("php.class_like", "referenced"),
+        base: ("php.class_like", "unresolved"),
+        drush_command: ("php.class_like", "unresolved"),
+        annotated_command: ("php.class_like", "unresolved"),
     }
     assert edges(document) == {
         ("command_method", "drush.command::mymodule:sync", my_method + "sync"),
@@ -507,8 +526,11 @@ def test_drush_command_from_attribute_and_docblock_tag_but_not_a_positional_name
         ("contains", other, other_method),
         ("inherits", mine, base),
         ("has_attribute", my_method + "sync", drush_command),
+        ("uses_type", my_method + "sync", drush_command),
         ("has_attribute", my_method + "positional", drush_command),
+        ("uses_type", my_method + "positional", drush_command),
         ("has_attribute", other_method, annotated_command),
+        ("uses_type", other_method, annotated_command),
         ("class_in_module", mine, "drupal.module::mymodule"),
         ("class_in_module", other, "drupal.module::mymodule"),
         ("command_in_module", "drush.command::mymodule:sync", OWN_MODULE),
@@ -582,12 +604,12 @@ def test_salesforce_mapping_config_field_plugin_and_event_subscriber(tmp_path: P
         ),
         "php.type::Drupal\\salesforce\\Event\\SalesforceEvents": ("php.class_like", "unresolved"),
         "drupal.bundle::node.my_type": ("drupal.bundle", "referenced"),
-        instance: ("drupal.field_instance", "referenced"),
-        "drupal.config::node.type.my_type": ("drupal.config_object", "referenced"),
+        instance: ("drupal.field_instance", "unresolved"),
+        "drupal.config::node.type.my_type": ("drupal.config_object", "unresolved"),
         mapping: ("salesforce.mapping", "mapped"),
         "drupal.entity_type::node": ("drupal.entity_type", "referenced"),
         "drupal.module::mymodule": ("drupal.module", "mapped"),
-        "drupal.module::salesforce_mapping": ("drupal.module", "referenced"),
+        "drupal.config_owner_name::salesforce_mapping": ("drupal.config_owner_name", "unresolved"),
         "drupal.plugin.salesforce_mapping_field::my_field": (
             "drupal.salesforce_mapping_field",
             "mapped",
@@ -596,16 +618,15 @@ def test_salesforce_mapping_config_field_plugin_and_event_subscriber(tmp_path: P
         sub_method + "getSubscribedEvents": ("php.method", "mapped"),
         sub_class: ("drupal.event_subscriber_class", "mapped"),
         field_class: ("php.class", "mapped"),
-        field_base: ("php.class_like", "referenced"),
+        field_base: ("php.class_like", "unresolved"),
         # @Plugin names no type: MyField is a plugin of whichever manager discovers its folder.
-        "drupal.plugin_type::Plugin/SalesforceMappingField": ("drupal.plugin_type", "unresolved"),
         interface: ("php.interface", "boundary"),
         "salesforce.event::SalesforceEvents::PULL_PRESAVE": ("salesforce.event", "referenced"),
         "salesforce.event::SalesforceEvents::PUSH_PARAMS": ("salesforce.event", "referenced"),
         event + "PULL_PRESAVE": ("drupal.event", "boundary"),
         event + "PUSH_PARAMS": ("drupal.event", "boundary"),
-        sub_method + "pullPresave": ("php.method", "unresolved"),
-        sub_method + "pushParams": ("php.method", "unresolved"),
+        sub_method + "pullPresave": ("php.undeclared_method", "unresolved"),
+        sub_method + "pushParams": ("php.undeclared_method", "unresolved"),
     }
     assert nodes(document)[mapping]["attributes"] == {
         "pull_standalone": True,
@@ -618,9 +639,8 @@ def test_salesforce_mapping_config_field_plugin_and_event_subscriber(tmp_path: P
         ("maps_field", mapping, instance),
         ("config_depends", mapping, instance),
         ("config_depends", mapping, "drupal.config::node.type.my_type"),
-        ("config_provided_by", mapping, "drupal.module::salesforce_mapping"),
+        ("config_owner_unidentified", mapping, "drupal.config_owner_name::salesforce_mapping"),
         ("plugin_class", "drupal.plugin.salesforce_mapping_field::my_field", field_class),
-        ("plugin_of_type", field_class, "drupal.plugin_type::Plugin/SalesforceMappingField"),
         ("inherits", field_class, field_base),
         (
             "subscribes_to_salesforce_event",
@@ -724,10 +744,11 @@ actions:
 """
 
 
-def test_eca_model_plugins_events_entries_fields_roles_and_bundles(tmp_path: Path) -> None:
+def test_eca_model_plugins_events_entries_roles_and_bundles(tmp_path: Path) -> None:
     """A model links to the plugins it names, a custom one where mapped and a derived event to its
     mapped base; a table event plugin to its event; its entries to the entries their successors
-    name; and the fields, roles and bundles its configuration names. Without
+    name; and the roles and bundles its configuration names. A field name no entity type stands
+    beside gives nothing. Without
     salesforce_eca_basic, a Salesforce event plugin gives no event edge and a skipped row."""
     plugins = f"{MODULE_DIR}/src/Plugin"
     report, document = _map(
@@ -798,10 +819,11 @@ def test_eca_model_plugins_events_entries_fields_roles_and_bundles(tmp_path: Pat
         eca_condition + "mymodule_condition": ("drupal.eca_condition", "mapped"),
         action + "mymodule_action": ("drupal.action_plugin", "mapped"),
     }
-    assert found["drupal.config::field.storage.field_gone"]["state"] == "unresolved"
+    # field_gone matches no storage: its prefix alone names none, so no storage is made for it.
+    assert "drupal.config::field.storage.field_gone" not in found
     assert found["drupal.config::user.role.missing_role"]["state"] == "unresolved"
     model_edges = {edge for edge in edges(document) if edge[1] == model} - edges(
-        document, "config_provided_by"
+        document, "config_owner_unidentified"
     )
     assert model_edges == {
         ("eca_reacts_to", model, eca_event + "content_entity:insert"),
@@ -819,9 +841,6 @@ def test_eca_model_plugins_events_entries_fields_roles_and_bundles(tmp_path: Pat
         ("eca_runs", model, action + "mymodule_action"),
         ("eca_runs", model, action + "user_add_role_action"),
         ("eca_runs", model, action + "user_remove_role_action"),
-        ("eca_uses_field", model, "drupal.config::field.storage.node.field_color"),
-        ("eca_uses_field", model, "drupal.config::field.storage.node.field_status"),
-        ("eca_uses_field", model, "drupal.config::field.storage.field_gone"),
         ("eca_uses_role", model, "drupal.config::user.role.editor"),
         ("eca_uses_role", model, "drupal.config::user.role.missing_role"),
         ("eca_acts_on_bundle", model, "drupal.bundle::node.article"),
@@ -836,11 +855,8 @@ def test_eca_model_plugins_events_entries_fields_roles_and_bundles(tmp_path: Pat
     assert len(edges(document, "eca_entry_of")) == 10
     listener = "php.method::Drupal\\mymodule\\EventSubscriber\\PullSubscriber::pullPresave"
     assert ("subscribed_by", pull, listener) in edges(document)
-    no_row = "edge eca_reacts_to_event: no resolution step holds for capture plugin"
-    assert [(line, rule, why) for _, line, rule, why in report.skipped] == [
-        (5, "eca_model_event_from_table", no_row),
-        (23, "eca_model_event_from_table", no_row),
-    ]
+    # The plugin each row names has its own edge at that line, so neither row says "no edge".
+    assert report.skipped == ()
 
 
 def test_salesforce_eca_rows_join_a_salesforce_event_plugin_to_its_event(tmp_path: Path) -> None:
@@ -865,17 +881,14 @@ def test_salesforce_eca_rows_join_a_salesforce_event_plugin_to_its_event(tmp_pat
     listener = "php.method::Drupal\\mymodule\\EventSubscriber\\PullSubscriber::pullPresave"
     assert ("eca_reacts_to_event", model, pull) in edges(document)
     assert ("subscribed_by", pull, listener) in edges(document)
-    no_row = "edge eca_reacts_to_event: no resolution step holds for capture plugin"
-    assert [(line, rule, why) for _, line, rule, why in report.skipped] == [
-        (23, "eca_model_event_from_table", no_row)
-    ]
+    assert report.skipped == ()
 
 
 def test_salesforce_tokens_name_field_storages_and_webform_elements(tmp_path: Path) -> None:
     """A token names the field storage of its token type's entity type, or leaves a mark there;
-    a token whose type names no known entity type names a storage through the field-name hub. A
-    webform submission token names an element of the mapping's webform, which webform_basic maps
-    at any depth whatever its first property. Other tokens give nothing."""
+    a token whose type names no known entity type gives no field edge. A webform submission token
+    names an element of the mapping's webform, which webform_basic maps at any depth whatever its
+    first property. Other tokens give nothing."""
 
     def storage(entity: str, field: str) -> str:
         return f"id: {entity}.{field}\nfield_name: {field}\nentity_type: {entity}\ntype: string\n"
@@ -932,7 +945,6 @@ def test_salesforce_tokens_name_field_storages_and_webform_elements(tmp_path: Pa
     contact_id = "drupal.config::salesforce_mapping.salesforce_mapping.contact_map"
     article_id = "drupal.config::salesforce_mapping.salesforce_mapping.article_map"
     assert edges(document, "maps_token_field") | edges(document, "maps_webform_element") == {
-        ("maps_token_field", contact_id, "drupal.config::field.storage.user.field_ext_id"),
         ("maps_token_field", article_id, "drupal.config::field.storage.node.field_color"),
         ("maps_token_field", article_id, "drupal.config::field.storage.node.field_gone"),
         ("maps_webform_element", contact_id, f"{element}first_name"),
@@ -969,7 +981,8 @@ def test_twig_tweak_calls_in_a_module_and_a_theme_but_not_a_variable_or_a_commen
         },
     )
     assert report.skipped == (), report.skipped
-    template = "drupal.template::my-template"
+    page = "drupal.template::web/themes/custom/mytheme/templates/page.html.twig"
+    template = f"drupal.template::{MODULE_DIR}/templates/my-template.html.twig"
     assert _type_state(document) == {
         "drupal.config::field.storage.node.field_my_field": ("drupal.field_storage", "referenced"),
         "drupal.config::system.menu.main": ("drupal.config_object", "referenced"),
@@ -977,7 +990,7 @@ def test_twig_tweak_calls_in_a_module_and_a_theme_but_not_a_variable_or_a_commen
         "drupal.module::mymodule": ("drupal.module", "mapped"),
         "drupal.plugin.block::my_block": ("drupal.block_plugin", "referenced"),
         template: ("drupal.template", "mapped"),
-        "drupal.template::page": ("drupal.template", "mapped"),
+        page: ("drupal.template", "mapped"),
         "drupal.theme::mytheme": ("drupal.theme", "mapped"),
         "drupal.theme_hook::page": ("drupal.theme_hook", "mapped"),
     }
@@ -986,8 +999,8 @@ def test_twig_tweak_calls_in_a_module_and_a_theme_but_not_a_variable_or_a_commen
         ("renders_entity_type", template, "drupal.entity_type::node"),
         ("renders_entity_form", template, "drupal.entity_type::node"),
         ("renders_field", template, "drupal.config::field.storage.node.field_my_field"),
-        ("renders_menu", "drupal.template::page", "drupal.config::system.menu.main"),
+        ("renders_menu", page, "drupal.config::system.menu.main"),
         ("template_in_module", template, "drupal.module::mymodule"),
-        ("template_in_theme", "drupal.template::page", "drupal.theme::mytheme"),
-        ("theme_hook_template", "drupal.theme_hook::page", "drupal.template::page"),
+        ("template_in_theme", page, "drupal.theme::mytheme"),
+        ("theme_hook_template", "drupal.theme_hook::page", page),
     }

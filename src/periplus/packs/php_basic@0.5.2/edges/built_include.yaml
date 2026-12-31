@@ -1,0 +1,116 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An include, include_once, require or require_once in a function or method whose path is built,
+# from a variable, a constant, a call or parts joined with a dot: the file is not written, so the
+# edge ends at an unknown boundary named by the function and the path as written. A path written as
+# one text makes no edge, since no node stands for a file, nor does an include outside a function.
+
+node_types:
+- name: php.built_include
+  description: "a file a function includes by a path built from a variable, a constant, a call or parts, named by that function and the path as written"
+  id_namespace: php.built_include
+
+edge_kinds:
+- kind: includes_built_path
+  cause: from
+  description: "the function includes a file whose path the code builds, so which file is not written"
+  from: [php.method, php.function]
+  to: php.built_include
+
+rules:
+- rule: built_include_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: include_expression
+    name_child: itself
+    filetype: php
+    where:
+    - name_matches: '(?is)include\b\s*(?<path>(?!\(?\s*(?:''[^'']*''|"[^"$]*")\s*\)?$)\S.*)'
+    - within: [method_declaration]
+  emits: [{edge: {kind: includes_built_path, from: enclosing_declaration, to: {template: '{enclosing_type}::{enclosing_method}|{path}', types: [php.built_include], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: built_include_in_function
+  reads: file
+  in: [source]
+  match:
+    reference: include_expression
+    name_child: itself
+    filetype: php
+    where:
+    - name_matches: '(?is)include\b\s*(?<path>(?!\(?\s*(?:''[^'']*''|"[^"$]*")\s*\)?$)\S.*)'
+    - within: [function_definition]
+  emits: [{edge: {kind: includes_built_path, from: enclosing_declaration, to: {template: '{enclosing_type}|{path}', types: [php.built_include], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: built_include_once_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: include_once_expression
+    name_child: itself
+    filetype: php
+    where:
+    - name_matches: '(?is)include_once\b\s*(?<path>(?!\(?\s*(?:''[^'']*''|"[^"$]*")\s*\)?$)\S.*)'
+    - within: [method_declaration]
+  emits: [{edge: {kind: includes_built_path, from: enclosing_declaration, to: {template: '{enclosing_type}::{enclosing_method}|{path}', types: [php.built_include], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: built_include_once_in_function
+  reads: file
+  in: [source]
+  match:
+    reference: include_once_expression
+    name_child: itself
+    filetype: php
+    where:
+    - name_matches: '(?is)include_once\b\s*(?<path>(?!\(?\s*(?:''[^'']*''|"[^"$]*")\s*\)?$)\S.*)'
+    - within: [function_definition]
+  emits: [{edge: {kind: includes_built_path, from: enclosing_declaration, to: {template: '{enclosing_type}|{path}', types: [php.built_include], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: built_require_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: require_expression
+    name_child: itself
+    filetype: php
+    where:
+    - name_matches: '(?is)require\b\s*(?<path>(?!\(?\s*(?:''[^'']*''|"[^"$]*")\s*\)?$)\S.*)'
+    - within: [method_declaration]
+  emits: [{edge: {kind: includes_built_path, from: enclosing_declaration, to: {template: '{enclosing_type}::{enclosing_method}|{path}', types: [php.built_include], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: built_require_in_function
+  reads: file
+  in: [source]
+  match:
+    reference: require_expression
+    name_child: itself
+    filetype: php
+    where:
+    - name_matches: '(?is)require\b\s*(?<path>(?!\(?\s*(?:''[^'']*''|"[^"$]*")\s*\)?$)\S.*)'
+    - within: [function_definition]
+  emits: [{edge: {kind: includes_built_path, from: enclosing_declaration, to: {template: '{enclosing_type}|{path}', types: [php.built_include], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: built_require_once_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: require_once_expression
+    name_child: itself
+    filetype: php
+    where:
+    - name_matches: '(?is)require_once\b\s*(?<path>(?!\(?\s*(?:''[^'']*''|"[^"$]*")\s*\)?$)\S.*)'
+    - within: [method_declaration]
+  emits: [{edge: {kind: includes_built_path, from: enclosing_declaration, to: {template: '{enclosing_type}::{enclosing_method}|{path}', types: [php.built_include], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: built_require_once_in_function
+  reads: file
+  in: [source]
+  match:
+    reference: require_once_expression
+    name_child: itself
+    filetype: php
+    where:
+    - name_matches: '(?is)require_once\b\s*(?<path>(?!\(?\s*(?:''[^'']*''|"[^"$]*")\s*\)?$)\S.*)'
+    - within: [function_definition]
+  emits: [{edge: {kind: includes_built_path, from: enclosing_declaration, to: {template: '{enclosing_type}|{path}', types: [php.built_include], on_miss: unknown_boundary}}}]
+  confidence: declared

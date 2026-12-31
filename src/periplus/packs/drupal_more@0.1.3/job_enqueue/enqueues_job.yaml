@@ -1,0 +1,78 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Job::create('my_job'), where the file's imports or the name written in full say that Job is
+# Drupal\advancedqueue\Job: an enqueues_job edge from the method or function around the call to
+# the job type, at the call. create() on any other class named Job gives nothing. A job type in a
+# variable or a constant is not read.
+
+node_types:
+- name: drupal_more.job_call
+  description: "internal: a create() call with a quoted text, <class, resolved>|<the code around it>|<text>"
+  id_namespace: drupal_more.job_call
+  internal: true
+
+edge_kinds:
+- {kind: enqueues_job, cause: from, from: [php.method, php.function], to: drupal.queue_job_type, description: "The method or function calls Job::create() with that job type, creating a queue job; the job type plugin runs it"}
+- kind: drupal_more_job_call_in
+  cause: none
+  description: "internal step: the call is written in that method or function"
+  from: drupal_more.job_call
+  to: [php.method, php.function]
+
+rules:
+- rule: job_call
+  reads: file
+  in: [source]
+  match: &method_call
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    holder: class_declaration
+    where:
+    - name_matches: 'create'
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"]\w+[''"]\s*[,)].*'}
+  id: &method_id
+    from: [{qualified: scope}, enclosing_type, enclosing_method, arguments]
+    template: '{scope}|{enclosing_type}::{enclosing_method}|{arguments}'
+    normalize: [{replace: '\|\(\s*[''"]', with: '|'}, {replace: '[''"]\s*[,)][\s\S]*$', with: ''}]
+  emits: [{node: {type: drupal_more.job_call}}]
+  confidence: declared
+- rule: job_call_in
+  reads: file
+  in: [source]
+  match: *method_call
+  id: *method_id
+  emits: [{edge: {kind: drupal_more_job_call_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+- rule: job_call_in_function
+  reads: file
+  in: [source]
+  match: &function_call
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where:
+    - name_matches: 'create'
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"]\w+[''"]\s*[,)].*'}
+  id: &function_id
+    from: [{qualified: scope}, enclosing_type, arguments]
+    template: '{scope}|{enclosing_type}|{arguments}'
+    normalize: [{replace: '\|\(\s*[''"]', with: '|'}, {replace: '[''"]\s*[,)][\s\S]*$', with: ''}]
+  emits: [{node: {type: drupal_more.job_call}}]
+  confidence: declared
+- rule: job_call_in_function_in
+  reads: file
+  in: [source]
+  match: *function_call
+  id: *function_id
+  emits: [{edge: {kind: drupal_more_job_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: job_create
+  reads: map
+  match:
+    node_type: drupal_more.job_call
+    where: [{id_matches: '^drupal_more\.job_call::\\?Drupal\\advancedqueue\\Job\|[^|]+\|(?<job>\w+)$'}]
+    follow: [{edge: drupal_more_job_call_in}, {place: edge}]
+  emits: [{edge: {kind: enqueues_job, from: matched_node, to: {template: '{job}', types: [drupal.queue_job_type]}}}]
+  confidence: declared

@@ -76,7 +76,7 @@ def _plant(root: Path) -> None:
     module.mkdir(parents=True)
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n"
     )
     (module / "mymodule.info.yml").write_text(
         "name: My module\ntype: module\ncore_version_requirement: ^10\n"
@@ -120,10 +120,11 @@ def test_an_entity_hook_links_to_the_entity_type_it_names(tmp_path: Path) -> Non
     assert len(my_entity) == 1, my_entity
     assert my_entity[0]["type"] == "drupal.content_entity_type"
     hooks = {str(n["id"]) for n in document["nodes"] if n["type"] == "drupal.hook"}
-    # The hooks left without an edge are still mapped as hooks.
+    # The hooks left without an edge are still mapped as hooks. block_view, a Drupal 7 hook no
+    # list names, is no hook: its function stays a plain function.
+    assert "drupal.hook::block_view" not in hooks
     assert {
         "drupal.hook::entity_view",
-        "drupal.hook::block_view",
         "drupal.hook::views_pre_view",
         "drupal.hook::form_alter",
         "drupal.hook::preprocess_views_view",

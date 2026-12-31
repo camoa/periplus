@@ -5,7 +5,7 @@ the headings below. Each part says what a row means and where its fix belongs: a
 rule, or a change to one, in the rutter that covers the stack), a **rutter** (a stack no rutter
 covers), the **settings**, the **code**, or the **engine**. No part below is the engine's by
 itself; claim an engine gap only as the skill's "Where a rule belongs" says.
-[Reading the map report](https://github.com/camoa/periplus/blob/v0.16.0/docs/map-report-guide.md)
+[Reading the map report](https://github.com/camoa/periplus/blob/v0.17.0/docs/map-report-guide.md)
 explains every part.
 
 ## Files the rules did not read
@@ -15,7 +15,8 @@ explains every part.
 | `unread`, Files no rule read | A file in the rules' folders that no rule read. The map knows nothing of it. | A whole family of code files: a rule, or a rutter when no rutter covers the language. A manifest or a single stray file: nothing, or `exclude` in the settings. |
 | `parse_errors`, Files that did not parse cleanly | The parser met text it does not know, so rules may miss part of the file. | The code, when it holds a syntax error. Otherwise report it; a form the grammar does not know is not a rule gap. |
 | `unlisted`, Folders that could not be listed | A folder the walk could not open. | Its permissions, or `exclude`. |
-| `excluded`, the excluded count under Files | Files an exclude took out, a rutter's or the settings', such as `go_basic`'s `**/*_test.go`. | The settings, when the files are the project's: `re_include` takes them back, with no rutter change. |
+| `outside`, Files outside every rutter's folders | A folder of project files no rule's folder covers, and how many. | Code: the rutter's folder under `folders` in the settings, or the rutter that reads it. |
+| `excluded_by`, Files excluded, by the pattern that took them out | Files an exclude took out, a rutter's or the settings', such as `**/*_test.go 54, rutter go_basic`. | The settings, when the files are the project's: `re_include` takes them back, with no rutter change. |
 
 ## Rules that ran and made less than they should
 
@@ -42,12 +43,16 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/gap_read.py .periplus/map.json --skipped .pe
 
 | Reason in the row | Means | Fix |
 |---|---|---|
-| `id: no value for capture key`, `id: no value for key` | A text rule's id capture matched empty text, or a data rule's entry has an empty key, as `'': {name: y}`. | The code, when the empty value is a mistake there. Otherwise a rule: narrow its pattern so it does not match there. |
+| `no id: capture key matched empty text`, `no id: the entry's own key is empty` | A text rule's id capture matched empty text, or a data rule's entry has an empty key, as `'': {name: y}`. | The code, when the empty value is a mistake there. Otherwise a rule: narrow its pattern so it does not match there. |
 | `the items before item N are read; item N is not read, or is read only in part` | A rule that reads a list item by item stopped before the end of the list. | A rule: its `item` pattern misses that item's form, or the capture runs past the end of the list. |
 | `no item of the list is read; it does not start with an item` | The first item has a form the `item` pattern misses. | A rule, as above. |
-| `edge KIND: no value for END` | One end of an edge had no value; the rule's other edges still emit. | A rule, for the shape at that line. |
+| `no KIND edge: the code is in no class, function or method the map holds`, `no KIND edge: NAME matched empty text` | One end of an edge had no value; the rule's other edges still emit. | A rule, for the shape at that line. |
 | `the id source NAME is absent` | The id names a value the match did not give. | A rule, for the shape at that line. |
-| `no resolution step holds for NAME` | No `resolve` step of a reference rule gave the name a target. | A rule: a resolution step for that form of name. |
+| `nothing here declares or imports NAME in a way the rule reads, so the map has no edge` | No `resolve` step of a reference rule gave the name a target. | A rule: a resolution step for that form of name. |
+| `the code does not say the X of NAME, so the map has no edge` | The edge's end needs X, as the package of a value's type, and the code does not write it there. | Often none: the code does not say it. A rule, when the type is written elsewhere. |
+| `the X NAME is not a plain written name, so the rule cannot say what it is and the map has no edge` | The thing called or read is the result of other code. | A rule, when the code writes the type of that result. |
+| `this code is in no function, method or class the map holds, so an edge has nothing to start at` | Code at file level, or in code no rule maps. | A rule that gives such code a node, or none. |
+| `it is written inside the code that starts at line N, which has no name the map can use, ...` | The match sits in a holder with no id, as an anonymous class at the top of a file. | A rule that names the holder. |
 | `fired and emitted nothing` | The rule matched and made no node and no edge. | A rule, for the shape at that line. |
 | a row that names a node a map rule made | A map rule would start from, or reach, a node only another map rule made. Such a node is never read. | A rule: start from a node a file rule finds. |
 | any other reason | A shape the rule does not cover. | A rule. |
@@ -61,7 +66,7 @@ to make nothing there.
 |---|---|---|
 | `type_conflicts`, Type conflicts | Rules typed one id as types on two branches of one ancestor. The node keeps the type they share. | A rule: narrow the one that should not match, or declare one type below the other. |
 | `differing`, Attributes that differ between files | Two files give one node different values. | The code, when one file is wrong. Otherwise nothing: the map holds both as `differs`. |
-| `unknown_boundaries`, Unknown boundaries | `no rule`: an end that leaves the mapped code with no rule naming it. `run-time`: a call built at run time. | `no rule`: a rule, with `boundary` on the end. `run-time`: none; read it and accept it, as "Unknown boundaries" in the skill says. |
+| `unknown_boundaries`, Unknown boundaries | `no rule says what it is`: an end the rules reach and cannot name. `chosen when the code runs`: a call the code builds. | `no rule says what it is`: a rule, with `boundary` on the end, when the code writes what it is. `chosen when the code runs`: none; read it and accept it, as "Unknown boundaries" in the skill says. |
 
 ## Near misses (`near_misses`)
 
@@ -72,7 +77,7 @@ Read it after any rule whose edge ends a value in a file names, such as a class 
 
 ```
 Ids a mapped id matches without the marks at the ends of the name:
-  widgets/widget_class: php.type::\\Acme\\Widgets\\Clock is unresolved; the map holds php.type::Acme\\Widgets\\Clock
+  widgets/widget_class: php.type::\Acme\Widgets\Clock is unresolved; the map holds php.type::Acme\Widgets\Clock
 ```
 
 The fix is in the rule: the value carries a mark, here the leading backslash, that the target's
@@ -98,9 +103,9 @@ $ periplus find --type php.call_site --path web/modules/custom --no-edges --limi
 periplus find: 4 things (3 parts, 1 not mapped or with no location), 0 matching edges
 not main by type: php.call_site 4
 
-php.call_site::Drupal\\shop\\Controller\\ItemsController::count::$this->loader->loadAll  php.call_site  mapped  web/modules/custom/shop/src/Controller/ItemsController.php:29
+php.call_site::Drupal\shop\Controller\ItemsController::count::$this->loader->loadAll  php.call_site  mapped  web/modules/custom/shop/src/Controller/ItemsController.php:29
       | return new JsonResponse(['count' => count($this->loader->loadAll())]);
-php.call_site::Drupal\\shop\\Controller\\ItemsController::create::$container->get  php.call_site  mapped  web/modules/custom/shop/src/Controller/ItemsController.php:14
+php.call_site::Drupal\shop\Controller\ItemsController::create::$container->get  php.call_site  mapped  web/modules/custom/shop/src/Controller/ItemsController.php:14
       | return new static($container->get('shop.item_loader'));
 ...
 ```
@@ -139,15 +144,18 @@ the constant the code names.
   the module that defines them; the module with the most is the next add-on rutter to write. It
   lists the module's names, read once from its source, as the rutter skill shows. The gap-read
   program prints a first grouping under Detail gaps, as `unresolved  drupal.service  shop  2`:
-  the type, then the name up to its first `.`, `_` or `\`, which is often the module.
+  the type, then the name up to its first `.`, `_` or `\`. That lead is a question to check,
+  not a fact: often it is the module, and the search above says which.
 - The project's own mapped code defines it: a rule bug. The rule that should find the definer
   misses its shape, or the rule that names it misreads the id; check `near_misses`.
 
 No hit anywhere: a site fault. The code names a thing that does not exist, and no rule fixes it.
-An unresolved hook that a `named_like_hook` edge reaches, marked `[hook by name only]`, may also
-be a helper function that only looks like a hook: then nothing is missing.
 
-A `referenced` node is a name the code uses, with no rule to say what it is, such as a class of a
-vendor package. Search for its definer the same way. A hit outside the mapped folders: not a
+An unresolved or unidentified find is the map doing its job, not a defect to hide: the code wrote
+a name no pinned rutter lists. Close it with the list entry or the rutter that names it, never
+with a rule that guesses the target from the name's shape.
+
+A `referenced` node is a name a file uses that no rule looked for, such as a route path no route
+file serves. Search for its definer the same way. A hit outside the mapped folders: not a
 fault; set `folders` when the map should read it, or list the name in a rutter. A hit in a
 mapped file: a missing rule, for the shape at that line.

@@ -179,8 +179,9 @@ confirm a line or judge it. See [Using the map with an AI agent](using-the-map-w
 
 Read its marks: things in state `referenced` or `unresolved`, rule matches the map report lists
 as skipped, and files no rule read. Each is a gap a rule could close. Read each link's
-confidence too: in a Drupal map, a `named_like_hook` link is weaker than an `implements_hook`
-link. Then use the map on real questions, and compare its answers with the code. See
+confidence too: an `inferred` link is weaker than a `declared` one. An unresolved name is not an
+error in the map: the code writes it, and nothing the map reads declares or lists it. It shows the
+rule or rutter to add next, or a wrong name in the code. Then use the map on real questions, and compare its answers with the code. See
 [Judging a map](mapping-quality.md).
 
 ### What happens when the code changes?
@@ -227,7 +228,7 @@ status field, and do they all write it the same way?" See [Navigating the map](n
 
 Yes, for Drupal with `drupal_basic`. It reads each route's access requirements: the roles and
 permissions it needs, and the method or service that checks a custom requirement. It also links
-code that checks a role by name. `drupal_more` adds `hasPermission('...')` checks. Other stacks
+code that checks a role or a permission by name. Other stacks
 need a rule that reads their access settings. Prompt: "This project has a Periplus map. Who can
 open the invoice export page, and what checks it?" See [Bundled rutters](rutters.md).
 
@@ -263,9 +264,9 @@ map](navigation.md#diff).
 
 ### …what my code depends on from outside the project?
 
-Yes, as far as the rules name it. A thing your code names but no rule maps is in state
-`referenced`, such as a class from a vendor package. A rule can also mark outside things as
-`boundary` and say what they are. Prompt: "This project has a Periplus map. What outside classes
+Yes, as far as the rules name it. A thing outside the project is in state `boundary` when a rutter
+lists it or a dependency file names its package, such as `fmt.Println` in Go or a Drupal core
+service. An outside name that neither lists is `unresolved`. Prompt: "This project has a Periplus map. What outside classes
 and services does billing depend on?" See [the README](../README.md#what-the-map-holds).
 
 ### …what is no longer used?

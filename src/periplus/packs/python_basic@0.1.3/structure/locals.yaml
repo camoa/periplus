@@ -1,0 +1,246 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The names a function or method binds itself: its parameters, and what it assigns, also in a for,
+# a with ... as, an except ... as or a :=, what a comprehension or a lambda in it binds, and what an
+# import in it binds to something else than the module does. There the name is the function's, not
+# the module's variable, function or import of the same spelling, so the joins that start from a
+# name written in a function pass one of these. A name the function declares global and assigns is
+# one too, since it no longer holds there what the module bound. x.a = 1 and x[i] = 1 change what x
+# holds and bind no name; a, b = 1, 2 and a, (b, c) = x bind each. A name hides the module's in the
+# function and in everything written inside it, at any depth: py_has_scope and py_scope_in are the
+# steps outward. A target gives every name in it, at any depth. A comprehension outside every
+# function and class binds its names for its module's own code.
+rules:
+- rule: local_parameter
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, filetype: python, where: [{not_within: [class_definition, function_definition]}], each: {child: parameters, of: [identifier, typed_parameter, default_parameter, typed_default_parameter, list_splat_pattern, dictionary_splat_pattern], pattern: '(?s)\*{0,2}(?<x>[A-Za-z_]\w*)(?!\w).*'}}
+  id: {from: qualified_name, template: '{qualified_name}|{x}'}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_parameter_nested
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, filetype: python, where: [{within: [class_definition, function_definition]}], each: {child: parameters, of: [identifier, typed_parameter, default_parameter, typed_default_parameter, list_splat_pattern, dictionary_splat_pattern], pattern: '(?s)\*{0,2}(?<x>[A-Za-z_]\w*)(?!\w).*'}}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}|{x}'}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_assigned
+  reads: file
+  in: [python_source]
+  match: {declaration: assignment, name_child: left, filetype: python, where: [{within: [function_definition]}], each: {child: left, through: [pattern_list, tuple_pattern, list_pattern, list_splat_pattern], of: [identifier], pattern: '(?<x>[A-Za-z_]\w*)'}}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{x}#{declared_name}', normalize: [{replace: '(?s)#.*$', with: ''}]}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_for
+  reads: file
+  in: [python_source]
+  match: {declaration: for_statement, name_child: left, filetype: python, where: [{within: [function_definition]}], each: {child: left, through: [pattern_list, tuple_pattern, list_pattern, list_splat_pattern], of: [identifier], pattern: '(?<x>[A-Za-z_]\w*)'}}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{x}#{declared_name}', normalize: [{replace: '(?s)#.*$', with: ''}]}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_as
+  reads: file
+  in: [python_source]
+  match: {declaration: as_pattern, name_child: alias, filetype: python, where: [{within: [function_definition]}], each: {child: alias, through: [as_pattern_target, tuple, list, list_splat, parenthesized_expression], of: [identifier], pattern: '(?<x>[A-Za-z_]\w*)'}}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{x}#{declared_name}', normalize: [{replace: '(?s)#.*$', with: ''}]}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_walrus
+  reads: file
+  in: [python_source]
+  match: {declaration: named_expression, name_child: name, filetype: python, where: [{within: [function_definition]}, {name_matches: {child: name, pattern: '[A-Za-z_]\w*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{declared_name}'}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+# A function or a class written inside a function: its name is the function's own.
+- rule: local_function
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, filetype: python, where: [{within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{declared_name}'}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_class
+  reads: file
+  in: [python_source]
+  match: {declaration: class_definition, name_child: name, filetype: python, where: [{within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{declared_name}'}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+# What a case of a match statement binds: a name alone, one a class pattern's keyword holds, one
+# after a star, and one after as. A dotted name is a value it compares with, and binds nothing.
+- rule: local_case
+  reads: file
+  in: [python_source]
+  match: {declaration: case_pattern, name_child: [dotted_name], filetype: python, where: [{within: [function_definition]}, {name_matches: {child: dotted_name, pattern: '[A-Za-z_]\w*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{declared_name}'}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_case_keyword
+  reads: file
+  in: [python_source]
+  match: {declaration: keyword_pattern, name_child: [dotted_name], filetype: python, where: [{within: [function_definition]}, {name_matches: {child: dotted_name, pattern: '[A-Za-z_]\w*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{declared_name}'}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_case_rest
+  reads: file
+  in: [python_source]
+  match: {declaration: splat_pattern, name_child: [identifier], filetype: python, where: [{within: [function_definition]}, {name_matches: {child: identifier, pattern: '[A-Za-z_]\w*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{declared_name}'}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_case_as
+  reads: file
+  in: [python_source]
+  match: {declaration: as_pattern, name_child: [identifier], filetype: python, where: [{within: [function_definition]}, {within: [case_pattern]}, {name_matches: {child: identifier, pattern: '[A-Za-z_]\w*'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{declared_name}'}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_comprehension
+  reads: file
+  in: [python_source]
+  match: {declaration: for_in_clause, name_child: left, filetype: python, where: [{within: [function_definition, class_definition]}], each: {child: left, through: [pattern_list, tuple_pattern, list_pattern, list_splat_pattern], of: [identifier], pattern: '(?<x>[A-Za-z_]\w*)'}}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{x}#{declared_name}', normalize: [{replace: '(?s)#.*$', with: ''}]}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_lambda
+  reads: file
+  in: [python_source]
+  match: {declaration: lambda, name_child: parameters, filetype: python, where: [{within: [function_definition, class_definition]}], each: {child: parameters, of: [identifier, typed_parameter, default_parameter, typed_default_parameter, list_splat_pattern, dictionary_splat_pattern], pattern: '(?s)\*{0,2}(?<x>[A-Za-z_]\w*)(?!\w).*'}}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{x}#{declared_name}', normalize: [{replace: '(?s)#.*$', with: ''}]}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_comprehension_in_module
+  reads: file
+  in: [python_source]
+  match: {declaration: for_in_clause, name_child: left, filetype: python, where: [{not_within: [function_definition, class_definition]}], each: {child: left, through: [pattern_list, tuple_pattern, list_pattern, list_splat_pattern], of: [identifier], pattern: '(?<x>[A-Za-z_]\w*)'}}
+  id: {from: [namespace, declared_name], template: '{namespace}|{x}#{declared_name}', normalize: [{replace: '(?s)#.*$', with: ''}]}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_lambda_in_module
+  reads: file
+  in: [python_source]
+  match: {declaration: lambda, name_child: parameters, filetype: python, where: [{not_within: [function_definition, class_definition]}], each: {child: parameters, of: [identifier, typed_parameter, default_parameter, typed_default_parameter, list_splat_pattern, dictionary_splat_pattern], pattern: '(?s)\*{0,2}(?<x>[A-Za-z_]\w*)(?!\w).*'}}
+  id: {from: [namespace, declared_name], template: '{namespace}|{x}#{declared_name}', normalize: [{replace: '(?s)#.*$', with: ''}]}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+# An import in a function binds its names there alone, and imports/imports.yaml binds each for the
+# whole module. Where the module binds the name to something else too, by another import or by a
+# definition, the function's binding is taken back: the call sites stay, and join nothing.
+- rule: local_import
+  reads: file
+  in: [python_source]
+  match: {declaration: import_statement, name_child: name, filetype: python, where: [{within: [function_definition]}], each: {child: name, of: [dotted_name, aliased_import], pattern: '(?s)(?:[\w.]+\s+as\s+)?(?<x>[A-Za-z_]\w*)(?:\.\w+)*'}}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{x}#{declared_name}', normalize: [{replace: '(?s)#.*$', with: ''}]}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_import_mark
+  reads: file
+  in: [python_source]
+  match: {declaration: import_statement, name_child: name, filetype: python, where: [{within: [function_definition]}], each: {child: name, of: [dotted_name, aliased_import], pattern: '(?s)(?:[\w.]+\s+as\s+)?(?<x>[A-Za-z_]\w*)(?:\.\w+)*'}}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{x}#{declared_name}', normalize: [{replace: '(?s)#.*$', with: ''}]}
+  emits: [{node: {type: py.scoped_import}}]
+  confidence: declared
+- rule: local_import_from
+  reads: file
+  in: [python_source]
+  match: {declaration: import_from_statement, name_child: name, filetype: python, where: [{within: [function_definition]}], each: {child: name, of: [dotted_name, aliased_import], pattern: '(?s)(?:[\w.]+\s+as\s+)?(?<x>[A-Za-z_]\w*)(?:\.\w+)*'}}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{x}#{declared_name}', normalize: [{replace: '(?s)#.*$', with: ''}]}
+  emits: [{node: {type: py.local}}]
+  confidence: declared
+- rule: local_import_from_mark
+  reads: file
+  in: [python_source]
+  match: {declaration: import_from_statement, name_child: name, filetype: python, where: [{within: [function_definition]}], each: {child: name, of: [dotted_name, aliased_import], pattern: '(?s)(?:[\w.]+\s+as\s+)?(?<x>[A-Za-z_]\w*)(?:\.\w+)*'}}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}|{x}#{declared_name}', normalize: [{replace: '(?s)#.*$', with: ''}]}
+  emits: [{node: {type: py.scoped_import}}]
+  confidence: declared
+- rule: import_as_the_module_binds
+  reads: map
+  match:
+    node_type: py.scoped_import
+    follow:
+    - {id_matches: '^py\.scoped_import::(?<fn>.+)\|(?<name>\w+)$'}
+    - {node: 'py::{fn}'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.local::{fn}|{name}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{name}'}, {edge: py_binds}, {id_matches: '^(?<one>.+)$'}, {node: 'py.binding::{mod}:{name}'}, {edge: py_binds}, {id_matches: '^(?!{one}$)'}]
+    - [{node: 'py::{mod}.{name}'}]
+    - [{node: 'py.class::{mod}.{name}'}]
+    - [{node: 'py.variable::{mod}.{name}'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: indented_import
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]+(?:from[ \t]+[.\w]+[ \t]+)?import\b(?![ \t]*\*)[ \t]*\(?(?<names>(?<=\()[^)]*|(?:[^\n#;\\()]|\\\n)*)', split: {group: names, on: ',', item: '[\s\\]*(?:#[^\n]*\n[\s\\]*)*(?<item>[A-Za-z_][\w.]*(?:\s+as\s+[A-Za-z_]\w*)?)[\s\\]*(?:#[^\n]*\n[\s\\]*)*'}}
+  values:
+    bound: {from: {capture: item}, normalize: [{replace: '^[\w.]+\s+as\s+', with: ''}, {replace: '\..*$', with: ''}]}
+  id: {template: '{module}|{bound}'}
+  emits: [{node: {type: py.indented_import}}]
+  confidence: declared
+- rule: import_beside_another
+  reads: map
+  match:
+    node_type: py.indented_import
+    follow:
+    - {id_matches: '^py\.indented_import::(?<mod>[^|]+)\|(?<name>\w+)$'}
+    - {node: 'py::{mod}'}
+    - {incoming_edge: py_defined_in}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {node: 'py.scoped_import::{fn}|{name}'}
+    - {node: 'py.binding::{mod}:{name}'}
+    - {edge: py_binds}
+    - {id_matches: '^(?<one>.+)$'}
+    - {node: 'py.binding::{mod}:{name}'}
+    - {edge: py_binds}
+    - {id_matches: '^(?!{one}$)'}
+    - {node: 'py.binding::{mod}:{name}'}
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: import_beside_a_function
+  reads: map
+  match:
+    node_type: py.indented_import
+    follow:
+    - {id_matches: '^py\.indented_import::(?<mod>[^|]+)\|(?<name>\w+)$'}
+    - {node: 'py::{mod}'}
+    - {incoming_edge: py_defined_in}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {node: 'py.scoped_import::{fn}|{name}'}
+    - {node: 'py::{mod}.{name}'}
+    - {node: 'py.binding::{mod}:{name}'}
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: import_beside_a_class
+  reads: map
+  match:
+    node_type: py.indented_import
+    follow:
+    - {id_matches: '^py\.indented_import::(?<mod>[^|]+)\|(?<name>\w+)$'}
+    - {node: 'py::{mod}'}
+    - {incoming_edge: py_defined_in}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {node: 'py.scoped_import::{fn}|{name}'}
+    - {node: 'py.class::{mod}.{name}'}
+    - {node: 'py.binding::{mod}:{name}'}
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: import_beside_a_variable
+  reads: map
+  match:
+    node_type: py.indented_import
+    follow:
+    - {id_matches: '^py\.indented_import::(?<mod>[^|]+)\|(?<name>\w+)$'}
+    - {node: 'py::{mod}'}
+    - {incoming_edge: py_defined_in}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {node: 'py.scoped_import::{fn}|{name}'}
+    - {node: 'py.variable::{mod}.{name}'}
+    - {node: 'py.binding::{mod}:{name}'}
+  emits: [{withhold: matched_node}]
+  confidence: declared

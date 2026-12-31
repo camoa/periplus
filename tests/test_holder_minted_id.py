@@ -359,9 +359,9 @@ def test_a_fire_without_the_enclosing_value_its_id_needs_lists_a_skipped_row(
     orphan = [row for row in report.skipped if row[2] == "orphan"]
     param = [row for row in report.skipped if row[2] == "param"]
     assert [(f, n) for f, n, _, _ in orphan] == [("src/Box.php", line)], report.skipped
-    assert "enclosing_type" in orphan[0][3], orphan
+    assert "enclosing type" in orphan[0][3], orphan
     assert [(f, n) for f, n, _, _ in param] == [("src/Box.php", line)], report.skipped
-    assert "enclosing_method" in param[0][3], param
+    assert "enclosing method" in param[0][3], param
     assert _ids(document, "own.parameter") == []
     assert _ids(document, "own.method") == ["own.method::App\\Box::run"]
 
@@ -383,7 +383,7 @@ def test_a_holder_whose_id_is_its_qualified_name_is_unchanged(tmp_path: Path) ->
         "src/Box.php",
         line,
         "tie_function",
-        "edge own_function_in: no value for enclosing_class",
+        "no own_function_in edge: the code is in no class, function or method the map holds",
     ) in report.skipped
 
 

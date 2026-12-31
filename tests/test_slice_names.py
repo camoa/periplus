@@ -34,10 +34,10 @@ def test_an_owner_is_the_mapped_node_of_that_name_with_the_smallest_id() -> None
     assert names.owner("t.class::app.Box") is None
 
 
-def test_a_short_name_is_the_shortest_unique_tail_after_a_separator() -> None:
+def test_a_short_name_is_the_shortest_unique_tail_that_keeps_the_name_whole() -> None:
     names = _names()
 
-    assert names.short("t.method::app.Box::open") == "Box::open"
+    assert names.short("t.method::app.Box::open") == "app.Box::open"
     assert names.short("t.method::lib-x.y_z::go") == "go"
     assert names.short("u.class::app.Box") == "u.class::app.Box"
     assert names.short("w.x::a..b") == "a..b"
@@ -57,8 +57,8 @@ def test_a_short_name_does_not_start_inside_a_bracketed_part() -> None:
         )
     )
 
-    assert names.short("p.path::/node/{id}") == "node/{id}"
-    assert names.short("p.path::/api/posts/{}") == "posts/{}"
+    assert names.short("p.path::/node/{id}") == "/node/{id}"
+    assert names.short("p.path::/api/posts/{}") == "/api/posts/{}"
     assert names.short("p.call::run(arg)") == "run(arg)"
 
 
@@ -76,7 +76,7 @@ def test_a_short_name_does_not_start_inside_square_brackets() -> None:
     )
 
     assert names.short("p.key::settings[form.id]") == "settings[form.id]"
-    assert names.short("p.key::list[0].name") == "name"
+    assert names.short("p.key::list[0].name") == "list[0].name"
 
 
 def _scanned(name: str) -> set[str]:

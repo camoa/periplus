@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from test_demo_a_support import not_written
+
 from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
 
@@ -54,7 +56,7 @@ class Alone {
 def _map(root: Path, files: dict[str, str]) -> tuple[dict[str, Any], MapReport]:
     settings = root / ".periplus" / "settings.yml"
     settings.parent.mkdir(parents=True)
-    settings.write_text("periplus_version: 0\npacks: [php_basic@0.5.1]\n")
+    settings.write_text("periplus_version: 0\npacks: [php_basic@0.5.2]\n")
     for name, text in files.items():
         path = root / "src" / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -203,49 +205,21 @@ MAILER = "<?php\nnamespace Lib;\n\nclass Mailer {\n    public function send() {\
 THING = "<?php\nnamespace App\\Other;\n\nclass Thing {\n    public function go() {\n    }\n}\n"
 
 
-def test_a_var_name_written_without_a_leading_backslash_joins_as_written_else_resolved(
+def test_a_var_name_with_a_backslash_inside_and_none_in_front_types_nothing(
     tmp_path: Path,
 ) -> None:
-    """Lib\\Mailer is mapped as written; Other\\Thing only resolved in the namespace; Lib\\Gone is
-    neither and stays unresolved under the resolved name; Kit\\Tool resolves through the import.
-    Each property's type end stays referenced: the name the map holds, else the name as written
-    when no import binds its first segment, else the resolved name; App\\Deep, in namespace App,
-    keeps the name as written. The internal nodes stay out of the map."""
+    """PHP reads @var Lib\\Mailer in the file's namespace, and code often means the full name: the
+    text does not say which class it is, so the property gets no type and its call no edge. The
+    call keeps its site."""
     document, _ = _map(
         tmp_path, {"App/Holder.php": HOLDER, "Lib/Mailer.php": MAILER, "Other/Thing.php": THING}
     )
-    run_ = M + "App\\Holder::run"
-    rule = "calls_through_written_var_type"
-    assert _calls(document) == {
-        (run_, M + "Lib\\Mailer::send"): ([20], rule, "inferred"),
-        (run_, M + "App\\Other\\Thing::go"): ([21], rule, "inferred"),
-        (run_, M + "App\\Lib\\Gone::stop"): ([22], rule, "inferred"),
-        (run_, M + "Ext\\Kit\\Tool::make"): ([23], rule, "inferred"),
+    assert _calls(document) == {}
+    assert not [e for e in document["edges"] if e["kind"] == "property_typed_as"]
+    site = "php.call_site::App\\Holder::run::$this->"
+    assert {n["id"] for n in document["nodes"] if n["type"] == "php.call_site"} == {
+        site + call for call in ("mailer->send", "thing->go", "gone->stop", "tool->make")
     }
-    assert _state(document, M + "App\\Lib\\Gone::stop") == "unresolved"
-    typed_as = {
-        e["from"].rsplit("$", 1)[1]: (
-            e["to"].rsplit("::", 1)[1],
-            [loc["line"] for loc in e["locations"]],
-            e["provenance"][0]["rule"],
-            e["provenance"][0]["confidence"],
-        )
-        for e in document["edges"]
-        if e["kind"] == "property_typed_as"
-    }
-    written = "written_var_property_typed_as"
-    assert typed_as == {
-        "mailer": ("Lib\\Mailer", [8], written, "inferred"),
-        "thing": ("App\\Other\\Thing", [11], written, "inferred"),
-        "gone": ("Lib\\Gone", [14], written, "inferred"),
-        "tool": ("Ext\\Kit\\Tool", [17], written, "inferred"),
-        "deep": ("App\\Deep", [27], written, "inferred"),
-    }
-    ends = {e["to"] for e in document["edges"] if e["kind"] == "property_typed_as"}
-    assert "php.property_type::App\\Holder::$gone::Lib\\Gone" in ends
-    assert {_state(document, end) for end in ends} == {"referenced"}
-    types = {n["type"] for n in document["nodes"]}
-    assert not types & {"php.property_written_type", "php.property_resolved_type"}
 
 
 NOT_A_NAME = """<?php
@@ -266,10 +240,99 @@ function plain($fn) {
 
 
 def test_a_function_callee_that_is_not_a_written_name_lists_a_skipped_row(tmp_path: Path) -> None:
-    """Each call keeps a mark: the row, and inside a class method $fn() also its runtime site."""
+    """Each call keeps a mark: the row, or inside a class method the runtime site of $fn()."""
     document, report = _map(tmp_path, {"Page.php": NOT_A_NAME})
     rows = [(r[1], r[2], r[3]) for r in report.skipped if r[2] == "calls_function_not_a_name"]
-    reason = "function is not a written name"
-    assert rows == [(line, "calls_function_not_a_name", reason) for line in (6, 7, 8, 13)]
+    callees = ((7, "f()"), (8, "$arr['k']"), (13, "$fn"))
+    assert rows == [
+        (line, "calls_function_not_a_name", not_written("function", text)) for line, text in callees
+    ]
     sites = [n["id"] for n in document["nodes"] if n["type"] == "php.call_site"]
     assert sites == ["php.call_site::App\\Page::run::$fn"]
+
+
+def test_a_written_interface_and_trait_no_file_declares_take_the_type_the_clause_names(
+    tmp_path: Path,
+) -> None:
+    """implements names an interface and a use in a class body a trait; neither end is given the
+    first type of its kind by name."""
+    text = (
+        "<?php\nnamespace App;\n\nclass Thing implements \\Vendor\\Gone {\n"
+        "    use \\Vendor\\Mixed;\n}\n"
+    )
+    document, _ = _map(tmp_path, {"Thing.php": text})
+    types = {n["id"]: n["type"] for n in document["nodes"]}
+    assert types["php.type::Vendor\\Gone"] == "php.interface"
+    assert types["php.type::Vendor\\Mixed"] == "php.trait"
+
+
+def test_a_static_call_ends_at_the_class_of_the_line_that_declares_the_method(
+    tmp_path: Path,
+) -> None:
+    document, _ = _map(
+        tmp_path,
+        {
+            "Base.php": "<?php\nnamespace App;\nabstract class Base extends \\Lib\\Root {\n"
+            "  use Makes;\n  public static function many() {}\n"
+            "  private static function hidden() {}\n}\n",
+            "Makes.php": "<?php\nnamespace App;\ntrait Makes {\n"
+            "  public static function one() {}\n}\n",
+            "Child.php": "<?php\nnamespace App;\nclass Child extends Base {\n"
+            "  public static function own() {}\n}\n",
+            "Use.php": "<?php\nnamespace App\\Sub;\nuse App\\Child as C;\nclass User {\n"
+            "  function go() {\n    C::many();\n    C::one();\n    C::own();\n    C::other();\n"
+            "    C::hidden();\n    \\Lib\\Tool::run();\n  }\n}\n"
+            "function plain() {\n  \\App\\Child::many();\n}\n",
+        },
+    )
+    types = {n["id"]: n["type"] for n in document["nodes"] if n["state"] == "unresolved"}
+    assert _calls(document) == {
+        (M + "App\\Sub\\User::go", M + "App\\Base::many"): ([6], "calls_static_method", "declared"),
+        (M + "App\\Sub\\User::go", M + "App\\Makes::one"): ([7], "calls_static_method", "declared"),
+        (M + "App\\Sub\\User::go", M + "App\\Child::own"): ([8], "calls_static_method", "declared"),
+        (M + "App\\Sub\\User::go", M + "App\\Child::other"): (
+            [9],
+            "calls_static_method",
+            "declared",
+        ),
+        (M + "App\\Sub\\User::go", M + "App\\Base::hidden"): (
+            [10],
+            "calls_static_method",
+            "declared",
+        ),
+        (M + "App\\Sub\\User::go", M + "Lib\\Tool::run"): ([11], "calls_static_method", "declared"),
+        ("php.function::App\\Sub\\plain", M + "App\\Base::many"): (
+            [15],
+            "calls_static_method",
+            "declared",
+        ),
+    }
+    assert types == {
+        M + "App\\Child::other": "php.undeclared_method",
+        M + "Lib\\Tool::run": "php.method",
+        "php.type::Lib\\Tool": "php.class_like",
+        "php.type::Lib\\Root": "php.class_like",
+    }
+
+
+def test_a_static_call_elsewhere_does_not_change_where_this_and_self_end(tmp_path: Path) -> None:
+    """The code writes Child::m() and Child::gone() too: a name so written is no declaration."""
+    files = {
+        "Base.php": "<?php\nnamespace App;\nclass Base extends \\Lib\\Root {\n"
+        "  public static function m() {}\n}\n",
+        "Child.php": "<?php\nnamespace App;\nclass Child extends Base {\n  function go() {\n"
+        "    $this->m();\n    self::m();\n    $this->gone();\n    self::gone();\n  }\n}\n",
+    }
+    without, _ = _map(tmp_path / "a", files)
+    files["Use.php"] = (
+        "<?php\nnamespace App;\nfunction plain() {\n  Child::m();\n  Child::gone();\n}\n"
+    )
+    document, _ = _map(tmp_path / "b", files)
+    go = M + "App\\Child::go"
+    calls = {key: value for key, value in _calls(document).items() if key[0] == go}
+    assert calls == _calls(without)
+    assert set(calls) == {
+        (go, M + "App\\Base::m"),
+        (go, M + "Lib\\Root::gone"),
+        (go, M + "App\\Child::gone"),
+    }

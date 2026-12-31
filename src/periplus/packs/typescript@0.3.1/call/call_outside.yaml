@@ -1,0 +1,323 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# The calls the other files of this folder leave: one in a class or in the module's own code, which
+# starts at that class or module; one of a name taken from a package, which ends unresolved under
+# <the import as written>:<the name there>, mobx:observable; one of a const, in or outside a
+# function; and one before a dot of a whole module, config.get(), or of a package,
+# React.useState(). new X() is a use of the type (type/type_use.yaml). A call on any other object,
+# item.save() or this.load(), makes no edge: text does not say what the object is.
+
+node_types:
+- name: typescript.written_call
+  description: "internal: a name called, <what holds the call>|<module>|<name as written>"
+  id_namespace: typescript.written_call
+  internal: true
+
+rules:
+- rule: written_call
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?!(?<==\s)(?:React\.)?(?:useCallback|useMemo|forwardRef|memo)\b)(?<![\w$]|(?<!\.\.)\.)(?<!function )(?<!function  )(?<!new )(?<!\?\.)(?!(?:if|for|while|switch|catch|with|return|typeof|void|delete|await|yield|in|of|instanceof|function|super|import|new|async)\b)(?<used>[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(?:<(?:[^<>()\n]|<(?:[^<>()\n]|<(?:[^<>()\n]|<[^<>()\n]*>)*>)*>)*>)?(?=\()(?!\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*(?::[^;{}=\n]*)?\{)'
+  values:
+    ty: {from: {enclosing: type_body, capture: name}, join: ':', normalize: [{replace: '(?s).+', with: x}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+    cls: {from: {enclosing: class_body, capture: name}, join: ':'}
+    holder:
+      template: 'typescript.callable::{module}:{fn}|typescript.type::{module}:{cls}|typescript.module::{module}'
+      normalize:
+      - {replace: '^typescript\.callable::[^|]*:\|', with: ''}
+      - {replace: '^typescript\.type::[^|]*:\|', with: ''}
+      - {replace: '\|.*$', with: ''}
+    written: {template: '{ty}|{holder}|{module}|{used}', normalize: [{replace: '^x.*$', with: ''}, {replace: '^\|', with: ''}]}
+  id: {template: '{written}'}
+  line: {capture: used}
+  emits: [{node: {type: typescript.written_call}}]
+  confidence: declared
+# const load = useCallback(...): what holds the const calls useCallback, not load.
+- rule: written_call_of_a_const
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?m)^[^\n]*?(?<==\s)(?<used>(?:React\.)?(?:useCallback|useMemo|forwardRef|memo)\b)(?:<(?:[^<>()\n]|<(?:[^<>()\n]|<(?:[^<>()\n]|<[^<>()\n]*>)*>)*>)*>)?(?=\()'
+  values:
+    ty: {from: {enclosing: type_body, capture: name}, join: ':', normalize: [{replace: '(?s).+', with: x}]}
+    fn: {from: {enclosing: function_body, capture: name, excluding_own: true}, join: ':'}
+    cls: {from: {enclosing: class_body, capture: name}, join: ':'}
+    holder:
+      template: 'typescript.callable::{module}:{fn}|typescript.type::{module}:{cls}|typescript.module::{module}'
+      normalize:
+      - {replace: '^typescript\.callable::[^|]*:\|', with: ''}
+      - {replace: '^typescript\.type::[^|]*:\|', with: ''}
+      - {replace: '\|.*$', with: ''}
+    written: {template: '{ty}|{holder}|{module}|{used}', normalize: [{replace: '^x.*$', with: ''}, {replace: '^\|', with: ''}]}
+  id: {template: '{written}'}
+  line: {capture: used}
+  emits: [{node: {type: typescript.written_call}}]
+  confidence: declared
+- rule: module_calls_own_function_in_a_type
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::typescript\.type::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)$'}]
+    follow:
+    - {node: 'typescript.type::{holder}'}
+    - {node: 'typescript.callable::{module}:{head}'}
+    - {incoming_edge: declares_callable}
+    - {node: 'typescript.callable::{module}:{head}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+  emits: [{edge: {kind: module_calls_function, from: {template: '{holder}', types: [typescript.type]}, to: matched_node}}]
+  confidence: declared
+- rule: module_calls_own_function_in_a_module
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::typescript\.module::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)$'}]
+    follow:
+    - {node: 'typescript.module::{holder}'}
+    - {node: 'typescript.callable::{module}:{head}'}
+    - {incoming_edge: declares_callable}
+    - {node: 'typescript.callable::{module}:{head}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+  emits: [{edge: {kind: module_calls_function, from: {template: '{holder}', types: [typescript.module]}, to: matched_node}}]
+  confidence: declared
+- rule: module_calls_imported_function_in_a_type
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::typescript\.type::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)$'}]
+    follow:
+    - {node: 'typescript.type::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_name_means}
+    - {id_matches: '^typescript\.callable::'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+  emits: [{edge: {kind: module_calls_function, from: {template: '{holder}', types: [typescript.type]}, to: matched_node}}]
+  confidence: declared
+- rule: module_calls_imported_function_in_a_module
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::typescript\.module::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)$'}]
+    follow:
+    - {node: 'typescript.module::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_name_means}
+    - {id_matches: '^typescript\.callable::'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+  emits: [{edge: {kind: module_calls_function, from: {template: '{holder}', types: [typescript.module]}, to: matched_node}}]
+  confidence: declared
+- rule: function_calls_function_through_alias_in_a_function
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::typescript\.callable::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)$'}]
+    follow:
+    - {node: 'typescript.callable::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_from}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_name_means}
+    - {id_matches: '^typescript\.callable::'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.local_name::{around}|{head}'}}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.callable::{around}:{head}'}}]
+  emits: [{edge: {kind: function_calls_function, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared
+- rule: function_calls_of_package
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::(?<holder>typescript\.callable::[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_from}
+    - {edge_attribute: n}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_outside}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.local_name::{around}|{head}'}}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.callable::{around}:{head}'}}]
+  emits: [{edge: {kind: function_calls_function, from: matched_node, to: {template: '{spec}:{n}{rest}', types: [typescript.outside_name], on_miss: unresolved}}}]
+  confidence: declared
+- rule: function_calls_of_left_out
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::(?<holder>typescript\.callable::[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_from}
+    - {edge_attribute: n}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_left_out}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.local_name::{around}|{head}'}}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.callable::{around}:{head}'}}]
+  emits: [{edge: {kind: function_calls_function, from: matched_node, to: {template: '{spec}:{n}{rest}', types: [typescript.left_out_name]}}}]
+  confidence: declared
+- rule: function_calls_of_whole_package
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::(?<holder>typescript\.callable::[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_whole}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_outside}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.local_name::{around}|{head}'}}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.callable::{around}:{head}'}}]
+  emits: [{edge: {kind: function_calls_function, from: matched_node, to: {template: '{spec}:{member}', types: [typescript.outside_name], on_miss: unresolved}}}]
+  confidence: declared
+- rule: function_calls_of_whole_left_out
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::(?<holder>typescript\.callable::[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_whole}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_left_out}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.local_name::{around}|{head}'}}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.callable::{around}:{head}'}}]
+  emits: [{edge: {kind: function_calls_function, from: matched_node, to: {template: '{spec}:{member}', types: [typescript.left_out_name]}}}]
+  confidence: declared
+- rule: function_calls_of_whole_file_in_a_function
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::typescript\.callable::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.callable::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_takes}
+    - {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|\*$'}
+    - {id_matches: '^typescript\.export_name::'}
+    - {node: 'typescript.callable::{m}:{member}'}
+    - {incoming_edge: declares_callable}
+    - {node: 'typescript.callable::{m}:{member}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.local_name::{around}|{head}'}}]
+    - [{id_matches: '^typescript\.written_call::typescript\.callable::(?<scope>[^|]+)\|'}, {prefixes: {of: '{scope}', on: ':', as: around, node: 'typescript.callable::{around}:{head}'}}]
+  emits: [{edge: {kind: function_calls_function, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared
+- rule: module_calls_of_package
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::(?<holder>typescript\.(?:module|type)::[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_from}
+    - {edge_attribute: n}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_outside}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+  emits: [{edge: {kind: module_calls_function, from: matched_node, to: {template: '{spec}:{n}{rest}', types: [typescript.outside_name], on_miss: unresolved}}}]
+  confidence: declared
+- rule: module_calls_of_left_out
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::(?<holder>typescript\.(?:module|type)::[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_from}
+    - {edge_attribute: n}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_left_out}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+  emits: [{edge: {kind: module_calls_function, from: matched_node, to: {template: '{spec}:{n}{rest}', types: [typescript.left_out_name]}}}]
+  confidence: declared
+- rule: module_calls_of_whole_package
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::(?<holder>typescript\.(?:module|type)::[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_whole}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_outside}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+  emits: [{edge: {kind: module_calls_function, from: matched_node, to: {template: '{spec}:{member}', types: [typescript.outside_name], on_miss: unresolved}}}]
+  confidence: declared
+- rule: module_calls_of_whole_left_out
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::(?<holder>typescript\.(?:module|type)::[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_whole}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_left_out}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+  emits: [{edge: {kind: module_calls_function, from: matched_node, to: {template: '{spec}:{member}', types: [typescript.left_out_name]}}}]
+  confidence: declared
+- rule: module_calls_of_whole_file_in_a_type
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::typescript\.type::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.type::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_takes}
+    - {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|\*$'}
+    - {id_matches: '^typescript\.export_name::'}
+    - {node: 'typescript.callable::{m}:{member}'}
+    - {incoming_edge: declares_callable}
+    - {node: 'typescript.callable::{m}:{member}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+  emits: [{edge: {kind: module_calls_function, from: {template: '{holder}', types: [typescript.type]}, to: matched_node}}]
+  confidence: declared
+- rule: module_calls_of_whole_file_in_a_module
+  reads: map
+  match:
+    node_type: typescript.written_call
+    where: [{id_matches: '^typescript\.written_call::typescript\.module::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.module::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_takes}
+    - {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|\*$'}
+    - {id_matches: '^typescript\.export_name::'}
+    - {node: 'typescript.callable::{m}:{member}'}
+    - {incoming_edge: declares_callable}
+    - {node: 'typescript.callable::{m}:{member}'}
+    unless:
+    - [{node: 'typescript.local_name::{module}:|{head}'}]
+  emits: [{edge: {kind: module_calls_function, from: {template: '{holder}', types: [typescript.module]}, to: matched_node}}]
+  confidence: declared

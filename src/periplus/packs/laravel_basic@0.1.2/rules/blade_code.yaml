@@ -1,0 +1,326 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The PHP a Blade view writes, read as text in {{ }}, {!! !!}, the brackets of a directive, @php ...
+# @endphp and <?php ?>, outside a text in single quotes. A template has no namespace, so a name is
+# global: setting('x') is the function setting, new \App\Icon($x) the class App\Icon, and Str::slug()
+# the class behind the global name Str, with the method or the constant after :: as its own end. A name no code of the map declares ends at its boundary node,
+# as PHP's count, or unresolved. @use('App\Icon') is not read, so a short name after it is
+# unresolved. @inject('x', 'App\Y') names the class App\Y.
+#
+# Blade::directive('icon', ...) and Blade::if('admin', ...) register a directive, a
+# laravel.blade_directive with an edge to the code that registers it, and a view that writes @icon
+# has a uses_directive edge to it; Blade's own directives give nothing. Blade::component('alert',
+# X::class) joins the tag <x-alert> to the class X.
+node_types:
+- name: laravel.blade_directive
+  description: "A Blade directive the project registers with Blade::directive() or Blade::if(), by its name"
+  id_namespace: laravel.blade_directive
+- name: laravel.directive_name
+  description: "internal: a directive a view writes, by its name"
+  id_namespace: laravel.directive_name
+  internal: true
+- name: laravel.written_member
+  description: "internal: a class constant or a static method a view writes, <class>::<name>, a method's with ()"
+  id_namespace: laravel.written_member
+  internal: true
+- name: laravel.component_alias
+  description: "internal: the tag name Blade::component() gives a class"
+  id_namespace: laravel.component_alias
+  internal: true
+
+- name: laravel.view_member
+  description: "internal: a member read or called on a view's variable, which nothing written ties to a class"
+  id_namespace: laravel.view_member
+  internal: true
+
+edge_kinds:
+- {kind: laravel_view_reads_member, cause: none, description: "internal step: the view reads that member", from: laravel.view, to: laravel.view_member}
+- kind: view_calls_function
+  cause: from
+  description: "the view's PHP calls that function"
+  from: laravel.view
+  to: php.function
+- kind: view_uses_class
+  cause: from
+  description: "the view's PHP writes that class: new X(), X::y(), X::Z, instanceof X or @inject; or its tag <x-name> is registered for it"
+  from: laravel.view
+  to: php.class_like
+- kind: view_reads_constant
+  cause: from
+  description: "the view's PHP reads that class constant or enum case, X::Y"
+  from: laravel.view
+  to: php.member_constant
+- kind: view_calls_method
+  cause: from
+  description: "the view's PHP calls that static method, X::y()"
+  from: laravel.view
+  to: php.method
+- kind: uses_directive
+  cause: from
+  description: "the view writes that directive, which the project registers"
+  from: laravel.view
+  to: laravel.blade_directive
+- kind: directive_registered_in
+  cause: from
+  description: "that function or method registers the directive"
+  from: laravel.blade_directive
+  to: [php.function, php.method]
+- {kind: laravel_writes_member, cause: none, description: "internal step: the view writes that constant or static method of a class", from: laravel.view, to: laravel.written_member}
+- {kind: laravel_writes_directive, cause: none, description: "internal step: the view writes a directive of that name", from: laravel.view, to: laravel.directive_name}
+- {kind: laravel_names_directive, cause: none, description: "internal step: the code registers a directive of that name", from: [php.function, php.method], to: laravel.directive_name}
+- {kind: laravel_names_component, cause: none, description: "internal step: the code gives a class that tag name", from: [php.function, php.method], to: laravel.component_alias}
+- {kind: laravel_writes_component, cause: none, description: "internal step: the view writes a component tag of that name", from: laravel.view, to: laravel.component_alias}
+- {kind: laravel_component_is, cause: none, description: "internal step: Blade::component() gives the class that tag name", from: laravel.component_alias, to: php.class_like}
+
+rules:
+
+- rule: view_function
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '(?<![\w\\$>:@.-])\\?(?<fn>(?!(?:if|elseif|else|while|for|foreach|switch|match|isset|empty|unset|array|list|echo|print|exit|die|return|fn|function|and|or|xor|as|in|use|catch|include|include_once|require|require_once|instanceof)\b)[A-Za-z_]\w*)(?=\s*\()(?<!\bnew )'}
+  values:
+    echo: {from: {enclosing: blade_echo, capture: code}}
+    raw: {from: {enclosing: blade_raw, capture: code}}
+    directive: {from: {enclosing: blade_directive, capture: code}}
+    block: {from: {enclosing: blade_block, capture: code}}
+    tag: {from: {enclosing: blade_tag, capture: code}}
+    quoted: {from: {enclosing: blade_string, capture: quoted}}
+    code: {template: '{echo}{raw}{directive}{block}{tag}', normalize: [{replace: '^[\s\S]+$', with: x}]}
+    at: {template: '{code}{quoted}|{view}', normalize: [{replace: '^(?!x\|)[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: view_calls_function, from: this_node, to: {template: '{fn}', types: [php.function], on_miss: unresolved}}}]
+  confidence: declared
+- rule: view_new
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '(?<![\w$>-])new\s+(?!class\b)\\?(?<cls>(?!(?:self|static|parent)\b)[A-Za-z_]\w*(?:\\\w+)*)'}
+  values:
+    echo: {from: {enclosing: blade_echo, capture: code}}
+    raw: {from: {enclosing: blade_raw, capture: code}}
+    directive: {from: {enclosing: blade_directive, capture: code}}
+    block: {from: {enclosing: blade_block, capture: code}}
+    tag: {from: {enclosing: blade_tag, capture: code}}
+    quoted: {from: {enclosing: blade_string, capture: quoted}}
+    code: {template: '{echo}{raw}{directive}{block}{tag}', normalize: [{replace: '^[\s\S]+$', with: x}]}
+    at: {template: '{code}{quoted}|{view}', normalize: [{replace: '^(?!x\|)[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: view_uses_class, from: this_node, to: {template: '{cls}', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+- rule: view_static
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '(?<![\w\\$>-])\\?(?<cls>(?!(?:self|static|parent)\b)[A-Za-z_]\w*(?:\\\w+)*)(?=::)'}
+  values: &static_values
+    echo: {from: {enclosing: blade_echo, capture: code}}
+    raw: {from: {enclosing: blade_raw, capture: code}}
+    directive: {from: {enclosing: blade_directive, capture: code}}
+    block: {from: {enclosing: blade_block, capture: code}}
+    tag: {from: {enclosing: blade_tag, capture: code}}
+    quoted: {from: {enclosing: blade_string, capture: quoted}}
+    code: {template: '{echo}{raw}{directive}{block}{tag}', normalize: [{replace: '^[\s\S]+$', with: x}]}
+    at: {template: '{code}{quoted}|{view}', normalize: [{replace: '^(?!x\|)[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: view_uses_class, from: this_node, to: {template: '{cls}', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+# Str::of() and Role::Admin: the member itself, looked up as PHP does, on the class, then on what
+# it extends, implements and uses. X::class and X::$y are no members read here.
+- rule: view_member
+  reads: file
+  in: [views]
+  match: &member {file: '*', filetype: blade, text: '(?<![\w\\$>-])\\?(?<cls>(?!(?:self|static|parent)\b)[A-Za-z_]\w*(?:\\\w+)*)::(?!class\b)(?<name>\w+)(?<call>(?:\s*\()?)'}
+  values: &member_values
+    echo: {from: {enclosing: blade_echo, capture: code}}
+    raw: {from: {enclosing: blade_raw, capture: code}}
+    directive: {from: {enclosing: blade_directive, capture: code}}
+    block: {from: {enclosing: blade_block, capture: code}}
+    tag: {from: {enclosing: blade_tag, capture: code}}
+    quoted: {from: {enclosing: blade_string, capture: quoted}}
+    code: {template: '{echo}{raw}{directive}{block}{tag}', normalize: [{replace: '^[\s\S]+$', with: x}]}
+    called: {from: {capture: call}, normalize: [{replace: '^\s*\($', with: '()'}]}
+    member: {template: '{cls}::{name}{called}'}
+    site: {template: '{code}{quoted}|{member}', normalize: [{replace: '^(?!x\|)[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+    at: {template: '{code}{quoted}|{view}', normalize: [{replace: '^(?!x\|)[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{site}'}
+  emits: [{node: {type: laravel.written_member}}]
+  confidence: declared
+- rule: view_writes_member
+  reads: file
+  in: [views]
+  match: *member
+  values: *member_values
+  id: {template: '{at}'}
+  emits: [{edge: {kind: laravel_writes_member, from: this_node, to: {template: '{member}', types: [laravel.written_member]}}}]
+  confidence: declared
+- rule: view_reads_constant
+  reads: map
+  match:
+    node_type: laravel.written_member
+    where: [{id_matches: '^laravel\.written_member::(?<declarer>(?<class>[^:]+))::(?<name>\w+)$'}]
+    follow:
+    - try:
+      - {node: 'php.type::{class}'}
+      - {ancestors: [inherits, implements]}
+      - {ancestors: [mixes_in]}
+      - {id_matches: '^php\.type::(?<declarer>.+)$'}
+      - {node: 'php.class_constant::{declarer}::{name}'}
+    - {node: 'laravel.written_member::{class}::{name}'}
+    - {incoming_edge: laravel_writes_member}
+    - {place: edge}
+  emits: [{edge: {kind: view_reads_constant, from: matched_node, to: {template: '{declarer}::{name}', types: [php.member_constant], on_miss: unresolved}}}]
+  confidence: declared
+- rule: view_calls_method
+  reads: map
+  match:
+    node_type: laravel.written_member
+    where: [{id_matches: '^laravel\.written_member::(?<declarer>(?<class>[^:]+))::(?<name>\w+)\(\)$'}]
+    follow:
+    - try:
+      - {node: 'php.type::{class}'}
+      - {ancestors: [inherits, implements]}
+      - {ancestors: [mixes_in]}
+      - {id_matches: '^php\.type::(?<declarer>.+)$'}
+      - {node: 'php.method_slot::{declarer}::{name}'}
+    - {node: 'laravel.written_member::{class}::{name}()'}
+    - {incoming_edge: laravel_writes_member}
+    - {place: edge}
+  emits: [{edge: {kind: view_calls_method, from: matched_node, to: {template: '{declarer}::{name}', types: [php.method], on_miss: unresolved}}}]
+  confidence: declared
+# $user->can(): a view does not write what class $user is of, so the member is no edge. It is a
+# skipped row under the name as written, which periplus affected counts. $loop is Blade's own.
+- rule: view_reads_member
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '(?<member>\$(?!loop\b)\w+\??->\w+)'}
+  values: *static_values
+  id: {template: '{at}'}
+  emits: [{edge: {kind: laravel_view_reads_member, from: this_node, to: {from: {capture: member}, types: [laravel.view_member], resolve: [bound_first_segment], separator: '->'}}}]
+  confidence: declared
+- rule: view_reads_second_member
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '(?<member>\$(?!loop\b)\w+(?:\??->\w+){2})'}
+  values: *static_values
+  id: {template: '{at}'}
+  emits: [{edge: {kind: laravel_view_reads_member, from: this_node, to: {from: {capture: member}, types: [laravel.view_member], resolve: [bound_first_segment], separator: '->'}}}]
+  confidence: declared
+- rule: view_instanceof
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '(?<![\w$>-])instanceof\s+\\?(?<cls>(?!(?:self|static|parent)\b)[A-Za-z_]\w*(?:\\\w+)*)'}
+  values:
+    echo: {from: {enclosing: blade_echo, capture: code}}
+    raw: {from: {enclosing: blade_raw, capture: code}}
+    directive: {from: {enclosing: blade_directive, capture: code}}
+    block: {from: {enclosing: blade_block, capture: code}}
+    tag: {from: {enclosing: blade_tag, capture: code}}
+    quoted: {from: {enclosing: blade_string, capture: quoted}}
+    code: {template: '{echo}{raw}{directive}{block}{tag}', normalize: [{replace: '^[\s\S]+$', with: x}]}
+    at: {template: '{code}{quoted}|{view}', normalize: [{replace: '^(?!x\|)[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: view_uses_class, from: this_node, to: {template: '{cls}', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+- rule: view_inject
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '(?<!@)@inject\(\s*[''"][^''"]+[''"]\s*,\s*[''"]\\?(?<cls>\w+(?:\\{1,2}\w+)*)[''"]\s*\)'}
+  id: {template: '{view}'}
+  emits: [{edge: {kind: view_uses_class, from: this_node, to: {template: '{cls}', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+- rule: view_directive
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '(?<![\w@])@(?<name>[A-Za-z]\w*)'}
+  id: {template: '{view}'}
+  emits: [{edge: {kind: laravel_writes_directive, from: this_node, to: {template: '{name}', types: [laravel.directive_name]}}}]
+  confidence: declared
+- rule: view_component_name
+  reads: file
+  in: [views]
+  match: {file: '*', filetype: blade, text: '<x-(?<name>[\w.-]+)[\s/>]'}
+  id: {template: '{view}'}
+  emits: [{edge: {kind: laravel_writes_component, from: this_node, to: {template: '{name}', types: [laravel.component_alias]}}}]
+  confidence: declared
+- rule: names_directive
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: [scope, name]
+    filetype: php
+    where:
+    - {in_table: {table: blade_facade, fill: qualified_name}}
+    - {name_matches: {child: name, pattern: 'directive|if'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[''"](?<given>[\w.-]+)[''"]\s*,.*'}}
+  emits: [{edge: {kind: laravel_names_directive, from: enclosing_declaration, to: {template: '{given}', types: [laravel.directive_name]}}}]
+  confidence: declared
+- rule: names_component
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: [scope, name]
+    filetype: php
+    where:
+    - {in_table: {table: blade_facade, fill: qualified_name}}
+    - {name_matches: {child: name, pattern: 'component'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[''"](?<given>[\w.-]+)[''"]\s*,.*'}}
+  emits: [{edge: {kind: laravel_names_component, from: enclosing_declaration, to: {template: '{given}', types: [laravel.component_alias]}}}]
+  confidence: declared
+- rule: directive_of_method
+  reads: map
+  match:
+    node_type: php.method
+    follow: [{edge: laravel_names_directive}, {place: edge}, {id_matches: '^laravel\.directive_name::(?<name>.+)$'}]
+  id: {template: '{name}'}
+  emits: [{node: {type: laravel.blade_directive}}]
+  confidence: declared
+- rule: directive_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow: [{edge: laravel_names_directive}, {place: edge}, {id_matches: '^laravel\.directive_name::(?<name>.+)$'}]
+  emits: [{edge: {kind: directive_registered_in, from: {template: '{name}', type: laravel.blade_directive}, to: this_node}}]
+  confidence: declared
+- rule: directive_of_function
+  reads: map
+  match:
+    node_type: php.function
+    follow: [{edge: laravel_names_directive}, {place: edge}, {id_matches: '^laravel\.directive_name::(?<name>.+)$'}]
+  id: {template: '{name}'}
+  emits: [{node: {type: laravel.blade_directive}}]
+  confidence: declared
+- rule: directive_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow: [{edge: laravel_names_directive}, {place: edge}, {id_matches: '^laravel\.directive_name::(?<name>.+)$'}]
+  emits: [{edge: {kind: directive_registered_in, from: {template: '{name}', type: laravel.blade_directive}, to: this_node}}]
+  confidence: declared
+- rule: component_alias
+  reads: file
+  in: [source]
+  match: &component {file: '**', filetype: php_text, reads_sections: [string], text: '\bBlade::component\(\s*[''"](?<given>[\w.-]+)[''"]\s*,\s*(?<cls>[\w\\]+)::class'}
+  id: {template: '{given}'}
+  emits: [{node: {type: laravel.component_alias}}]
+  confidence: declared
+- rule: component_alias_of
+  reads: file
+  in: [source]
+  match: *component
+  id: {template: '{given}'}
+  emits: [{edge: {kind: laravel_component_is, from: this_node, to: {template: '{cls}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, as_written], types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+- rule: view_uses_directive
+  reads: map
+  match:
+    node_type: laravel.view
+    follow: [{edge: laravel_writes_directive}, {place: edge}, {id_matches: '^laravel\.directive_name::(?:end|else|unless)?(?<name>.+)$'}, {node: 'laravel.directive_name::{name}'}, {incoming_edge: laravel_names_directive}]
+  emits: [{edge: {kind: uses_directive, from: this_node, to: {template: '{name}', types: [laravel.blade_directive]}}}]
+  confidence: declared
+- rule: view_uses_component_class
+  reads: map
+  match:
+    node_type: laravel.view
+    follow: [{edge: laravel_writes_component}, {place: edge}, {id_matches: '^(?<alias>.+)$'}, {incoming_edge: laravel_names_component}, {node: '{alias}'}, {edge: laravel_component_is}]
+  emits: [{edge: {kind: view_uses_class, from: this_node, to: matched_node}}]
+  confidence: declared

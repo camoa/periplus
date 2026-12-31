@@ -43,7 +43,7 @@ The project pins the bundled `js_basic` rutter and its own rutter, `invoice_rout
 ```yaml .periplus/settings.yml
 periplus_version: 0
 packs:
-  - js_basic@0.0.3
+  - js_basic@0.0.4
   - invoice_routes@0.1.0
 ```
 
@@ -221,7 +221,7 @@ hop comes from `invoice_routes`, the second from `js_basic`:
 
 ```text
 $ periplus path 'inv.route::POST /invoices/:id/send' 'js.function::src/invoices.js:deliver'
-1 shortest chain
+1 shortest chain by which the first depends on the last: each thing calls, uses or reads the next, or (<--) is changed by it
   chain 1:
     inv.route::POST /invoices/:id/send --handled_by--> js.function::src/invoices.js:sendInvoice  [route handler]  config/app.routes:3
       | POST   /invoices/:id/send  sendInvoice
@@ -268,9 +268,11 @@ From [Map rules](rutter-author-guide-map-rules.md):
 - It emits edges whose ends are `this_node`, `matched_node` or one template end, or one node, or
   declared attributes. Beside a node it emits only `resolution: runtime`.
 - What a fire makes sits at each location of the node it matched, or, after a `place: edge`
-  step, at each location of the edge that step walked.
+  step, at each location of the edge that step walked. When the walk took an edge from or to the
+  matched node, and that edge is written at some of the node's locations, the others are left out.
 - No `follow` step reads a node attribute. `edge_attribute` reads only values file rules wrote.
 - An `unless` or `unless_matched` chain, and the side walk of a `not` step, sees the map as it
   stood when the pass began, so an edge a later pass makes does not take back what the rule
-  already made. A rule that emits only attributes runs in one last pass, so its chains see every
-  edge the passes made.
+  already made. An edge to an end no file rule found or named, as an `on_miss` mark, is the one
+  exception: the engine takes it back when the finished map refuses it. A rule that emits only
+  attributes runs in one last pass, so its chains see every edge the passes made.

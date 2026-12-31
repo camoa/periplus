@@ -1,0 +1,227 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A function used as a value, not called: an argument, f(Handler); an element of a composite
+# literal, template.FuncMap{"md5": Md5} or []func(){A, B}; or the right side of an assignment or a
+# declaration, e.HTTPErrorHandler = HandleError or var h = pkg.F. Each name written alone, F, or
+# through an import, pkg.F, is an internal go.value_ref at its line, held by the function, method
+# or package-level variable or constant around it. A map rule gives that holder a go_references
+# edge to the function, when the map holds a function of that name in the holder's package or
+# under the import path pkg binds. pkg.F of a package outside the map is a go.name, the import path
+# and the name, unresolved: the package exports it, as a function, a type, a variable or a constant.
+# F alone that no mapped file declares, as a generated file's, is a go.name when the code calls it
+# somewhere too. A local and a mapped variable, constant or type give nothing.
+node_types:
+- name: go.value_ref
+  description: "internal: a name written as a value, alone or as pkg.F, <file>:<line>|<name>"
+  id_namespace: go.value_ref
+  internal: true
+
+edge_kinds:
+- kind: go_references
+  cause: from
+  description: "the function, method, package-level variable or constant uses that function, method or outside name as a value: an argument, a literal's element, a result or the right of an assignment"
+  from: [go.function, go.method, go.var, go.const]
+  to: [go.function, go.method, go.interface_method, go.name]
+- kind: go_value_ref_in
+  cause: none
+  description: "internal step: the name used as a value is written in that function, method, variable or constant"
+  from: go.value_ref
+  to: [go.function, go.method, go.var, go.const]
+
+rules:
+- rule: value_ref_argument
+  reads: file
+  in: [go_source]
+  match: &argument
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    each: {child: arguments, of: [identifier, selector_expression], pattern: &ref '(?<ref>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)'}
+  id: &ref_id {from: go_file, template: '{go_file}:{line}|{ref}'}
+  emits: [{node: {type: go.value_ref}}]
+  confidence: declared
+- rule: value_ref_argument_in
+  reads: file
+  in: [go_source]
+  match: *argument
+  id: *ref_id
+  emits: [{edge: {kind: go_value_ref_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: value_ref_keyed
+  reads: file
+  in: [go_source]
+  match: &keyed
+    declaration: composite_literal
+    name_child: body
+    filetype: go
+    each: {child: body, of: [keyed_element], pattern: '(?s).*:\s*(?<ref>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)'}
+  id: *ref_id
+  emits: [{node: {type: go.value_ref}}]
+  confidence: declared
+- rule: value_ref_keyed_in
+  reads: file
+  in: [go_source]
+  match: *keyed
+  id: *ref_id
+  emits: [{edge: {kind: go_value_ref_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: value_ref_element
+  reads: file
+  in: [go_source]
+  match: &element
+    declaration: composite_literal
+    name_child: body
+    filetype: go
+    each: {child: body, of: [literal_element], pattern: *ref}
+  id: *ref_id
+  emits: [{node: {type: go.value_ref}}]
+  confidence: declared
+- rule: value_ref_element_in
+  reads: file
+  in: [go_source]
+  match: *element
+  id: *ref_id
+  emits: [{edge: {kind: go_value_ref_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: value_ref_assigned
+  reads: file
+  in: [go_source]
+  match: &assigned
+    declaration: assignment_statement
+    name_child: right
+    filetype: go
+    each: {child: right, of: [identifier, selector_expression], pattern: *ref}
+  id: *ref_id
+  emits: [{node: {type: go.value_ref}}]
+  confidence: declared
+- rule: value_ref_assigned_in
+  reads: file
+  in: [go_source]
+  match: *assigned
+  id: *ref_id
+  emits: [{edge: {kind: go_value_ref_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: value_ref_declared
+  reads: file
+  in: [go_source]
+  match: &declared
+    declaration: short_var_declaration
+    name_child: right
+    filetype: go
+    each: {child: right, of: [identifier, selector_expression], pattern: *ref}
+  id: *ref_id
+  emits: [{node: {type: go.value_ref}}]
+  confidence: declared
+- rule: value_ref_declared_in
+  reads: file
+  in: [go_source]
+  match: *declared
+  id: *ref_id
+  emits: [{edge: {kind: go_value_ref_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: value_ref_var
+  reads: file
+  in: [go_source]
+  match:
+    declaration: var_spec
+    name_child: name
+    filetype: go
+    each: {child: value, of: [identifier, selector_expression], pattern: *ref}
+  id: *ref_id
+  emits: [{node: {type: go.value_ref}}]
+  confidence: declared
+- rule: value_ref_local_var_in
+  reads: file
+  in: [go_source]
+  match: {declaration: var_spec, name_child: name, filetype: go, where: [{within: [function_declaration, method_declaration, func_literal]}], each: {child: value, of: [identifier, selector_expression], pattern: *ref}}
+  id: *ref_id
+  emits: [{edge: {kind: go_value_ref_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+# At package level the declaration is its own holder.
+- rule: value_ref_package_var_in
+  reads: file
+  in: [go_source]
+  match: {declaration: var_spec, name_child: name, filetype: go, where: [{not_within: [function_declaration, method_declaration, func_literal]}], each: {child: value, of: [identifier, selector_expression], pattern: *ref}}
+  id: *ref_id
+  emits: [{edge: {kind: go_value_ref_in, from: this_node, to: {declared: go.var}}}]
+  confidence: declared
+
+# F alone: the function F of the holder's package, unless the holder has a parameter or a local
+# of that name.
+- rule: references
+  reads: map
+  match:
+    node_type: go.value_ref
+    where: [{id_matches: '^go\.value_ref::(?<site>[^|]+\|(?<ref>[A-Za-z_]\w*))$'}]
+    follow:
+    - edge: go_value_ref_in
+    - edge: go_in_package
+    - id_matches: '^go\.package::(?<pkg>.+)$'
+    - node: 'go.function::{pkg}.{ref}'
+    - node: 'go.value_ref::{site}'
+    - edge: go_value_ref_in
+    unless_matched:
+    - [{node: 'go.value_ref::{site}'}, {edge: go_value_ref_in}, {incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{ref}$'}]
+  emits: [{edge: {kind: go_references, from: matched_node, to: {template: '{pkg}.{ref}', types: [go.function]}}}]
+  confidence: inferred
+# As above, of a name no mapped file declares that the code calls elsewhere, as a generated file's.
+- rule: references_undeclared
+  reads: map
+  match:
+    node_type: go.value_ref
+    where: [{id_matches: '^go\.value_ref::(?<site>[^|]+\|(?<ref>[A-Za-z_]\w*))$'}]
+    follow:
+    - edge: go_value_ref_in
+    - edge: go_in_package
+    - id_matches: '^go\.package::(?<pkg>.+)$'
+    - node: 'go.name::{pkg}.{ref}'
+    - node: 'go.value_ref::{site}'
+    - edge: go_value_ref_in
+    unless_matched:
+    - [{node: 'go.value_ref::{site}'}, {edge: go_value_ref_in}, {incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{ref}$'}]
+  emits: [{edge: {kind: go_references, from: matched_node, to: {template: '{pkg}.{ref}', types: [go.name]}}}]
+  confidence: inferred
+# pkg.F: the function F under the import path the file binds pkg to, plain or under an alias.
+- rule: references_imported
+  reads: map
+  match:
+    node_type: go.value_ref
+    where: [{id_matches: '^go\.value_ref::(?<site>(?<file>[^|]+):\d+\|(?<x>[A-Za-z_]\w*)\.(?<ref>[A-Za-z_]\w*))$'}]
+    follow:
+    - edge: go_value_ref_in
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: '^go\.file_import::{file}\|{x}\|(?<path>.+)$'
+    - node: 'go.function::{path}.{ref}'
+    - node: 'go.value_ref::{site}'
+    - edge: go_value_ref_in
+    unless_matched:
+    - [{node: 'go.value_ref::{site}'}, {edge: go_value_ref_in}, {incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{x}$'}]
+  emits: [{edge: {kind: go_references, from: matched_node, to: {template: '{path}.{ref}', types: [go.function]}}}]
+  confidence: inferred
+# As above, of a name no mapped file declares, as time.Now or http.MethodGet. An import binds x to a
+# package and F starts with a capital, so by the language's rule it is a name that package exports:
+# a function, a type, a variable or a constant, which the code does not say, so a go.name.
+- rule: references_imported_undeclared
+  reads: map
+  match:
+    node_type: go.value_ref
+    where: [{id_matches: '^go\.value_ref::(?<site>(?<file>[^|]+):\d+\|(?<x>[A-Za-z_]\w*)\.(?<ref>[A-Z]\w*))$'}]
+    follow:
+    - edge: go_value_ref_in
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: '^go\.file_import::{file}\|{x}\|(?<path>.+)$'
+    - node: 'go.value_ref::{site}'
+    - edge: go_value_ref_in
+    unless_matched:
+    - [{node: 'go.value_ref::{site}'}, {edge: go_value_ref_in}, {incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{x}$'}]
+    - [{node: 'go.function::{path}.{ref}'}]
+    - [{node: 'go.struct::{path}.{ref}'}]
+    - [{node: 'go.interface::{path}.{ref}'}]
+    - [{node: 'go.type::{path}.{ref}'}]
+    - [{node: 'go.alias::{path}.{ref}'}]
+    - [{node: 'go.var::{path}.{ref}'}]
+    - [{node: 'go.const::{path}.{ref}'}]
+  emits: [{edge: {kind: go_references, from: matched_node, to: {template: '{path}.{ref}', types: [go.function, go.var, go.const, go.name], on_miss: unresolved, on_miss_type: go.name}}}]
+  confidence: inferred

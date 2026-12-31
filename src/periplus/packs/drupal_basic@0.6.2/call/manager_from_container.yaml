@@ -1,0 +1,124 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The entity type manager and the config factory got from a service container by their core
+# service ids, in one expression, $this->container->get('entity_type.manager')->getStorage('node'),
+# or through a local variable, $manager = $this->container->get('entity_type.manager'), \Drupal::
+# entityTypeManager() or \Drupal::service('entity_type.manager'). The object before get() is a
+# container by the container_get edge of call/typed_receivers.yaml and
+# call/core_member_receivers.yaml: a declared type or a listed core member, never its name. The
+# ends are theirs: uses_entity_type, reads_config_object, edits_config_object, at the call's line.
+#
+# A local variable with a second value in the method or function, or that is also its parameter,
+# gives nothing.
+
+rules:
+- rule: entity_call_on_manager_from_container
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '^drupal\.typed_call::(?<call>(?<holder>.+)::(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]entity_type\.manager[''"]\s*\))\??->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition)\(\s*(?:[''"](?<name>[\w.-]+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - &local_name {try: [{id_matches: '(?s)^drupal\.typed_call::(?<in>[^$]+)::\$'}, {node: 'drupal.local_written::{in}::${given}'}, {edge: written_text}, {id_matches: '^drupal\.(?:local|constant)_text::(?<name>.+)$'}]}
+    - &named {not: [{id_matches: '(?s)^drupal\.typed_call::.*\${given}\b'}]}
+    - node: 'drupal.typed_call::{holder}::{get}'
+    - edge: container_get
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}, {edge: {kind: manager_get, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: entity_call_on_local_manager
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '^drupal\.typed_call::(?<call>(?<holder>.+)::\$(?<var>(?!this\b)\w+)\??->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition)\(\s*(?:[''"](?<name>[\w.-]+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '^php\.local_value::(?<value>[^=]+=(?:(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]entity_type\.manager[''"]\s*\))|\\?Drupal::(?:entityTypeManager\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]entity_type\.manager[''"]\s*\))))$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    - not:
+      - {id_matches: '^php\.local_value::[^=]+=\$'}
+      - {not: [{node: 'drupal.typed_call::{holder}::{get}'}, {edge: container_get}]}
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless: [[{node: 'php.parameter::{holder}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}, {edge: {kind: manager_get, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: config_get_on_manager_from_container
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '^drupal\.typed_call::(?<call>(?<holder>.+)::(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]config\.factory[''"]\s*\))\??->(?:get)\(\s*(?:[''"](?<name>[\w.-]+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'drupal.typed_call::{holder}::{get}'
+    - edge: container_get
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: reads_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: config_get_on_local_manager
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '^drupal\.typed_call::(?<call>(?<holder>.+)::\$(?<var>(?!this\b)\w+)\??->(?:get)\(\s*(?:[''"](?<name>[\w.-]+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '^php\.local_value::(?<value>[^=]+=(?:(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]config\.factory[''"]\s*\))|\\?Drupal::(?:configFactory\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]config\.factory[''"]\s*\))))$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    - not:
+      - {id_matches: '^php\.local_value::[^=]+=\$'}
+      - {not: [{node: 'drupal.typed_call::{holder}::{get}'}, {edge: container_get}]}
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless: [[{node: 'php.parameter::{holder}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: reads_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: config_edit_on_manager_from_container
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '^drupal\.typed_call::(?<call>(?<holder>.+)::(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]config\.factory[''"]\s*\))\??->(?:getEditable)\(\s*(?:[''"](?<name>[\w.-]+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'drupal.typed_call::{holder}::{get}'
+    - edge: container_get
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: edits_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: config_edit_on_local_manager
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '^drupal\.typed_call::(?<call>(?<holder>.+)::\$(?<var>(?!this\b)\w+)\??->(?:getEditable)\(\s*(?:[''"](?<name>[\w.-]+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '^php\.local_value::(?<value>[^=]+=(?:(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]config\.factory[''"]\s*\))|\\?Drupal::(?:configFactory\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]config\.factory[''"]\s*\))))$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    - not:
+      - {id_matches: '^php\.local_value::[^=]+=\$'}
+      - {not: [{node: 'drupal.typed_call::{holder}::{get}'}, {edge: container_get}]}
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless: [[{node: 'php.parameter::{holder}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: edits_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared

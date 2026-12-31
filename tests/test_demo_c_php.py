@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from test_demo_a_support import NO_HOLDER
+
 from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
 
@@ -89,7 +91,7 @@ CALLER, RUN = F + "App\\caller", M + "App\\Main::run"
 MAKE = M + "App\\Lib\\Util::make"
 
 
-def _plant(root: Path, settings: str = "  - php_basic@0.5.1\n") -> list[str]:
+def _plant(root: Path, settings: str = "  - php_basic@0.5.2\n") -> list[str]:
     (root / ".periplus").mkdir(exist_ok=True)
     (root / ".periplus" / "settings.yml").write_text("periplus_version: 0\npacks:\n" + settings)
     (root / "src" / "App").mkdir(parents=True, exist_ok=True)
@@ -146,6 +148,7 @@ def test_plain_and_static_calls_give_a_calls_edge_by_exact_value(tmp_path: Path)
             "Drupal::service",
         ),
         (CALLER, F + "missing"): (_at(lines, r"    missing\(\);"), "missing"),
+        (CALLER, F + "strlen"): (_at(lines, r"    strlen\('x'\);"), "strlen"),
         (RUN, F + "App\\local"): ([method], None),
         (RUN, M + "App\\Main::other"): (
             _at(lines, r"        \$this->other\(\);")
@@ -182,38 +185,40 @@ def test_plain_and_static_calls_give_a_calls_edge_by_exact_value(tmp_path: Path)
     for (_, end), (_, searched) in expected.items():
         if searched is None:
             assert nodes[end]["state"] == "mapped", nodes[end]
+        elif searched == "strlen":
+            assert nodes[end]["state"] == "boundary", nodes[end]
         else:
             assert nodes[end]["state"] == "unresolved", nodes[end]
-            assert nodes[end]["type"] == end.split("::")[0], nodes[end]
+            # Util is the project's own class, and no class of the project declares absent().
+            own = end == M + "App\\Lib\\Util::absent"
+            kind = "php.undeclared_method" if own else end.split("::")[0]
+            assert nodes[end]["type"] == kind, nodes[end]
             assert nodes[end]["unresolved_detail"]["searched_for"] == searched, nodes[end]
 
 
 def test_language_constructs_and_object_calls_give_no_edge_and_a_call_outside_is_skipped(
     tmp_path: Path,
 ) -> None:
-    """isset, empty and strlen are skip_names; a call on an object other than $this gives nothing;
+    """isset and empty are skip_names; strlen, a builtin, is a boundary node; a call on an object
+    other than $this gives nothing;
     a call outside any function is listed as skipped with its reason, and self:: and static:: are
     not."""
     lines = _plant(tmp_path)
     document, report = _map(tmp_path)
     calls = [e for e in document["edges"] if e["kind"] == "calls"]
-    constructs = (
-        _at(lines, r"    isset\(\$x\);")
-        + _at(lines, r"    empty\(\$y\);")
-        + _at(lines, r"    strlen\('x'\);")
-    )
+    constructs = _at(lines, r"    isset\(\$x\);") + _at(lines, r"    empty\(\$y\);")
     objects = _at(lines, r"    \$obj->m\(\);")
     for edge in calls:
         assert not {loc["line"] for loc in edge["locations"]} & set(constructs + objects), edge
     names = {n["id"].rsplit("\\", 1)[-1] for n in document["nodes"]}
-    assert not names & {"isset", "empty", "strlen"}, names
+    assert not names & {"isset", "empty"}, names
     assert sorted(report.skipped) == sorted(
         [
             (
                 "src/App/Main.php",
                 _at(lines, r"local\(\);")[0],
                 "calls_function",
-                "no enclosing declaration is mapped",
+                NO_HOLDER,
             ),
         ]
     )
@@ -240,7 +245,7 @@ def test_a_rutter_can_narrow_php_basics_source_and_read_an_extra_folder_by_its_o
         "edge_kinds:\n- kind: calls_planted\n  from: [php.function, php.method]\n"
         "  to: [php.function, php.method]\nrules:\n- rule: call_function\n  reads: file\n"
         "  in: [code, extra]\n  match: {reference: function_call_expression, name_child: function,"
-        " filetype: php, skip_names: [isset, empty, strlen],"
+        " filetype: php, skip_names: [isset, empty],"
         " where: [{name_matches: {child: function, pattern: '[^\\W\\d]\\w*'}}]}\n"
         "  emits:\n  - edge:\n      kind: calls_planted\n      from: enclosing_declaration\n"
         "      to: {type: php.function, fallback: [as_written], on_miss: unresolved,"
@@ -284,20 +289,22 @@ function caller($text, $list)
 """
 
 
-def test_functions_php_reports_as_internal_make_no_node_and_a_declared_function_keeps_its_edge(
+def test_functions_php_reports_as_internal_are_boundary_nodes_beside_a_declared_one(
     tmp_path: Path,
 ) -> None:
     (tmp_path / ".periplus").mkdir()
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - php_basic@0.5.1\n"
+        "periplus_version: 0\npacks:\n  - php_basic@0.5.2\n"
     )
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "Main.php").write_text(BUILTINS)
     document, report = _map(tmp_path)
     own_call = BUILTINS.splitlines().index("    own();") + 1
-    functions = sorted(n["id"] for n in document["nodes"] if n["type"] == "php.function")
-    assert functions == ["php.function::App\\caller", "php.function::App\\own"]
-    assert _calls(document) == {("php.function::App\\caller", "php.function::App\\own"): [own_call]}
+    functions = {n["id"]: n["state"] for n in document["nodes"] if n["type"] == "php.function"}
+    builtins = {F + name: "boundary" for name in ("json_decode", "count", "strlen", "in_array")}
+    own = {F + "App\\caller": "mapped", F + "App\\own": "mapped"}
+    assert functions == own | builtins
+    assert _calls(document)[(F + "App\\caller", F + "App\\own")] == [own_call]
     assert not [row for row in report.skipped if row[2] == "calls_function"], report.skipped
 
 
@@ -331,7 +338,7 @@ def test_a_grouped_use_binds_each_class_member_and_no_function_or_const(tmp_path
     bind no class name, so f::m() stays in the file's namespace."""
     (tmp_path / ".periplus").mkdir()
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - php_basic@0.5.1\n"
+        "periplus_version: 0\npacks:\n  - php_basic@0.5.2\n"
     )
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "User.php").write_text(GROUPED)

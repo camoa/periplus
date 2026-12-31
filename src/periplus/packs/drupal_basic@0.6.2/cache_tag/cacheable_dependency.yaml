@@ -1,0 +1,129 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What addCacheableDependency($x) makes a result depend on: a uses_cacheability_of edge from the
+# method or function, at the call's line, when the code states both the object of the call
+# (cache_tag_metadata.yaml) and what $x is:
+#
+# - a configuration object whose name the code writes, by config_key/config_key_object.yaml:
+#   $this->config('shop.settings'), \Drupal::config('shop.settings'), or a variable or a property
+#   whose one value it is. The edge ends at that drupal.config_object, unresolved when no config
+#   folder of the map holds it;
+# - an entity whose type the code writes, as field/field_read_on_entity.yaml reads it: a parameter
+#   typed with an entity class or interface a table lists or with an entity class of the map, or a
+#   local variable assigned X::load(), X::create() or an entity from a storage whose type is
+#   written. The edge ends at that drupal.entity_type.
+#
+# Any other $x, as a variable of no stated type, a cacheable metadata object or an access result,
+# gives nothing: the method's own code does not say what it depends on, and what a metadata object
+# holds is mapped where the code adds it. php_basic keeps the call.
+
+edge_kinds:
+- kind: uses_cacheability_of
+  cause: from
+  from: [php.method, php.function]
+  to: [drupal.config_object, drupal.entity_type]
+  description: "the method or function passes that configuration object, or an entity of that type, to addCacheableDependency(), so a change to it rebuilds what the method or function builds"
+
+rules:
+# The argument kept as config_key_site.yaml keeps the object of a call, so key_site_on joins it to
+# the expression that gives it.
+- &dependency_site
+  rule: cacheable_dependency_site
+  reads: file
+  in: [source]
+  match: &dependency_call
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: [{name_matches: {child: name, pattern: addCacheableDependency}}]
+    each: {child: [arguments, argument], of: [variable_name, member_access_expression, member_call_expression, scoped_call_expression], pattern: '(?s)(?<el>.+)'}
+  id:
+    from: [enclosing_type, enclosing_method, object]
+    template: 'php.method::{enclosing_type}::{enclosing_method}|cacheable|{el}|{object}'
+    normalize: &one_line [{replace: '\s*->\s*', with: '->'}, {replace: '\s+', with: ' '}]
+  emits: [{node: {type: drupal.config_key_site}}]
+  confidence: declared
+- <<: *dependency_site
+  rule: cacheable_dependency_site_in_function
+  match: {<<: *dependency_call, holder: function_definition}
+  id:
+    from: [enclosing_type, object]
+    template: 'php.function::{enclosing_type}|cacheable|{el}|{object}'
+    normalize: *one_line
+
+- rule: cacheable_dependency_on_config
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use_typed\|(?<owner>[^|]+)\|(?<recv>[^|]+)\|dependency (?<expression>[^|]+)$'}]
+    follow:
+    - &known {edge: cache_tag_receiver_known}
+    - node: 'drupal.config_key_site::{owner}|cacheable|{expression}|{recv}'
+    - edge: key_site_on
+    - edge: config_proved
+    - edge: names_config
+    - id_matches: '^drupal\.(?:config_expression::[^|]+\|.*\(\s*[''"]|(?:constant|local)_text::)(?<object>[\w.-]+)(?:[''"]\s*\))?$'
+    - &owner {node: '{owner}'}
+  emits: [{edge: {kind: uses_cacheability_of, from: matched_node, to: {template: '{object}', types: [drupal.config_object], on_miss: unresolved}}}]
+  confidence: declared
+
+- &on_entity
+  rule: cacheable_dependency_on_typed_parameter
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [&variable_site {id_matches: '^drupal\.cache_tag_site::use_typed\|(?<owner>php\.\w+::(?<holder>[^|]+))\|[^|]+\|dependency \$(?<var>(?!this\b)\w+)$'}]
+    follow:
+    - *known
+    - &parameter {node: 'php.parameter::{holder}::${var}'}
+    - &typed {edge: parameter_typed_as}
+    - &type_class {id_matches: '^php\.parameter_type::[^$]+\$\w+::\\?(?<class>.+)$'}
+    - &listed_class {in_table: {table: entity_classes, capture: class, value: type}}
+    - *owner
+    unless: &reassigned
+    - [{node: 'php.local_variable::{holder}::${var}'}]
+    - &closure_parameter [{node: 'drupal.closure_parameter::{holder}::${var}'}]
+  emits: [{edge: {kind: uses_cacheability_of, from: matched_node, to: {template: '{type}', types: [drupal.entity_type]}}}]
+  confidence: declared
+- <<: *on_entity
+  rule: cacheable_dependency_on_interface_parameter
+  match:
+    node_type: drupal.cache_tag_site
+    where: [*variable_site]
+    follow: [*known, *parameter, *typed, *type_class, {in_table: {table: entity_interfaces, capture: class, value: type}}, *owner]
+    unless: *reassigned
+- <<: *on_entity
+  rule: cacheable_dependency_on_mapped_class_parameter
+  match:
+    node_type: drupal.cache_tag_site
+    where: [*variable_site]
+    follow: [*known, *parameter, *typed, *type_class, &class {node: 'php.type::{class}'}, &entity_type {edge: entity_type_of_class}, &type_id {id_matches: '^drupal\.entity_type::(?<type>.+)$'}, *owner]
+    unless: *reassigned
+- <<: *on_entity
+  rule: cacheable_dependency_on_loaded_entity
+  match: &loaded
+    node_type: drupal.cache_tag_site
+    where: [*variable_site]
+    follow:
+    - *known
+    - &variable {node: 'php.local_variable::{holder}::${var}'}
+    - &assigned {edge: local_assigned}
+    - &value {id_matches: '(?s)^php\.local_value::(?<value>[^=]+=[^(]*::\s*(?:load|loadUnchanged|create)\s*\(.*)$'}
+    - &static_call {edge: local_value_static_call}
+    - &static_class {id_matches: '^php\.local_static_class::[^$]+\$\w+::\\?(?<class>.+)$'}
+    - *listed_class
+    - *owner
+    unless: [[*parameter], *closure_parameter]
+    unless_matched: [[*variable, *assigned, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+- <<: *on_entity
+  rule: cacheable_dependency_on_loaded_mapped_entity
+  match:
+    <<: *loaded
+    follow: [*known, *variable, *assigned, *value, *static_call, *static_class, *class, *entity_type, *type_id, *owner]
+- <<: *on_entity
+  rule: cacheable_dependency_on_storage_entity
+  match:
+    node_type: drupal.cache_tag_site
+    where: [*variable_site]
+    follow: [*known, *variable, {edge: local_entity}, {id_matches: '(?s)getStorage\(\s*[''"](?<type>\w+)[''"]\s*\)'}, *owner]
+    unless: [*closure_parameter]

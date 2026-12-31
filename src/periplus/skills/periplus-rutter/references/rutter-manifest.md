@@ -7,6 +7,10 @@ and `rules`. A project keeps its own rutters in `.periplus/packs` and pins them 
 which folder; `periplus spec <pack>` prints each name a rule may use, with the rutter that
 declares it.
 
+Open `pack.yaml` with a comment that says what the rutter maps. In it, start a line `# Not mapped
+yet:` or `# Missing results:` and list what no rule reads, up to an empty `#` line:
+`periplus legend --missing` prints that part.
+
 ## Keys of `pack.yaml`
 
 | Key | Holds |
@@ -21,7 +25,7 @@ declares it.
 | `values` | each settings value the rules name, with one sentence on what it holds |
 | `tables` | name tables rules look names up in |
 | `add_table_rows` | rows added to a table a rutter this one depends on owns |
-| `boundary` | groups of names where the framework begins, each with a `type`, `ancestry` and `names` |
+| `boundary` | groups of names where the framework begins, each with a `type`, `ancestry` and `names`; `members` gives the types whose names stand inside a listed name, and `names_from` the node types whose found names are listed too |
 | `detect` | the signals that make `periplus init` pin this rutter |
 | `folder_candidates` | other places a project keeps a folder, for `init` |
 | `optional_folders` | folders a project may lack |
@@ -97,7 +101,7 @@ In a project with no settings, `periplus init` prints, among its lines:
   folder    pages = source, written to the settings; the default ./docs/** does not exist
 ```
 
-It pins `rst_pages@0.1.0`, beside `python_basic@0.1.2`, which `conf.py` also matches, and writes
+It pins `rst_pages@0.1.0`, beside `python_basic@0.1.3`, which `conf.py` also matches, and writes
 `pages: source` under `folders`. Then `periplus validate
 rst_pages` reports no problem, and `periplus map` writes the node `rst.page::source/index`. In a
 project that already has settings, add the pin to `packs` by hand.
@@ -245,6 +249,11 @@ the project's code uses of them, such as services, hooks and events, is written 
 Read it once from the framework's source. A `boundary` group lists each name, a table holds each
 fact a join needs, and each edge to such a name carries `on_miss: unresolved`. A listed name is a
 boundary node; any other name no file declares is unresolved, so a missing entry shows.
+
+To list a library whole, list its name and give the group `members: [{type: <type>, separator:
+<text>}]`: `lib:name` is then a boundary node wherever `lib` is listed. To list the libraries the
+project's own dependency file names, read that file with a rule into an internal type and name the
+type under `names_from`. A library that nothing names stays unresolved.
 
 <!-- example framework-list: .periplus/packs/shopkit@0.1.0/pack.yaml -->
 ```yaml

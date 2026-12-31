@@ -39,7 +39,9 @@ Node types, most nodes first:
 
 ## Find options
 
-`periplus find WORDS` counts the matches, then lists the main things, then the edges.
+`periplus find WORDS` counts the matches, then lists the main things, then the edges. A name of
+several words is found in each spelling: `order_mailer`, `order-mailer` and `OrderMailer` find
+the same things. A word is never matched by likeness, so try other words yourself.
 
 - `--parts`: when the thing you want is a part, such as a parameter or a call site, or is in
   supporting code, or not mapped. The default list leaves those out and counts them in a
@@ -56,9 +58,10 @@ Node types, most nodes first:
 ```
 $ periplus find order --no-source --limit 1
 periplus find: 36 things (18 main, 13 parts, 3 in supporting code, 2 not mapped or with no location), 0 matching edges
+what the counts say: main is a thing to read by itself; a part is a small thing inside another, as a parameter; not mapped is a name the code uses that no rule found declared here, or a place whose name is made at run time; supporting code is under the paths the rutters list as such, as tests
 main by type: php.method 5, drupal.route 2, drupal_next.endpoint 2, drupal_next.endpoint_method 2, php.class 2, drupal.permission 1, drupal.service 1, php.property 1, and 2 more types
 not main by type: php.call_site 5, php.parameter 5, drupal.url_path 2, php.class 1, php.member_assignment 1, php.member_assignment_value 1, php.method 1, php.parameter_type 1, and 1 more type
-showing 1 of 18 main things; all: periplus find order --no-source --limit 0
+showing 1 of 36 things (1 of 18 main and none of the other 18); all: periplus find order --no-source --limit 0
 ```
 
 Rows cut. The same words without `--no-source` match 48 edges, most by their source line.
@@ -78,7 +81,7 @@ Its reply ends:
 
 ```
 Realized by (1):
-  php.type::Drupal\\shop\\Service\\OrderRepository  php.class  by service_class
+  php.type::Drupal\shop\Service\OrderRepository  php.class  by service_class
 ```
 
 A PHP class, interface or trait has the id `php.type::NAME`, whatever its type column says. Copy

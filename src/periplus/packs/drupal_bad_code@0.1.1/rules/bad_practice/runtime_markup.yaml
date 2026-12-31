@@ -1,0 +1,205 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A value known only at run time where Drupal takes HTML: '#markup' => ..., $x['#markup'] = ... or
+# .= ..., and the argument of Markup::create(). Core filters a #markup string with the admin tag
+# list, unless it is a MarkupInterface object (Renderer::ensureMarkupIsSafe()), and prints what
+# Markup::create() takes as it is: Markup "should only be constructed with a known safe string"
+# (core/lib/Drupal/Core/Render/Markup.php). Each has a pattern of its own.
+#
+# Each part of the value is read on its own: the whole value, the parts of a text joined with a dot
+# or ??, the two results of a ?: that is the whole value, and each variable in a double-quoted text.
+# A part is marked when it is a variable, a property, an array value or a call, and is none of:
+# - $this->t(), t(), new TranslatableMarkup(), formatPlural(), or another producer of safe text the
+#   tables safe_markup_* (pack.yaml) list, each with core's or PHP's reason. A class counts by the
+#   name the file's imports give it, a method or a function by its name alone;
+# - a cast to a number or a boolean, date() with a written format, and toLink()->toString();
+# - a parameter typed int, float, bool or a class the table safe_markup_types lists;
+# - a property of $this that its class types so;
+# - a local variable whose every value in the function is a literal text or one of these.
+# The mark does not check where the value comes from, nor whether other code cleaned it before.
+# Not read: a part in a ?: inside a joined text, a value with a sum or a comparison in it, a
+# constant, a value outside any function, "#markup" => "a $x" with both in double quotes, and
+# #prefix, #suffix and #children.
+# Inferred: the rule sees the shape of the value, not what it holds.
+
+node_types:
+- name: drupal_bad_code.markup_value
+  description: "internal: a part of a #markup value or of Markup::create()'s argument, #markup=<as written>"
+  id_namespace: drupal_bad_code.markup_value
+  internal: true
+- name: drupal_bad_code.safe_call
+  description: "internal: a call to a listed producer of safe markup, <class as written>::<method>, or new <class as written>"
+  id_namespace: drupal_bad_code.safe_call
+  internal: true
+- name: drupal_bad_code.appended_variable
+  description: "internal: a local variable that .= gives a text that is not a literal or a translated one, <method or function>::$<name>"
+  id_namespace: drupal_bad_code.appended_variable
+  internal: true
+- name: drupal_bad_code.number_parameter
+  description: "internal: a parameter typed int, float or bool, <method or function>::$<name>"
+  id_namespace: drupal_bad_code.number_parameter
+  internal: true
+
+edge_kinds:
+- kind: drupal_bad_code_gives_markup
+  cause: none
+  description: "internal step: the code gives that value to #markup or Markup::create()"
+  from: [php.callable, php.class_like]
+  to: drupal_bad_code.markup_value
+- kind: drupal_bad_code_calls_safe
+  cause: none
+  description: "internal step: the code writes that call to a listed producer of safe markup"
+  from: [php.callable, php.class_like]
+  to: drupal_bad_code.safe_call
+
+rules:
+# --- The parts of a value -------------------------------------------------------------------------
+# One rule per kind of value, as an array entry's value has no field on the tree. A value with a sum
+# or a comparison outside a text, a call's arguments and an array key is left out by its text.
+- &entry
+  rule: markup_in_array_joined
+  reads: file
+  in: [source]
+  match: &array_entry
+    reference: array_element_initializer
+    name_child: itself
+    filetype: php
+    where: [{name_matches: '(?s)[''\"]#markup[''\"]\s*=>\s*(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|(?<=\w)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)|(?<=\w)\[[^\[\]]*\]|->|//[^\n]*\n|[^-+*/%<>=!&|''\"])*'}]
+    each: &parts
+      child: [binary_expression]
+      through: [binary_expression, parenthesized_expression, encapsed_string]
+      of: [variable_name, member_access_expression, nullsafe_member_access_expression, scoped_property_access_expression, subscript_expression, function_call_expression, member_call_expression, nullsafe_member_call_expression, scoped_call_expression, object_creation_expression, cast_expression]
+      pattern: '(?s)(?:\(\s*(?i:string)\s*\)\s*)?(?<value>.+)'
+  emits: &gives [{edge: {kind: drupal_bad_code_gives_markup, from: enclosing_declaration, to: {template: '#markup={value}', types: [drupal_bad_code.markup_value]}}}]
+  confidence: declared
+- {<<: *entry, rule: markup_in_array_parenthesized, match: {<<: *array_entry, each: {<<: *parts, child: [parenthesized_expression]}}}
+- {<<: *entry, rule: markup_in_array_variable, match: {<<: *array_entry, each: {<<: *parts, child: [variable_name]}}}
+- {<<: *entry, rule: markup_in_array_member_access, match: {<<: *array_entry, each: {<<: *parts, child: [member_access_expression]}}}
+- {<<: *entry, rule: markup_in_array_nullsafe_member_access, match: {<<: *array_entry, each: {<<: *parts, child: [nullsafe_member_access_expression]}}}
+- {<<: *entry, rule: markup_in_array_scoped_property_access, match: {<<: *array_entry, each: {<<: *parts, child: [scoped_property_access_expression]}}}
+- {<<: *entry, rule: markup_in_array_subscript, match: {<<: *array_entry, each: {<<: *parts, child: [subscript_expression]}}}
+- {<<: *entry, rule: markup_in_array_function_call, match: {<<: *array_entry, each: {<<: *parts, child: [function_call_expression]}}}
+- {<<: *entry, rule: markup_in_array_member_call, match: {<<: *array_entry, each: {<<: *parts, child: [member_call_expression]}}}
+- {<<: *entry, rule: markup_in_array_nullsafe_member_call, match: {<<: *array_entry, each: {<<: *parts, child: [nullsafe_member_call_expression]}}}
+- {<<: *entry, rule: markup_in_array_scoped_call, match: {<<: *array_entry, each: {<<: *parts, child: [scoped_call_expression]}}}
+- {<<: *entry, rule: markup_in_array_object_creation, match: {<<: *array_entry, each: {<<: *parts, child: [object_creation_expression]}}}
+- {<<: *entry, rule: markup_in_array_cast, match: {<<: *array_entry, each: {<<: *parts, child: [cast_expression]}}}
+- {<<: *entry, rule: markup_in_array_text, match: {<<: *array_entry, each: {<<: *parts, child: [encapsed_string]}}}
+# The two results of a ?:, whose condition is not printed.
+- &either
+  <<: *entry
+  rule: markup_in_array_either
+  match: &either_entry {<<: *array_entry, where: [{name_matches: '(?s)[''"]#markup[''"].*'}], each: {<<: *parts, child: [conditional_expression, body]}}
+- {<<: *either, rule: markup_in_array_or, match: {<<: *either_entry, each: {<<: *parts, child: [conditional_expression, alternative]}}}
+# $x['#markup'] = ... and $x['#markup'] .= ...
+- &assigned
+  <<: *entry
+  rule: markup_assigned
+  match: &assignment
+    reference: assignment_expression
+    name_child: left
+    filetype: php
+    where: [&key {name_matches: '(?s).*\[\s*[''"]#markup[''"]\s*\]'}, {name_matches: {child: right, pattern: '(?s)(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|(?<=\w)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)|(?<=\w)\[[^\[\]]*\]|->|//[^\n]*\n|[^-+*/%<>=!&|''\"])*'}}]
+    each: {<<: *parts, child: right}
+- {<<: *assigned, rule: markup_assigned_either, match: {<<: *assignment, where: [*key], each: {<<: *parts, child: [right, body]}}}
+- {<<: *assigned, rule: markup_assigned_or, match: {<<: *assignment, where: [*key], each: {<<: *parts, child: [right, alternative]}}}
+- {<<: *assigned, rule: markup_appended, match: {<<: *assignment, reference: augmented_assignment_expression}}
+# Markup::create(...)
+- &created
+  <<: *entry
+  rule: markup_created
+  match: &create
+    reference: scoped_call_expression
+    name_child: scope
+    filetype: php
+    where: [{in_table: {table: core_markup_class, fill: qualified_name}}, {name_matches: {child: name, pattern: create}}]
+    each: {<<: *parts, child: arguments, through: [arguments, argument, binary_expression, parenthesized_expression, encapsed_string]}
+  emits: [{edge: {kind: drupal_bad_code_gives_markup, from: enclosing_declaration, to: {template: 'Markup::create()={value}', types: [drupal_bad_code.markup_value]}}}]
+
+# --- What makes a part safe -----------------------------------------------------------------------
+- rule: safe_static_call
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: scope
+    filetype: php
+    where:
+    - {in_table: {table: safe_markup_classes, fill: qualified_name}}
+    - {name_matches: '(?<cls>.+)'}
+    - {name_matches: {child: name, pattern: '(?<method>escape|getClass|getId|getUniqueId|cleanCssIdentifier|filter|filterAdmin|filterBadProtocol|create|fromTextAndUrl|createFromRoute)'}}
+  emits: [{edge: {kind: drupal_bad_code_calls_safe, from: enclosing_declaration, to: {template: '{cls}::{method}', types: [drupal_bad_code.safe_call]}}}]
+  confidence: declared
+- &safe_object
+  rule: safe_object
+  reads: file
+  in: [source]
+  match: &new {reference: object_creation_expression, name_child: [name], filetype: php, where: [{in_table: {table: safe_markup_types, fill: qualified_name}}, {name_matches: '(?<cls>.+)'}]}
+  emits: [{edge: {kind: drupal_bad_code_calls_safe, from: enclosing_declaration, to: {template: 'new {cls}', types: [drupal_bad_code.safe_call]}}}]
+  confidence: declared
+- {<<: *safe_object, rule: safe_object_qualified, match: {<<: *new, name_child: [qualified_name]}}
+- &number
+  rule: number_parameter
+  reads: file
+  in: [source]
+  match: &number_match {declaration: simple_parameter, name_child: name, filetype: php, where: [{name_matches: {child: type, pattern: '\??(?i:int|float|bool)'}}, {not_within: [anonymous_function, arrow_function]}]}
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: '{enclosing_type}::{enclosing_method}::{declared_name}'}
+  emits: [{node: {type: drupal_bad_code.number_parameter}}]
+  confidence: declared
+- {<<: *number, rule: number_parameter_in_function, match: {<<: *number_match, holder: function_definition}, id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}}
+# $x .= ..., where the text is not a literal, a translated or an escaped one.
+- &appended
+  rule: appended_variable
+  reads: file
+  in: [source]
+  match: &append {declaration: augmented_assignment_expression, name_child: left, filetype: php, where: [{name_matches: '\$(?!this$)\w+'}, {name_matches: {child: right, pattern: '(?s)(?!\(?\s*(?:(?:[^?.''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*\?)?\s*(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\$]|\\.|\$(?![A-Za-z_{]))*"|-?\d[\d.]*|(?i:null|true|false)|(?:\$this->(?:t|formatPlural)|\\?t)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)|\(\s*(?i:int|integer|float|double|bool|boolean)\s*\)\s*(?:[^.?:()''\"]|::|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*(?:\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\))?|(?:new\s+)?\\?(?:\w+\\)*(?:Html::(?:escape|getClass|getId|getUniqueId|cleanCssIdentifier)|Xss::filter(?:Admin)?|UrlHelper::filterBadProtocol|FieldFilteredMarkup::create|(?:Plural)?TranslatableMarkup|FormattableMarkup|htmlspecialchars|htmlentities|count|number_format|intval|floatval|round|time)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\))(?:\s*[.:]\s*(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\$]|\\.|\$(?![A-Za-z_{]))*"|-?\d[\d.]*|(?i:null|true|false)|(?:\$this->(?:t|formatPlural)|\\?t)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)|\(\s*(?i:int|integer|float|double|bool|boolean)\s*\)\s*(?:[^.?:()''\"]|::|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*(?:\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\))?|(?:new\s+)?\\?(?:\w+\\)*(?:Html::(?:escape|getClass|getId|getUniqueId|cleanCssIdentifier)|Xss::filter(?:Admin)?|UrlHelper::filterBadProtocol|FieldFilteredMarkup::create|(?:Plural)?TranslatableMarkup|FormattableMarkup|htmlspecialchars|htmlentities|count|number_format|intval|floatval|round|time)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)))*\s*\)?$).+'}}]}
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: '{enclosing_type}::{enclosing_method}::{declared_name}'}
+  emits: [{node: {type: drupal_bad_code.appended_variable}}]
+  confidence: declared
+- {<<: *appended, rule: appended_variable_in_function, match: {<<: *append, holder: function_definition}, id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}}
+
+# --- The mark -------------------------------------------------------------------------------------
+- rule: runtime_markup
+  reads: map
+  match:
+    node_type: php.callable
+    where: [{id_matches: '^(?<code>php\.(?:method|function)::(?<holder>.+))$'}]
+    follow:
+    - edge: drupal_bad_code_gives_markup
+    - place: edge
+    - id_matches: '^drupal_bad_code\.markup_value::(?<where>#markup|Markup::create\(\))='
+    - in_table: {table: markup_patterns, capture: where, value: pattern}
+    - in_table: {table: pattern_instead, capture: pattern, value: instead}
+    - in_table: {table: pattern_source, capture: pattern, value: source}
+    unless_matched:
+    # A literal, a translated text or a number.
+    - [&text {id_matches: '(?s)^(?:drupal_bad_code\.markup_value|php\.local_value)::[^=]+=\(?\s*(?:(?:[^?.''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*\?)?\s*(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\$]|\\.|\$(?![A-Za-z_{]))*"|-?\d[\d.]*|(?i:null|true|false)|(?:\$this->(?:t|formatPlural)|\\?t)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)|\(\s*(?i:int|integer|float|double|bool|boolean)\s*\)\s*(?:[^.?:()''\"]|::|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*(?:\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\))?)(?:\s*[.:]\s*(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\$]|\\.|\$(?![A-Za-z_{]))*"|-?\d[\d.]*|(?i:null|true|false)|(?:\$this->(?:t|formatPlural)|\\?t)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)|\(\s*(?i:int|integer|float|double|bool|boolean)\s*\)\s*(?:[^.?:()''\"]|::|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*(?:\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\))?))*\s*\)?$'}]
+    # Html::escape(...), Link::fromTextAndUrl(...)->toString() or new TranslatableMarkup(...).
+    - &static [&static_call {id_matches: '(?s)^(?:drupal_bad_code\.markup_value|php\.local_value)::[^=]+=(?<made>\\?[A-Za-z_][\w\\]*::\w+)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)(?:(?:\s*->\w+\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\))*\s*->toString\(\))?$'}, {node: '{code}'}, {edge: drupal_bad_code_calls_safe}, {id_matches: '^drupal_bad_code\.safe_call::{made}$'}]
+    - &object [&new_object {id_matches: '(?s)^(?:drupal_bad_code\.markup_value|php\.local_value)::[^=]+=new\s+(?<made>\\?[A-Za-z_][\w\\]*)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)$'}, {node: '{code}'}, {edge: drupal_bad_code_calls_safe}, {id_matches: '^drupal_bad_code\.safe_call::new {made}$'}]
+    - &function [{id_matches: '(?s)^(?:drupal_bad_code\.markup_value|php\.local_value)::[^=]+=\\?(?<fn>\w+)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)$'}, {in_table: {table: safe_markup_functions, capture: fn}}]
+    - &date [{id_matches: '(?s)^(?:drupal_bad_code\.markup_value|php\.local_value)::[^=]+=\\?(?:gm)?date\(\s*(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\$]|\\.|\$(?![A-Za-z_{]))*")\s*(?:,.*)?\)$'}]
+    - &method [{id_matches: '(?s)^(?:drupal_bad_code\.markup_value|php\.local_value)::[^=]+=(?:[$\\\w\s]|\??->|::|\[[^\[\]]*\]|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\))*->\s*(?<method>\w+)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)$'}, {in_table: {table: safe_markup_methods, capture: method}}]
+    - &link [{id_matches: '(?s)^(?:drupal_bad_code\.markup_value|php\.local_value)::[^=]+=(?:[$\\\w\s]|\??->|::|\[[^\[\]]*\]|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\))*->\s*toLink\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)\s*->\s*toString\(\)$'}]
+    # $x->toString(), where $x is given a Link.
+    - [{id_matches: '=\$(?<var>\w+)->toString\(\)$'}, {node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, *static_call, {node: '{code}'}, {edge: drupal_bad_code_calls_safe}, {id_matches: '^drupal_bad_code\.safe_call::{made}$'}]
+    # A parameter, or a property of $this, by its type.
+    - [{id_matches: '=\$(?<var>\w+)$'}, {node: 'php.parameter::{holder}::${var}'}, {edge: parameter_typed_as}, &type {id_matches: '^php\.(?:parameter|property)_type::[^$]+\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'}, &safe_type {in_table: {table: safe_markup_types, capture: type}}, {not: [{node: 'php.local_variable::{holder}::${var}'}]}]
+    - [{id_matches: '=\$(?<var>\w+)$'}, {node: 'drupal_bad_code.number_parameter::{holder}::${var}'}, {not: [{node: 'php.local_variable::{holder}::${var}'}]}]
+    - [{id_matches: '=\$this->(?<var>\w+)$'}, {node: '{code}'}, {id_matches: '^php\.method::(?<class>[^:]+)::'}, {node: 'php.property::{class}::${var}'}, {edge: property_typed_as}, *type, *safe_type]
+    # A local variable whose values are all safe.
+    - - {id_matches: '=\$(?<var>\w+)$'}
+      - not: [{node: 'php.parameter::{holder}::${var}'}]
+      - not: [{node: 'drupal_bad_code.appended_variable::{holder}::${var}'}]
+      - node: 'php.local_variable::{holder}::${var}'
+      - not:
+        - edge: local_assigned
+        - not: [{id_matches: '(?s)^(?:drupal_bad_code\.markup_value|php\.local_value)::[^=]+=\(?\s*(?:(?:[^?.''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*\?)?\s*(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\$]|\\.|\$(?![A-Za-z_{]))*"|-?\d[\d.]*|(?i:null|true|false)|(?:\$this->(?:t|formatPlural)|\\?t)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)|\(\s*(?i:int|integer|float|double|bool|boolean)\s*\)\s*(?:[^.?:()''\"]|::|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*(?:\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\))?|(?:new\s+)?\\?(?:\w+\\)*(?:Html::(?:escape|getClass|getId|getUniqueId|cleanCssIdentifier)|Xss::filter(?:Admin)?|UrlHelper::filterBadProtocol|FieldFilteredMarkup::create|(?:Plural)?TranslatableMarkup|FormattableMarkup|htmlspecialchars|htmlentities|count|number_format|intval|floatval|round|time)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\))(?:\s*[.:]\s*(?:''(?:[^''\\]|\\.)*''|"(?:[^"\\$]|\\.|\$(?![A-Za-z_{]))*"|-?\d[\d.]*|(?i:null|true|false)|(?:\$this->(?:t|formatPlural)|\\?t)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)|\(\s*(?i:int|integer|float|double|bool|boolean)\s*\)\s*(?:[^.?:()''\"]|::|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*(?:\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\))?|(?:new\s+)?\\?(?:\w+\\)*(?:Html::(?:escape|getClass|getId|getUniqueId|cleanCssIdentifier)|Xss::filter(?:Admin)?|UrlHelper::filterBadProtocol|FieldFilteredMarkup::create|(?:Plural)?TranslatableMarkup|FormattableMarkup|htmlspecialchars|htmlentities|count|number_format|intval|floatval|round|time)\s*\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))*\)))*\s*\)?$'}]
+        - not: *static
+        - not: *object
+        - not: *function
+        - not: *date
+        - not: *method
+        - not: *link
+  emits: [{edge: {kind: uses_bad_practice, from: this_node, to: {template: '{pattern}', types: [drupal_bad_code.pattern]}, attributes: {instead: {template: '{instead}'}, source: {template: '{source}'}}}}]
+  confidence: inferred

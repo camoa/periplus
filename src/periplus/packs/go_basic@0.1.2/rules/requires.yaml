@@ -1,0 +1,27 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The modules a go.mod requires, on a require line or in a require block, indirect ones included. A
+# replace line is not read. In a project of several modules, one go.mod may require another module of
+# the project; a package of it that is not mapped then reads as outside.
+node_types:
+- name: go.required_module
+  description: "internal: a module a go.mod of the project requires, by its path"
+  id_namespace: go.required_module
+  internal: true
+rules:
+- rule: required_module
+  reads: file
+  in: [go_source]
+  match: {file: '**', filetype: go_mod, text: '(?m)^require[ \t]+(?<module>[^\s()]+)[ \t]+v[^\n]*$'}
+  id: {template: '{module}'}
+  line: {capture: module}
+  emits: [{node: {type: go.required_module}}]
+  confidence: declared
+- rule: required_module_in_block
+  reads: file
+  in: [go_source]
+  match: {file: '**', filetype: go_mod, text: '(?ms)^require[ \t]*\([ \t]*\n(?<entries>.*?)^\)', split: {group: entries, on: '\n', item: '(?:[ \t]*(?<module>[^\s()/][^\s()]*)[ \t]+v[^\n]*|[^\n]+)'}}
+  id: {template: '{module}'}
+  line: {capture: module}
+  emits: [{node: {type: go.required_module}}]
+  confidence: declared

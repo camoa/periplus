@@ -8,9 +8,11 @@ that are easy to mix up.
 
 ### cause
 
-What each edge kind says about which end sets off the other. `from`: the from end sets off the
-to end, as a function calls another. `to`: the to end sets off the from end, as a hook runs the
-function that implements it. `none`: structure, as a module contains a function. `touch`: the
+What each edge kind says about which end sets off the other. `from`: the from end sets off or
+uses the to end, as a function calls another. `to`: the to end sets off the from end, as a hook
+runs the function that implements it, or takes what it holds from it, as a setting a function
+writes. `both`: as `to`, and a change to the to end also reaches the from end, as an interface and
+the class that implements it. `none`: structure, as a module contains a function. `touch`: the
 from end only points at the to end, as a link names a route. `periplus legend` prints the cause
 of each kind.
 
@@ -152,11 +154,16 @@ you know which entries to write again.
 
 ### state
 
-How the map knows a node, one of five. `mapped`: a rule found the thing in the project's files.
-`boundary`: it is outside the mapped code, and a rule says what it is. `unknown_boundary`: it
-leaves the mapped code and no rule says what it is, or it is a call whose target is built at
-run time. `unresolved`: a rule searched the mapped code for the name and found nothing.
-`referenced`: a file names the thing, but no rule read where it is defined.
+How the map knows a node, one of five:
+
+- `mapped`: a rule found the thing in a file of the project.
+- `boundary`: the thing is outside the project's code, and something says what it is: a rutter
+  lists it or the module it is in, or a dependency file of the project names its package.
+- `unresolved`: the code writes the name and a rule looked for it. Nothing in the project declares
+  it, and no rutter or dependency file lists it.
+- `unknown_boundary`: the code does not say which thing it is. It is chosen when the code runs, or a
+  rule reached an end it cannot name.
+- `referenced`: a file names the thing, and no rule looked for where it is declared.
 
 ### term
 
@@ -181,10 +188,10 @@ each with a place. It does not hold what happens between the links: the conditio
 the order of two steps, or a step that is missing. The map says where to read. The code is what
 you judge.
 
-**A reference and a definition.** A `referenced` node is a name that a file uses, while no rule
-read the place that defines it. A `mapped` node is one whose definition a rule found. A
-reference to code outside the mapped folders, such as a framework's own code, is `boundary`
-when a rutter lists the name, and `referenced` when none does.
+**A reference and a definition.** A `mapped` node is one whose declaration a rule found. A
+`referenced` node is a name that a file uses, and no rule looked for its declaration. Where a rule
+did look, a name from outside the project, such as a framework's, is `boundary` when a rutter or a
+dependency file lists it, and `unresolved` when none does.
 
 **A description and a fact in the map.** A rule makes each fact in the map, and it gives the
 same fact on every run. A person or an agent writes a description, in its own file,
@@ -199,7 +206,6 @@ written yet, and you close it in a rutter. A gap is the engine's only when no ru
 shape: two ways of writing the rule, each refused with an engine message.
 [How Periplus behaves](../README.md#how-periplus-behaves) lists the known limits of the engine.
 
-**Unresolved and unknown boundary.** `unresolved` means a rule searched the mapped code for a
-name and found nothing. The link and its line are real, and the target is missing.
-`unknown_boundary` means the link leaves the mapped code and no rule says where, or the target is
-built at run time. For both, read the code at the line.
+**Unresolved and unknown boundary.** In both, the link and its line are real and the target is not
+known. `unresolved`: the code writes the name, and nothing the map reads declares or lists it.
+`unknown_boundary`: the code does not write which thing it is. For both, read the code at the line.

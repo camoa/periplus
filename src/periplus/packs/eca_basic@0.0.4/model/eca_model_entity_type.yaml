@@ -1,0 +1,122 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The entity type and bundle a model's events and actions name. ECA's content entity events,
+# content_entity:<name>, and its action eca_new_entity write an entity type and a bundle as one
+# type value, '<entity type> <bundle>', with the bundle _all for every bundle: an
+# eca_acts_on_bundle edge to the bundle <entity type>.<bundle>, or for _all an
+# eca_acts_on_entity_type edge to the entity type. File rules keep each entry with the plugin and
+# the type value it writes, and the map rules read only those two plugins'. An action's entity_type
+# value names an entity type; _none names none. A type value under any other plugin, or of one
+# word, such as a comparison's value, gives nothing.
+
+node_types:
+- name: eca.typed_entry
+  description: "internal: an event or action of a model, <model>|<its key>"
+  id_namespace: eca.typed_entry
+  internal: true
+- name: eca.entry_plugin
+  description: "internal: a plugin id an event or action names"
+  id_namespace: eca.entry_plugin
+  internal: true
+- name: eca.written_type
+  description: "internal: a type value an event or action writes"
+  id_namespace: eca.written_type
+  internal: true
+
+edge_kinds:
+- kind: eca_entry_names_plugin
+  cause: none
+  description: "internal step: the event or action names that plugin"
+  from: eca.typed_entry
+  to: eca.entry_plugin
+- kind: eca_entry_writes_type
+  cause: none
+  description: "internal step: the event or action writes that type value"
+  from: eca.typed_entry
+  to: eca.written_type
+- kind: eca_acts_on_bundle
+  cause: from
+  description: "an event or action of the ECA model names that bundle, in a type value written <entity type> <bundle>"
+  from: eca.model
+  to: drupal.bundle
+- kind: eca_acts_on_entity_type
+  cause: from
+  description: "an event or action of the ECA model names that entity type, by a type value <entity type> _all or an action's entity_type"
+  from: eca.model
+  to: drupal.entity_type
+rules:
+- rule: eca_model_event
+  reads: file
+  in: [config, module_config]
+  match: {file: 'eca.eca.*', filetype: yaml, each: 'events.*'}
+  id: {template: '{file_stem}|{key}'}
+  emits: [{node: {type: eca.typed_entry}}]
+  confidence: declared
+
+- rule: eca_model_event_type
+  reads: file
+  in: [config, module_config]
+  match: {file: 'eca.eca.*', filetype: yaml, each: 'events.*'}
+  id: {template: '{file_stem}|{key}'}
+  emits:
+  - {edge: {kind: eca_entry_names_plugin, from: this_node, to: {from: {key: plugin}}}}
+  - {edge: {kind: eca_entry_writes_type, from: this_node, to: {from: {key: configuration.type}}}}
+  confidence: declared
+
+- rule: eca_model_action
+  reads: file
+  in: [config, module_config]
+  match: {file: 'eca.eca.*', filetype: yaml, each: 'actions.*'}
+  id: {template: '{file_stem}|{key}'}
+  emits: [{node: {type: eca.typed_entry}}]
+  confidence: declared
+
+- rule: eca_model_action_type
+  reads: file
+  in: [config, module_config]
+  match: {file: 'eca.eca.*', filetype: yaml, each: 'actions.*'}
+  id: {template: '{file_stem}|{key}'}
+  emits:
+  - {edge: {kind: eca_entry_names_plugin, from: this_node, to: {from: {key: plugin}}}}
+  - {edge: {kind: eca_entry_writes_type, from: this_node, to: {from: {key: configuration.type}}}}
+  confidence: declared
+
+- rule: eca_model_acts_on_bundle
+  reads: map
+  match:
+    node_type: eca.typed_entry
+    where: [{id_matches: '^eca\.typed_entry::(?<entry>(?<model>[^|]+)\|.+)$'}]
+    follow:
+    - edge: eca_entry_names_plugin
+    - id_matches: '^eca\.entry_plugin::(?:content_entity:\w+|eca_new_entity)$'
+    - node: 'eca.typed_entry::{entry}'
+    - edge: eca_entry_writes_type
+    - place: edge
+    - id_matches: '^eca\.written_type::(?<entity>[a-z][a-z0-9_]*) (?<bundle>(?!_all$)[a-z0-9_]+)$'
+    - node: 'drupal.config::{model}'
+  emits: [{edge: {kind: eca_acts_on_bundle, from: matched_node, to: {template: '{entity}.{bundle}', types: [drupal.bundle]}}}]
+  confidence: declared
+
+- rule: eca_model_acts_on_entity_type
+  reads: map
+  match:
+    node_type: eca.typed_entry
+    where: [{id_matches: '^eca\.typed_entry::(?<entry>(?<model>[^|]+)\|.+)$'}]
+    follow:
+    - edge: eca_entry_names_plugin
+    - id_matches: '^eca\.entry_plugin::(?:content_entity:\w+|eca_new_entity)$'
+    - node: 'eca.typed_entry::{entry}'
+    - edge: eca_entry_writes_type
+    - place: edge
+    - id_matches: '^eca\.written_type::(?<entity>[a-z][a-z0-9_]*) _all$'
+    - node: 'drupal.config::{model}'
+  emits: [{edge: {kind: eca_acts_on_entity_type, from: matched_node, to: {template: '{entity}', types: [drupal.entity_type]}}}]
+  confidence: declared
+
+- rule: eca_model_entity_type_of_action
+  reads: file
+  in: [config, module_config]
+  match: {file: 'eca.eca.*', filetype: yaml}
+  id: {from: file_stem}
+  emits: [{edge: {kind: eca_acts_on_entity_type, from: this_node, to: {from: {key: 'actions.*.configuration.entity_type'}, pattern: '^(?<entity>[a-z][a-z0-9_]*)$', template: '{entity}'}}}]
+  confidence: declared

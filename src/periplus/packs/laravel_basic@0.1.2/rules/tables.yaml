@@ -1,0 +1,216 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Database tables, read as text. Each table a migration creates, Schema::create('books', ...), and
+# each new name Schema::rename('old', 'books') gives, is a node named as written. Each migration
+# gets an edge to each table it creates, changes, Schema::table('books', ...), renames, from or to
+# its name, or drops, Schema::drop('books') or Schema::dropIfExists('books'); a table no migration
+# creates or renames to is unresolved. A model that names its
+# table, protected $table = 'books', gets an edge from its class to that table. A model that names
+# none uses the table of the nearest class above it that names one; one that inherits none gets an
+# edge to the table its class name gives by Laravel's convention, when a migration
+# makes that table: the name in snake case with an s, ies for a final consonant and y, or es after
+# s, x, z, ch or sh, so Book is books, ActivityLog activity_logs and Category categories. An
+# name whose plural Laravel's inflector gives another way, Person as people, Bookshelf as bookshelves
+# or PageData as page_data, gives no edge. A table named
+# in a variable or a constant gives nothing.
+
+node_types:
+- name: laravel.table
+  description: "A database table a migration creates with Schema::create, or gives a new name with Schema::rename, named as written"
+  id_namespace: laravel.table
+- name: laravel.table_name
+  description: "internal: the table a class's name gives by Laravel's convention, Book as books, joined by the map rule below"
+  id_namespace: laravel.table_name
+  internal: true
+
+edge_kinds:
+- kind: laravel_class_names_table
+  cause: none
+  description: "internal step: the $table property of the class names that table"
+  from: php.class_like
+  to: laravel.argument
+- kind: laravel_creates_table
+  cause: to
+  description: "the migration creates that table, with Schema::create"
+  from: laravel.migration
+  to: laravel.table
+- kind: laravel_alters_table
+  cause: both
+  description: "the migration changes that table with Schema::table, or renames it from or to that name with Schema::rename"
+  from: laravel.migration
+  to: laravel.table
+- kind: laravel_drops_table
+  cause: both
+  description: "the migration drops that table, with Schema::drop or Schema::dropIfExists"
+  from: laravel.migration
+  to: laravel.table
+- kind: laravel_model_table
+  cause: from
+  description: "the model class stores its rows in that table, as its $table property names it, or by Laravel's table name convention"
+  from: php.class_like
+  to: laravel.table
+- kind: laravel_class_table_name
+  cause: none
+  description: "internal: the table name a class's name gives by Laravel's convention"
+  from: php.class_like
+  to: laravel.table_name
+
+rules:
+
+- rule: table_created
+  reads: file
+  in: [migration_files]
+  match: &create {file: '*', filetype: php_text, text: '(?<![\w$>:\\])(?<q>\\(?:Illuminate\\Support\\Facades\\)?)?(?<an>Schema)::(?:connection\([^()]*\)\s*->\s*)?create\(\s*[''"](?<table>[\w.]+)[''"]'}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: &imports {from: {enclosing: file_import, capture: imported}, join: '|'}
+    core: &core {template: '{an}/{q}|{ns}|{imports}', normalize: [{replace: '^(?:(\w+)/(?:\\[^|]*\|[\s\S]*|[^|\\][^|]*\|\|[\s\S]*|\|[^|]*\|(?:[\s\S]*\|)?\\?Illuminate\\Support\\Facades\\(?:\1|\{(?:[^|}]*[\s,])?\1\s*(?:,[^|}]*)?\})\s*(?:\|[\s\S]*)?)|(\w+)/\|\|(?![\s\S]*(?:\\|\sas\s+|[{,]\s*)\2\s*(?:[,}|]|$))[\s\S]*|(\w+)/\|[^|]*\|(?:[\s\S]*\|)?\\?\3\s*(?:\|[\s\S]*)?)$', with: x}, {replace: '^(?!x$)[\s\S]*$', with: ''}]}
+    gated: {template: '{core}|{table}', normalize: [{replace: '^x\|', with: ''}, {replace: '^\|[\s\S]*$', with: ''}]}
+  id: {template: '{gated}'}
+  line: {capture: table}
+  emits: [{node: {type: laravel.table}}]
+  confidence: declared
+
+- rule: migration_creates_table
+  reads: file
+  in: [migration_files]
+  match: *create
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: *imports
+    core: *core
+    migration: {template: '{core}|{config_name}', normalize: [{replace: '^x\|', with: ''}, {replace: '^\|[\s\S]*$', with: ''}]}
+  id: {template: '{migration}'}
+  emits: [{edge: {kind: laravel_creates_table, from: this_node, to: {from: {capture: table}, types: [laravel.table], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: migration_alters_table
+  reads: file
+  in: [migration_files]
+  match: {file: '*', filetype: php_text, text: '(?<![\w$>:\\])(?<q>\\(?:Illuminate\\Support\\Facades\\)?)?(?<an>Schema)::(?:connection\([^()]*\)\s*->\s*)?(?:table|rename)\(\s*[''"](?<table>[\w.]+)[''"]'}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: *imports
+    core: *core
+    migration: {template: '{core}|{config_name}', normalize: [{replace: '^x\|', with: ''}, {replace: '^\|[\s\S]*$', with: ''}]}
+  id: {template: '{migration}'}
+  emits: [{edge: {kind: laravel_alters_table, from: this_node, to: {from: {capture: table}, types: [laravel.table], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: migration_drops_table
+  reads: file
+  in: [migration_files]
+  match: {file: '*', filetype: php_text, text: '(?<![\w$>:\\])(?<q>\\(?:Illuminate\\Support\\Facades\\)?)?(?<an>Schema)::(?:connection\([^()]*\)\s*->\s*)?drop(?:IfExists)?\(\s*[''"](?<table>[\w.]+)[''"]'}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: *imports
+    core: *core
+    migration: {template: '{core}|{config_name}', normalize: [{replace: '^x\|', with: ''}, {replace: '^\|[\s\S]*$', with: ''}]}
+  id: {template: '{migration}'}
+  emits: [{edge: {kind: laravel_drops_table, from: this_node, to: {from: {capture: table}, types: [laravel.table], on_miss: unresolved}}}]
+  confidence: declared
+
+# Schema::rename('old', 'books'): books is a table from then on.
+- rule: table_renamed_to
+  reads: file
+  in: [migration_files]
+  match: &rename {file: '*', filetype: php_text, text: '(?<![\w$>:\\])(?<q>\\(?:Illuminate\\Support\\Facades\\)?)?(?<an>Schema)::(?:connection\([^()]*\)\s*->\s*)?rename\(\s*[''"][\w.]+[''"]\s*,\s*[''"](?<table>[\w.]+)[''"]'}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: *imports
+    core: *core
+    gated: {template: '{core}|{table}', normalize: [{replace: '^x\|', with: ''}, {replace: '^\|[\s\S]*$', with: ''}]}
+  id: {template: '{gated}'}
+  line: {capture: table}
+  emits: [{node: {type: laravel.table}}]
+  confidence: declared
+
+- rule: migration_renames_table_to
+  reads: file
+  in: [migration_files]
+  match: *rename
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: *imports
+    core: *core
+    migration: {template: '{core}|{config_name}', normalize: [{replace: '^x\|', with: ''}, {replace: '^\|[\s\S]*$', with: ''}]}
+  id: {template: '{migration}'}
+  emits: [{edge: {kind: laravel_alters_table, from: this_node, to: {from: {capture: table}, types: [laravel.table], on_miss: unresolved}}}]
+  confidence: declared
+
+# The table each named class's name gives, read as text with the file's namespace.
+- rule: class_table_name
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '(?<![:\w$>])class\s+(?!extends\b|implements\b)(?<cls>[A-Za-z_]\w*)'}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}}
+    snake: {from: {capture: cls}, normalize: [{replace: '(?<=[a-z0-9])(?=[A-Z])', with: '_'}], case: lower}
+    # A name whose last word the inflector gives another plural than these three endings, or none,
+    # is left out: the words and endings of its irregular and uncountable lists.
+    regular: {template: '{snake}', normalize: [{replace: '^.*(?:(?<![a-z0-9])(?:atlas|axis|beef|brother|buffalo|canvas|child|chateau|niveau|corpus|criterion|curriculum|datum|domino|echo|foot|fungus|ganglion|gas|genus|goose|graffito|hippopotamus|hoof|iris|larva|leaf|lens|loaf|man|media|medium|memorandum|mongoose|motto|mythos|numen|occiput|octopus|opus|ox|passerby|penis|person|plateau|quiz|sieve|stadium|syllabus|testis|thief|tooth|tornado|hero|potato|tomato|volcano|veto|photo|alias|advice|aircraft|art|audio|baggage|bison|bream|breeches|britches|cantus|carp|chassis|clippers|clothing|coal|cod|coitus|compensation|contretemps|coreopsis|corps|cotton|data|debris|deer|diabetes|djinn|education|eland|elk|emoji|equipment|evidence|feedback|fish|flounder|flour|food|furniture|gallows|gold|headquarters|herpes|hijinks|homework|impatience|information|innings|jackanapes|jeans|jedi|knowledge|leather|love|luggage|mackerel|management|metadata|mews|moose|mumps|music|news|nexus|nutrition|offspring|oil|patience|pincers|plankton|pliers|pokemon|police|polish|proceedings|progress|rabies|rain|recommended|related|rhinoceros|rice|salmon|sand|scissors|series|shears|sheep|siemens|silk|sms|soap|spam|species|staff|sugar|swine|talent|toothpaste|traffic|travel|trousers|trout|tuna|us|vinegar|weather|wheat|whiting|wildebeest|wood|wool)$|(?:[ml]ouse|(?:matr|vert|ind)[ie]x|fe|[lr]f|[^s]s(?<!us)|is|[ti]um|taxon|(?:alumn|bacill|cact|foc|fung|nucle|radi|stimul|syllab|termin|vir)us|z|[nrlm]ese|deer|fish|measles|ois|pox|sheep|man)$).*$', with: ''}]}
+    fq: {template: '{regular}|{ns}\{cls}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^[^|]*\|', with: ''}, {replace: '^\\', with: ''}]}
+    plural: {template: '{snake}', normalize: [{replace: '(?<=[^aeiou])y\Z', with: 'ie'}, {replace: '(?:(?<=[sxz])|(?<=ch)|(?<=sh))\Z', with: 'e'}, {replace: '\Z', with: 's'}]}
+  id: {template: '{fq}'}
+  line: {capture: cls}
+  emits: [{edge: {kind: laravel_class_table_name, from: this_node, to: {template: '{plural}', types: [laravel.table_name]}}}]
+  confidence: inferred
+
+# A model class, by its descent as model_by_ancestry reads it, that names no $table and inherits
+# none: an edge to the table its name gives, when a migration makes it.
+- rule: model_table_by_name
+  reads: map
+  match:
+    node_type: php.class
+    follow:
+    - not: [{not: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\(?:Database\\Eloquent\\(?:Model|Relations\\(?:Pivot|MorphPivot))|Foundation\\Auth\\User)$'}]}]
+    - edge: laravel_class_table_name
+    - id_matches: '^laravel\.table_name::(?<table>.+)$'
+    - node: 'laravel.table::{table}'
+    unless: [[{ancestors: [inherits]}, {edge: laravel_class_names_table}]]
+  emits: [{edge: {kind: laravel_model_table, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# A class that names no $table but extends one that does uses that table: an edge to the table the
+# nearest ancestor names, read in the map.
+- rule: model_inherits_table
+  reads: map
+  match:
+    node_type: php.class
+    follow:
+    - edge: inherits
+    - ancestors: [inherits]
+    - not: [{not: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::(?<base>.+)$'}, {in_table: {table: laravel_models, capture: base}}]}]
+    - edge: laravel_class_names_table
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    unless: [[{edge: laravel_class_names_table}]]
+  emits: [{edge: {kind: laravel_model_table, from: this_node, to: {template: '{name}', types: [laravel.table], on_miss: unresolved}}}]
+  confidence: inferred
+
+# protected $table = 'books' in the first class of a file, read with the file's namespace: an edge
+# from that class to the name, and to the table when the class descends from Eloquent's Model.
+- rule: class_names_table
+  reads: file
+  in: [source]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?sm)\A.*?^namespace\s+(?<ns>[\w\\]+)\s*;.*?^\s*(?:(?:abstract|final|readonly)\s+)*class\s+(?<cls>\w+)\b(?:(?!^\s*(?:(?:abstract|final|readonly)\s+)*class\s).)*?\b(?:protected|public)\s+(?:string\s+|\?string\s+)?\$table\s*=\s*[''"](?<table>[\w.]+)[''"]'
+  id: {template: '{ns}\{cls}'}
+  line: {capture: table}
+  emits: [{edge: {kind: laravel_class_names_table, from: this_node, to: {from: {capture: table}, types: [laravel.argument]}}}]
+  confidence: declared
+
+- rule: model_table
+  reads: map
+  match:
+    node_type: php.class
+    follow:
+    - not: [{not: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::(?<base>.+)$'}, {in_table: {table: laravel_models, capture: base}}]}]
+    - id_matches: '^php\.type::(?<model>.+)$'
+    - edge: laravel_class_names_table
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    - node: 'php.type::{model}'
+  emits: [{edge: {kind: laravel_model_table, from: matched_node, to: {template: '{name}', types: [laravel.table], on_miss: unresolved}}}]
+  confidence: declared

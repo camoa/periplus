@@ -3,8 +3,8 @@
 # default layout: a web route file with one closure route and two controller routes, one naming its
 # class in full, a base controller and a controller whose method returns a view, a model, Blade
 # views (one extends a layout and includes a partial, one uses components), a config file and a
-# migration. Its settings pin php_basic@0.5.1 and laravel_basic@0.1.1 and move no folder. The map
-# exits 0 with no problems and nothing not executed, and holds exactly the route, view, controller,
+# migration. Its settings pin php_basic@0.5.2 and laravel_basic@0.1.2 and move no folder. The map
+# exits 0 with no problems and nothing not executed, and holds exactly the route, view,
 # model, config and migration nodes, the route_handled_by edge from each controller route to its
 # method, the Blade extends and include edges, the uses_component edges (<x-slot> and {{-- --}} tags
 # give none), and php_basic's own class and method nodes beside them. The controller's view('books.index')
@@ -173,7 +173,7 @@ return new class extends Migration
     }
 };
 EOF
-printf 'periplus_version: 0\npacks:\n  - php_basic@0.5.1\n  - laravel_basic@0.1.1\n' \
+printf 'periplus_version: 0\npacks:\n  - php_basic@0.5.2\n  - laravel_basic@0.1.2\n' \
     >"$site/.periplus/settings.yml"
 
 (cd "$site" && "$PERIPLUS" map --output "$work/one.json" --format json >"$work/one-report.json")
@@ -189,14 +189,13 @@ report = json.load(open(os.path.join(work, "one-report.json")))
 assert report["problems"] == [] and report["not_executed"] == [], report
 
 ids = sorted(n["id"] for n in document["nodes"])
-# php.type::...BookController is php_basic's own node for the controller class: the two packs
-# coexist. The view() and Book::all() calls are php_basic's unresolved ends.
+# php.type::...BookController is php_basic's own node for the controller class: its folder makes
+# no laravel.controller, as the base Controller it extends descends from no Laravel class.
+# The view(), config() and Book::all() calls are php_basic's unresolved ends.
 assert ids == [
     "laravel.config::app",
     "laravel.config_key::app",
     "laravel.config_key::app.name",
-    "laravel.controller::App\\Http\\Controllers\\BookController",
-    "laravel.controller::App\\Http\\Controllers\\Controller",
     "laravel.migration::2024_01_01_000000_create_books_table",
     "laravel.model::App\\Models\\Book",
     "laravel.route::api:GET /after-attr",
@@ -229,8 +228,10 @@ assert ids == [
     "laravel.view::dashboard",
     "laravel.view::layouts.app",
     "laravel.view::welcome",
-    "php.closure::routes/api.php::closure@11",
-    "php.closure::routes/web.php::closure@6",
+    "php.closure::routes/api.php::closure#1",
+    "php.closure::routes/api.php::closure#2",
+    "php.closure::routes/web.php::closure#1",
+    "php.function::config",
     "php.function::view",
     "php.method::App\\Http\\Controllers\\BookController::index",
     "php.method::App\\Models\\Book::all",
@@ -256,11 +257,6 @@ assert edges == [
      "php.method::App\\Http\\Controllers\\BookController::index", [(controller, 9)]),
     ("extends_view", "laravel.view::books.index", "laravel.view::layouts.app",
      [("resources/views/books/index.blade.php", 1)]),
-    ("implemented_by", "laravel.controller::App\\Http\\Controllers\\BookController",
-     "php.type::App\\Http\\Controllers\\BookController", [(controller, 7)]),
-    ("implemented_by", "laravel.controller::App\\Http\\Controllers\\Controller",
-     "php.type::App\\Http\\Controllers\\Controller",
-     [("app/Http/Controllers/Controller.php", 5)]),
     ("implemented_by", "laravel.model::App\\Models\\Book", "php.type::App\\Models\\Book",
      [("app/Models/Book.php", 7)]),
     ("includes_view", "laravel.view::books.index", "laravel.view::books.row",
@@ -323,6 +319,10 @@ assert edges == [
      [("resources/views/dashboard.blade.php", 1)]),
     ("uses_component", "laravel.view::dashboard", "laravel.view::components.missing",
      [("resources/views/dashboard.blade.php", 4)]),
+    ("uses_type", "php.method::App\\Http\\Controllers\\BookController::index",
+     "php.type::App\\Models\\Book", [(controller, 11)]),
+    ("view_calls_function", "laravel.view::layouts.app", "php.function::config",
+     [("resources/views/layouts/app.blade.php", 2)]),
 ], edges
 
 states = {n["id"]: n["state"] for n in document["nodes"]}

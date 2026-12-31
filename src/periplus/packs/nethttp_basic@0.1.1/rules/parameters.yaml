@@ -1,0 +1,64 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A handler written as a name the function around the site holds in a variable: a parameter, h in
+# func routes(mux *http.ServeMux, h http.Handler) { mux.Handle("/", h) }, of any type, or a local
+# whose value handlers.yaml does not follow, as one declared with var or read
+# from a field. What it holds is decided at
+# run time. The server, or the route of the registration, is served by a go.func_value,
+# <function>|<name>, an unknown boundary.
+rules:
+- rule: server_parameter
+  reads: map
+  match:
+    node_type: nethttp.server
+    follow:
+    - incoming_edge: nethttp_value_of
+    - place: edge
+    - id_matches: &parameter_value '^nethttp\.(?:handler|converted)_value::[^|]+\|[^|]+:(?<line>\d+)\|(?<name>[A-Za-z_]\w*)$'
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - id_matches: &parameter_function '^go\.(?:function|method)::(?<function>.+)$'
+    - incoming_edge: go_held_name_in
+    - id_matches: &parameter_local '^go\.held_name::[^|]+\|{name}$'
+    unless_matched: &followed
+    - [{edge: go_held_name_in}, {incoming_edge: go_local_func_in}, {id_matches: '^go\.local_func::[^|]+\|{name}$'}]
+    - [{edge: go_held_name_in}, {incoming_edge: nethttp_site_in}, {id_matches: '^nethttp\.local::[^|]+\|{name}$'}, {edge: nethttp_handler}]
+    - [{edge: go_held_name_in}, {incoming_edge: nethttp_site_in}, {id_matches: '^nethttp\.local::[^|]+\|{name}$'}, {edge: nethttp_local_struct}]
+    - [{edge: go_held_name_in}, {incoming_edge: nethttp_site_in}, {id_matches: '^nethttp\.local::[^|]+\|{name}$'}, {incoming_edge: nethttp_value_of}]
+    - [{edge: go_held_name_in}, {incoming_edge: nethttp_site_in}, {id_matches: '^nethttp\.local::[^|]+\|{name}$'}, {incoming_edge: nethttp_local_func_of}]
+    - [{edge: go_held_name_in}, {incoming_edge: nethttp_mux_in}, {id_matches: '^nethttp\.mux::[^|]+\|{name}$'}]
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+- rule: route_parameter
+  reads: map
+  match:
+    node_type: nethttp.route
+    follow:
+    - edge: nethttp_registered_at
+    - place: edge
+    - incoming_edge: nethttp_value_of
+    - id_matches: *parameter_value
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - id_matches: *parameter_function
+    - incoming_edge: go_held_name_in
+    - id_matches: *parameter_local
+    unless_matched: *followed
+  emits: [{edge: {kind: nethttp_routes_to, from: this_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+# A local the function assigns a function literal, list := func(...) {...}: the site is served by
+# that literal.
+- rule: local_literal
+  reads: map
+  match:
+    node_type: nethttp.handler_site
+    follow:
+    - incoming_edge: nethttp_value_of
+    - id_matches: *parameter_value
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - incoming_edge: go_local_func_in
+    - id_matches: '^go\.local_func::(?<literal>[^|]+)\|{name}$'
+    - node: 'go.func_literal::{literal}'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred

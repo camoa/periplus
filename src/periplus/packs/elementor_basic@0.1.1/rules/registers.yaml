@@ -1,0 +1,294 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What a function or method hands to an Elementor manager. A new X() written as the first argument
+# of ->register(...), or of ->register_widget_type(...), the widgets manager's method before
+# Elementor 3.5, gives an elementor_registers edge from the function or method around the call to
+# the class X, and to the widget, dynamic tag, control or form action that class carries out;
+# ->add_category('slug', ...) gives one to the widget category. The code must state that the object
+# is an Elementor manager: a parameter declared with a type of the table elementor_manager_types; a
+# parameter of a function or method the site adds, by name, to a hook of the table
+# elementor_register_hooks, on which Elementor hands the manager; or
+# \Elementor\Plugin::instance()->widgets_manager and its other managers, written so. register() on
+# any other object gives nothing, and php_basic keeps its call site.
+#
+# Limits: a callback written as a closure, a class held in a variable, new $class(), and a class
+# imported under another name give nothing.
+
+node_types:
+- name: elementor.register_call
+  description: "internal: a register(), register_widget_type() or add_category() call with a new object or a text as its first argument"
+  id_namespace: elementor.register_call
+  internal: true
+
+edge_kinds:
+- kind: elementor_register_call_in
+  cause: none
+  description: "internal step: the call is written in that function or method"
+  from: elementor.register_call
+  to: [php.function, php.method]
+- kind: elementor_hands_class
+  cause: none
+  description: "internal step: the function or method writes new X() as an argument of a register() call"
+  from: [php.function, php.method]
+  to: php.class_like
+- kind: elementor_registers
+  cause: from
+  description: "the function or method registers that class, widget, dynamic tag, control, form action or widget category with Elementor"
+  from: [php.function, php.method]
+  to: [php.class_like, elementor.widget, elementor.dynamic_tag, elementor.control_type, elementor.form_action, elementor.category]
+
+rules:
+
+# The class registered, joined to the thing it carries out.
+- rule: registers_widget
+  reads: map
+  match:
+    node_type: php.callable
+    follow: [{edge: elementor_registers}, {place: edge}, {incoming_edge: elementor_widget_class}]
+  emits: [{edge: {kind: elementor_registers, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: registers_dynamic_tag
+  reads: map
+  match:
+    node_type: php.callable
+    follow: [{edge: elementor_registers}, {place: edge}, {incoming_edge: elementor_tag_class}]
+  emits: [{edge: {kind: elementor_registers, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: registers_control_type
+  reads: map
+  match:
+    node_type: php.callable
+    follow: [{edge: elementor_registers}, {place: edge}, {incoming_edge: elementor_control_type_class}]
+  emits: [{edge: {kind: elementor_registers, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: registers_form_action
+  reads: map
+  match:
+    node_type: php.callable
+    follow: [{edge: elementor_registers}, {place: edge}, {incoming_edge: elementor_action_class}]
+  emits: [{edge: {kind: elementor_registers, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# A call that registers, <class>::<method>::<object>-><called>|<what it is given>, with the class
+# or the category's text written as its first argument. The map rules below prove the object.
+- rule: register_call
+  reads: file
+  in: [source]
+  match: &reg
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: class_declaration
+    where:
+    - name_matches: {child: name, pattern: '(?:register(?:_widget_type)?|add_category)'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?:new\s+\\?[A-Za-z_][\w\\]*|''[^''\\]+''|"[^"\\$]+").*'}
+  id: &reg_id
+    from: [enclosing_type, enclosing_method, object, name, arguments]
+    template: 'php.method::{enclosing_type}::{enclosing_method}|{object}->{name}|{arguments}'
+    normalize:
+    - {replace: '\|\(\s*new\s+(?:\\?\w+\\)*(?=\w)', with: '|new '}
+    - {replace: '\|\(\s*[''"]', with: '|'}
+    - {replace: '\s*\((?!\))[\s\S]*$|\s*\(\)\s*[,)][\s\S]*$|(?<=\w)\s*[,)][\s\S]*$', with: ''}
+    - {replace: '[''"][\s\S]*$', with: ''}
+  emits: [{node: {type: elementor.register_call}}]
+  confidence: declared
+
+- rule: register_call_in
+  reads: file
+  in: [source]
+  match: *reg
+  id: *reg_id
+  emits: [{edge: {kind: elementor_register_call_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+
+- rule: register_call_in_function
+  reads: file
+  in: [source]
+  match: &reg_fn
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where:
+    - name_matches: {child: name, pattern: '(?:register(?:_widget_type)?|add_category)'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?:new\s+\\?[A-Za-z_][\w\\]*|''[^''\\]+''|"[^"\\$]+").*'}
+  id: &reg_fn_id
+    from: [enclosing_type, object, name, arguments]
+    template: 'php.function::{enclosing_type}|{object}->{name}|{arguments}'
+    normalize:
+    - {replace: '\|\(\s*new\s+(?:\\?\w+\\)*(?=\w)', with: '|new '}
+    - {replace: '\|\(\s*[''"]', with: '|'}
+    - {replace: '\s*\((?!\))[\s\S]*$|\s*\(\)\s*[,)][\s\S]*$|(?<=\w)\s*[,)][\s\S]*$', with: ''}
+    - {replace: '[''"][\s\S]*$', with: ''}
+  emits: [{node: {type: elementor.register_call}}]
+  confidence: declared
+
+- rule: register_call_in_function_in
+  reads: file
+  in: [source]
+  match: *reg_fn
+  id: *reg_fn_id
+  emits: [{edge: {kind: elementor_register_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: hands_class
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [name]
+    filetype: php
+    where: [{name_matches: {child: name, pattern: '.+'}}, {within: [{type: member_call_expression, field: arguments, with: {field: name, text: 'register(?:_widget_type)?'}}]}]
+    skip_names: [self, static, parent]
+  emits: [{edge: {kind: elementor_hands_class, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: hands_class_qualified
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    where: [{name_matches: {child: qualified_name, pattern: '.+'}}, {within: [{type: member_call_expression, field: arguments, with: {field: name, text: 'register(?:_widget_type)?'}}]}]
+  emits: [{edge: {kind: elementor_hands_class, from: enclosing_declaration, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+# The object is an Elementor manager by what the code writes: a parameter declared with a type of
+# elementor_manager_types, a parameter of a callback the site adds to a hook of
+# elementor_register_hooks, on which Elementor hands the manager, or a manager read from
+# \Elementor\Plugin itself.
+- rule: registers_class_on_parameter
+  reads: map
+  match:
+    node_type: elementor.register_call
+    where: [{id_matches: '^elementor\.register_call::(?<owner>php\.(?:method|function)::(?<holder>[^|]+))\|\$(?<var>(?!this->)\w+)->register(?:_widget_type)?\|new (?<short>\w+)$'}]
+    follow:
+    - node: 'php.parameter::{holder}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::(?:[^:]+::)?\$\w+::\\?(?<type>.+)$'
+    - in_table: {table: elementor_manager_types, capture: type}
+    - node: '{owner}'
+    - edge: elementor_hands_class
+    - place: edge
+    - id_matches: '(?:::|\\){short}$'
+    unless: [[{node: 'php.local_variable::{holder}::${var}'}]]
+  emits: [{edge: {kind: elementor_registers, from: {template: '{holder}', types: [php.method, php.function]}, to: matched_node}}]
+  confidence: declared
+
+- rule: registers_category_on_parameter
+  reads: map
+  match:
+    node_type: elementor.register_call
+    where: [{id_matches: '^elementor\.register_call::(?<owner>php\.(?:method|function)::(?<holder>[^|]+))\|\$(?<var>(?!this->)\w+)->add_category\|(?<slug>[^|]+)$'}]
+    follow:
+    - node: 'php.parameter::{holder}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::(?:[^:]+::)?\$\w+::\\?(?<type>.+)$'
+    - in_table: {table: elementor_manager_types, capture: type}
+    - node: '{owner}'
+    unless: [[{node: 'php.local_variable::{holder}::${var}'}]]
+  emits: [{edge: {kind: elementor_registers, from: matched_node, to: {template: '{slug}', types: [elementor.category]}}}]
+  confidence: declared
+
+- rule: registers_class_on_hook
+  reads: map
+  match:
+    node_type: wp.callback_ref
+    where:
+    - id_matches: '^wp\.callback_ref::wp\.hook::(?<hook>[^|]+)\|method\|(?<holder>[^|]+::\w+)$'
+    - in_table: {table: elementor_register_hooks, capture: hook}
+    follow:
+    - node: 'php.method::{holder}'
+    - incoming_edge: elementor_register_call_in
+    - id_matches: '\|\$(?<var>(?!this->)\w+)->register(?:_widget_type)?\|new (?<short>\w+)$'
+    - node: 'php.parameter::{holder}::${var}'
+    - not: [{node: 'php.local_variable::{holder}::${var}'}]
+    - node: 'php.method::{holder}'
+    - edge: elementor_hands_class
+    - place: edge
+    - id_matches: '(?:::|\\){short}$'
+  emits: [{edge: {kind: elementor_registers, from: {template: '{holder}', types: [php.method]}, to: matched_node}}]
+  confidence: declared
+
+- rule: registers_class_on_hook_in_function
+  reads: map
+  match:
+    node_type: wp.callback_ref
+    where:
+    - id_matches: '^wp\.callback_ref::wp\.hook::(?<hook>[^|]+)\|fn\|(?<holder>[^|]+)$'
+    - in_table: {table: elementor_register_hooks, capture: hook}
+    follow:
+    - node: 'php.function::{holder}'
+    - incoming_edge: elementor_register_call_in
+    - id_matches: '\|\$(?<var>(?!this->)\w+)->register(?:_widget_type)?\|new (?<short>\w+)$'
+    - node: 'php.parameter::{holder}::${var}'
+    - not: [{node: 'php.local_variable::{holder}::${var}'}]
+    - node: 'php.function::{holder}'
+    - edge: elementor_hands_class
+    - place: edge
+    - id_matches: '(?:::|\\){short}$'
+  emits: [{edge: {kind: elementor_registers, from: {template: '{holder}', types: [php.function]}, to: matched_node}}]
+  confidence: declared
+
+- rule: registers_category_on_hook
+  reads: map
+  match:
+    node_type: wp.callback_ref
+    where:
+    - id_matches: '^wp\.callback_ref::wp\.hook::(?<hook>[^|]+)\|method\|(?<holder>[^|]+::\w+)$'
+    - in_table: {table: elementor_register_hooks, capture: hook}
+    follow:
+    - node: 'php.method::{holder}'
+    - incoming_edge: elementor_register_call_in
+    - place: edge
+    - id_matches: '\|\$(?<var>(?!this->)\w+)->add_category\|(?<slug>[^|]+)$'
+    - node: 'php.parameter::{holder}::${var}'
+    - not: [{node: 'php.local_variable::{holder}::${var}'}]
+    - node: 'php.method::{holder}'
+  emits: [{edge: {kind: elementor_registers, from: matched_node, to: {template: '{slug}', types: [elementor.category]}}}]
+  confidence: declared
+
+- rule: registers_category_on_hook_in_function
+  reads: map
+  match:
+    node_type: wp.callback_ref
+    where:
+    - id_matches: '^wp\.callback_ref::wp\.hook::(?<hook>[^|]+)\|fn\|(?<holder>[^|]+)$'
+    - in_table: {table: elementor_register_hooks, capture: hook}
+    follow:
+    - node: 'php.function::{holder}'
+    - incoming_edge: elementor_register_call_in
+    - place: edge
+    - id_matches: '\|\$(?<var>(?!this->)\w+)->add_category\|(?<slug>[^|]+)$'
+    - node: 'php.parameter::{holder}::${var}'
+    - not: [{node: 'php.local_variable::{holder}::${var}'}]
+    - node: 'php.function::{holder}'
+  emits: [{edge: {kind: elementor_registers, from: matched_node, to: {template: '{slug}', types: [elementor.category]}}}]
+  confidence: declared
+
+- rule: registers_class_on_plugin
+  reads: map
+  match:
+    node_type: elementor.register_call
+    where: [{id_matches: '^elementor\.register_call::(?<owner>php\.(?:method|function)::(?<holder>[^|]+))\|\\Elementor\\Plugin::(?:instance\(\)|\$instance)->(?:widgets_manager|controls_manager|dynamic_tags|elements_manager)->register(?:_widget_type)?\|new (?<short>\w+)$'}]
+    follow:
+    - node: '{owner}'
+    - edge: elementor_hands_class
+    - place: edge
+    - id_matches: '(?:::|\\){short}$'
+  emits: [{edge: {kind: elementor_registers, from: {template: '{holder}', types: [php.method, php.function]}, to: matched_node}}]
+  confidence: declared
+
+- rule: registers_category_on_plugin
+  reads: map
+  match:
+    node_type: elementor.register_call
+    where: [{id_matches: '^elementor\.register_call::(?<owner>php\.(?:method|function)::(?<holder>[^|]+))\|\\Elementor\\Plugin::(?:instance\(\)|\$instance)->(?:widgets_manager|controls_manager|dynamic_tags|elements_manager)->add_category\|(?<slug>[^|]+)$'}]
+    follow:
+    - node: '{owner}'
+  emits: [{edge: {kind: elementor_registers, from: matched_node, to: {template: '{slug}', types: [elementor.category]}}}]
+  confidence: declared

@@ -1,0 +1,75 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A class, interface, trait or enum written where PHP reads a class name, and not as a call, a new or
+# Foo::class: a parameter's, a return's or a property's type, alone, nullable, or in a union or an
+# intersection; the types of a catch; the right side of instanceof; the scope of a static call or a
+# static property, Foo::make() or Foo::$pool; an attribute's name, #[Foo(1)]; and a new in an attribute's arguments, #[Foo(new Bar())]. The edge runs from
+# the function or method around it, else from the class-like: a property's type and a class's
+# attribute are the class's own. The calls edge of Foo::make() ends at the method, which an ancestor
+# of Foo may declare; this edge ends at the class the call names.
+# A type word PHP reserves, in any letter case, as NULL, names no class: the words are those of the
+# PHP manual's List of keywords, Predefined constants and List of other reserved words. self, static
+# and parent name the class itself and give nothing, nor does instanceof $class, a name
+# held in a variable. A type written in a docblock alone is a comment and gives no edge here.
+edge_kinds:
+- kind: uses_type
+  cause: from
+  description: "the function, method or class-like writes that class as a type, in a catch, after instanceof, as the scope of a static call or property, or in an attribute"
+  from: [php.function, php.method, php.class_like]
+  to: php.class_like
+
+rules:
+- rule: uses_type_named
+  reads: file
+  in: [source]
+  match: {reference: named_type, name_child: [name], filetype: php, where: [{name_matches: {child: name, pattern: '(?!(?i:self|static|parent|array|bool|callable|false|float|int|iterable|mixed|never|null|object|string|true|void)$).+'}}]}
+  emits: &uses_type [{edge: {kind: uses_type, from: enclosing_declaration, to: {types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+- rule: uses_type_named_qualified
+  reads: file
+  in: [source]
+  match: {reference: named_type, name_child: [qualified_name], filetype: php, where: [{name_matches: {child: qualified_name, pattern: '.+'}}]}
+  emits: *uses_type
+  confidence: declared
+- rule: uses_type_instanceof
+  reads: file
+  in: [source]
+  match: {reference: binary_expression, name_child: right, filetype: php, where: [{name_matches: {child: operator, pattern: '(?i:instanceof)'}}, {name_matches: {child: right, pattern: '(?!(?i:self|static|parent)$)[\\\w]+'}}]}
+  emits: *uses_type
+  confidence: declared
+- rule: uses_type_static_call
+  reads: file
+  in: [source]
+  match: {reference: scoped_call_expression, name_child: scope, filetype: php, where: [&scope_name {name_matches: {child: scope, pattern: '(?!(?i:self|static|parent)$)[\\\w]+'}}]}
+  emits: *uses_type
+  confidence: declared
+- rule: uses_type_static_property
+  reads: file
+  in: [source]
+  match: {reference: scoped_property_access_expression, name_child: scope, filetype: php, where: [*scope_name]}
+  emits: *uses_type
+  confidence: declared
+- rule: uses_type_attribute
+  reads: file
+  in: [source]
+  match: {reference: attribute, name_child: [name], filetype: php, where: [{name_matches: {child: name, pattern: '.+'}}]}
+  emits: *uses_type
+  confidence: declared
+- rule: uses_type_attribute_qualified
+  reads: file
+  in: [source]
+  match: {reference: attribute, name_child: [qualified_name], filetype: php, where: [{name_matches: {child: qualified_name, pattern: '.+'}}]}
+  emits: *uses_type
+  confidence: declared
+- rule: uses_type_new_in_attribute
+  reads: file
+  in: [source]
+  match: {reference: object_creation_expression, name_child: [name], filetype: php, where: [{within: [attribute]}, {name_matches: {child: name, pattern: '(?!(?i:self|static|parent)$).+'}}]}
+  emits: *uses_type
+  confidence: declared
+- rule: uses_type_new_in_attribute_qualified
+  reads: file
+  in: [source]
+  match: {reference: object_creation_expression, name_child: [qualified_name], filetype: php, where: [{within: [attribute]}, {name_matches: {child: qualified_name, pattern: '.+'}}]}
+  emits: *uses_type
+  confidence: declared

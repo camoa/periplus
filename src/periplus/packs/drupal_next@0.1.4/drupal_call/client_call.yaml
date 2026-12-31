@@ -1,0 +1,843 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# Calls on a next-drupal client. The code says what the object is: a const at the top of a module
+# given new NextDrupal(...), NextDrupalPages, NextDrupalBase or DrupalClient, the class imported
+# from next-drupal, and the name bound to it, in the same module or through an import. On it:
+# - drupal.getResource('node--article'), getResourceCollection, createResource, updateResource,
+#   deleteResource and getResourceCollectionPathSegments name a JSON:API resource, by a text or by
+#   a const that holds one (jsonapi_resource/resource_constant.yaml);
+# - drupal.fetch('/api/items') calls that path of the Drupal site, with the method its options
+#   write, else GET;
+# - translatePath and getResourceByPath call decoupled_router's /router/translate-path.
+# And enableDraftMode(...), imported from next-drupal/draft, calls /next/draft-url.
+#
+# A method of the same name on any other object, as a parameter named drupal, gives nothing. A call
+# outside every named function, and a client a function returns or a property holds, are not read.
+
+node_types:
+- name: drupal_next.imported_name
+  description: "internal: a name the file imports from next-drupal, <module>|<the name in the file>|<the name in next-drupal>"
+  id_namespace: drupal_next.imported_name
+  internal: true
+- name: drupal_next.client
+  description: "internal: a const given a new object, <module>:<const>"
+  id_namespace: drupal_next.client
+  internal: true
+- name: drupal_next.client_new
+  description: "internal: the class that object is made of, as written, <module>:<const>|<class>"
+  id_namespace: drupal_next.client_new
+  internal: true
+- name: drupal_next.client_call
+  description: "internal: a call on an object, <module>:<function>|<object>|<what>|<value>"
+  id_namespace: drupal_next.client_call
+  internal: true
+
+edge_kinds:
+- kind: drupal_next_made_by
+  cause: none
+  description: "internal step: the const is given a new object of that class"
+  from: drupal_next.client
+  to: drupal_next.client_new
+- kind: drupal_next_called_on
+  cause: none
+  description: "internal step: the call is on that const"
+  from: drupal_next.client_call
+  to: drupal_next.client
+- kind: drupal_next_call_in
+  cause: none
+  description: "internal step: the call is written in that function"
+  from: drupal_next.client_call
+  to: typescript.callable
+- kind: drupal_next_call_in_module
+  cause: none
+  description: "internal step: the call is written in that module"
+  from: drupal_next.client_call
+  to: typescript.module
+- kind: drupal_next_call_constant
+  cause: none
+  description: "internal step: the call names the resource that constant holds"
+  from: drupal_next.client_call
+  to: drupal_next.resource_text
+
+rules:
+- rule: import_client_renamed
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^import\s+(?:\w+\s*,\s*)?\{(?:[^}]*[\s,])?(?<name>NextDrupal|NextDrupalPages|NextDrupalBase|DrupalClient)\s+as\s+(?<local>\w+)(?=\s*[,}])[^}]*\}\s*from\s*[''"]next-drupal[''"]'
+  id: {template: '{module}|{local}|client'}
+  emits: [{node: {type: drupal_next.imported_name}}]
+  confidence: declared
+- rule: import_client
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^import\s+(?:\w+\s*,\s*)?\{(?:[^}]*[\s,])?(?<name>NextDrupal|NextDrupalPages|NextDrupalBase|DrupalClient)(?=\s*[,}])[^}]*\}\s*from\s*[''"]next-drupal[''"]'
+  id: {template: '{module}|{name}|client'}
+  emits: [{node: {type: drupal_next.imported_name}}]
+  confidence: declared
+- rule: import_draft_renamed
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^import\s+(?:\w+\s*,\s*)?\{(?:[^}]*[\s,])?(?<name>enableDraftMode)\s+as\s+(?<local>\w+)(?=\s*[,}])[^}]*\}\s*from\s*[''"]next-drupal/draft[''"]'
+  id: {template: '{module}|{local}|{name}'}
+  emits: [{node: {type: drupal_next.imported_name}}]
+  confidence: declared
+- rule: import_draft
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^import\s+(?:\w+\s*,\s*)?\{(?:[^}]*[\s,])?(?<name>enableDraftMode)(?=\s*[,}])[^}]*\}\s*from\s*[''"]next-drupal/draft[''"]'
+  id: {template: '{module}|{name}|{name}'}
+  emits: [{node: {type: drupal_next.imported_name}}]
+  confidence: declared
+- rule: client
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^(?:export\s+)?const\s+(?<const>\w+)\s*(?::\s*[\w.<>]+\s*)?=\s*new\s+(?<cls>\w+)\s*\('
+  id: {template: '{module}:{const}'}
+  emits: [{node: {type: drupal_next.client}}]
+  confidence: declared
+- rule: client_new
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^(?:export\s+)?const\s+(?<const>\w+)\s*(?::\s*[\w.<>]+\s*)?=\s*new\s+(?<cls>\w+)\s*\('
+  id: {template: '{module}:{const}|{cls}'}
+  emits: [{node: {type: drupal_next.client_new}}]
+  confidence: declared
+- rule: client_made_by
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^(?:export\s+)?const\s+(?<const>\w+)\s*(?::\s*[\w.<>]+\s*)?=\s*new\s+(?<cls>\w+)\s*\('
+  id: {template: '{module}:{const}'}
+  emits: [{edge: {kind: drupal_next_made_by, from: this_node, to: {template: '{module}:{const}|{cls}', types: [drupal_next.client_new]}}}]
+  confidence: declared
+- rule: client_call_resource
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:getResource|getResourceCollection|createResource|updateResource|deleteResource|getResourceCollectionPathSegments)(?:<[^>(]*>)?\(\s*[''"](?<resource>[a-z_]+--[a-z_-]+)[''"]'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|resource|{resource}'}
+  line: {capture: resource}
+  emits: [{node: {type: drupal_next.client_call}}]
+  confidence: declared
+- rule: client_call_resource_in
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:getResource|getResourceCollection|createResource|updateResource|deleteResource|getResourceCollectionPathSegments)(?:<[^>(]*>)?\(\s*[''"](?<resource>[a-z_]+--[a-z_-]+)[''"]'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|resource|{resource}'}
+  line: {capture: resource}
+  emits: [{edge: {kind: drupal_next_call_in, from: this_node, to: {template: '{module}:{fn}', types: [typescript.callable]}}}]
+  confidence: declared
+- rule: client_call_resource_in_module
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:getResource|getResourceCollection|createResource|updateResource|deleteResource|getResourceCollectionPathSegments)(?:<[^>(]*>)?\(\s*[''"](?<resource>[a-z_]+--[a-z_-]+)[''"]'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|resource|{resource}'}
+  line: {capture: resource}
+  emits: [{edge: {kind: drupal_next_call_in_module, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: client_call_resource_on_import
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:getResource|getResourceCollection|createResource|updateResource|deleteResource|getResourceCollectionPathSegments)(?:<[^>(]*>)?\(\s*[''"](?<resource>[a-z_]+--[a-z_-]+)[''"]'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|resource|{resource}'}
+  line: {capture: resource}
+  emits: [{edge: {kind: drupal_next_called_on, from: this_node, to: {template: '{object}', types: [drupal_next.client], resolve: [bound_first_segment], separator: ':'}}}]
+  confidence: declared
+- rule: client_call_constant
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:getResource|getResourceCollection|createResource|updateResource|deleteResource|getResourceCollectionPathSegments)(?:<[^>(]*>)?\(\s*(?<constant>[A-Za-z_]\w*)(?=\s*[,)])'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|constant|{constant}'}
+  line: {capture: constant}
+  emits: [{node: {type: drupal_next.client_call}}]
+  confidence: declared
+- rule: client_call_constant_in
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:getResource|getResourceCollection|createResource|updateResource|deleteResource|getResourceCollectionPathSegments)(?:<[^>(]*>)?\(\s*(?<constant>[A-Za-z_]\w*)(?=\s*[,)])'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|constant|{constant}'}
+  line: {capture: constant}
+  emits: [{edge: {kind: drupal_next_call_in, from: this_node, to: {template: '{module}:{fn}', types: [typescript.callable]}}}]
+  confidence: declared
+- rule: client_call_constant_in_module
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:getResource|getResourceCollection|createResource|updateResource|deleteResource|getResourceCollectionPathSegments)(?:<[^>(]*>)?\(\s*(?<constant>[A-Za-z_]\w*)(?=\s*[,)])'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|constant|{constant}'}
+  line: {capture: constant}
+  emits: [{edge: {kind: drupal_next_call_in_module, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: client_call_constant_on_import
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:getResource|getResourceCollection|createResource|updateResource|deleteResource|getResourceCollectionPathSegments)(?:<[^>(]*>)?\(\s*(?<constant>[A-Za-z_]\w*)(?=\s*[,)])'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|constant|{constant}'}
+  line: {capture: constant}
+  emits: [{edge: {kind: drupal_next_called_on, from: this_node, to: {template: '{object}', types: [drupal_next.client], resolve: [bound_first_segment], separator: ':'}}}]
+  confidence: declared
+# The constant the argument names: of the function, else of the module, else imported.
+- rule: client_call_constant_of_function
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<module>[^|:]+):(?<fn>[^|]+)\|\w+\|constant\|(?<constant>\w+)$'}]
+    follow:
+    - {node: 'drupal_next.resource_constant::{module}:{fn}|{constant}'}
+    - {edge: drupal_next_constant_holds}
+  emits: [{edge: {kind: drupal_next_call_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: client_call_constant_of_module
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<module>[^|:]+):(?<fn>[^|]+)\|\w+\|constant\|(?<constant>\w+)$'}]
+    follow:
+    - {node: 'drupal_next.resource_constant::{module}:{constant}'}
+    - {edge: drupal_next_constant_holds}
+    unless:
+    - [{node: 'typescript.local_name::{module}:{fn}|{constant}'}]
+    - [{node: 'drupal_next.resource_constant::{module}:{fn}|{constant}'}]
+  emits: [{edge: {kind: drupal_next_call_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: client_call_constant_imported
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<module>[^|:]+):(?<fn>[^|]+)\|\w+\|constant\|(?<constant>\w+)$'}]
+    follow:
+    - {node: 'drupal_next.imported_constant::{module}|{constant}'}
+    - {edge: drupal_next_imports_constant}
+    - {edge: drupal_next_constant_holds}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{constant}'}]]
+  emits: [{edge: {kind: drupal_next_call_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: client_call_path
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|path|{target}'}
+  line: {capture: path}
+  emits: [{node: {type: drupal_next.client_call}}]
+  confidence: declared
+- rule: client_call_path_in
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|path|{target}'}
+  line: {capture: path}
+  emits: [{edge: {kind: drupal_next_call_in, from: this_node, to: {template: '{module}:{fn}', types: [typescript.callable]}}}]
+  confidence: declared
+- rule: client_call_path_in_module
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|path|{target}'}
+  line: {capture: path}
+  emits: [{edge: {kind: drupal_next_call_in_module, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: client_call_path_on_import
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|path|{target}'}
+  line: {capture: path}
+  emits: [{edge: {kind: drupal_next_called_on, from: this_node, to: {template: '{object}', types: [drupal_next.client], resolve: [bound_first_segment], separator: ':'}}}]
+  confidence: declared
+- rule: client_call_method
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)[`''"]\s*,\s*\{(?:[^{}]|\{[^{}]*\})*?\bmethod:\s*[''"](?<m>[A-Z]+)'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|method|{target}|{m}'}
+  line: {capture: path}
+  emits: [{node: {type: drupal_next.client_call}}]
+  confidence: declared
+- rule: client_call_method_in
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)[`''"]\s*,\s*\{(?:[^{}]|\{[^{}]*\})*?\bmethod:\s*[''"](?<m>[A-Z]+)'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|method|{target}|{m}'}
+  line: {capture: path}
+  emits: [{edge: {kind: drupal_next_call_in, from: this_node, to: {template: '{module}:{fn}', types: [typescript.callable]}}}]
+  confidence: declared
+- rule: client_call_method_in_module
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)[`''"]\s*,\s*\{(?:[^{}]|\{[^{}]*\})*?\bmethod:\s*[''"](?<m>[A-Z]+)'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|method|{target}|{m}'}
+  line: {capture: path}
+  emits: [{edge: {kind: drupal_next_call_in_module, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: client_call_method_on_import
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)[`''"]\s*,\s*\{(?:[^{}]|\{[^{}]*\})*?\bmethod:\s*[''"](?<m>[A-Z]+)'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|method|{target}|{m}'}
+  line: {capture: path}
+  emits: [{edge: {kind: drupal_next_called_on, from: this_node, to: {template: '{object}', types: [drupal_next.client], resolve: [bound_first_segment], separator: ':'}}}]
+  confidence: declared
+- rule: client_call_get
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)[`''"]\s*(?:\)|,\s*\{(?!(?:[^{}]|\{[^{}]*\})*?\bmethod\b\s*[:,}]))'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|method|{target}|GET'}
+  line: {capture: path}
+  emits: [{node: {type: drupal_next.client_call}}]
+  confidence: declared
+- rule: client_call_get_in
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)[`''"]\s*(?:\)|,\s*\{(?!(?:[^{}]|\{[^{}]*\})*?\bmethod\b\s*[:,}]))'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|method|{target}|GET'}
+  line: {capture: path}
+  emits: [{edge: {kind: drupal_next_call_in, from: this_node, to: {template: '{module}:{fn}', types: [typescript.callable]}}}]
+  confidence: declared
+- rule: client_call_get_in_module
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)[`''"]\s*(?:\)|,\s*\{(?!(?:[^{}]|\{[^{}]*\})*?\bmethod\b\s*[:,}]))'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|method|{target}|GET'}
+  line: {capture: path}
+  emits: [{edge: {kind: drupal_next_call_in_module, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: client_call_get_on_import
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.fetch\(\s*[`''"](?<path>/(?!jsonapi\b)[^`''"?]*)[`''"]\s*(?:\)|,\s*\{(?!(?:[^{}]|\{[^{}]*\})*?\bmethod\b\s*[:,}]))'
+  values:
+    target: {template: '{path}', normalize: [{replace: '\$\{[^}]*$', with: ''}, {replace: '(?<=[^/])\$\{[^}]*\}$', with: ''}, {replace: '\$\{[^}]*\}', with: '{}'}, {replace: '(?<=.)/$', with: ''}]}
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|method|{target}|GET'}
+  line: {capture: path}
+  emits: [{edge: {kind: drupal_next_called_on, from: this_node, to: {template: '{object}', types: [drupal_next.client], resolve: [bound_first_segment], separator: ':'}}}]
+  confidence: declared
+- rule: client_call_router
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:translatePath|getResourceByPath)(?:<[^>(]*>)?\(\s*'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|router|translate-path'}
+  line: {capture: object}
+  emits: [{node: {type: drupal_next.client_call}}]
+  confidence: declared
+- rule: client_call_router_in
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:translatePath|getResourceByPath)(?:<[^>(]*>)?\(\s*'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|router|translate-path'}
+  line: {capture: object}
+  emits: [{edge: {kind: drupal_next_call_in, from: this_node, to: {template: '{module}:{fn}', types: [typescript.callable]}}}]
+  confidence: declared
+- rule: client_call_router_in_module
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:translatePath|getResourceByPath)(?:<[^>(]*>)?\(\s*'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|router|translate-path'}
+  line: {capture: object}
+  emits: [{edge: {kind: drupal_next_call_in_module, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: client_call_router_on_import
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:translatePath|getResourceByPath)(?:<[^>(]*>)?\(\s*'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|router|translate-path'}
+  line: {capture: object}
+  emits: [{edge: {kind: drupal_next_called_on, from: this_node, to: {template: '{object}', types: [drupal_next.client], resolve: [bound_first_segment], separator: ':'}}}]
+  confidence: declared
+- rule: client_resource_imported_uses_jsonapi_resource
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|resource\|(?<value>.+))$'}]
+    follow:
+    - {edge: drupal_next_called_on}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in_module}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: uses_jsonapi_resource, from: matched_node, to: {template: '{value}', types: [drupal_next.jsonapi_resource]}}}]
+  confidence: declared
+- rule: client_resource_here_uses_jsonapi_resource
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|resource\|(?<value>.+))$'}]
+    follow:
+    - {node: 'drupal_next.client::{module}:{object}'}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in_module}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: uses_jsonapi_resource, from: matched_node, to: {template: '{value}', types: [drupal_next.jsonapi_resource]}}}]
+  confidence: declared
+- rule: client_resource_imported_function_uses_jsonapi_resource
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|resource\|(?<value>.+))$'}]
+    follow:
+    - {edge: drupal_next_called_on}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: function_uses_jsonapi_resource, from: matched_node, to: {template: '{value}', types: [drupal_next.jsonapi_resource]}}}]
+  confidence: declared
+- rule: client_resource_here_function_uses_jsonapi_resource
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|resource\|(?<value>.+))$'}]
+    follow:
+    - {node: 'drupal_next.client::{module}:{object}'}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: function_uses_jsonapi_resource, from: matched_node, to: {template: '{value}', types: [drupal_next.jsonapi_resource]}}}]
+  confidence: declared
+- rule: client_path_imported_calls_endpoint
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|path\|(?<value>.+))$'}]
+    follow:
+    - {edge: drupal_next_called_on}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in_module}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: calls_endpoint, from: matched_node, to: {template: 'drupal{value}', types: [drupal_next.endpoint]}}}]
+  confidence: declared
+- rule: client_path_here_calls_endpoint
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|path\|(?<value>.+))$'}]
+    follow:
+    - {node: 'drupal_next.client::{module}:{object}'}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in_module}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: calls_endpoint, from: matched_node, to: {template: 'drupal{value}', types: [drupal_next.endpoint]}}}]
+  confidence: declared
+- rule: client_path_imported_function_calls_endpoint
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|path\|(?<value>.+))$'}]
+    follow:
+    - {edge: drupal_next_called_on}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: function_calls_endpoint, from: matched_node, to: {template: 'drupal{value}', types: [drupal_next.endpoint]}}}]
+  confidence: declared
+- rule: client_path_here_function_calls_endpoint
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|path\|(?<value>.+))$'}]
+    follow:
+    - {node: 'drupal_next.client::{module}:{object}'}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: function_calls_endpoint, from: matched_node, to: {template: 'drupal{value}', types: [drupal_next.endpoint]}}}]
+  confidence: declared
+- rule: client_method_imported_calls_endpoint_method
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|method\|(?<value>.+))$'}]
+    follow:
+    - {edge: drupal_next_called_on}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in_module}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: calls_endpoint_method, from: matched_node, to: {template: 'drupal{value}', types: [drupal_next.endpoint_method]}}}]
+  confidence: declared
+- rule: client_method_here_calls_endpoint_method
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|method\|(?<value>.+))$'}]
+    follow:
+    - {node: 'drupal_next.client::{module}:{object}'}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in_module}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: calls_endpoint_method, from: matched_node, to: {template: 'drupal{value}', types: [drupal_next.endpoint_method]}}}]
+  confidence: declared
+- rule: client_router_imported_calls_endpoint
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|router\|(?<value>.+))$'}]
+    follow:
+    - {edge: drupal_next_called_on}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in_module}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: calls_endpoint, from: matched_node, to: {template: 'drupal/router/{value}', types: [drupal_next.endpoint]}}}]
+  confidence: declared
+- rule: client_router_here_calls_endpoint
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|router\|(?<value>.+))$'}]
+    follow:
+    - {node: 'drupal_next.client::{module}:{object}'}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in_module}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: calls_endpoint, from: matched_node, to: {template: 'drupal/router/{value}', types: [drupal_next.endpoint]}}}]
+  confidence: declared
+- rule: client_constant_imported_uses_jsonapi_resource
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|constant\|\w+)$'}]
+    follow:
+    - {edge: drupal_next_called_on}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_constant}
+    - {id_matches: '^drupal_next\.resource_text::(?<value>.+)$'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in_module}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: uses_jsonapi_resource, from: matched_node, to: {template: '{value}', types: [drupal_next.jsonapi_resource]}}}]
+  confidence: declared
+- rule: client_constant_here_uses_jsonapi_resource
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|constant\|\w+)$'}]
+    follow:
+    - {node: 'drupal_next.client::{module}:{object}'}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_constant}
+    - {id_matches: '^drupal_next\.resource_text::(?<value>.+)$'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in_module}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: uses_jsonapi_resource, from: matched_node, to: {template: '{value}', types: [drupal_next.jsonapi_resource]}}}]
+  confidence: declared
+- rule: client_constant_imported_function_uses_jsonapi_resource
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|constant\|\w+)$'}]
+    follow:
+    - {edge: drupal_next_called_on}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_constant}
+    - {id_matches: '^drupal_next\.resource_text::(?<value>.+)$'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: function_uses_jsonapi_resource, from: matched_node, to: {template: '{value}', types: [drupal_next.jsonapi_resource]}}}]
+  confidence: declared
+- rule: client_constant_here_function_uses_jsonapi_resource
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):(?<fn>[^|]+)\|(?<object>\w+)\|constant\|\w+)$'}]
+    follow:
+    - {node: 'drupal_next.client::{module}:{object}'}
+    - {id_matches: '^drupal_next\.client::(?<client>.+)$'}
+    - {edge: drupal_next_made_by}
+    - {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}
+    - {node: 'drupal_next.imported_name::{home}|{cls}|client'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_constant}
+    - {id_matches: '^drupal_next\.resource_text::(?<value>.+)$'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in}
+    - {place: edge}
+    unless: [[{node: 'typescript.local_name::{module}:{fn}|{object}'}]]
+  emits: [{edge: {kind: function_uses_jsonapi_resource, from: matched_node, to: {template: '{value}', types: [drupal_next.jsonapi_resource]}}}]
+  confidence: declared
+- rule: draft_call
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>enableDraftMode)\('
+  id: {template: '{module}:|{object}|draft|draft-url'}
+  line: {capture: object}
+  emits: [{node: {type: drupal_next.client_call}}]
+  confidence: declared
+- rule: draft_call_in_module
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>enableDraftMode)\('
+  id: {template: '{module}:|{object}|draft|draft-url'}
+  line: {capture: object}
+  emits: [{edge: {kind: drupal_next_call_in_module, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: draft_call_calls_endpoint
+  reads: map
+  match:
+    node_type: drupal_next.client_call
+    where: [{id_matches: '^drupal_next\.client_call::(?<site>(?<module>[^|:]+):\|(?<object>\w+)\|draft\|(?<value>.+))$'}]
+    follow:
+    - {node: 'drupal_next.imported_name::{module}|{object}|enableDraftMode'}
+    - {node: 'drupal_next.client_call::{site}'}
+    - {edge: drupal_next_call_in_module}
+    - {place: edge}
+  emits: [{edge: {kind: calls_endpoint, from: matched_node, to: {template: 'drupal/next/{value}', types: [drupal_next.endpoint]}}}]
+  confidence: declared

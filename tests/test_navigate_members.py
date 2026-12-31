@@ -78,6 +78,7 @@ def test_the_text_has_the_count_line_then_a_row_a_member(tmp_path: Path) -> None
 
     assert text.splitlines() == [
         "periplus members",
+        ":N is line N of the file of the row above",
         "members of m: 3 (t.function 2, t.class 1)",
         "  f2  t.function  mapped  m/a.php:9",
         "  f1  t.function  mapped  :10",
@@ -99,7 +100,7 @@ def test_a_row_ends_with_its_marks_and_supporting_code(tmp_path: Path) -> None:
     path.write_text(json.dumps(document))
     lines = members.render_text(members.run(tmp_path, ["mod::m"], [], path)).splitlines()
 
-    assert lines[2:] == [
+    assert lines[3:] == [
         "  f2  t.function  mapped  m/a.php:9  [not installed]",
         "  f1  t.function  mapped  :10",
         "  C  t.class  mapped  m/C.php:3  [supporting code]",

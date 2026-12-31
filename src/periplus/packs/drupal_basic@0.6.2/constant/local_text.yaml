@@ -1,0 +1,353 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A local variable whose one value is a text the code writes: $cid = 'my_module:rates'; or
+# $cid = self::CID; in a method or a function, where nothing else there gives the variable a value.
+# The internal drupal.local_written <method or function>::$cid holds it, and written_text goes to
+# the text. The rules that end at a written name read it, so $cache->get($cid) ends where
+# $cache->get('my_module:rates') does; the rules that mark a name known only at run time leave such
+# a variable alone.
+#
+# - The text is a literal with no escaped quote in it, read as constant/constant_text.yaml reads one,
+#   or a class constant that a mapped class declares as text: self::X, static::X or Other::X, by the
+#   file's imports, on the class or the nearest one above it that declares it.
+# - The variable is taken back, and stays known only at run time, when the method or function also
+#   assigns it another value, has it as a parameter, or a closure in it does; when a closure in it
+#   assigns it; and when it stands in any place PHP writes a variable other than $x = <value>:
+#   $x .= 'a', $x++, a foreach, a list, a reference, static, global, a catch, extract(), or an
+#   argument of a function that may take it by reference: one named in the table
+#   by_reference_calls (pack.yaml), or any function or method of the project of that name that
+#   declares a parameter by reference. The name decides there, so the variable may be taken back
+#   where PHP would not write it, never kept where PHP does.
+# - A concatenation or an interpolation, $cid = 'a:' . $id, is not a written text: the variable
+#   stays known only at run time.
+
+node_types:
+- name: drupal.local_written
+  description: "internal: a local variable whose one value is a text the code writes, <method or function>::$<name>"
+  id_namespace: drupal.local_written
+  internal: true
+- name: drupal.local_text
+  description: "internal: a text a local variable is assigned as a literal"
+  id_namespace: drupal.local_text
+  internal: true
+- name: drupal.local_constant_class
+  description: "internal: the class whose constant a local variable is assigned"
+  id_namespace: drupal.local_constant_class
+  internal: true
+- name: drupal.local_rewritten
+  description: "internal: a local variable the code writes in another way than $x = <value>, <method or function>::$<name>"
+  id_namespace: drupal.local_rewritten
+  internal: true
+- name: drupal.local_argument
+  description: "internal: a variable given whole as an argument, $<name>|<called name>#<position>, as $match|preg_match#3"
+  id_namespace: drupal.local_argument
+  internal: true
+- name: drupal.by_reference_name
+  description: "internal: the name of a function or method that declares a parameter by reference"
+  id_namespace: drupal.by_reference_name
+  internal: true
+
+edge_kinds:
+- kind: written_text
+  cause: none
+  description: "internal: the local variable's one value is that text"
+  from: drupal.local_written
+  to: [drupal.local_text, drupal.constant_text]
+- kind: gives_local
+  cause: none
+  description: "internal: the method or function gives that variable whole at that place of a call"
+  from: [php.method, php.function]
+  to: drupal.local_argument
+- kind: written_constant
+  cause: none
+  description: "internal: the local variable is assigned a constant of that class"
+  from: drupal.local_written
+  to: drupal.local_constant_class
+
+rules:
+# --- $x = 'text'; ---------------------------------------------------------------------------------
+- &variable
+  rule: local_written_literal
+  reads: file
+  in: [source]
+  match: &literal
+    declaration: assignment_expression
+    name_child: left
+    filetype: php
+    where:
+    - &plain {name_matches: {child: left, pattern: '\$(?!this$)\w+'}}
+    - {name_matches: {child: right, pattern: '''(?:[^''\\]|\\\\|\\(?![''\\]))+''|"(?:[^"\\$]|\\\\|\\(?![ntrvef0-7$"\\]|x[0-9A-Fa-f]|u\{))+"'}}
+    - &outside_closures {not_within: &closures [anonymous_function, arrow_function]}
+  id: &variable_id
+    from: [enclosing_type, enclosing_method, declared_name]
+    template: '{enclosing_type}::{enclosing_method}::{declared_name}'
+  emits: [{node: {type: drupal.local_written}}]
+  confidence: declared
+- &variable_in_function
+  <<: *variable
+  rule: local_written_literal_in_function
+  match: &literal_in_function {<<: *literal, holder: function_definition}
+  id: &function_id
+    from: [enclosing_type, declared_name]
+    template: '{enclosing_type}::{declared_name}'
+- rule: local_text
+  reads: file
+  in: [source]
+  match: *literal
+  id: {from: right, pattern: '^[''"](?<text>.+)[''"]$', template: '{text}', normalize: [{replace: '\\\\', with: '\'}]}
+  emits: [{node: {type: drupal.local_text}}]
+  confidence: declared
+- &text_edge
+  <<: *variable
+  rule: local_written_text
+  emits: [{edge: {kind: written_text, from: this_node, to: {declared: drupal.local_text}}}]
+- <<: *text_edge
+  rule: local_written_text_in_function
+  match: *literal_in_function
+  id: *function_id
+
+# --- $x = self::X; and $x = Other::X; -------------------------------------------------------------
+- <<: *variable
+  rule: local_written_constant
+  match: &constant
+    declaration: assignment_expression
+    name_child: left
+    filetype: php
+    where:
+    - *plain
+    - {name_matches: {child: right, pattern: '(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class$)[A-Za-z_]\w*'}}
+    - *outside_closures
+- <<: *variable_in_function
+  rule: local_written_constant_in_function
+  match: &constant_in_function {<<: *constant, holder: function_definition}
+- &own_constant
+  rule: local_own_constant
+  reads: file
+  in: [source]
+  match: {<<: *constant, where: [*plain, {name_matches: {child: right, pattern: '(?:self|static)::(?!class$)[A-Za-z_]\w*'}}, *outside_closures]}
+  id: {from: enclosing_type}
+  emits: [{node: {type: drupal.local_constant_class}}]
+  confidence: declared
+- <<: *own_constant
+  rule: local_other_constant
+  match: {<<: *constant, where: [*plain, {name_matches: {child: right, pattern: '(?!(?:self|static|parent)::)\\?[A-Za-z_][\w\\]*::(?!class$)[A-Za-z_]\w*'}}, *outside_closures]}
+  id: {from: [declared_name, {qualified: right}], template: '{declared_name}|{right}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+- &constant_edge
+  <<: *variable
+  rule: local_written_constant_named
+  match: *constant
+  emits: [{edge: {kind: written_constant, from: this_node, to: {declared: drupal.local_constant_class}}}]
+- <<: *constant_edge
+  rule: local_written_constant_named_in_function
+  match: *constant_in_function
+  id: *function_id
+- rule: local_written_constant_text
+  reads: map
+  match:
+    node_type: drupal.local_written
+    follow: &constant_text
+    - {id_matches: '^drupal\.local_written::(?<variable>.+)$'}
+    - {edge: written_constant}
+    - {id_matches: '^drupal\.local_constant_class::(?<class>.+)$'}
+    - {node: 'php.local_variable::{variable}'}
+    - {edge: local_assigned}
+    - {id_matches: '::(?<constant>\w+)$'}
+    - {node: 'php.type::{class}'}
+    - {id_matches: '^(?<from_node>.+)$'}
+    - {ancestors: [inherits, implements]}
+    - {ancestors: [mixes_in]}
+    - {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - {not: [{node: 'php.private_constant::{declarer}::{constant}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]}
+    - {node: 'drupal.class_constant::{declarer}::{constant}'}
+    - {edge: has_constant_text}
+  emits: [{edge: {kind: written_text, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# --- Every other place the code writes a variable -------------------------------------------------
+- &rewritten
+  rule: local_rewritten_augmented
+  reads: file
+  in: [source]
+  match: &augmented {declaration: augmented_assignment_expression, name_child: left, filetype: php, where: [&named {name_matches: '\$(?!this$)\w+'}]}
+  id: *variable_id
+  emits: [{node: {type: drupal.local_rewritten}}]
+  confidence: declared
+- &rewritten_in_function
+  <<: *rewritten
+  rule: local_rewritten_augmented_in_function
+  match: {<<: *augmented, holder: function_definition}
+  id: *function_id
+# $x++
+- {<<: *rewritten, rule: local_rewritten_counted, match: &counted {declaration: update_expression, name_child: argument, filetype: php, where: [*named]}}
+- {<<: *rewritten_in_function, rule: local_rewritten_counted_in_function, match: {<<: *counted, holder: function_definition}}
+# $x = &$y
+- {<<: *rewritten, rule: local_rewritten_referencing, match: &referencing {declaration: reference_assignment_expression, name_child: left, filetype: php, where: [*named]}}
+- {<<: *rewritten_in_function, rule: local_rewritten_referencing_in_function, match: {<<: *referencing, holder: function_definition}}
+# $y = &$x
+- {<<: *rewritten, rule: local_rewritten_referenced, match: &referenced {declaration: reference_assignment_expression, name_child: right, filetype: php, where: [*named]}}
+- {<<: *rewritten_in_function, rule: local_rewritten_referenced_in_function, match: {<<: *referenced, holder: function_definition}}
+# static $x;
+- {<<: *rewritten, rule: local_rewritten_static, match: &static {declaration: static_variable_declaration, name_child: name, filetype: php}}
+- {<<: *rewritten_in_function, rule: local_rewritten_static_in_function, match: {<<: *static, holder: function_definition}}
+# catch (Exception $x)
+- {<<: *rewritten, rule: local_rewritten_caught, match: &caught {declaration: catch_clause, name_child: name, filetype: php}}
+- {<<: *rewritten_in_function, rule: local_rewritten_caught_in_function, match: {<<: *caught, holder: function_definition}}
+# $x = $y in a closure
+- {<<: *rewritten, rule: local_rewritten_in_closure, match: &in_closure {declaration: assignment_expression, name_child: left, filetype: php, where: [*named, {within: *closures}]}}
+- {<<: *rewritten_in_function, rule: local_rewritten_in_closure_in_function, match: {<<: *in_closure, holder: function_definition}}
+# [$x] = $y, list($x) = $y, foreach ($y as $k => $x), global $x; and &$x in a list, a foreach or an
+# array.
+- <<: *rewritten
+  rule: local_rewritten_in_list
+  match: &in_list {declaration: variable_name, name_child: [name], filetype: php, where: [{within: [list_literal, pair, global_declaration, by_ref]}]}
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: '{enclosing_type}::{enclosing_method}::${declared_name}'}
+- <<: *rewritten_in_function
+  rule: local_rewritten_in_list_in_function
+  match: {<<: *in_list, holder: function_definition}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::${declared_name}'}
+# extract($y), as <method or function>::extract.
+- <<: *rewritten
+  rule: local_rewritten_by_extract
+  match: &extract {declaration: function_call_expression, name_child: function, filetype: php, where: [{name_matches: '\\?extract'}]}
+  id: {from: [enclosing_type, enclosing_method], template: '{enclosing_type}::{enclosing_method}::extract'}
+- <<: *rewritten_in_function
+  rule: local_rewritten_by_extract_in_function
+  match: {<<: *extract, holder: function_definition}
+  id: {from: enclosing_type, normalize: [{replace: '$', with: '::extract'}]}
+# foreach ($y as $x): the tree does not tell $x from $y.
+- rule: local_rewritten_by_foreach
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: &foreach '\bas\s+\$(?<name>\w+)\s*\)'}
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+    method: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{own_class}::{method}::${name}'}
+  line: {capture: name}
+  emits: [{node: {type: drupal.local_rewritten}}]
+  confidence: declared
+- rule: local_rewritten_by_foreach_in_function
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, ending: [module, install, inc, theme, profile], text: *foreach}
+  values:
+    function: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{function}::${name}'}
+  line: {capture: name}
+  emits: [{node: {type: drupal.local_rewritten}}]
+  confidence: declared
+
+# --- $x given whole as an argument, as $x|<called name>#<position> --------------------------------
+- &argument
+  rule: argument_of_function
+  reads: file
+  in: [source]
+  match: &to_function {declaration: function_call_expression, name_child: function, filetype: php, each: &whole {child: arguments, of: [argument], pattern: '(?:\w+\s*:\s*)?(?<given>\$(?!this$)\w+)'}}
+  id: &argument_id {from: declared_name, template: '{given}|{declared_name}#{index}', normalize: [{replace: '\|\\?(?:\w+\\)+', with: '|'}]}
+  emits: [{node: {type: drupal.local_argument}}]
+  confidence: declared
+- {<<: *argument, rule: argument_of_method, match: &to_method {declaration: member_call_expression, name_child: name, filetype: php, each: *whole}}
+- {<<: *argument, rule: argument_of_nullsafe_method, match: &to_nullsafe {declaration: nullsafe_member_call_expression, name_child: name, filetype: php, each: *whole}}
+- {<<: *argument, rule: argument_of_static_method, match: &to_static {declaration: scoped_call_expression, name_child: name, filetype: php, each: *whole}}
+- <<: *argument
+  rule: argument_of_constructor
+  match: &to_new {declaration: object_creation_expression, name_child: [arguments], filetype: php, each: {child: [arguments], of: [argument], pattern: '(?:\w+\s*:\s*)?(?<given>\$(?!this$)\w+)'}}
+  id: &constructor_id {from: declared_name, template: '{given}|{declared_name}#{index}', normalize: [{replace: '(?s)\|.*#', with: '|__construct#'}]}
+- &gives
+  <<: *argument
+  rule: gives_function_argument
+  emits: [{edge: {kind: gives_local, from: enclosing_method, to: this_node}}]
+- {<<: *gives, rule: gives_method_argument, match: *to_method}
+- {<<: *gives, rule: gives_nullsafe_method_argument, match: *to_nullsafe}
+- {<<: *gives, rule: gives_static_method_argument, match: *to_static}
+- {<<: *gives, rule: gives_constructor_argument, match: *to_new, id: *constructor_id}
+- &gives_in_function
+  <<: *argument
+  rule: gives_function_argument_in_function
+  match: {<<: *to_function, holder: function_definition}
+  emits: [{edge: {kind: gives_local, from: enclosing_class, to: this_node}}]
+- {<<: *gives_in_function, rule: gives_method_argument_in_function, match: {<<: *to_method, holder: function_definition}}
+- {<<: *gives_in_function, rule: gives_nullsafe_method_argument_in_function, match: {<<: *to_nullsafe, holder: function_definition}}
+- {<<: *gives_in_function, rule: gives_static_method_argument_in_function, match: {<<: *to_static, holder: function_definition}}
+- {<<: *gives_in_function, rule: gives_constructor_argument_in_function, match: {<<: *to_new, holder: function_definition}, id: *constructor_id}
+# function name(&$y) and function name(&...$y).
+- &by_reference
+  rule: by_reference_method
+  reads: file
+  in: [source]
+  match: &by_reference_parameter {declaration: simple_parameter, name_child: name, filetype: php, where: [{has_child: reference_modifier}, {not_within: *closures}]}
+  id: {from: enclosing_method}
+  emits: [{node: {type: drupal.by_reference_name}}]
+  confidence: declared
+- &by_reference_function
+  <<: *by_reference
+  rule: by_reference_function
+  match: {<<: *by_reference_parameter, holder: function_definition}
+  id: {from: enclosing_type, normalize: [{replace: '^.*\\', with: ''}]}
+- {<<: *by_reference, rule: by_reference_variadic_method, match: &by_reference_rest {declaration: variadic_parameter, name_child: name, filetype: php, where: [{has_child: reference_modifier}, {not_within: *closures}]}}
+- {<<: *by_reference_function, rule: by_reference_variadic_function, match: {<<: *by_reference_rest, holder: function_definition}}
+
+# --- A variable the code writes in more than one way is taken back --------------------------------
+- &taken_back
+  rule: local_of_two_values
+  reads: map
+  match:
+    node_type: drupal.local_written
+    where: [&written {id_matches: '^drupal\.local_written::(?<holder>.+)::(?<name>\$\w+)$'}]
+    follow: &two_values
+    - {node: 'php.local_variable::{holder}::{name}'}
+    - {edge: local_assigned}
+    - {id_matches: '(?s)^php\.local_value::(?<value>.+)$'}
+    - {node: 'php.local_variable::{holder}::{name}'}
+    - {edge: local_assigned}
+    - {id_matches: '(?s)^php\.local_value::(?!{value}$)'}
+  emits: [{withhold: this_node}]
+  confidence: declared
+- {<<: *taken_back, rule: local_that_is_a_parameter, match: {node_type: drupal.local_written, where: [*written], follow: &a_parameter [{node: 'php.parameter::{holder}::{name}'}]}}
+- {<<: *taken_back, rule: local_that_a_closure_declares, match: {node_type: drupal.local_written, where: [*written], follow: &a_closure_parameter [{node: 'drupal.closure_parameter::{holder}::{name}'}]}}
+- {<<: *taken_back, rule: local_that_is_rewritten, match: {node_type: drupal.local_written, where: [*written], follow: &a_rewritten [{node: 'drupal.local_rewritten::{holder}::{name}'}]}}
+- {<<: *taken_back, rule: local_that_extract_may_write, match: {node_type: drupal.local_written, where: [*written], follow: &an_extracted [{node: 'drupal.local_rewritten::{holder}::extract'}]}}
+- <<: *taken_back
+  rule: local_of_unread_constant
+  match: {node_type: drupal.local_written, follow: [{edge: written_constant}], unless: [*constant_text]}
+# Given to a function the table by_reference_calls names at that position, to one of the project that
+# takes a parameter by reference, or to one a variable names.
+- {<<: *taken_back, rule: local_given_by_reference, match: {node_type: drupal.local_written, where: [*written], follow: &by_table [{node: 'php.method::{holder}'}, {edge: gives_local}, {id_matches: '^drupal\.local_argument::{name}\|(?<at>\w+#\d+)$'}, {in_table: {table: by_reference_calls, capture: at}}]}}
+- {<<: *taken_back, rule: local_given_to_project_by_reference, match: {node_type: drupal.local_written, where: [*written], follow: &by_project [{node: 'php.method::{holder}'}, {edge: gives_local}, {id_matches: '^drupal\.local_argument::{name}\|(?<called>\w+)#\d+$'}, {node: 'drupal.by_reference_name::{called}'}]}}
+- {<<: *taken_back, rule: local_given_to_a_variable_call, match: {node_type: drupal.local_written, where: [*written], follow: &by_variable [{node: 'php.method::{holder}'}, {edge: gives_local}, {id_matches: '(?s)^drupal\.local_argument::{name}\|(?!\w+#\d+$)'}]}}
+- {<<: *taken_back, rule: local_given_by_reference_in_function, match: {node_type: drupal.local_written, where: [*written], follow: &by_table_in_function [{node: 'php.function::{holder}'}, {edge: gives_local}, {id_matches: '^drupal\.local_argument::{name}\|(?<at>\w+#\d+)$'}, {in_table: {table: by_reference_calls, capture: at}}]}}
+- {<<: *taken_back, rule: local_given_to_project_by_reference_in_function, match: {node_type: drupal.local_written, where: [*written], follow: &by_project_in_function [{node: 'php.function::{holder}'}, {edge: gives_local}, {id_matches: '^drupal\.local_argument::{name}\|(?<called>\w+)#\d+$'}, {node: 'drupal.by_reference_name::{called}'}]}}
+- {<<: *taken_back, rule: local_given_to_a_variable_call_in_function, match: {node_type: drupal.local_written, where: [*written], follow: &by_variable_in_function [{node: 'php.function::{holder}'}, {edge: gives_local}, {id_matches: '(?s)^drupal\.local_argument::{name}\|(?!\w+#\d+$)'}]}}
+
+# --- A call whose name is such a variable is not known only at run time ---------------------------
+# The php.call_site that marks the call (call/local_argument.yaml) is taken back at its line. No
+# rule that takes back sees what another took out, so each reason above is asked again here.
+- &named_call
+  rule: call_site_named_by_local
+  reads: map
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::php\.\w+::(?<holder>[^|]+)\|(?!(?:\\?Drupal\\Core\\)?Link::createFromRoute\||[^|]*->(?:invoke|invokeAllDeprecated|alterDeprecated|alterForTheme|invokeDeprecated)\(runtime\)\|)(?<site>[^|]+)\|1?\(\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: &its_call [{node: 'drupal.local_written::{holder}::{name}'}, {node: 'php.call_site::{holder}::{site}'}]
+    unless: &taken_back_reasons
+    - *two_values
+    - *a_parameter
+    - *a_closure_parameter
+    - *a_rewritten
+    - *an_extracted
+    - *by_table
+    - *by_project
+    - *by_variable
+    - *by_table_in_function
+    - *by_project_in_function
+    - *by_variable_in_function
+    - [{node: 'drupal.local_written::{holder}::{name}'}, {edge: written_constant}, {node: 'drupal.local_written::{holder}::{name}'}, {not: *constant_text}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- <<: *named_call
+  rule: call_site_named_by_second_local
+  match: {node_type: drupal.argument_site, where: [{id_matches: '(?s)^drupal\.argument_site::php\.\w+::(?<holder>[^|]+)\|(?<site>(?:\\?Drupal\\Core\\)?Link::createFromRoute|[^|]*->(?:invoke|invokeAllDeprecated|alterDeprecated|alterForTheme)\(runtime\))\|\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*(?<name>\$\w+)\s*[,)]'}], follow: *its_call, unless: *taken_back_reasons}
+- <<: *named_call
+  rule: call_site_named_by_third_local
+  match: {node_type: drupal.argument_site, where: [{id_matches: '(?s)^drupal\.argument_site::php\.\w+::(?<holder>[^|]+)\|(?<site>[^|]*->invokeDeprecated\(runtime\))\|\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,(?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*(?<name>\$\w+)\s*[,)]'}], follow: *its_call, unless: *taken_back_reasons}

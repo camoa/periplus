@@ -104,11 +104,12 @@ def test_a_small_budget_turns_far_hops_into_counts_and_names_the_full_command(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "map.json"
-    lines = _text(tmp_path, "x::n0", edges=LONG, limit=1500).splitlines()
+    lines = _text(tmp_path, "x::n0", edges=LONG, limit=2500).splitlines()
 
     cut = [line for line in lines if line.startswith("showing ")]
+    shown = cut[0].split()[2]
     assert cut == [
-        f"showing {cut[0].split()[1]} of 30 (hops 1-{cut[0].split()[1]} of 30); "
+        f"showing the {shown} things within {shown} hops, of 30 within 30 hops; "
         f"all: periplus neighbors x::n0 --depth all --limit 0 --map {path}"
     ]
     assert "hop 30: 1 thing (t.x 1)" in lines
@@ -144,7 +145,7 @@ def test_through_reaches_every_part(tmp_path: Path) -> None:
     report = reach.run(tmp_path, ["x::a"], path, hub=2, through=["x::h"])
     text = reach.render_text(report)
 
-    assert "sets off:     2 hops, 4 things;" in text
+    assert "sets off:     2 hops, 4 things" in text
     assert "only through the starts: 4 of 4 things set off" in text
     assert report.walks[0].again.endswith(f"--hub 2 --through x::h --map {path}")
     assert f"all: periplus only x::a --hub 2 --through x::h --map {path}" in text

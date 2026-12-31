@@ -1,0 +1,1309 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Routes. Each registration on an engine or a group whose path is one text literal is a gin.route
+# named <engine or group>|<METHOD> <path>, the path as written, "" included:
+# - x.GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD and QUERY, and x.Any as ANY;
+# - x.Handle("METHOD", "/path", ...), and x.Handle(http.MethodGet, "/path", ...) with each
+#   net/http method constant;
+# - x.Match([]string{...}, "/path", ...) as MATCH, the methods not read;
+# - x.Static, StaticFS, StaticFile and StaticFileFS as STATIC, which serve files and take no
+#   handlers;
+# - x.NoRoute(...) and x.NoMethod(...) on an engine, as NOROUTE and NOMETHOD, with no path.
+# x is a name, or a chain on a Group call, x.Group("/a").Use(m).GET(...) (chains.yaml).
+# The code must state that x is Gin's: the withhold rule at the end takes out a call of
+# the same name on any other value. The method and the path are read from the id into
+# gin_method and gin_path. The handlers of a route are read in handlers.yaml, the engine or group
+# it is registered on in receivers.yaml.
+node_types:
+- name: gin.method_constant
+  description: "internal: a Handle call whose method is written as a package's constant, <file>:<line>|<name>"
+  id_namespace: gin.method_constant
+  internal: true
+- name: gin.route
+  description: "a route registered on a Gin engine or group, named <engine, group or function around it>|<METHOD> <path>; the path below the engine is gin_full_path"
+  id_namespace: gin.route
+  place_in_id: {text: '^[^|]+:\d+(?=\|)', written: '{holder}', holder: [gin_route_on, gin_registered_in]}
+  parent: gin.chain
+
+attributes:
+- {name: gin_method, on: [gin.route], description: "the HTTP method, as GET; ANY for Any, MATCH for Match, STATIC for a static file route, NOROUTE and NOMETHOD for those handlers"}
+- {name: gin_path, on: [gin.route], description: "the path as the registration writes it, relative to the group it is registered on"}
+
+edge_kinds:
+- kind: gin_method_constant_at
+  cause: none
+  description: "internal step: the constant names the method of that route"
+  from: gin.method_constant
+  to: gin.route
+
+rules:
+
+- rule: route_get
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?GET'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|GET {declared_name}'
+    normalize: [{replace: '\|GET \(\s*"', with: '|GET '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_post
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?POST'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|POST {declared_name}'
+    normalize: [{replace: '\|POST \(\s*"', with: '|POST '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_put
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?PUT'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PUT {declared_name}'
+    normalize: [{replace: '\|PUT \(\s*"', with: '|PUT '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_patch
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?PATCH'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PATCH {declared_name}'
+    normalize: [{replace: '\|PATCH \(\s*"', with: '|PATCH '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_delete
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?DELETE'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|DELETE {declared_name}'
+    normalize: [{replace: '\|DELETE \(\s*"', with: '|DELETE '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_options
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?OPTIONS'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|OPTIONS {declared_name}'
+    normalize: [{replace: '\|OPTIONS \(\s*"', with: '|OPTIONS '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_head
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?HEAD'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|HEAD {declared_name}'
+    normalize: [{replace: '\|HEAD \(\s*"', with: '|HEAD '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_query
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?QUERY'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|QUERY {declared_name}'
+    normalize: [{replace: '\|QUERY \(\s*"', with: '|QUERY '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_any
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Any'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|ANY {declared_name}'
+    normalize: [{replace: '\|ANY \(\s*"', with: '|ANY '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+# Handle with the method written as a text literal, then with each net/http method constant.
+- rule: route_handle
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*"[A-Z]+"\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|{declared_name}'
+    normalize: [{replace: '\|\(\s*"', with: '|'}, {replace: '"\s*,\s*"', with: ' '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_handle_get
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*[A-Za-z_]\w*\.MethodGet\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|GET {declared_name}'
+    normalize: [{replace: '\|GET \(\s*[A-Za-z_]\w*\.MethodGet\s*,\s*"', with: '|GET '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_handle_post
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*[A-Za-z_]\w*\.MethodPost\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|POST {declared_name}'
+    normalize: [{replace: '\|POST \(\s*[A-Za-z_]\w*\.MethodPost\s*,\s*"', with: '|POST '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_handle_put
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*[A-Za-z_]\w*\.MethodPut\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PUT {declared_name}'
+    normalize: [{replace: '\|PUT \(\s*[A-Za-z_]\w*\.MethodPut\s*,\s*"', with: '|PUT '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_handle_patch
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*[A-Za-z_]\w*\.MethodPatch\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|PATCH {declared_name}'
+    normalize: [{replace: '\|PATCH \(\s*[A-Za-z_]\w*\.MethodPatch\s*,\s*"', with: '|PATCH '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_handle_delete
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*[A-Za-z_]\w*\.MethodDelete\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|DELETE {declared_name}'
+    normalize: [{replace: '\|DELETE \(\s*[A-Za-z_]\w*\.MethodDelete\s*,\s*"', with: '|DELETE '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_handle_options
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*[A-Za-z_]\w*\.MethodOptions\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|OPTIONS {declared_name}'
+    normalize: [{replace: '\|OPTIONS \(\s*[A-Za-z_]\w*\.MethodOptions\s*,\s*"', with: '|OPTIONS '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_handle_head
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*[A-Za-z_]\w*\.MethodHead\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|HEAD {declared_name}'
+    normalize: [{replace: '\|HEAD \(\s*[A-Za-z_]\w*\.MethodHead\s*,\s*"', with: '|HEAD '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_handle_connect
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*[A-Za-z_]\w*\.MethodConnect\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|CONNECT {declared_name}'
+    normalize: [{replace: '\|CONNECT \(\s*[A-Za-z_]\w*\.MethodConnect\s*,\s*"', with: '|CONNECT '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_handle_trace
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*[A-Za-z_]\w*\.MethodTrace\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|TRACE {declared_name}'
+    normalize: [{replace: '\|TRACE \(\s*[A-Za-z_]\w*\.MethodTrace\s*,\s*"', with: '|TRACE '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: route_match
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Match'}}, {name_matches: '(?s)\(\s*\[\]string\s*\{[^}]*\}\s*,\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|MATCH {declared_name}'
+    normalize: [{replace: '\|MATCH \(\s*\[\]string\s*\{[^}]*\}\s*,\s*"', with: '|MATCH '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+# Static, StaticFS, StaticFile and StaticFileFS serve files from a folder or one file.
+- rule: route_static
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?(?:Static|StaticFS|StaticFile|StaticFileFS)'}}, {name_matches: '(?s)\(\s*"[^"\\]*".*'}]
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|STATIC {declared_name}'
+    normalize: [{replace: '\|STATIC \(\s*"', with: '|STATIC '}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: noroute
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+NoRoute'}]}
+  id: {from: go_file, template: '{go_file}:{line}|NOROUTE'}
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+- rule: nomethod
+  reads: file
+  in: [go_source]
+  match: {declaration: call_expression, name_child: function, filetype: go, where: [{name_matches: '(?:[A-Za-z_]\w*\.)+NoMethod'}]}
+  id: {from: go_file, template: '{go_file}:{line}|NOMETHOD'}
+  emits: [{node: {type: gin.route}}]
+  confidence: declared
+
+# The method and the path, read from the route's id.
+- rule: route_method
+  reads: map
+  match:
+    node_type: gin.route
+    where: [{id_matches: '^gin\.route::[^|]+\|(?<method>[A-Z]+)(?: .*)?$'}]
+  emits: [{attribute: {name: gin_method, template: '{method}'}}]
+  confidence: declared
+
+- rule: route_path
+  reads: map
+  match:
+    node_type: gin.route
+    where: [{id_matches: '^gin\.route::[^|]+\|[A-Z]+ (?<path>.*)$'}]
+  emits: [{attribute: {name: gin_path, template: '{path}'}}]
+  confidence: declared
+
+# x.Handle(http.MethodGet, ...): the name before the dot is net/http by the file's import.
+- rule: method_constant
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*[A-Za-z_]\w*\.Method(?:Get|Post|Put|Patch|Delete|Options|Head|Connect|Trace)\s*,.*'}]
+  id: {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}', normalize: [{replace: '\|\(\s*', with: '|'}, {replace: '\.Method[\s\S]*$', with: ''}]}
+  emits: [{node: {type: gin.method_constant}}]
+  confidence: declared
+- rule: method_constant_at
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s)(?:[A-Za-z_]\w*\.)+(?:Group\(.*\)\.)?Handle'}}, {name_matches: '(?s)\(\s*[A-Za-z_]\w*\.Method(?:Get|Post|Put|Patch|Delete|Options|Head|Connect|Trace)\s*,.*'}]
+  id: {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}', normalize: [{replace: '\|\(\s*', with: '|'}, {replace: '\.Method[\s\S]*$', with: ''}]}
+  emits: [{edge: {kind: gin_method_constant_at, from: this_node, to: {declared: gin.route}}}]
+  confidence: declared
+- rule: method_of_another_package
+  reads: map
+  match:
+    node_type: gin.method_constant
+    where: [{id_matches: '^gin\.method_constant::(?<file>[^|]+):\d+\|(?<x>.+)$'}]
+    unless: [[{node: 'go.file_import::{file}|{x}|net/http'}]]
+    follow: [{edge: gin_method_constant_at}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+
+# Before the other map rules: a call with a registration's name on a value the code does not state
+# to be Gin's, as a client's GET("/x"), is no route. The value is Gin's when the function assigns
+# it the constructor, takes it as a parameter of Gin's type, or assigns it what a function declared
+# to return Gin's type returns; when it is a package-level variable or a field of the method's
+# receiver declared with Gin's type; or when it is assigned a Group call on such a value, up to
+# four deep.
+- rule: route_on_no_router
+  reads: map
+  match:
+    node_type: gin.route
+    unless:
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.engine_var::(?<at>[^|]+)\|{x0}$'}
+      - {node: 'gin.router::{at}'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f0>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x0}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x0}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k0>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k0}\.{x0}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x0}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes))$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)\.(?<g0>\w+)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^(?<m0>go\.method::(?<o0>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x0}\.{g0}\.\w+$'}
+      - {node: 'go.struct::{o0}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o0}\.{g0}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.engine_var::(?<at>[^|]+)\|{x1}$'}
+      - {node: 'gin.router::{at}'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f1>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x1}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x1}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k1>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k1}\.{x1}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x1}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes))$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)\.(?<g1>\w+)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^(?<m1>go\.method::(?<o1>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x1}\.{g1}\.\w+$'}
+      - {node: 'go.struct::{o1}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o1}\.{g1}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.engine_var::(?<at>[^|]+)\|{x2}$'}
+      - {node: 'gin.router::{at}'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f2>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x2}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x2}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k2>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k2}\.{x2}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x2}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes))$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)\.(?<g2>\w+)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^(?<m2>go\.method::(?<o2>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x2}\.{g2}\.\w+$'}
+      - {node: 'go.struct::{o2}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o2}\.{g2}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.engine_var::(?<at>[^|]+)\|{x3}$'}
+      - {node: 'gin.router::{at}'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f3>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x3}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x3}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k3>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k3}\.{x3}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x3}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes))$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)\.(?<g3>\w+)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^(?<m3>go\.method::(?<o3>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x3}\.{g3}\.\w+$'}
+      - {node: 'go.struct::{o3}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o3}\.{g3}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'gin.router::{vf3}|{p3}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.engine_var::(?<at>[^|]+)\|{x4}$'}
+      - {node: 'gin.router::{at}'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'gin.router::{vf3}|{p3}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f4>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x4}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'gin.router::{vf3}|{p3}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x4}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k4>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k4}\.{x4}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'gin.router::{vf3}|{p3}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x4}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes))$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'gin.router::{vf0}|{p0}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'gin.router::{vf3}|{p3}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)\.(?<g4>\w+)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^(?<m4>go\.method::(?<o4>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x4}\.{g4}\.\w+$'}
+      - {node: 'go.struct::{o4}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o4}\.{g4}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.engine_var::(?<at>[^|]+)\|{x1}$'}
+      - {node: 'gin.router::{at}'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f1>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x1}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x1}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k1>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k1}\.{x1}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x1}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes))$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)\.(?<g1>\w+)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^(?<m1>go\.method::(?<o1>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x1}\.{g1}\.\w+$'}
+      - {node: 'go.struct::{o1}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o1}\.{g1}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.engine_var::(?<at>[^|]+)\|{x2}$'}
+      - {node: 'gin.router::{at}'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f2>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x2}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x2}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k2>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k2}\.{x2}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x2}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes))$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)\.(?<g2>\w+)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^(?<m2>go\.method::(?<o2>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x2}\.{g2}\.\w+$'}
+      - {node: 'go.struct::{o2}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o2}\.{g2}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.engine_var::(?<at>[^|]+)\|{x3}$'}
+      - {node: 'gin.router::{at}'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f3>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x3}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x3}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k3>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k3}\.{x3}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x3}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes))$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)\.(?<g3>\w+)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^(?<m3>go\.method::(?<o3>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x3}\.{g3}\.\w+$'}
+      - {node: 'go.struct::{o3}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o3}\.{g3}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'gin.router::{vf3}|{p3}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.engine_var::(?<at>[^|]+)\|{x4}$'}
+      - {node: 'gin.router::{at}'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'gin.router::{vf3}|{p3}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f4>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x4}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'gin.router::{vf3}|{p3}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x4}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k4>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k4}\.{x4}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'gin.router::{vf3}|{p3}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x4}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes))$'}
+    - - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::(?<cp>[^|]+)\|Group (?<cg>[^|]*)$'}
+      - {node: 'gin.router::{cp}|{cg}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'gin.router::{vf1}|{p1}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'gin.router::{vf2}|{p2}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: gin_receiver_in}
+      - {incoming_edge: gin_var_in}
+      - {id_matches: '^gin\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'gin.router::{vf3}|{p3}'}
+      - {incoming_edge: gin_receiver_of}
+      - {id_matches: '^gin\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)\.(?<g4>\w+)$'}
+      - {edge: gin_receiver_in}
+      - {id_matches: '^(?<m4>go\.method::(?<o4>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x4}\.{g4}\.\w+$'}
+      - {node: 'go.struct::{o4}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o4}\.{g4}\|github\.com/gin-gonic/gin\.(?:Engine|RouterGroup|IRouter|IRoutes)$'}
+  emits: [{withhold: this_node}]
+  confidence: declared

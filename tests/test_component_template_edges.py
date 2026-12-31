@@ -21,8 +21,8 @@ CALLS = """\
 
 FILES = {
     ".periplus/settings.yml": (
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
-        "  - twig_tweak_basic@0.0.2\n  - js_basic@0.0.3\n  - drupal_js_basic@0.3.0\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n"
+        "  - twig_tweak_basic@0.0.3\n  - js_basic@0.0.4\n  - drupal_js_basic@0.3.1\n"
     ),
     "m.info.yml": "name: M\ntype: module\ncore_version_requirement: ^10\n",
     "m.libraries.yml": "card:\n  js:\n    card.js: {}\n",
@@ -46,6 +46,7 @@ def _map_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     return json.loads((tmp_path / ".periplus" / "map.json").read_text())
 
 
+PAGE = "drupal.template::web/modules/custom/m/templates/card-page.html.twig"
 MIRROR = {
     "renders_block": "component_renders_block",
     "renders_menu": "component_renders_menu",
@@ -69,7 +70,7 @@ def test_component_twig_gives_mirror_kind_edges_from_the_component_node_wo1(
     def own(node: str) -> set[tuple[str, str]]:
         return {(e["kind"], e["to"]) for e in edges if e["from"] == node}
 
-    template_edges = {(k, t) for k, t in own("drupal.template::card-page") if k in MIRROR}
+    template_edges = {(k, t) for k, t in own(PAGE) if k in MIRROR}
     component_edges = own("drupal.component::card")
 
     assert {kind for kind, _ in template_edges} == set(MIRROR)

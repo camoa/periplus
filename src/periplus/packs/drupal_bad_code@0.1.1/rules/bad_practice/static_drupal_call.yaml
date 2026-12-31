@@ -1,0 +1,65 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A \Drupal:: static call, as \Drupal::service() or \Drupal::entityTypeManager(), in a method of a
+# class that declares a create() method that takes the container, so it could
+# take the service by injection. A static create() with no container parameter is a factory of
+# the class's own, not the container's. Sorted as bad practice, by choice: core keeps \Drupal and announces no removal; its
+# docblock says code should accept its dependencies by injection and that the class exists only
+# to support legacy code that cannot be dependency injected (core/lib/Drupal.php, 11.5.x). Read from php_basic's calls edge to
+# php.method::Drupal::<name>.
+# A static method has no $this to hold a service, and is not marked. A class
+# with a constructor and no such create() gives nothing: its constructor may take plain values.
+
+node_types:
+- name: drupal_bad_code.static_method
+  description: "internal: a static method, <class>::<method>, which has no $this to hold a service"
+  id_namespace: drupal_bad_code.static_method
+  internal: true
+
+rules:
+- rule: static_method
+  reads: file
+  in: [source]
+  match: {declaration: method_declaration, name_child: name, filetype: php, where: [{name_matches: {child: static_modifier, pattern: '(?i)static'}}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}'}
+  emits: [{node: {type: drupal_bad_code.static_method}}]
+  confidence: declared
+- rule: static_drupal_call_with_create
+  reads: map
+  match:
+    node_type: php.method
+    where: [&class {id_matches: '^php\.method::(?<own>(?<cls>[^:]+)::\w+)$'}]
+    follow:
+    - not: [{node: 'drupal_bad_code.static_method::{own}'}]
+    - edge: calls
+    - place: edge
+    - &drupal {id_matches: '^php\.method::\\?Drupal::\w+$'}
+    - not: [{not: [{node: 'php.method::{cls}::create'}, {edge: has_parameter}, {edge: parameter_typed_as}, {id_matches: '^php\.parameter_type::(?:.*[:\\])?(?:Symfony\\Component\\DependencyInjection|Psr\\Container)\\ContainerInterface$'}]}]
+  emits: &edge [{edge: {kind: uses_bad_practice, from: this_node, to: {template: 'static \Drupal call in a class that can inject', types: [drupal_bad_code.pattern]}}}]
+  confidence: inferred
+# The pattern node, at each \Drupal:: call in a method of a class whose body writes a function
+# __construct, or a function create whose first parameter is typed ContainerInterface, so it holds
+# instead. Drupal counts by the name the file's namespace and imports give it. The edges above decide
+# which code carries the mark.
+- rule: static_drupal_call_pattern
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: scope
+    filetype: php
+    where:
+    - name_matches: '\\?Drupal'
+    - within: [method_declaration]
+    - within: [{type: class_declaration, field: body, with: {field: body, text: '[\s\S]*\bfunction\s+create\s*\(\s*(?:[\w\\]*\\)?ContainerInterface\b[\s\S]*'}}]
+  id: {from: [declared_name, {qualified: scope}], template: '{declared_name}|{scope}', normalize: [{replace: '^[^|]*\|\\?Drupal$', with: 'static \Drupal call in a class that can inject'}, {replace: '^.*\|.*$', with: ''}]}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred
+# Before the passes: a call on another class named Drupal, whose id the rule above leaves empty.
+- rule: static_call_on_other_drupal
+  reads: map
+  match:
+    node_type: drupal_bad_code.pattern
+    where: [{id_matches: '^drupal_bad_code\.pattern::$'}]
+  emits: [{withhold: this_node}]
+  confidence: declared

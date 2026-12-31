@@ -1,0 +1,70 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A resource name a next-drupal client method call writes as a string. A string of the same shape
+# anywhere else, as a CSS class 'card--featured', is no resource: nothing written says it is one. Nor
+# is one given to a method of that name on an object the code does not state to be a client
+# (drupal_call/client_call.yaml): the last rule takes its node back.
+
+node_types:
+- name: drupal_next.resource_path
+  description: "internal: a resource a /jsonapi/<entity>/<bundle> path names, <entity>--<bundle>"
+  id_namespace: drupal_next.resource_path
+  internal: true
+
+edge_kinds:
+- kind: drupal_next_call_names
+  cause: none
+  description: "internal step: the call on an object names that resource"
+  from: drupal_next.client_call
+  to: drupal_next.jsonapi_resource
+
+rules:
+- rule: resource_node_from_call
+  reads: file
+  in:
+  - typescript_source
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: \.(?:getResource|getResourceCollection|createResource|updateResource|deleteResource|getResourceCollectionPathSegments)(?:<[^>(]*>)?\(\s*['"](?<resource>[a-z_]+--[a-z_-]+)['"]
+  id:
+    template: '{resource}'
+  line:
+    capture: resource
+  emits:
+  - node:
+      type: drupal_next.jsonapi_resource
+  confidence: declared
+- rule: resource_path_mark
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript, reads_sections: [string], text: '/jsonapi/(?<entity>[a-z_]+)/(?<bundle>[a-z_-]+)'}
+  id: {template: '{entity}--{bundle}'}
+  emits: [{node: {type: drupal_next.resource_path}}]
+  confidence: declared
+- rule: resource_call_names
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<object>\w+)\.(?:getResource|getResourceCollection|createResource|updateResource|deleteResource|getResourceCollectionPathSegments)(?:<[^>(]*>)?\(\s*[''"](?<resource>[a-z_]+--[a-z_-]+)[''"]'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{object}|resource|{resource}'}
+  line: {capture: resource}
+  emits: [{edge: {kind: drupal_next_call_names, from: this_node, to: {template: '{resource}', types: [drupal_next.jsonapi_resource]}}}]
+  confidence: declared
+- rule: resource_not_a_clients
+  reads: map
+  match:
+    node_type: drupal_next.jsonapi_resource
+    where: [{id_matches: '^drupal_next\.jsonapi_resource::(?<resource>.+)$'}]
+    unless:
+    - [{node: 'drupal_next.resource_path::{resource}'}]
+    - [{incoming_edge: drupal_next_call_names}, {edge: drupal_next_called_on}, {edge: drupal_next_made_by}, {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}, {node: 'drupal_next.imported_name::{home}|{cls}|client'}]
+    - [{incoming_edge: drupal_next_call_names}, {id_matches: '^drupal_next\.client_call::(?<module>[^|:]+):[^|]*\|(?<object>\w+)\|'}, {node: 'drupal_next.client::{module}:{object}'}, {edge: drupal_next_made_by}, {id_matches: '^drupal_next\.client_new::(?<home>[^|:]+):[^|]+\|(?<cls>\w+)$'}, {node: 'drupal_next.imported_name::{home}|{cls}|client'}]
+  emits: [{withhold: this_node}]
+  confidence: declared

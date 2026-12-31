@@ -1,0 +1,50 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The jQuery once plugin, which core 9.5 deprecates as the libraries core/jquery.once and
+# core/jquery.once.bc and core 10.0.0 no longer has (core/core.libraries.yml of each): a libraries
+# file that lists one under dependencies, by the table dep_library, and a script that calls the
+# plugin, $(...).once('id'), .findOnce() or .removeOnce(). The script is a node of its own,
+# drupal_bad_code.script, named by its path, so the mark needs no JavaScript rutter.
+#
+# The call is read on $(...) or jQuery(...), at once or after calls to jQuery methods that return a
+# jQuery object, as $(x).find('a').once('id'). Not marked: once('id', 'a', context) of core/once; a
+# method once() of any other object, as emitter.once('end', f); and $links.once('id'), as nothing
+# written there says what the variable holds. The mark does not check whether the page loads another
+# copy of the plugin. A script named in no libraries file is read too.
+# Declared: the file writes the name, and core's libraries file states the deprecation.
+
+node_types:
+- {name: drupal_bad_code.script, id_namespace: drupal_bad_code.script, description: "A JavaScript file of a module or theme that calls a deprecated plugin, named by its path."}
+
+rules:
+- rule: deprecated_library_listed
+  reads: map
+  match:
+    node_type: drupal.library
+    follow:
+    - edge: depends_on_library
+    - place: edge
+    - {id_matches: '^drupal\.library::(?<library>.+)$'}
+    - {in_table: {table: dep_library, capture: library, value: pattern}}
+    - {in_table: {table: pattern_removed_in, capture: pattern, value: removed}}
+    - {in_table: {table: pattern_deprecated_in, capture: pattern, value: since}}
+    - {in_table: {table: pattern_instead, capture: pattern, value: instead}}
+    - {in_table: {table: pattern_source, capture: pattern, value: source}}
+  emits: [{edge: {kind: uses_deprecated, from: this_node, to: {template: '{pattern}', types: [drupal_bad_code.pattern]}, attributes: {removed_in: {template: '{removed}'}, deprecated_in: {template: '{since}'}, instead: {template: '{instead}'}, source: {template: '{source}'}}}}]
+  confidence: declared
+- &call
+  rule: jquery_once_script
+  reads: file
+  in: [module_root, theme_root]
+  match: &once {file: '**', filetype: js_text, text: '(?<![\w$.])(?:\$|jQuery)\s*(?:\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\))(?:\s*\.\s*(?:add|addBack|addClass|attr|children|closest|css|each|end|eq|filter|find|first|has|last|next|nextAll|not|off|on|parent|parents|prev|prevAll|removeAttr|removeClass|siblings|slice|toggleClass)\s*(?:\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\((?:[^()''\"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))*\))*\)))*\s*\.\s*(?<method>once|findOnce|removeOnce)\s*\('}
+  id: {template: '{drupal_bad_code_script}'}
+  line: {capture: method}
+  emits: [{node: {type: drupal_bad_code.script}}]
+  confidence: declared
+- <<: *call
+  rule: jquery_once_call
+  emits: [{edge: {kind: uses_deprecated, from: this_node, to: {template: 'jQuery .once()', types: [drupal_bad_code.pattern]}}}]
+- <<: *call
+  rule: jquery_once_pattern
+  id: {template: 'jQuery .once()'}
+  emits: [{node: {type: drupal_bad_code.pattern}}]

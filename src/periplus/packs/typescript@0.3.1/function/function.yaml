@@ -1,0 +1,13 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A function, top-level or nested, such as a route method GET.
+
+# Words that say the value beside a name may be a secret, as password in setPassword('x'): the map
+# writes … for the value.
+withheld_words: [key, secret, token, password, pass, pwd, credential, auth, private, salt, dsn]
+
+node_types:
+- name: typescript.function
+  description: "A TypeScript function, top-level or nested, declared or held in a const"
+  parent: typescript.callable
+  id_namespace: typescript.callable

@@ -1,0 +1,336 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A property a method names, read or set: $this->name, or self::$name, static::$name and
+# Foo::$name, in a method of a class, trait or enum. The method gets a uses_property edge to the
+# property of its class, else of the nearest used trait or parent that declares it, as
+# edges/this_calls.yaml looks a method up; Foo::$name starts at Foo. In a trait, $this names the
+# trait. $this->a->b() names a too.
+#
+# A property of another object, $order->total or $this->order->total, read or set, joins when the
+# code writes the object's class: $order is a parameter of that type the body never assigns, or
+# holds one new Order() in the method or function; $this->order is a property declared with that
+# type. A plain function has the edge too.
+#
+# No edge: a property no mapped class declares, as one of a parent outside the project or one only
+# assigned; a private one of a parent or, of another object, of another class; a property of any
+# other object, $this->find()->name or $x->a->b; one in a closure, where $x is the closure's own; a
+# name a variable gives, $this->$name.
+node_types:
+- name: php.property_use
+  description: "internal: a property a method names, <class>::<method>|<class it starts from>::$<name>"
+  id_namespace: php.property_use
+  internal: true
+- name: php.object_property_use
+  description: "internal: a property of an object a method or function names, <method>::<object>-><name>"
+  id_namespace: php.object_property_use
+  internal: true
+
+edge_kinds:
+- kind: property_use_in
+  cause: none
+  description: "internal step: the property is named in that method"
+  from: [php.property_use, php.object_property_use]
+  to: [php.method, php.function]
+- kind: uses_property
+  cause: from
+  description: "the method or function names that property, to read it or to set it: $this->name, self::$name, Foo::$name, or $x->name where the code writes the class of $x"
+  from: [php.method, php.function]
+  to: php.property
+
+rules:
+- rule: this_property
+  reads: file
+  in: [source]
+  match: &this_property
+    declaration: member_access_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$this'}
+    - name_matches: {child: name, pattern: '\w+'}
+  id: &this_id
+    from: [enclosing_type, enclosing_method, name]
+    template: '{enclosing_type}::{enclosing_method}|{enclosing_type}::${name}'
+  emits: [{node: {type: php.property_use}}]
+  confidence: declared
+- rule: this_property_in
+  reads: file
+  in: [source]
+  match: *this_property
+  id: *this_id
+  emits: [{edge: {kind: property_use_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+- rule: own_static_property
+  reads: file
+  in: [source]
+  match: &own_static
+    declaration: scoped_property_access_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: scope, pattern: 'self|static'}
+    - name_matches: {child: name, pattern: '\$\w+'}
+  id: &own_static_id
+    from: [enclosing_type, enclosing_method, declared_name]
+    template: '{enclosing_type}::{enclosing_method}|{enclosing_type}::{declared_name}'
+  emits: [{node: {type: php.property_use}}]
+  confidence: declared
+- rule: own_static_property_in
+  reads: file
+  in: [source]
+  match: *own_static
+  id: *own_static_id
+  emits: [{edge: {kind: property_use_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+- rule: static_property
+  reads: file
+  in: [source]
+  match: &static
+    declaration: scoped_property_access_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: scope, pattern: '(?!(?:self|static|parent)$)\\?\w+(?:\\\w+)*'}
+    - name_matches: {child: name, pattern: '\$\w+'}
+  id: &static_id
+    from: [enclosing_type, enclosing_method, {qualified: scope}, declared_name]
+    template: '{enclosing_type}::{enclosing_method}|{scope}::{declared_name}'
+  emits: [{node: {type: php.property_use}}]
+  confidence: declared
+- rule: static_property_in
+  reads: file
+  in: [source]
+  match: *static
+  id: *static_id
+  emits: [{edge: {kind: property_use_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+- rule: uses_property
+  reads: map
+  match:
+    node_type: php.property_use
+    where: [{id_matches: '^php\.property_use::(?<use>[^|]+\|(?<class>[^:]+)::(?<name>\$\w+))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<declarer>.+)$'
+    # A parent's private property is not the child's.
+    - not: [{node: 'php.private_property::{declarer}::{name}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]
+    - node: 'php.property::{declarer}::{name}'
+    - node: 'php.property_use::{use}'
+    - edge: property_use_in
+  emits: [{edge: {kind: uses_property, from: matched_node, to: {template: '{declarer}::{name}', types: [php.property]}}}]
+  confidence: inferred
+# The property of another object, by what the code writes of the object.
+- rule: object_property
+  reads: file
+  in: [source]
+  match: &object_property
+    declaration: member_access_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$(?!this$)\w+|\$this\??->\w+'}
+    - name_matches: {child: name, pattern: '\w+'}
+    - not_within: [anonymous_function, arrow_function]
+  id: &object_property_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: '{enclosing_type}::{enclosing_method}::{object}->{name}'
+    normalize: [{replace: '\?->', with: '->'}]
+  emits: [{node: {type: php.object_property_use}}]
+  confidence: declared
+- rule: object_property_in
+  reads: file
+  in: [source]
+  match: *object_property
+  id: *object_property_id
+  emits: [{edge: {kind: property_use_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+- rule: object_property_nullsafe
+  reads: file
+  in: [source]
+  match: &object_property_nullsafe
+    declaration: nullsafe_member_access_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$(?!this$)\w+|\$this\??->\w+'}
+    - name_matches: {child: name, pattern: '\w+'}
+    - not_within: [anonymous_function, arrow_function]
+  id: &object_property_nullsafe_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: '{enclosing_type}::{enclosing_method}::{object}->{name}'
+    normalize: [{replace: '\?->', with: '->'}]
+  emits: [{node: {type: php.object_property_use}}]
+  confidence: declared
+- rule: object_property_nullsafe_in
+  reads: file
+  in: [source]
+  match: *object_property_nullsafe
+  id: *object_property_nullsafe_id
+  emits: [{edge: {kind: property_use_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+- rule: object_property_in_function
+  reads: file
+  in: [source]
+  match: &object_property_in_function
+    declaration: member_access_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where:
+    - name_matches: {child: object, pattern: '\$(?!this$)\w+'}
+    - name_matches: {child: name, pattern: '\w+'}
+    - not_within: [anonymous_function, arrow_function]
+  id: &object_property_in_function_id
+    from: [enclosing_type, object, name]
+    template: '{enclosing_type}::{object}->{name}'
+    normalize: [{replace: '\?->', with: '->'}]
+  emits: [{node: {type: php.object_property_use}}]
+  confidence: declared
+- rule: object_property_in_function_in
+  reads: file
+  in: [source]
+  match: *object_property_in_function
+  id: *object_property_in_function_id
+  emits: [{edge: {kind: property_use_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: object_property_nullsafe_in_function
+  reads: file
+  in: [source]
+  match: &object_property_nullsafe_in_function
+    declaration: nullsafe_member_access_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where:
+    - name_matches: {child: object, pattern: '\$(?!this$)\w+'}
+    - name_matches: {child: name, pattern: '\w+'}
+    - not_within: [anonymous_function, arrow_function]
+  id: &object_property_nullsafe_in_function_id
+    from: [enclosing_type, object, name]
+    template: '{enclosing_type}::{object}->{name}'
+    normalize: [{replace: '\?->', with: '->'}]
+  emits: [{node: {type: php.object_property_use}}]
+  confidence: declared
+- rule: object_property_nullsafe_in_function_in
+  reads: file
+  in: [source]
+  match: *object_property_nullsafe_in_function
+  id: *object_property_nullsafe_in_function_id
+  emits: [{edge: {kind: property_use_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: uses_property_of_parameter
+  reads: map
+  match:
+    node_type: php.object_property_use
+    where: [{id_matches: '^php\.object_property_use::(?<use>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this->)\w+)->(?<name>\w+))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::(?<type>\\?[A-Za-z_][\w\\]*)$'
+    - node: 'php.type::{type}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<declarer>.+)$'
+    - not: [{node: 'php.private_property::{declarer}::${name}'}, {id_matches: '^(?!php\.private_property::{class}::)'}]
+    - node: 'php.property::{declarer}::${name}'
+    - node: 'php.object_property_use::{use}'
+    - edge: property_use_in
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: uses_property, from: matched_node, to: {template: '{declarer}::${name}', types: [php.property]}}}]
+  confidence: inferred
+- rule: uses_property_of_function_parameter
+  reads: map
+  match:
+    node_type: php.object_property_use
+    where: [{id_matches: '^php\.object_property_use::(?<use>(?<class>[^:]+)::\$(?<var>\w+)->(?<name>\w+))$'}]
+    follow:
+    - node: 'php.parameter::{class}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::(?<type>\\?[A-Za-z_][\w\\]*)$'
+    - node: 'php.type::{type}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<declarer>.+)$'
+    - not: [{node: 'php.private_property::{declarer}::${name}'}, {id_matches: '^(?!php\.private_property::{class}::)'}]
+    - node: 'php.property::{declarer}::${name}'
+    - node: 'php.object_property_use::{use}'
+    - edge: property_use_in
+    unless: [[{node: 'php.local_variable::{class}::${var}'}]]
+  emits: [{edge: {kind: uses_property, from: matched_node, to: {template: '{declarer}::${name}', types: [php.property]}}}]
+  confidence: inferred
+- rule: uses_property_of_new
+  reads: map
+  match:
+    node_type: php.object_property_use
+    where: [{id_matches: '^php\.object_property_use::(?<use>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this->)\w+)->(?<name>\w+))$'}]
+    follow:
+    - node: 'php.local_variable::{class}::{meth}::${var}'
+    - edge: local_assigned
+    - id_matches: '(?s)^php\.local_value::(?<value>.+)$'
+    - edge: local_value_typed_as
+    - id_matches: '^php\.local_type::[^:]+::\$\w+::(?<type>\\?[A-Za-z_][\w\\]*)$'
+    - node: 'php.type::{type}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<declarer>.+)$'
+    - not: [{node: 'php.private_property::{declarer}::${name}'}, {id_matches: '^(?!php\.private_property::{class}::)'}]
+    - node: 'php.property::{declarer}::${name}'
+    - node: 'php.object_property_use::{use}'
+    - edge: property_use_in
+    unless: [[{node: 'php.parameter::{class}::{meth}::${var}'}]]
+    unless_matched:
+    - [{node: 'php.local_variable::{class}::{meth}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]
+  emits: [{edge: {kind: uses_property, from: matched_node, to: {template: '{declarer}::${name}', types: [php.property]}}}]
+  confidence: inferred
+- rule: uses_property_of_new_in_function
+  reads: map
+  match:
+    node_type: php.object_property_use
+    where: [{id_matches: '^php\.object_property_use::(?<use>(?<class>[^:]+)::\$(?<var>\w+)->(?<name>\w+))$'}]
+    follow:
+    - node: 'php.local_variable::{class}::${var}'
+    - edge: local_assigned
+    - id_matches: '(?s)^php\.local_value::(?<value>.+)$'
+    - edge: local_value_typed_as
+    - id_matches: '^php\.local_type::[^:]+::\$\w+::(?<type>\\?[A-Za-z_][\w\\]*)$'
+    - node: 'php.type::{type}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<declarer>.+)$'
+    - not: [{node: 'php.private_property::{declarer}::${name}'}, {id_matches: '^(?!php\.private_property::{class}::)'}]
+    - node: 'php.property::{declarer}::${name}'
+    - node: 'php.object_property_use::{use}'
+    - edge: property_use_in
+    unless: [[{node: 'php.parameter::{class}::${var}'}]]
+    unless_matched:
+    - [{node: 'php.local_variable::{class}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]
+  emits: [{edge: {kind: uses_property, from: matched_node, to: {template: '{declarer}::${name}', types: [php.property]}}}]
+  confidence: inferred
+- rule: uses_property_of_property
+  reads: map
+  match:
+    node_type: php.object_property_use
+    where: [{id_matches: '^php\.object_property_use::(?<use>(?<class>[^:]+)::[^:]+::\$this->(?<member>\w+)->(?<name>\w+))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::(?<type>\\?[A-Za-z_][\w\\]*)$'
+    - node: 'php.type::{type}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<declarer>.+)$'
+    - not: [{node: 'php.private_property::{declarer}::${name}'}, {id_matches: '^(?!php\.private_property::{class}::)'}]
+    - node: 'php.property::{declarer}::${name}'
+    - node: 'php.object_property_use::{use}'
+    - edge: property_use_in
+  emits: [{edge: {kind: uses_property, from: matched_node, to: {template: '{declarer}::${name}', types: [php.property]}}}]
+  confidence: inferred

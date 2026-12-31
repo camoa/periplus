@@ -1,0 +1,249 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method called on what another call returns, a.B().C() or New(w).WithStatus(200).Write(): C of
+# the type B's declaration in the project writes as its one result, at the line of C. The chain is
+# followed from its first call: a function of the package or of an import, a method of the receiver,
+# or a method on a value whose type another file of these rules reads. A call after one whose result
+# type no file of the project writes, as after a method of another package's type, is not followed;
+# the call is listed under skipped. The text of the chain, its arguments cut to @, names each call.
+node_types:
+- name: go.chain_call
+  description: "internal: a method called on a call's result, <function or method>|<file>|<calls before it, arguments cut>.<method>"
+  id_namespace: go.chain_call
+  internal: true
+- name: go.method_result
+  description: "internal: a method and the type it returns, its one result or the first of several, <method>|<type>"
+  id_namespace: go.method_result
+  internal: true
+
+edge_kinds:
+- kind: go_chain_call_in
+  cause: none
+  description: "internal step: the chained call is written in that function or method"
+  from: go.chain_call
+  to: [go.function, go.method, go.var]
+- kind: go_method_result_of
+  cause: none
+  description: "internal step: the method returns that type"
+  from: go.method_result
+  to: [go.method, go.interface_method]
+- kind: go_chain_on
+  cause: none
+  description: "internal step: the chained call is on a value of that type"
+  from: go.chain_call
+  to: go.value_type
+
+rules:
+- rule: chain_call
+  reads: file
+  in: [go_source]
+  match: &chain_call
+    declaration: call_expression
+    name_child: [function, field]
+    filetype: go
+    where: [{name_matches: {child: function, pattern: '(?s).*\)\s*\.\s*\w+'}}]
+  id: &chain_call_id
+    from: [enclosing_type, go_file, function]
+    template: '{enclosing_type}|{go_file}|{function}'
+    normalize:
+    - {replace: '"(?:[^"\\\n]|\\.)*"|`[^`]*`|''(?:[^''\\\n]|\\.)+''', with: ''}
+    - {replace: '//[^\n]*', with: ''}
+    - {replace: '\s+', with: ''}
+    - &cut {replace: '\([^()]*\)', with: '@'}
+    - *cut
+    - *cut
+    - *cut
+    - *cut
+  emits: [{node: {type: go.chain_call}}]
+  confidence: declared
+- rule: chain_call_in
+  reads: file
+  in: [go_source]
+  match: *chain_call
+  id: *chain_call_id
+  emits: [{edge: {kind: go_chain_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: method_result
+  reads: file
+  in: [go_source]
+  match: &method_result
+    declaration: method_declaration
+    name_child: name
+    filetype: go
+    where:
+    - &one_result {name_matches: {child: result, pattern: '(?s)\(?\s*\*?(?!(?:bool|byte|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|any|comparable)(?:\[|\s|,|\)|$))(?<tname>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)?(?:\[[^\]]*\])?\s*(?:(?:,\s*[^\s,()]+\s*)+\))?'}}
+    - &of_one_or_two {name_matches: {child: result, pattern: '(?s)(?!\().*|\([^,]*(?:,[^,]*)+\)'}}
+  id: &method_result_id
+    from: [pkg, receiver, declared_name, {qualified: result}]
+    template: '{pkg}.{receiver}.{declared_name}|{result}'
+    normalize:
+    - {replace: '\(\s*(?:\w+\s+)?\*?\s*', with: ''}
+    - {replace: '(?:\[[^\]]*\])?\s*\)', with: ''}
+  emits: [{node: {type: go.method_result}}]
+  confidence: declared
+- rule: method_result_type
+  reads: file
+  in: [go_source]
+  match: *method_result
+  id: &result_type {from: [pkg, {qualified: result}], template: '{pkg}|{result}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: go.value_type}}]
+  confidence: declared
+- rule: method_result_of
+  reads: file
+  in: [go_source]
+  match: *method_result
+  id: *method_result_id
+  emits: [{edge: {kind: go_method_result_of, from: this_node, to: {declared: go.method}}}]
+  confidence: declared
+- rule: interface_method_result
+  reads: file
+  in: [go_source]
+  match: &interface_result {declaration: method_elem, name_child: name, filetype: go, where: [*one_result, *of_one_or_two, {not_within: [function_declaration, method_declaration, func_literal]}]}
+  id: &interface_result_id {from: [enclosing_type, declared_name, {qualified: result}], template: '{enclosing_type}.{declared_name}|{result}'}
+  emits: [{node: {type: go.method_result}}]
+  confidence: declared
+- rule: interface_method_result_type
+  reads: file
+  in: [go_source]
+  match: *interface_result
+  id: *result_type
+  emits: [{node: {type: go.value_type}}]
+  confidence: declared
+- rule: interface_method_result_of
+  reads: file
+  in: [go_source]
+  match: *interface_result
+  id: *interface_result_id
+  emits: [{edge: {kind: go_method_result_of, from: this_node, to: {declared: go.interface_method}}}]
+  confidence: declared
+
+# The type of the value each chained call is on. First, what a function returns: New().
+- rule: chain_on_function
+  reads: map
+  match:
+    node_type: go.chain_call
+    where: [{id_matches: '^go\.chain_call::[^|]+\|[^|]+\|(?<first>\w+)@\.\w+$'}]
+    follow:
+    - edge: go_chain_call_in
+    - {not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{first}$'}]}
+    - edge: go_in_package
+    - {id_matches: '^go\.package::(?<pkg>.+)$'}
+    - {node: 'go.function::{pkg}.{first}'}
+    - {incoming_edge: go_result_of}
+    - {id_matches: '^go\.result::[^|]+\|(?<type>.+)$'}
+  emits: [&on {edge: {kind: go_chain_on, from: this_node, to: {template: '{type}', type: go.value_type}}}]
+  confidence: inferred
+- rule: chain_on_imported_function
+  reads: map
+  match:
+    node_type: go.chain_call
+    where: [{id_matches: '^go\.chain_call::[^|]+\|(?<file>[^|]+)\|(?<x>\w+)\.(?<first>\w+)@\.\w+$'}]
+    follow:
+    - edge: go_chain_call_in
+    - {not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{x}$'}]}
+    - edge: go_in_package
+    - {incoming_edge: go_file_import_in}
+    - {id_matches: '^go\.file_import::{file}\|{x}\|(?<path>.+)$'}
+    - {node: 'go.function::{path}.{first}'}
+    - {incoming_edge: go_result_of}
+    - {id_matches: '^go\.result::[^|]+\|(?<type>.+)$'}
+  emits: [*on]
+  confidence: inferred
+# What a method on a typed value returns: h.store.Users(), st.Users().
+- rule: chain_on_typed_method
+  reads: map
+  match:
+    node_type: go.chain_call
+    where: [{id_matches: '^go\.chain_call::[^|]+\|(?<file>[^|]+)\|(?<first>[\w.]+\.(?<method>\w+))@\.\w+$'}]
+    follow:
+    - edge: go_chain_call_in
+    - {incoming_edge: go_typed_call_in}
+    - {id_matches: '^go\.\w+::{file}:\d+\|{first}$'}
+    - {edge: go_value_type}
+    - &declares_method {id_matches: '^go\.value_type::(?<declarer>(?<owner>.+))$'}
+    - &embedded_method
+      try:
+      - {node: 'go.struct::{owner}'}
+      - {ancestors: [go_embeds]}
+      - {id_matches: '^go\.struct::(?<declarer>.+)$'}
+      - {node: 'go.method::{declarer}.{method}'}
+    - &interface_declares {try: [{node: 'go.interface::{owner}'}, {node: 'go.interface_method::{owner}.{method}'}, {incoming_edge: go_method_result_of}, {id_matches: '^go\.method_result::(?<declarer>.+)\.\w+\|'}]}
+    - &method_node {try: [{node: 'go.method::{declarer}.{method}'}, {incoming_edge: go_method_result_of}]}
+    - &method_result_type {id_matches: '^go\.method_result::{declarer}\.{method}\|(?<type>.+)$'}
+  emits: [*on]
+  confidence: inferred
+# What a method of the receiver returns: c.Self().
+- rule: chain_on_receiver_method
+  reads: map
+  match:
+    node_type: go.chain_call
+    where: [{id_matches: '^go\.chain_call::[^|]+\|(?<file>[^|]+)\|(?<first>\w+\.(?<method>\w+))@\.\w+$'}]
+    follow:
+    - edge: go_chain_call_in
+    - {incoming_edge: go_call_site_in}
+    - {id_matches: '^go\.call_site::{file}:\d+\|{first}$'}
+    - {edge: go_call_site_in}
+    - {edge: go_receiver_type}
+    - {id_matches: '^go\.receiver_scope::(?<declarer>(?<owner>.+))$'}
+    - *embedded_method
+    - *method_node
+    - *method_result_type
+  emits: [*on]
+  confidence: inferred
+# What a chained call returns, for the call after it.
+- rule: chain_on_chain
+  reads: map
+  match:
+    node_type: go.chain_call
+    where: [{id_matches: '^go\.chain_call::(?<before>[^|]+\|[^|]+\|.+@\.(?<method>\w+))@\.\w+$'}]
+    follow:
+    - {node: 'go.chain_call::{before}'}
+    - {edge: go_chain_on}
+    - *declares_method
+    - *embedded_method
+    - *interface_declares
+    - *method_node
+    - *method_result_type
+  emits: [*on]
+  confidence: inferred
+
+- rule: chained_calls
+  reads: map
+  match:
+    node_type: go.chain_call
+    where: [{id_matches: '^(?<call>go\.chain_call::.+\.(?<method>\w+))$'}]
+    follow:
+    - {edge: go_chain_on}
+    - *declares_method
+    - *embedded_method
+    - {node: 'go.method::{declarer}.{method}'}
+    - {node: '{call}'}
+    - {edge: go_chain_call_in}
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{declarer}.{method}', types: [go.method]}}}]
+  confidence: inferred
+- rule: chained_interface_calls
+  reads: map
+  match:
+    node_type: go.chain_call
+    where: [{id_matches: '^(?<call>go\.chain_call::.+\.(?<method>\w+))$'}]
+    follow:
+    - {edge: go_chain_on}
+    - {id_matches: '^go\.value_type::(?<type>.+)$'}
+    - {node: 'go.interface::{type}'}
+    - {node: '{call}'}
+    - {edge: go_chain_call_in}
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{type}.{method}', types: [go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: chained_unmapped_calls
+  reads: map
+  match:
+    node_type: go.chain_call
+    where: [{id_matches: '^(?<call>go\.chain_call::.+\.(?<method>\w+))$'}]
+    follow:
+    - {edge: go_chain_on}
+    - {id_matches: '^go\.value_type::(?!error$)(?<type>.+)$'}
+    - {node: '{call}'}
+    - {edge: go_chain_call_in}
+    unless_matched: [[{node: 'go.struct::{type}'}], [{node: 'go.type::{type}'}], [{node: 'go.interface::{type}'}], [{node: 'go.alias::{type}'}]]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{type}.{method}', types: [go.method, go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred

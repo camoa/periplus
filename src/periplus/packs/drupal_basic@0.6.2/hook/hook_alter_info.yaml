@@ -1,0 +1,83 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A plugin manager names the alter hook of its plugin definitions with $this->alterInfo('x'), a
+# method of DefaultPluginManager. The manager then runs hook x_alter each time it builds its
+# definitions, through the module handler it was given. The edge runs from the method that calls
+# alterInfo, usually the constructor, where plugin_type/plugin_manager.yaml starts its
+# manages_plugin_type edge, to the hook x_alter, so the hook meets its implementations.
+#
+# Declared: the class around the call extends DefaultPluginManager, directly, through a mapped class
+# or through a manager of core that the table core_plugin_managers (pack.yaml) lists, and the hook's
+# name is written. A class that descends from none of them gets no edge: its alterInfo() is another
+# method; php_basic keeps the call. A contributed module's own manager base belongs to its rutter,
+# under add_table_rows. A hook name in a variable or a constant gives no edge and no row.
+
+node_types:
+- name: drupal.alter_info_call
+  description: "internal: one $this->alterInfo('x') call, <class>::<method>|<x>, at its line, before the map reads what the class extends"
+  id_namespace: drupal.alter_info_call
+  internal: true
+- name: drupal.alter_info_hook
+  description: "internal: the hook an alterInfo('x') call would name, x_alter, for hook_known.yaml, which reads the map before any map rule makes an edge"
+  id_namespace: drupal.alter_info_hook
+  internal: true
+- name: drupal.alter_info_class
+  description: "internal: a class that calls $this->alterInfo('x')"
+  id_namespace: drupal.alter_info_class
+  internal: true
+
+edge_kinds:
+- kind: registers_alter_hook
+  cause: from
+  description: "the plugin manager's method names that hook with alterInfo('x'), so the manager runs hook x_alter on its plugin definitions when it builds them"
+  from: php.method
+  to: drupal.hook
+
+- kind: alter_info_names
+  cause: none
+  description: "internal: that class, which may be no plugin manager, calls alterInfo() with that hook's name"
+  from: drupal.alter_info_class
+  to: drupal.alter_info_hook
+
+rules:
+- rule: alter_info_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$this'}
+    - name_matches: {child: name, pattern: alterInfo}
+    each: {child: [arguments, argument], of: [string, encapsed_string], pattern: '[''"](?<type>\w+)[''"]'}
+  id: {from: [enclosing_type, enclosing_method], template: '{enclosing_type}::{enclosing_method}|{type}'}
+  emits: [{node: {type: drupal.alter_info_call}}]
+  confidence: declared
+
+# The class and the hook's name are apart, so hook_known.yaml can go from the hook to the class.
+- rule: alter_info_hook
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '\$this->alterInfo\(\s*[''"](?<type>\w+)[''"]\s*\)'}
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+  id: {template: '{type}_alter'}
+  line: {capture: type}
+  emits: [{edge: {kind: alter_info_names, from: {template: '{own_class}', types: [drupal.alter_info_class]}, to: this_node}}]
+  confidence: declared
+
+- rule: plugin_alter_hook_by_alter_info
+  reads: map
+  match:
+    node_type: drupal.alter_info_call
+    where: [{id_matches: '^drupal\.alter_info_call::(?<holder>(?<class>[^:|]+)::[^|]+)\|(?<type>\w+)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: core_plugin_managers, capture: base}
+    - node: 'php.method::{holder}'
+  emits: [{edge: {kind: registers_alter_hook, from: matched_node, to: {template: '{type}_alter', types: [drupal.hook]}}}]
+  confidence: declared

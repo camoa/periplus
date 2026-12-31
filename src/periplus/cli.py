@@ -276,19 +276,19 @@ def build_parser() -> argparse.ArgumentParser:
     subcommands.add_parser(
         "init",
         help="create this project's .periplus directory and a stub settings file",
-        description="Create the project directory, its pack directory and a stub settings file.",
+        description="Create the project directory, its rutter folder and a stub settings file.",
     )
     spec = subcommands.add_parser(
         "spec",
-        help="print the pack contract: the schemas, the rule format, the engine, and what is open",
-        description="Publish the contract a pack is authored against, and stop.",
+        help="print the rutter contract: the schemas, the rule format, the engine, what is open",
+        description="Publish the contract a rutter is written against.",
     )
     spec.add_argument(
         "pack",
         nargs="?",
         default=None,
-        metavar="PACK",
-        help="a pack name, to add what its manifest declares and what it inherits",
+        metavar="RUTTER",
+        help="a rutter name, to add what its manifest declares and what it inherits",
     )
     spec.add_argument(
         "--format",
@@ -307,18 +307,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check = subcommands.add_parser(
         "validate",
-        help="check one pack against the shipped schemas, then report what map refuses it for",
+        help="check one rutter against the shipped schemas, then report what map refuses it for",
         description=(
-            "Check a pack against the schemas it is written against, report what periplus map "
-            "refuses it for before reading a file, and stop."
+            "Check a rutter against the schemas it is written against, report what periplus map "
+            "refuses it for before reading a file."
         ),
     )
     # Required, unlike `spec`'s. A bare `periplus validate` would check the file `init` writes,
     # and a test that loads that file asserts that property rather than a second command surface.
     check.add_argument(
         "pack",
-        metavar="PACK",
-        help="the pack to check: NAME, or NAME@VERSION to name one of several copies",
+        metavar="RUTTER",
+        help="the rutter to check: NAME, or NAME@VERSION to name one of several copies",
     )
     check.add_argument(
         "--format",
@@ -335,7 +335,7 @@ def build_parser() -> argparse.ArgumentParser:
     refresh = subcommands.add_parser(
         "update",
         help="move this project's pins to the rutter versions that are installed",
-        description="Rewrite each pin whose rutter is installed at another version, and stop.",
+        description="Rewrite each pin whose rutter is installed at another version.",
     )
     refresh.add_argument(
         "--format",
@@ -348,7 +348,7 @@ def build_parser() -> argparse.ArgumentParser:
     extract = subcommands.add_parser(
         "map",
         help="extract the map of this project and write it",
-        description="Run the loaded packs' rules over the project, write the map, and stop.",
+        description="Run the rules of the project's rutters over its files, and write the map.",
     )
     extract.add_argument(
         "--format",
@@ -384,7 +384,7 @@ def build_parser() -> argparse.ArgumentParser:
     types = subcommands.add_parser(
         "types",
         help="list the node types and edge kinds in the written map",
-        description="Count the node types and edge kinds the map holds, and stop.",
+        description="Count the node types and edge kinds the map holds.",
     )
     types.add_argument(
         "--format",
@@ -399,7 +399,7 @@ def build_parser() -> argparse.ArgumentParser:
         "legend",
         help="say what each edge kind and node type in the written map means",
         description="List the edge kinds and node types the map holds, most frequent first, "
-        "each with its count, the types it joins and its pack's description, and stop.",
+        "each with its count, the types it joins and its rutter's description.",
     )
     legend.add_argument(
         "--kind",
@@ -421,6 +421,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="print every kind and type, past the default of about 3 KB",
     )
     legend.add_argument(
+        "--missing",
+        nargs="?",
+        const="",
+        metavar="RUTTER",
+        help="print what each rutter of the map, or the one named, says it does not read",
+    )
+    legend.add_argument(
         "--format",
         # A literal for the reason `types`' is; a test asserts it equals `tuple(legend.RENDERERS)`.
         choices=("text", "json"),
@@ -431,7 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
     check = subcommands.add_parser(
         "check-map",
         help="check the written map against the map schema",
-        description="Check every node and edge of the map against the map schema, and stop.",
+        description="Check every node and edge of the map against the map schema.",
     )
     check.add_argument(
         "--format",
@@ -445,9 +452,7 @@ def build_parser() -> argparse.ArgumentParser:
     fresh = subcommands.add_parser(
         "fresh",
         help="say whether the map still matches the code, the settings, the rutters and the tool",
-        description=(
-            "Compare the inputs record beside the map with the project as it is now, and stop."
-        ),
+        description=("Compare the inputs record beside the map with the project as it is now."),
     )
     fresh.add_argument(
         "--format",
@@ -470,7 +475,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="find the things and edges that hold some words",
         description="Count, then list, the things whose id, string attributes or description "
         "hold each word of TEXT, main things first, then the edges whose description, kind "
-        "meaning or code line holds them, and stop. A term of the descriptions file whose words "
+        "meaning or code line holds them. Case is ignored, and a name of several words "
+        "is found in each spelling: quota_manager, quota-manager, quota.manager and QuotaManager "
+        "find the same things. A term of the descriptions file whose words "
         "TEXT holds prints first, and its things join the list. With --ids it prints the ids of "
         "the things, then both ends of each edge, each once.",
     )
@@ -559,7 +566,7 @@ def build_parser() -> argparse.ArgumentParser:
     show = subcommands.add_parser(
         "show",
         help="show nodes and the edges at each",
-        description="Show each node ID and every edge leaving or arriving at it, and stop.",
+        description="Show each node ID and every edge leaving or arriving at it.",
     )
     show.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
     add_limit(show, 50, "rows")
@@ -577,7 +584,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="say how far the walks from an item go, both ways, and where hubs stop them",
         description="Walk by cause from ID both ways to the end and print, per direction, the "
         "hops, the things reached, the share within 2, 3 and 5 hops and the hubs stopped at; with "
-        "several IDs, add one row per ID walked alone, and stop. Run it to pick a --depth for "
+        "several IDs, add one row per ID walked alone. Run it to pick a --depth for "
         "neighbors and affected before you list anything. The hops are how far the walk goes "
         "before it reaches nothing new; when most things lie within 2 or 3 hops, a short --depth "
         "gets nearly all of them. A hub stopped means the walk was cut at shared code, and "
@@ -607,7 +614,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Print the depth report of the IDs, then neighbors and affected to the "
         "farthest hops that fit the budget, with the things only returns tagged [only] and the "
         "hubs each walk stopped at as hubs prints them; a part cut short names the command that "
-        "prints it in full, and stop.",
+        "prints it in full.",
     )
     reach.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
     reach.add_argument(
@@ -645,11 +652,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_map(reach, MAP_HELP)
     add_format(reach)
-    for name, helptext in (
-        ("neighbors", "list what an item sets off, hop by hop"),
-        ("affected", "list what sets an item off, hop by hop"),
+    for name, helptext, first in (
+        (
+            "neighbors",
+            "list what an item sets off, hop by hop",
+            "List what ID sets off: what it calls, renders or reads, and what changes that",
+        ),
+        (
+            "affected",
+            "list what sets an item off, hop by hop",
+            "List what sets ID off, so what a change to it may reach",
+        ),
     ):
-        walking = subcommands.add_parser(name, help=helptext, description=f"{helptext}, and stop.")
+        walking = subcommands.add_parser(
+            name,
+            help=helptext,
+            description=f"{first}, each thing indented under the one it was reached from. "
+            "Hop 1 is what one edge joins to ID; --depth N lists the things up to N hops "
+            "away, and those past it are counted. The walk lists a hub, a thing with more than "
+            "--hub N edges to follow, but does not go past it: hubs stopped counts them, and "
+            "--through ID goes past one. periplus legend says what each edge kind means.",
+        )
         walking.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
         walking.add_argument(
             "--depth",
@@ -702,7 +725,7 @@ def build_parser() -> argparse.ArgumentParser:
         "only",
         help="list what the ids set off that nothing else sets off",
         description="Walk by cause from the IDs toward what they set off, and list the things "
-        "every one of whose setting-off chains passes through an ID, and stop.",
+        "every one of whose setting-off chains passes through an ID.",
     )
     only.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
     add_hub(only)
@@ -713,7 +736,7 @@ def build_parser() -> argparse.ArgumentParser:
         "hubs",
         help="list the hubs the walk by cause from the ids stops at",
         description="Walk by cause from the IDs and list each hub it stops at: name, type, hop "
-        "and fan, and stop. Run it to see where shared code cut the walk before you list "
+        "and fan. Run it to see where shared code cut the walk before you list "
         "neighbors or affected. The walk does not go past a hub, so what lies behind one is "
         "missing from the walk; give the hub to --through, here or in neighbors, when that part "
         "matters.",
@@ -753,7 +776,7 @@ def build_parser() -> argparse.ArgumentParser:
     held = subcommands.add_parser(
         "members",
         help="list what a container holds, by the map's grouping kinds",
-        description="Count each container ID's members by type and list them, and stop.",
+        description="Count each container ID's members by type and list them.",
     )
     held.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
     held.add_argument(
@@ -770,7 +793,7 @@ def build_parser() -> argparse.ArgumentParser:
         "pieces",
         help="split ids into the groups that edges among them join",
         description="Split the things the IDs name into pieces, two in one piece when an edge "
-        "of any kind joins them directly or through others of the IDs, and stop. Run it to see "
+        "of any kind joins them directly or through others of the IDs. Run it to see "
         "whether a set is one joined part or several before you read its rows. Several pieces "
         "mean parts that no edge within the set joins; read each piece on its own, or ask why a "
         "small piece is in the set.",
@@ -783,7 +806,7 @@ def build_parser() -> argparse.ArgumentParser:
         "count",
         help="count the things ids name, by type and state, and the edges among them",
         description="Count the things the IDs name by type and by state, the edges among them by "
-        "kind, and list the IDs that name no node, and stop. Run it to see how large a set is and "
+        "kind, and list the IDs that name no node. Run it to see how large a set is and "
         "what it is made of before you list its rows. An ID under not in the map names no node, "
         "or is a short name that fits several, so fix it before you walk from it.",
     )
@@ -793,7 +816,7 @@ def build_parser() -> argparse.ArgumentParser:
     held_in = subcommands.add_parser(
         "in",
         help="list the things the map holds in each file, in line order",
-        description="List the things the map locates in each FILE, by line, and stop.",
+        description="List the things the map locates in each FILE, by line.",
     )
     held_in.add_argument("file", metavar="FILE", nargs="+", help="a file as the map names it")
     held_in.add_argument(
@@ -810,7 +833,7 @@ def build_parser() -> argparse.ArgumentParser:
         "at",
         help="name the mapped thing at a file and line, and what holds it",
         description="Name the mapped things on the line of FILE:LINE, or on the nearest line "
-        "above it that holds one, then what holds them, and stop.",
+        "above it that holds one, then what holds them.",
     )
     placed.add_argument(
         "place", metavar="FILE:LINE", nargs="+", type=_place, help="a file and a line number"
@@ -821,7 +844,7 @@ def build_parser() -> argparse.ArgumentParser:
     holding = subcommands.add_parser(
         "files",
         help="list the files that hold a set of things, most first",
-        description="Count the things the IDs name by file, most first, and stop. Run it to "
+        description="Count the things the IDs name by file, most first. Run it to "
         "see which files to open before you read code. The top files hold the most of the set, "
         "so read those first; no location counts the things the map places in no file.",
     )
@@ -832,7 +855,7 @@ def build_parser() -> argparse.ArgumentParser:
         "undescribed",
         help="count the main things with no description, by file, type or container",
         description="Count the main things of the map, or of the IDs, that the descriptions "
-        "file does not describe, and stop.",
+        "file does not describe.",
     )
     bare.add_argument("id", metavar="ID", nargs="*", help=IDS_HELP + "; none counts the whole map")
     bare.add_argument(
@@ -853,7 +876,7 @@ def build_parser() -> argparse.ArgumentParser:
         "stamp",
         help="write a fingerprint of its code into each node entry of the descriptions file",
         description="Write the fingerprint of the code each node entry describes into the entries "
-        "that have none, and stop. Nothing else in the file changes.",
+        "that have none. Nothing else in the file changes.",
     )
     stamp.add_argument(
         "--all", action="store_true", help="write a fresh fingerprint into every node entry"
@@ -865,7 +888,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="list the node entries whose code changed or whose node is gone",
         description="Compare each stamped node entry's fingerprint with its code now, list the "
         "entries that differ and those whose node the map no longer holds, and the term ids the "
-        "map no longer holds, and stop.",
+        "map no longer holds.",
     )
     add_ids(stale)
     add_map(stale, MAP_HELP)
@@ -874,7 +897,7 @@ def build_parser() -> argparse.ArgumentParser:
         "order",
         help="list a set so that each thing comes after what it calls or uses",
         description="Print the things the IDs name so that each comes after the things of the set "
-        "it sets off or uses, loops together and marked, and stop.",
+        "it sets off or uses, loops together and marked.",
     )
     order.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
     add_ids(order)
@@ -883,16 +906,25 @@ def build_parser() -> argparse.ArgumentParser:
     path = subcommands.add_parser(
         "path",
         help="show every shortest chain of edges from one item to another",
-        description="Show the shortest directed chains of edges from FROM to TO, and stop.",
+        description="Show the shortest chains by which FROM sets off TO, as neighbors walks. When "
+        "there is none, show the shortest chains of links of any kind, each followed in its own "
+        "direction, and say that they are not chains of calls.",
     )
-    path.add_argument("source", metavar="FROM", help="the node id the chains start at")
-    path.add_argument("target", metavar="TO", help="the node id the chains end at")
+    path.add_argument(
+        "source", metavar="FROM", help="the node id or short name the chains start at"
+    )
+    path.add_argument("target", metavar="TO", help="the node id or short name the chains end at")
     path.add_argument(
         "--kind",
         action="append",
         default=[],
         metavar="K",
-        help="follow only edges of kind K; repeat for several",
+        help="follow only edges of kind K, in their own direction; repeat for several",
+    )
+    path.add_argument(
+        "--any-link",
+        action="store_true",
+        help="follow a link of any kind in its own direction, also when FROM sets off TO",
     )
     add_limit(path, 10, "chains")
     add_map(path, MAP_HELP)
@@ -910,7 +942,7 @@ def build_parser() -> argparse.ArgumentParser:
         "and the members of a container start, as members lists them; walk by cause from them, "
         "as neighbors and affected do; and print each thing reached under its file with its "
         "links among them, in pieces: the things edges join. With --out, write them to a map "
-        "file instead. Then stop.",
+        "file instead.",
     )
     cut.add_argument(
         "id",
@@ -1019,7 +1051,7 @@ def build_parser() -> argparse.ArgumentParser:
         "extract",
         help="write the things ids name, and the edges among them, to a map file",
         description="Write the things the IDs name and the edges between two of them to FILE as "
-        "a map, following no edge, and stop.",
+        "a map, following no edge.",
     )
     taken.add_argument("id", metavar="ID", nargs="+", help=IDS_HELP)
     taken.add_argument(
@@ -1036,7 +1068,7 @@ def build_parser() -> argparse.ArgumentParser:
             name,
             help=f"count or write {helptext}",
             description=f"Count {helptext}, by type, state and kind, and with --out write them to "
-            "FILE as a map, and stop. A thing is the same in two maps when its id is.",
+            "FILE as a map. A thing is the same in two maps when its id is.",
         )
         combined.add_argument(
             "maps", metavar="MAP", nargs="+", type=Path, help="a map file: a whole map or a slice"
@@ -1050,7 +1082,7 @@ def build_parser() -> argparse.ArgumentParser:
         "diff",
         help="list the things and edges added, removed and changed from one map to another",
         description="Compare the map NEW with the map OLD: count the things added, removed and "
-        "changed by type and the edges by kind, then list them, and stop.",
+        "changed by type and the edges by kind, then list them.",
     )
     changed.add_argument("old", metavar="OLD", type=Path, help="the earlier map file")
     changed.add_argument("new", metavar="NEW", type=Path, help="the later map file")
@@ -1065,11 +1097,18 @@ def build_parser() -> argparse.ArgumentParser:
     changed.add_argument(
         "--by-rule",
         action="store_true",
-        help="list the changes under each rule that made them, as PACK/RULE with its counts, "
-        "sorted by pack then rule; a record several rules made is listed under each, and one "
+        help="list the changes under each rule that made them, as RUTTER/RULE with its counts, "
+        "sorted by rutter then rule; a record several rules made is listed under each, and one "
         "now made by other rules but otherwise equal is listed as reassigned under the old "
         "rules and the new; with --format json each record also carries its provenance in "
         "both maps",
+    )
+    changed.add_argument(
+        "--moves",
+        action="store_true",
+        help="also list the things and edges whose only changed field is locations, code that "
+        "moved to other lines; without it they are counted and not listed, and --ids leaves "
+        "them out of changed",
     )
     add_limit(changed, 50, "rows of each list")
     add_ids(changed)
@@ -1077,7 +1116,7 @@ def build_parser() -> argparse.ArgumentParser:
     export = subcommands.add_parser(
         "export",
         help="print the map as GraphML, DOT or Mermaid",
-        description="Print the map in another format, and stop.",
+        description="Print the map in another format.",
     )
     export.add_argument(
         "--format",
@@ -1098,7 +1137,7 @@ def build_parser() -> argparse.ArgumentParser:
         "single",
         help="print the map as one map file",
         description="Print the map as the one file periplus map --output writes, a cover read "
-        "with its sheets, and stop.",
+        "with its sheets.",
     )
     add_map(single, MAP_HELP)
     single.add_argument(
@@ -1106,8 +1145,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     status = subcommands.add_parser(
         "status",
-        help="report the settings, the pack search path and the directories on it",
-        description="Report what this project resolves to, and stop.",
+        help="report the settings, the rutter search path and the directories on it",
+        description="Report what this project resolves to.",
     )
     status.add_argument(
         "--format",
@@ -1137,7 +1176,7 @@ def build_parser() -> argparse.ArgumentParser:
     skills_actions.add_parser(
         "install",
         help="copy the skills into ~/.claude/skills, replacing older copies",
-        description="Copy every shipped skill into ~/.claude/skills, and stop.",
+        description="Copy every shipped skill into ~/.claude/skills.",
     )
     grammars = subcommands.add_parser(
         "grammars",
@@ -1148,12 +1187,12 @@ def build_parser() -> argparse.ArgumentParser:
     grammars_actions.add_parser(
         "install",
         help="install each grammar the pinned rutters need and is missing",
-        description="Install each grammar the pinned rutters need that is missing, and stop.",
+        description="Install each grammar the pinned rutters need that is missing.",
     )
     upgrade = subcommands.add_parser(
         "upgrade",
         help="upgrade Periplus to the newest release on PyPI, and refresh installed skills",
-        description="Ask PyPI for the newest release, upgrade the way it was installed, and stop.",
+        description="Ask PyPI for the newest release, upgrade the way it was installed.",
     )
     upgrade.add_argument(
         "--check",
@@ -1386,6 +1425,14 @@ def _run_types(call: _Call) -> int:
 def _run_legend(call: _Call) -> int:
     """Run ``periplus legend``."""
     args = call.args
+    if args.missing is not None:
+        if args.kind or args.type or args.all:
+            call.parser.error("--missing does not combine with --kind, --type or --all")
+        from periplus.navigate import missing
+
+        gaps = missing.run(Path.cwd(), args.map, os.environ, args.missing or None)
+        sys.stdout.write(missing.RENDERERS[args.format](gaps))
+        return gaps.exit_code
     from periplus.navigate.legend import RENDERERS as LEGEND_RENDERERS
     from periplus.navigate.legend import run as run_legend
 
@@ -1797,6 +1844,7 @@ def _run_diff(call: _Call) -> int:
         limit=0 if args.ids else args.limit,
         changes=args.change or CHANGES,
         by_rule=args.by_rule,
+        moves=args.moves,
     )
     return _emit(args, DIFF_RENDERERS, compared, diff_listed)
 
@@ -1841,6 +1889,7 @@ def _run_path(call: _Call) -> int:
         kinds=args.kind,
         limit=args.limit,
         map_path=args.map,
+        any_link=args.any_link,
     )
     sys.stdout.write(PATH_RENDERERS[args.format](chained))
     return chained.exit_code

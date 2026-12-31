@@ -35,6 +35,7 @@ from periplus.engine.tree import named_grammar
 from periplus.errors import ExitCode, HarnessError
 from periplus.manifest import LoadedPack, resolve_pack_order
 from periplus.preflight import DependencyStatus
+from periplus.report import error_line
 from periplus.resolution import resolve
 from periplus.upgrade import TIMEOUT_SECONDS
 
@@ -269,7 +270,7 @@ def install_pinned(
     if not problems:
         packs, problems = resolve_pack_order(resolution.packs, resolution.candidates)
     for problem in problems:
-        print(f"{int(problem.code)}  {problem.message}", file=stream)
+        print(error_line(problem), file=stream)
     if problems:
         return min(problem.code for problem in problems)
     if not missing(needed(packs), grammar_folder(env)):

@@ -103,10 +103,10 @@ def test_the_bundled_laravel_manifest_reads_back_what_the_shipped_file_declares(
     consumers this reader exists for — `periplus spec`, framework detection — will read, and a
     reader that parsed a manifest and kept only three keys would pass every other test here.
     """
-    manifest = load_manifest(_bundled_pack("laravel_basic@0.1.1"))
+    manifest = load_manifest(_bundled_pack("laravel_basic@0.1.2"))
 
     assert manifest.pack == "laravel_basic"
-    assert manifest.version == "0.1.1"
+    assert manifest.version == "0.1.2"
     assert manifest.depends == ("php_basic",)
     assert manifest.document["folders"] == {
         "source": "./**",
@@ -426,7 +426,7 @@ def test_one_directory_pinned_twice_is_one_pack_and_not_a_duplicate(tmp_path: Pa
     """A `packs:` list naming the same pin twice must not manufacture a conflict.
 
     `match_pins` matches each pin independently, so a repeated pin comes back as two matches of one
-    directory. Reading those as two directories carrying the pack name would fail the run at
+    directory. Reading those as two directories carrying the rutter name would fail the run at
     `DEPENDS_DUPLICATED` over a duplicate that exists only in the settings file.
     """
     _write_pack(tmp_path, "alpha@0.1.0", _manifest("alpha"))

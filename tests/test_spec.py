@@ -536,7 +536,7 @@ def test_two_problems_are_printed_in_code_order_and_not_in_the_order_the_walk_fo
         ExitCode.DEPENDS_CYCLE,
     ]
     printed = render_text_summary(report)
-    assert printed.index("\n  12  ") < printed.index("\n  14  ")
+    assert printed.index("\n  error 12: ") < printed.index("\n  error 14: ")
 
 
 def _emitted(argv: list[str], capsys: pytest.CaptureFixture[str]) -> str:
@@ -578,7 +578,7 @@ def test_summary_drops_the_documents_bytes_and_nothing_else_in_either_format(
     # the open questions passes every other assertion here — measured, by deleting that line.
     for block in (
         "Contract documents:",
-        "Pack:",
+        "Rutter:",
         "Inherited vocabulary:",
         "Not yet expressible:",
         "Problems:",
@@ -614,7 +614,7 @@ def test_a_pack_prints_its_folders_file_types_spans_path_values_values_and_types
     rows = _names(render_text_summary(spec(start, env, (), "typescript")))
 
     assert "folder      typescript_source  ./**  from typescript" in rows
-    assert "file type   typescript  ts, tsx  text  from typescript" in rows
+    assert "file type   typescript  cts, mts, ts, tsx  text  from typescript" in rows
     assert "path value  typescript  module  from typescript" in rows
     assert "span        typescript  function_body  captures name  from typescript" in rows
     assert (
@@ -635,7 +635,6 @@ def test_a_pack_that_depends_on_others_names_what_it_inherits_and_which_rutter_d
 
     assert report.exit_code is ExitCode.OK, [problem.message for problem in report.problems]
     assert "folder      source  ./**  from php_basic" in rows
-    assert "attribute   hook_known  mark hook by name only  from drupal_basic" in rows
     assert any(row.startswith("table       shortcut_services  ") for row in rows)
     assert any(row.startswith("edge kind   ") and row.endswith("from php_basic") for row in rows)
     assert report.inherited is not None
@@ -671,8 +670,8 @@ def test_the_names_are_sorted_and_the_json_form_carries_the_same_rows(
     assert len(named) == len(rows)
     assert {
         "kind": "attribute",
-        "name": "hook_known",
-        "detail": "mark hook by name only",
+        "name": "installed",
+        "detail": "mark not installed",
         "pack": "drupal_basic",
     } in named
 
@@ -708,7 +707,7 @@ def test_a_rutter_that_fails_its_schema_says_its_names_were_not_read_and_why(
     assert _names(text) == [
         "not read - acme or a rutter it depends on fails its schema; run periplus validate acme"
     ]
-    assert "\n  16  " in text
+    assert "\n  error 16: " in text
     assert json.loads(render_json_summary(report))["names"] is None
 
 
@@ -719,7 +718,7 @@ def test_a_name_no_rutter_carries_says_so_where_the_names_would_be(
 
     text = render_text_summary(spec(start, env, (), "nosuch"))
 
-    assert _names(text) == ["not read - no rutter on the pack search path is named 'nosuch'"]
+    assert _names(text) == ["not read - no rutter on the rutter search path is named 'nosuch'"]
 
 
 def test_with_no_pack_named_the_json_form_has_no_names_key_as_the_text_has_no_section(

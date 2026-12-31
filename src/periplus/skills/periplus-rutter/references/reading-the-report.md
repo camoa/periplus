@@ -21,6 +21,7 @@ keys below. After a new rule, read these parts, in this order.
 | `type_conflicts` | Type conflicts | nodes typed on two branches of one ancestor |
 | `unread` | Files no rule read | files in the rules' folders that no rule read; a whole ending is a rule to write |
 | `unlisted` | Folders that could not be listed | folders the walk could not open |
+| `outside` | Files outside every rutter's folders | project files no rule's folder covers, by folder |
 | `internal` | Map, `internal:` line | nodes and edges of internal types left out of the written map |
 
 ## Skipped rows
@@ -28,11 +29,15 @@ keys below. After a new rule, read these parts, in this order.
 A skipped row is a match the rule could not turn into what it emits. Open the file at the line:
 the shape there is one the rule does not cover. Common reasons:
 
-- `id: no value for capture key`: the id capture matched empty text, as an empty cell.
-- `edge <kind>: no value for capture b`: one edge end lacked its value; the rule's other edges
+- `no id: capture key matched empty text`: the id capture matched empty text, as an empty cell.
+- `no <kind> edge: the capture b matched empty text`: one edge end lacked its value; the rule's other edges
   still emit.
-- `no resolution step holds for capture b`: no `resolve` step gave the name.
-- `the id source enclosing_type is absent: the holder at line N mints no id`: the match's holder
+- `nothing here declares or imports NAME in a way the rule reads, so the map has no edge`: no
+  `resolve` step gave the name a target.
+- `the code does not say the X of NAME, so the map has no edge`: the end's template names `{X}`, and
+  the match gives it no value.
+- `it is written inside the code that starts at line N, which has no name the map can use, so its
+  enclosing type is not known and it is left out`: the match's holder
   lacks an enclosing value of its own, as an anonymous class at the top of a file.
 - `the id source enclosing_method is absent: no member of X holds it`: no member of the holder X
   that a rule mints holds the match, as a function in a method that is itself a holder; use

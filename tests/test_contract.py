@@ -1,4 +1,4 @@
-"""The pack contract, as tests.
+"""The rutter contract, as tests.
 
 Four JSON Schemas and two prose specs are what a Periplus pack is defined against. What this file
 specifies is that they are the documents they claim to be. Whether a *pack* agrees with them is

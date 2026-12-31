@@ -63,6 +63,7 @@ def test_the_text_heads_each_piece_with_its_size(tmp_path: Path) -> None:
     assert text.splitlines() == [
         "periplus pieces",
         "3 things in 2 pieces",
+        ":N is line N of the file of the row above",
         "piece 1: 2 things",
         "  c  t.x  mapped  src/a.php:1",
         "  d  t.x  mapped  :1",

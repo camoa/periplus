@@ -10,7 +10,7 @@ from typing import Any
 from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.mapshared import _section
 from periplus.navigate.mapfile import as_json, as_text, load_map, reading_fields
-from periplus.report import _escape, _json_problem
+from periplus.report import _escape, _json_problem, error_line
 
 __all__ = [
     "RENDERERS",
@@ -73,8 +73,11 @@ def run(start: Path, map_path: Path | None) -> TypesReport:
 
 
 def render_text(report: TypesReport) -> str:
-    """The report as lines a person reads. Every outside string goes through ``_escape``."""
+    """The report as lines a person reads; a map that was not read gives its problem alone. Every
+    outside string goes through ``_escape``."""
     lines = ["periplus types"]
+    if report.problems and not report.node_types:
+        return "\n".join([*lines, *map(error_line, report.problems)]) + "\n"
     lines += _section(
         "Node types",
         [
@@ -86,7 +89,7 @@ def render_text(report: TypesReport) -> str:
     lines += _section(
         "Edge kinds", [f"{_escape(row.kind)}  {row.count}" for row in report.edge_kinds]
     )
-    lines += _section("Problems", [f"{int(p.code)} {_escape(p.message)}" for p in report.problems])
+    lines += _section("Problems", [error_line(p) for p in report.problems])
     return "\n".join(lines) + "\n"
 
 

@@ -1,0 +1,77 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The roles a class takes from the framework class it descends from (the boundary block of
+# pack.yaml). Each is the class php_basic maps, typed more narrowly.
+node_types:
+- name: symfony.controller_class
+  description: "a project class that descends from the framework's AbstractController"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.form_type_class
+  description: "a project class that descends from the form component's AbstractType or FormTypeInterface"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.voter_class
+  description: "a project class that descends from the security component's Voter or VoterInterface"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.command_class
+  description: "a project class that descends from the console component's Command"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.subscriber_class
+  description: "a project class that implements the event dispatcher's EventSubscriberInterface"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.repository_class
+  description: "a project class that descends from Doctrine's ServiceEntityRepository or EntityRepository"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.migration_class
+  description: "a project class that descends from Doctrine Migrations' AbstractMigration"
+  parent: php.class
+  id_namespace: php.type
+- name: symfony.twig_extension_class
+  description: "a project class that descends from Twig's AbstractExtension or ExtensionInterface"
+  parent: php.class
+  id_namespace: php.type
+
+rules:
+# A class that carries a Route attribute, on itself or on one of its methods, is a controller,
+# whatever it extends, as one that extends a bundle's base controller or nothing. Inferred: a Route
+# attribute is how a controller is usually told, not a proof of one. The node sits at the class's
+# name, where php_basic places it.
+- rule: routed_class_is_controller
+  reads: file
+  in: [source]
+  line: {capture: cls}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?:#\[|,)\s*(?<q>\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?(?<an>Route)\b\s*(?<args>(?:\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\((?:[^()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\([^()]*\))*\))*\))?)(?=(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\](?:\s|#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*\"|\[[^\[\]]*\])*\])*\]|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*(?:(?:final|abstract|readonly)\s+)*class\s+(?<cls>\w+))'
+  values: &controller_values
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    imports: &imports {from: {enclosing: file_import, capture: imported}, join: '|'}
+    core: &core {template: '{an}/{q}|{ns}|{imports}', normalize: [{replace: '^(?:(\w+)/(?:\\[^|]*\|[\s\S]*|[^|\\][^|]*\|\|[\s\S]*|\|[^|]*\|(?:[\s\S]*\|)?\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\(?:\1|\{(?:[^|}]*[\s,])?\1\s*(?:,[^|}]*)?\})\s*(?:\|[\s\S]*)?))$', with: x}, {replace: '^(?!x$)[\s\S]*$', with: ''}]}
+    gated: {template: '{core}|{ns}\{cls}', normalize: [{replace: '^x\|', with: ''}, {replace: '^\|[\s\S]*$', with: ''}]}
+  id: &controller_id {template: '{gated}', normalize: [{replace: '^\\', with: ''}]}
+  emits: [{node: {type: symfony.controller_class}}]
+  confidence: inferred
+
+- rule: class_with_routed_method_is_controller
+  reads: file
+  in: [source]
+  line: {capture: cls}
+  match:
+    file: '**'
+    filetype: php_text
+    text: '(?<![\w$>:])class\s+(?<cls>\w+)[^{;]*\{(?=(?:(?!\bclass\s)[\s\S])*?(?:#\[|,)\s*(?<q>\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?(?<an>Route)\s*\()'
+  values:
+    <<: *controller_values
+    ns: {from: {enclosing: sf_namespace, capture: ns}, join: '|'}
+    imports: *imports
+    core: *core
+    gated: {template: '{core}|{ns}\{cls}', normalize: [{replace: '^x\|', with: ''}, {replace: '^\|[\s\S]*$', with: ''}]}
+  id: {template: '{gated}', normalize: [{replace: '^\\', with: ''}]}
+  emits: [{node: {type: symfony.controller_class}}]
+  confidence: inferred

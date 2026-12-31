@@ -9,6 +9,8 @@ shapes read it:
 - A **reference rule**, `match: {reference: <node type>, name_child: <field>, filetype: <type>}`,
   makes an edge for each use, such as a call. It has no `id`; its edge starts at
   `enclosing_declaration`, and its end resolves the written name through the file's imports.
+  `name_child: itself` reads the matched node as the name, for a name the grammar gives a node type
+  of its own, as Go's `type_identifier`: one rule then reads every place the code writes it.
 
 Both take a `where` list of conditions. Before writing one, run `periplus spec <pack>` on a
 bundled tree rutter, as `php_basic` or `go_basic`. It lists the rutter's file types, node types
@@ -59,7 +61,18 @@ refused when the grammar rules that field out on that type.
 `within: [<node type>, ...]` passes a match only when one of the tree nodes from its parent up to
 its nearest holder has one of the types. `not_within` passes it only when none has. Two rules then
 split a call in a method's own body from one in a closure inside it, in place of a twin rule that
-catches the other case.
+catches the other case. The climb reads one holder, so two `within` conditions that each name only
+holder types, with none shared, as `[function_definition]` and `[class_definition]` in Python, are
+refused at load with exit 26. For a function in a method, take the method from `enclosing_type`.
+
+On a reference rule, five more conditions read what the code writes about a name at the match, as
+the manifest's `grammar.flow` block says the language writes it:
+`tested: {child: object, as: class}` (the test that holds there, as an `instanceof` around it),
+`not_tested: {child}`, `bound_by: {child, types, as}` (every binding that may give the name its
+value there), `maybe_bound_by: {child, types}` (one of them) and `ever_bound_by: {child, types}`
+(one anywhere in the scope). Type a receiver with them, never with one node per variable: a
+variable has two types in one method. `php_basic`'s `edges/receivers.yaml` is the worked example,
+and the author guide's "What holds at a place" has a full rutter.
 
 An entry may name a field: `{type: <node type>, field: <field>}` is met when the climb reaches a
 node of that type from its child in that field. Use it to tell the left side of an assignment, a
@@ -71,7 +84,7 @@ too. `direct: true` asks that the match be that child itself; read the grammar's
 ```yaml
 periplus_version: 0
 packs:
-  - go_basic@0.1.1
+  - go_basic@0.1.2
   - kit@0.0.1
 values:
   go_module: example.com/app
@@ -136,7 +149,7 @@ that kind, whose whole text matches the pattern:
 ```yaml
 periplus_version: 0
 packs:
-  - js_basic@0.0.3
+  - js_basic@0.0.4
   - kit@0.0.1
 ```
 
@@ -212,7 +225,7 @@ parameter":
 ```yaml
 periplus_version: 0
 packs:
-  - js_basic@0.0.3
+  - js_basic@0.0.4
   - kit@0.0.1
 ```
 
@@ -274,12 +287,22 @@ name no `name_matches` pattern captures is refused with exit 26.
 
 ## Ends of a reference rule
 
+An edge sits at the line that writes the name of its end: a chained call at the method's own line,
+an argument at the argument's, a template end where the last capture it names is written. A text
+rule's edge does the same, unless the rule names its `line`. `{line}` in a template stays the line
+where the match starts.
+
 - `fallback: [as_written]` tries the name as written when the first resolution finds nothing.
   Under `php_basic`, whose identity resolves `helper()` in namespace `App` to `App\helper`,
   `fallback: [as_written]` lands the call on `App\helper`, else on `helper`, and `on_miss` marks
   `App\helper` when neither is mapped. With `on_miss_name: fallback`, as `php_basic` writes it, the
   mark falls under `helper` instead, the likelier miss for a global function. A pack whose
   identity does not prefix the namespace writes `resolve: [prefix_with: namespace]` beside it.
+- `types: [<A>, <B>]` tries each type in order. An end no rule finds is of none of them: it takes the
+  nearest parent type they share that has an id namespace. Give the types a parent, or name the type
+  with `on_miss_type: <type>`; types that share no parent are refused without it. Use the key beside
+  a single `type` too, when a name the rule does not find may be something else: `type: go.function,
+  on_miss_type: go.name`.
 - `{argument: N}` reads a call's argument. It needs `identity.call_arguments` in the grammar's
   rutter, or the rule is not executed. `{argument: N, qualified: true}` reads a class name
   constant, as `Name::class`, as the full name of that class; the grammar lists such constants
@@ -292,7 +315,7 @@ name no `name_matches` pattern captures is refused with exit 26.
   template end, or an end from a call's argument, the key needs `resolve` or `fallback`, which
   alone read it; without them it is refused, exit 26. Both
   entries go in the rutter that owns the imports for that node type; the full example is in
-  [Named import tables](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-imports.md#named-import-tables).
+  [Named import tables](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutter-author-guide-imports.md#named-import-tables).
   The second entry and the end that reads it:
 
   ```yaml
@@ -300,8 +323,9 @@ name no `name_matches` pattern captures is refused with exit 26.
   - ast: namespace_use_declaration
     group_ast: namespace_use_group
     clause: namespace_use_clause
-    facts: {alias: alias}
-    bind: {table: function, name: [alias, last_segment], prefix_from_group: true, strip_prefix: "\\"}
+    facts: {alias: alias, use_kind: type}
+    bind: {table: function, name: [alias, last_segment], prefix_from_group: true, strip_prefix: "\\",
+      keep_when_field_matches: {fact: use_kind, pattern: '(?i)function'}, from_first_clause: [use_kind]}
   rules:
   - rule: calls_function
     reads: file
@@ -314,6 +338,9 @@ name no `name_matches` pattern captures is refused with exit 26.
 
   With `use Lib\Str\Foo;` and `use function Lib\Fn\Foo;` in one file, `Foo()` lands on
   `Lib\Fn\Foo`, and `new Foo()`, from an end that names no table, on `Lib\Str\Foo`.
+  `keep_when_field_matches` binds only a clause whose field is set to a fitting text;
+  `skip_when_field_set` is its mirror. `from_first_clause` lists a fact an import without a group
+  writes once for all its clauses, as `use function A\b, A\c;`.
 - `match.encloses_for: [<pack>]` on a declaration rule makes its node the start of that pack's
   reference-rule edges written inside it, in place of copying those rules.
 
@@ -350,7 +377,7 @@ match: {annotation: Route, filetype: php, where: [{applies_to: class_declaration
   rule on the tree node `attribute`, with `name_child: name` and
   `where: [{in_table: {table: <table>, fill: qualified_name}}]`, and a template end of the
   pattern's type. `laravel_basic`'s rules/attributes.yaml holds the shape.
-- [Every entry of a group in a docblock annotation](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-abilities.md#every-entry-of-a-group-in-a-docblock-annotation)
+- [Every entry of a group in a docblock annotation](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutter-author-guide-abilities.md#every-entry-of-a-group-in-a-docblock-annotation)
   gives the annotation keys in full.
 
 ## Code nested in a method or a nameless class
@@ -383,10 +410,12 @@ In `App\Box::run()`, `return new class { public function go() {} };` at line 12 
 
 Two nameless things on one line, as two arrow functions in one array, share `{line}`. Add
 `{column}` to the id, `'{enclosing_type}::closure@{line}:{column}'`, to give each its own node; see
-[`{column}`](one-fire-per-item.md#column).
+[`{column}`](one-fire-per-item.md#column), and give the type a `place_in_id`
+([node types](declare-types-and-kinds.md)), so the ids keep when the code moves.
 
 A match whose holder mints no id, such as a member of an anonymous class at the top of a file,
-lists `the id source enclosing_type is absent: the holder at line N mints no id`. A match with no
+lists `it is written inside the code that starts at line N, which has no name the map can use, so its
+enclosing type is not known and it is left out`. A match with no
 holder lists nothing. A method that is a holder is also the nearest holder of its parameters. A
 parameter rule there reads the method's id as `enclosing_type` and has no `enclosing_method`; an
 id naming it lists `the id source enclosing_method is absent: no member of <holder> holds it`.

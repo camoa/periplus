@@ -1,0 +1,288 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A class, an interface, an enum or a type alias written anywhere but where it is declared: after a
+# colon, in <...>, a union or an intersection, after new, as, extends, implements, instanceof,
+# satisfies, keyof or typeof, as an argument or an assigned value, and before a dot, Kind.Open. The
+# edge runs from the function around it, else from the class, interface, enum or alias, else from
+# the module: the types of a function's own parameters and result stand before its body, so they
+# are the module's, or the class's for a method.
+#
+# The name is the module's own type, else what its import takes (import/import_name.yaml). A name
+# of a package gives an unresolved end only where the code mostly writes a type or a class:
+# after new, as, extends, implements, instanceof, satisfies or a colon, and in <...>; after a
+# colon it may be a value, {store: Store}, and is a use all the same. A type
+# parameter's name hides the module's name of that spelling in the whole file. A name in a string
+# or a template literal is not read.
+
+node_types:
+- name: typescript.type_name
+  description: "internal: a name written where a type may stand, <what holds it>|<module>|<name>"
+  id_namespace: typescript.type_name
+  internal: true
+- name: typescript.outside_type_name
+  description: "internal: a name written where a type or a class mostly stands, <what holds it>|<module>|<name>"
+  id_namespace: typescript.outside_type_name
+  internal: true
+- name: typescript.type_parameter
+  description: "internal: a type parameter a module writes, <module>|<name>"
+  id_namespace: typescript.type_parameter
+  internal: true
+
+edge_kinds:
+- kind: uses_type_name
+  cause: from
+  description: "the function, type or module writes that class, interface, enum, type alias or name of a package without calling it"
+  from: [typescript.callable, typescript.type, typescript.module]
+  to: [typescript.type, typescript.outside_name, typescript.left_out_name]
+
+rules:
+- rule: type_name
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript, text: '(?m)^(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?(?:\{[^}]*\}|\*(?:\s*as\s+[\w$]+)?)(?:\s*from)?|(?:(?<=[\w$>)\]])<|(?<!<)[:|&,(=\[?]|\b(?:new|as|extends|implements|instanceof|satisfies|keyof|typeof|readonly|is|return)\b|(?<![\w$]|(?<!\.\.)\.)(?=[A-Za-z_$][\w$]*\.[A-Za-z_$]))\s*(?<used>(?!(?:new|as|extends|implements|instanceof|satisfies|if|for|while|switch|catch|with|return|typeof|void|delete|await|yield|in|of|instanceof|function|super|import|new|async|const|let|var|keyof|typeof|readonly|this|null|true|false|undefined)\b)[A-Za-z_$][\w$]*)(?![\w$])(?!\s*\??:)'}
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+    cls: {from: {enclosing: class_body, capture: name}, join: ':'}
+    ty: {from: {enclosing: type_body, capture: name}, join: ':'}
+    holder:
+      template: 'typescript.callable::{module}:{fn}|typescript.type::{module}:{cls}{ty}|typescript.module::{module}'
+      normalize:
+      - {replace: '^typescript\.callable::[^|]*:\|', with: ''}
+      - {replace: '^typescript\.type::[^|]*:\|', with: ''}
+      - {replace: '\|.*$', with: ''}
+    written: {template: '{used}|{holder}|{module}|{used}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^[^|]+\|', with: ''}]}
+  id: {template: '{written}'}
+  line: {capture: used}
+  emits: [{node: {type: typescript.type_name}}]
+  confidence: declared
+- rule: outside_type_name
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript, text: '(?m)^(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?(?:\{[^}]*\}|\*(?:\s*as\s+[\w$]+)?)(?:\s*from)?|(?:(?<=[\w$>)\]])<(?=[^<>()=]*>)|(?<=\w)\??:|\b(?:(?<made>new)|new|as|extends|implements|instanceof|satisfies)\b)\s*(?:readonly\s+)?(?<used>(?!(?:new|as|extends|implements|instanceof|satisfies|if|for|while|switch|catch|with|return|typeof|void|delete|await|yield|in|of|instanceof|function|super|import|new|async|const|let|var|keyof|typeof|readonly|this|null|true|false|undefined)\b)[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(?![\w$.])(?=\s*(?:[<>,;)=|&\[{(]|$))(?(made)|(?!\s*\())'}
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+    cls: {from: {enclosing: class_body, capture: name}, join: ':'}
+    ty: {from: {enclosing: type_body, capture: name}, join: ':'}
+    holder:
+      template: 'typescript.callable::{module}:{fn}|typescript.type::{module}:{cls}{ty}|typescript.module::{module}'
+      normalize:
+      - {replace: '^typescript\.callable::[^|]*:\|', with: ''}
+      - {replace: '^typescript\.type::[^|]*:\|', with: ''}
+      - {replace: '\|.*$', with: ''}
+    written: {template: '{used}|{holder}|{module}|{used}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^[^|]+\|', with: ''}]}
+  id: {template: '{written}'}
+  line: {capture: used}
+  emits: [{node: {type: typescript.outside_type_name}}]
+  confidence: declared
+- rule: type_parameter
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript, text: '(?:\b(?:function\s*[\w$]*|class\s+[\w$]+|interface\s+[\w$]+|type\s+[\w$]+)|[=(,:]|=\s*async|^[ \t]+[\w$]+)\s*<(?<params>[^<>()]*(?:<[^<>]*>[^<>()]*)*)>\s*(?=[({=]|extends\b|implements\b)', split: {group: params, on: ','}}
+  values:
+    name: {from: {capture: params}, normalize: [{replace: '^\s*(?:(?:const|in|out)\s+)?', with: ''}, {replace: '[^\w$][\s\S]*$', with: ''}]}
+  id: {template: '{module}|{name}'}
+  emits: [{node: {type: typescript.type_parameter}}]
+  confidence: declared
+- rule: uses_own_type_in_a_function
+  reads: map
+  match:
+    node_type: typescript.type_name
+    where: [{id_matches: '^typescript\.type_name::typescript\.callable::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.callable::{holder}'}
+    - {node: 'typescript.type::{module}:{head}'}
+    - {incoming_edge: declares_type}
+    - {node: 'typescript.type::{module}:{head}'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+    - [{node: 'typescript.type::{module}:{head}'}, {id_matches: '^{holder}$'}]
+  emits: [{edge: {kind: uses_type_name, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared
+- rule: uses_own_type_in_a_type
+  reads: map
+  match:
+    node_type: typescript.type_name
+    where: [{id_matches: '^typescript\.type_name::typescript\.type::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.type::{holder}'}
+    - {node: 'typescript.type::{module}:{head}'}
+    - {incoming_edge: declares_type}
+    - {node: 'typescript.type::{module}:{head}'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+    - [{node: 'typescript.type::{module}:{head}'}, {id_matches: '^{holder}$'}]
+  emits: [{edge: {kind: uses_type_name, from: {template: '{holder}', types: [typescript.type]}, to: matched_node}}]
+  confidence: declared
+- rule: uses_own_type_in_a_module
+  reads: map
+  match:
+    node_type: typescript.type_name
+    where: [{id_matches: '^typescript\.type_name::typescript\.module::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.module::{holder}'}
+    - {node: 'typescript.type::{module}:{head}'}
+    - {incoming_edge: declares_type}
+    - {node: 'typescript.type::{module}:{head}'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+    - [{node: 'typescript.type::{module}:{head}'}, {id_matches: '^{holder}$'}]
+  emits: [{edge: {kind: uses_type_name, from: {template: '{holder}', types: [typescript.module]}, to: matched_node}}]
+  confidence: declared
+- rule: uses_imported_type_in_a_function
+  reads: map
+  match:
+    node_type: typescript.type_name
+    where: [{id_matches: '^typescript\.type_name::typescript\.callable::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.callable::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_name_means}
+    - {id_matches: '^typescript\.type::'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+  emits: [{edge: {kind: uses_type_name, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared
+- rule: uses_imported_type_in_a_type
+  reads: map
+  match:
+    node_type: typescript.type_name
+    where: [{id_matches: '^typescript\.type_name::typescript\.type::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.type::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_name_means}
+    - {id_matches: '^typescript\.type::'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+  emits: [{edge: {kind: uses_type_name, from: {template: '{holder}', types: [typescript.type]}, to: matched_node}}]
+  confidence: declared
+- rule: uses_imported_type_in_a_module
+  reads: map
+  match:
+    node_type: typescript.type_name
+    where: [{id_matches: '^typescript\.type_name::typescript\.module::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.module::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_name_means}
+    - {id_matches: '^typescript\.type::'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+  emits: [{edge: {kind: uses_type_name, from: {template: '{holder}', types: [typescript.module]}, to: matched_node}}]
+  confidence: declared
+- rule: uses_type_of_package
+  reads: map
+  match:
+    node_type: typescript.outside_type_name
+    where: [{id_matches: '^typescript\.outside_type_name::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_from}
+    - {edge_attribute: n}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_outside}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+  emits: [{edge: {kind: uses_type_name, from: matched_node, to: {template: '{spec}:{n}{rest}', types: [typescript.outside_name], on_miss: unresolved}}}]
+  confidence: declared
+- rule: uses_type_of_left_out
+  reads: map
+  match:
+    node_type: typescript.outside_type_name
+    where: [{id_matches: '^typescript\.outside_type_name::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)(?<rest>(?:\..+)?)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_from}
+    - {edge_attribute: n}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_left_out}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+  emits: [{edge: {kind: uses_type_name, from: matched_node, to: {template: '{spec}:{n}{rest}', types: [typescript.left_out_name]}}}]
+  confidence: declared
+- rule: uses_type_of_whole_package
+  reads: map
+  match:
+    node_type: typescript.outside_type_name
+    where: [{id_matches: '^typescript\.outside_type_name::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_whole}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_outside}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+  emits: [{edge: {kind: uses_type_name, from: matched_node, to: {template: '{spec}:{member}', types: [typescript.outside_name], on_miss: unresolved}}}]
+  confidence: declared
+- rule: uses_type_of_whole_left_out
+  reads: map
+  match:
+    node_type: typescript.outside_type_name
+    where: [{id_matches: '^typescript\.outside_type_name::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_whole}
+    - {id_matches: '^typescript\.import_site::[^|]+\|(?<spec>.+)$'}
+    - {edge: typescript_site_left_out}
+    - {node: '{holder}'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+  emits: [{edge: {kind: uses_type_name, from: matched_node, to: {template: '{spec}:{member}', types: [typescript.left_out_name]}}}]
+  confidence: declared
+- rule: uses_type_of_whole_file_in_a_function
+  reads: map
+  match:
+    node_type: typescript.outside_type_name
+    where: [{id_matches: '^typescript\.outside_type_name::typescript\.callable::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.callable::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_takes}
+    - {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|\*$'}
+    - {id_matches: '^typescript\.export_name::'}
+    - {node: 'typescript.type::{m}:{member}'}
+    - {incoming_edge: declares_type}
+    - {node: 'typescript.type::{m}:{member}'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+  emits: [{edge: {kind: uses_type_name, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared
+- rule: uses_type_of_whole_file_in_a_type
+  reads: map
+  match:
+    node_type: typescript.outside_type_name
+    where: [{id_matches: '^typescript\.outside_type_name::typescript\.type::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.type::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_takes}
+    - {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|\*$'}
+    - {id_matches: '^typescript\.export_name::'}
+    - {node: 'typescript.type::{m}:{member}'}
+    - {incoming_edge: declares_type}
+    - {node: 'typescript.type::{m}:{member}'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+  emits: [{edge: {kind: uses_type_name, from: {template: '{holder}', types: [typescript.type]}, to: matched_node}}]
+  confidence: declared
+- rule: uses_type_of_whole_file_in_a_module
+  reads: map
+  match:
+    node_type: typescript.outside_type_name
+    where: [{id_matches: '^typescript\.outside_type_name::typescript\.module::(?<holder>[^|]+)\|(?<module>[^|]+)\|(?<head>[\w$]+)\.(?<member>[\w$.]+)$'}]
+    follow:
+    - {node: 'typescript.module::{holder}'}
+    - {node: 'typescript.import_name::{module}|{head}'}
+    - {edge: typescript_import_takes}
+    - {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|\*$'}
+    - {id_matches: '^typescript\.export_name::'}
+    - {node: 'typescript.type::{m}:{member}'}
+    - {incoming_edge: declares_type}
+    - {node: 'typescript.type::{m}:{member}'}
+    unless:
+    - [{node: 'typescript.type_parameter::{module}|{head}'}]
+  emits: [{edge: {kind: uses_type_name, from: {template: '{holder}', types: [typescript.module]}, to: matched_node}}]
+  confidence: declared

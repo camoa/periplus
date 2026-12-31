@@ -1,0 +1,616 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Route groups. Each x.Group("prefix", middleware...) call whose first argument is one text literal
+# is an echo.group named <instance or group it is made on>|<prefix>, the prefix as written, "" included. Each v4
+# x.Host("name", middleware...) call is an echo.group named <instance>| with no prefix, and the
+# host name as echo_host. The middleware a group is given are read in handlers.yaml. A local
+# variable assigned such a call, g := e.Group("/api") or var g = e.Group("/api"), is an internal
+# echo.group_var, <file>:<line>|<variable>|<prefix>, joined to the group of its line.
+node_types:
+- name: echo.chain
+  description: "an Echo call that takes middleware: a route or a group; no node has this type itself"
+  id_namespace: echo.chain
+- name: echo.group
+  description: "a route group, x.Group(\"prefix\") or the v4 x.Host(\"name\"), named <instance, group or function around it>|<prefix>; its prefix is echo_prefix, the whole one echo_full_prefix"
+  id_namespace: echo.router
+  parent: echo.chain
+- name: echo.group_var
+  description: "internal: a local variable assigned x.Group(\"prefix\") or x.Host(\"name\"), <file>:<line>|<variable>|<prefix>"
+  id_namespace: echo.group_var
+  internal: true
+
+attributes:
+- {name: echo_prefix, on: [echo.group], description: "the prefix the Group call writes, joined to the prefix of the instance or group it is called on"}
+- {name: echo_host, on: [echo.group], description: "the host name a v4 Host call writes; the group serves requests to that host only"}
+
+rules:
+
+- rule: group
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: arguments
+    filetype: go
+    where:
+    - name_matches: {child: function, pattern: '(?:[A-Za-z_]\w*\.)+Group'}
+    - name_matches: '(?s)\(\s*"[^"\\]*".*'
+  id:
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|{declared_name}'
+    normalize: [{replace: '\|\(\s*"', with: '|'}, {replace: '"[\s\S]*$', with: ''}]
+  emits: [{node: {type: echo.group}}]
+  confidence: declared
+
+- rule: group_var
+  reads: file
+  in: [go_source]
+  match: &group_var
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*'}, {within: [function_declaration, method_declaration]}]
+    each: {child: right, of: [call_expression], pattern: '(?s)(?:[A-Za-z_]\w*\.)+Group\(\s*(?<prefix>"[^"\\]*").*'}
+  id: &group_var_id
+    from: [go_file, declared_name]
+    template: '{go_file}:{line}|{declared_name}|{prefix}'
+    normalize: [{replace: '"', with: ''}]
+  emits: [{node: {type: echo.group_var}}]
+  confidence: declared
+
+- rule: group_var_in
+  reads: file
+  in: [go_source]
+  match: *group_var
+  id: *group_var_id
+  emits: [{edge: {kind: echo_var_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: group_var_spec
+  reads: file
+  in: [go_source]
+  match: &group_var_spec
+    declaration: var_spec
+    name_child: name
+    filetype: go
+    where: [{within: [function_declaration, method_declaration]}]
+    each: {child: value, of: [call_expression], pattern: '(?s)(?:[A-Za-z_]\w*\.)+Group\(\s*(?<prefix>"[^"\\]*").*'}
+  id: *group_var_id
+  emits: [{node: {type: echo.group_var}}]
+  confidence: declared
+
+- rule: group_var_spec_in
+  reads: file
+  in: [go_source]
+  match: *group_var_spec
+  id: *group_var_id
+  emits: [{edge: {kind: echo_var_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: host_var
+  reads: file
+  in: [go_source]
+  match: &host_var
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*'}, {name_matches: {child: right, pattern: '(?s)\s*(?:[A-Za-z_]\w*\.)+Host\(\s*"[^"\\]*".*'}}, {within: [function_declaration, method_declaration]}]
+  id: &host_var_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}|'}
+  emits: [{node: {type: echo.group_var}}]
+  confidence: declared
+
+- rule: host_var_in
+  reads: file
+  in: [go_source]
+  match: *host_var
+  id: *host_var_id
+  emits: [{edge: {kind: echo_var_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+# The prefix, read from the group's id.
+- rule: group_prefix
+  reads: map
+  match:
+    node_type: echo.group
+    where: [{id_matches: '^echo\.router::[^|]+\|(?<prefix>.+)$'}]
+  emits: [{attribute: {name: echo_prefix, template: '{prefix}'}}]
+  confidence: declared
+
+# Before the other map rules: a call with a registration's name on a value the code does not state
+# to be Echo's, as a client's GET("/x"), is no group. The value is Echo's when the function assigns
+# it the constructor, takes it as a parameter of Echo's type, or assigns it what a function declared
+# to return Echo's type returns; when it is a package-level variable or a field of the method's
+# receiver declared with Echo's type; or when it is assigned a Group call on such a value, up to
+# four deep.
+- rule: group_on_no_router
+  reads: map
+  match:
+    node_type: echo.group
+    unless:
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.instance_var::(?<at>[^|]+)\|{x0}$'}
+      - {node: 'echo.router::{at}'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f0>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x0}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x0}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k0>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k0}\.{x0}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x0}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group))$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)\.(?<g0>\w+)$'}
+      - {edge: echo_receiver_in}
+      - {id_matches: '^(?<m0>go\.method::(?<o0>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x0}\.{g0}\.\w+$'}
+      - {node: 'go.struct::{o0}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o0}\.{g0}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.instance_var::(?<at>[^|]+)\|{x1}$'}
+      - {node: 'echo.router::{at}'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f1>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x1}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x1}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k1>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k1}\.{x1}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x1}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group))$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)\.(?<g1>\w+)$'}
+      - {edge: echo_receiver_in}
+      - {id_matches: '^(?<m1>go\.method::(?<o1>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x1}\.{g1}\.\w+$'}
+      - {node: 'go.struct::{o1}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o1}\.{g1}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.instance_var::(?<at>[^|]+)\|{x2}$'}
+      - {node: 'echo.router::{at}'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f2>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x2}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x2}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k2>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k2}\.{x2}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x2}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group))$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)\.(?<g2>\w+)$'}
+      - {edge: echo_receiver_in}
+      - {id_matches: '^(?<m2>go\.method::(?<o2>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x2}\.{g2}\.\w+$'}
+      - {node: 'go.struct::{o2}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o2}\.{g2}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'echo.router::{vf2}|{p2}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.instance_var::(?<at>[^|]+)\|{x3}$'}
+      - {node: 'echo.router::{at}'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'echo.router::{vf2}|{p2}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f3>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x3}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'echo.router::{vf2}|{p2}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x3}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k3>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k3}\.{x3}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'echo.router::{vf2}|{p2}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x3}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group))$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'echo.router::{vf2}|{p2}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)\.(?<g3>\w+)$'}
+      - {edge: echo_receiver_in}
+      - {id_matches: '^(?<m3>go\.method::(?<o3>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x3}\.{g3}\.\w+$'}
+      - {node: 'go.struct::{o3}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o3}\.{g3}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'echo.router::{vf2}|{p2}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'echo.router::{vf3}|{p3}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.instance_var::(?<at>[^|]+)\|{x4}$'}
+      - {node: 'echo.router::{at}'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'echo.router::{vf2}|{p2}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'echo.router::{vf3}|{p3}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {id_matches: '^go\.(?:function|method)::(?<f4>.+)$'}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x4}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'echo.router::{vf2}|{p2}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'echo.router::{vf3}|{p3}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x4}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k4>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k4}\.{x4}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'echo.router::{vf2}|{p2}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'echo.router::{vf3}|{p3}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x4}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|(?:github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group))$'}
+    - - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x0>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf0>[^|]+)\|{x0}\|(?<p0>[^|]*)$'}
+      - {node: 'echo.router::{vf0}|{p0}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x1>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf1>[^|]+)\|{x1}\|(?<p1>[^|]*)$'}
+      - {node: 'echo.router::{vf1}|{p1}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x2>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf2>[^|]+)\|{x2}\|(?<p2>[^|]*)$'}
+      - {node: 'echo.router::{vf2}|{p2}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x3>[A-Za-z_]\w*)$'}
+      - {edge: echo_receiver_in}
+      - {incoming_edge: echo_var_in}
+      - {id_matches: '^echo\.group_var::(?<vf3>[^|]+)\|{x3}\|(?<p3>[^|]*)$'}
+      - {node: 'echo.router::{vf3}|{p3}'}
+      - {incoming_edge: echo_receiver_of}
+      - {id_matches: '^echo\.receiver::[^|]+\|(?<x4>[A-Za-z_]\w*)\.(?<g4>\w+)$'}
+      - {edge: echo_receiver_in}
+      - {id_matches: '^(?<m4>go\.method::(?<o4>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x4}\.{g4}\.\w+$'}
+      - {node: 'go.struct::{o4}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o4}\.{g4}\|github\.com/labstack/echo(?:/v\d+)?\.(?:Echo|Group)$'}
+  emits: [{withhold: this_node}]
+  confidence: declared

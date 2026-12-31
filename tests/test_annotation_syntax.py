@@ -396,3 +396,33 @@ def test_an_annotation_key_that_is_no_key_and_no_position_is_refused(
     rule = node_rule("ref", "Ref", f"{{from: {{annotation_key: {key}}}}}", "acme.ref")
     messages = _refused(tmp_path, rule)
     assert any("annotation_key" in m for m in messages), messages
+
+
+SPACED = """\
+package shop
+
+// @Route ("/spaced", name = "by_space")
+func BySpace() {}
+
+// @Route
+// (
+//   "/below", name = "by_line_below"
+// )
+func ByLineBelow() {}
+
+// @Plain
+func Plain() {}
+
+// @Route name (name = "prose")
+func Prose() {}
+"""
+
+
+def test_the_name_and_its_arguments_may_have_the_margins_marks_between_them(
+    tmp_path: Path,
+) -> None:
+    project(tmp_path, ROUTE, sources={"src/shop/shop.go": SPACED})
+    assert _entries(_mapped(tmp_path)[0], "route") == {
+        "acme.route::by_space": 3,
+        "acme.route::by_line_below": 6,
+    }

@@ -473,6 +473,8 @@ def test_site_faults_cover_theme_libraries_menu_parents_and_undeclared_theme_hoo
         return _node(node_id, node_type, "referenced", "use", "drupal", None)
 
     caller = "php.type::Drupal\\mymod\\Page"
+    card = "modules/mymod/templates/my-card.html.twig"
+    item_list = "themes/mytheme/item-list.html.twig"
     nodes = [
         ext("drupal.theme::mytheme", "drupal.theme", "themes/mytheme/mytheme.info.yml"),
         ext("drupal.module::mymod", "drupal.module", "modules/mymod/mymod.info.yml"),
@@ -485,8 +487,8 @@ def test_site_faults_cover_theme_libraries_menu_parents_and_undeclared_theme_hoo
         ref("drupal.menu_link::mymod.parent", "drupal.menu_link"),
         ref("drupal.menu_link::system.admin", "drupal.menu_link"),
         ref("drupal.menu_link::mymod.base:derived", "drupal.menu_link"),
-        ext("drupal.template::my-card", "drupal.template", "modules/mymod/templates/my-card.twig"),
-        ext("drupal.template::item-list", "drupal.template", "themes/mytheme/item-list.twig"),
+        ext(f"drupal.template::{card}", "drupal.template", card),
+        ext(f"drupal.template::{item_list}", "drupal.template", item_list),
         ref("drupal.theme_hook::my_card", "drupal.theme_hook"),
         ref("drupal.theme_hook::item_list", "drupal.theme_hook"),
         ref("drupal.theme_hook::table", "drupal.theme_hook"),

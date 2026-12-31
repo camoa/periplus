@@ -1,0 +1,89 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A permission PHP asks for by its name as a text gives the method or function around the call a
+# checks_permission edge to it, at that line, and a '#access' or an access result built from the
+# call has it so too:
+# - $account->hasPermission('x'), $this->currentUser()->hasPermission('x') and
+#   $role->hasPermission('x'), on any object but $this, since the name is the one core's
+#   AccountInterface and RoleInterface give the question;
+# - AccessResult::allowedIfHasPermission($account, 'x'), and each text of the list
+#   AccessResult::allowedIfHasPermissions($account, ['x', 'y']) names.
+# The permission is mapped when a permissions file of the project declares it, and else unresolved,
+# as one core, a contributed module or a permission callback adds. A permission in a variable or
+# read from a call, as $entity_type->getAdminPermission(), gives nothing.
+
+edge_kinds:
+- kind: checks_permission
+  cause: touch
+  from: [php.method, php.function]
+  to: drupal.permission
+  description: "the method or function asks whether an account or a role has that permission, named in a text"
+
+rules:
+- rule: has_permission_call
+  reads: file
+  in: [source]
+  match: &has_permission
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: 'hasPermission'
+    - name_matches: {child: object, pattern: '(?s)(?!\$this$).*'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?:''[^'']+''|"[^"$]+")\s*[,)].*'}
+  emits: &checks [{edge: {kind: checks_permission, from: enclosing_declaration, to: {from: {argument: 0}, types: [drupal.permission], on_miss: unresolved}}}]
+  confidence: declared
+- rule: has_permission_call_nullsafe
+  reads: file
+  in: [source]
+  match: {<<: *has_permission, reference: nullsafe_member_call_expression}
+  emits: *checks
+  confidence: declared
+- rule: allowed_if_has_permission
+  reads: file
+  in: [source]
+  match: &allowed_if
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: 'allowedIfHasPermission'
+    - &access_result {name_matches: {child: scope, pattern: '\\?(?:Drupal\\Core\\Access\\)?AccessResult'}}
+    - name_matches: {child: arguments, pattern: '(?s).*,\s*(?:''[^'']+''|"[^"$]+")\s*,?\s*\)'}
+  emits: [{edge: {kind: checks_permission, from: enclosing_declaration, to: {from: {argument: 1}, types: [drupal.permission], on_miss: unresolved}}}]
+  confidence: declared
+- rule: allowed_if_has_permissions
+  reads: file
+  in: [source]
+  match:
+    reference: array_element_initializer
+    name_child: [string]
+    filetype: php
+    where:
+    - name_matches: '''(?<permission>[^'']+)'''
+    - &permission_list
+      within:
+      - type: scoped_call_expression
+        field: arguments
+        with: {field: name, text: allowedIfHasPermissions}
+  emits: &checks_named [{edge: {kind: checks_permission, from: enclosing_declaration, to: {template: '{permission}', types: [drupal.permission], on_miss: unresolved}}}]
+  confidence: declared
+- rule: allowed_if_has_permissions_double_quoted
+  reads: file
+  in: [source]
+  match:
+    reference: array_element_initializer
+    name_child: [encapsed_string]
+    filetype: php
+    where: [{name_matches: {child: encapsed_string, pattern: '"(?<permission>[^"$]+)"'}}, *permission_list]
+  emits: *checks_named
+  confidence: declared
+# A bare Drupal that is a project's class: \Drupal::currentUser() is not what it answers.
+- rule: permission_of_other_drupal
+  reads: map
+  match:
+    node_type: drupal.other_drupal
+    where: [{id_matches: '^drupal\.other_drupal::(?<class>[^:]+)$'}]
+    follow: [{node: 'php.type::{class}'}, {edge: contains}, {edge: checks_permission}]
+  emits: [{withhold: matched_node}]
+  confidence: declared

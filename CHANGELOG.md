@@ -3,6 +3,174 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.17.0] - 2026-12-30
+
+### Added
+
+Commands and the report:
+
+- `periplus legend --missing [RUTTER]` prints what each rutter of the map says it does not read.
+- `periplus diff` tells moves from changes. A thing or edge whose place alone changed is counted, and `--moves` lists it. A changed row prints each changed field with its old and new value.
+- `periplus diff` names a renamed thing once, says which numbered things only changed their number, and lists removed and added things that may be one under `possibly moved:` and `possibly renamed:`.
+- `periplus diff` prints the state of each thing added or removed, and of each edge end that is not mapped.
+- A walk of `neighbors`, `affected` or `reach` that reaches nothing says what the zero means and counts what the map leaves open around it.
+- `periplus affected` and `neighbors` say in how many files the map did not read the thing's name appears, and at how many places a rule could not tell what the name belongs to.
+- `neighbors` and `affected` print a line `not shown:` that counts what the defaults left out and names the flag that shows it.
+- `periplus path --any-link` follows every link, either way.
+- The map report counts the project files outside every rutter's folders, by folder, and the files each exclude pattern took out.
+
+The map:
+
+- An edge kind may have the cause `both`, as an interface method and the methods that implement it. `affected` on the interface method lists its implementations and their callers, and never goes from one implementation to another.
+- Python, Go and TypeScript rutters read the project's dependency files. A name in a package they list is a `boundary` node; a name in a package nothing lists stays `unresolved`.
+- Functions, classes and constants the languages give, and the standard libraries of Python and Go, end at `boundary` nodes. So do PHP's own classes.
+- PHP, Go, Python, TypeScript and JavaScript rutters read a class or type wherever the code names it, not only where it calls it. `periplus affected` on a type now names who uses it.
+- A name built when the code runs, such as a template, a theme hook, an include path or a cache tag, is an `unknown_boundary` in place of nothing.
+
+New rutter and what the rutters read:
+
+- `js_typescript_basic@0.0.1` joins a JavaScript script to the TypeScript modules and functions it imports. Pin it beside `js_basic` and `typescript`; `periplus init` does not.
+- `drupal_basic@0.6.2` maps cache tags, cache items, cache lifetimes and render cache keys, with the code that adds, reads and invalidates them.
+- `drupal_basic@0.6.2` maps configuration keys: the schema that declares each one, the code that reads or writes it and the forms bound to it.
+- `drupal_basic@0.6.2` maps render and form elements, the key path a template reads below a variable, tests for a service, tests for a route, and the permission a view's access asks for.
+- `drupal_basic@0.6.2` reads the permissions code asks for by name, and lists core's permissions and the User module's routes as boundary nodes.
+- `drupal_basic@0.6.2` reads a local variable or a class constant whose one value is written text as that text. It also follows a name that a method takes as a parameter and passes on unchanged, one step.
+- `drupal_js_basic@0.3.1` joins a script to the templates that write the ids and data attributes its selectors name, and keeps the written start of a URL joined to a value.
+- `drupal_bad_code@0.1.1` marks more: a `#cache` key core does not read, a run-time value in `#markup`, schema changes through `query()`, request values from `$_COOKIE` and `$_SERVER`, `jquery.once` and the `REQUIREMENT_*` constants.
+- `php_bad_code@0.1.1` marks `unserialize()` with no `allowed_classes`.
+- `php_basic@0.5.2` maps properties a method names, `include` with a built path, calls on `(new Order())` and nullsafe calls. It keeps a call site for a call on a property of a variable, on an array element or on what a call gives.
+- `go_basic@0.1.2` maps the struct fields code names, the types given where an interface is declared, the methods that stand for an interface method, function values, and who uses a package-level variable or constant.
+- `python_basic@0.1.3` maps who reads a variable of a module or a class, attributes that code writes, and calls inside nested functions.
+- `django_basic@0.1.1` maps settings with the code that reads them, static files, and the project's own tags and filters. `wagtail_basic@0.1.1` maps the page types a class allows and the models a `ParentalKey` points at.
+- `flask_basic@0.1.1` and `fastapi_basic@0.1.1` join a template to the filters, tests and globals the project adds. Flask templates and routes passed through a function of the project are followed one step.
+- `symfony_basic@0.1.1` maps assets, Stimulus controllers, parameters and who uses them, services a `resource:` block registers, and HTTP clients, cache pools and buses.
+- `laravel_basic@0.1.2` reads the PHP a Blade view writes: the functions, classes, constants and methods it names and the directives it uses.
+- `gin_basic@0.1.1`, `echo_basic@0.1.1` and `nethttp_basic@0.1.1` map the functions a template calls, and handlers handed over as a struct field.
+- `typescript@0.3.1` maps classes, interfaces, enums, type aliases and consts made by a call, and who writes a type. It reads `.mts` and `.cts` files, `require()`, and aliases of `tsconfig.json`, `jsconfig.json` and `*.config` files.
+- `react@0.2.1` gives every tag with a capital or a dot an edge: to the project's component, to a package's name, or to an unknown boundary for a name held in a variable.
+- `js_basic@0.0.4` maps classes, `require()` with `module.exports`, and imports by path.
+
+For rutter authors:
+
+- An edge end takes `on_miss_type`, the type of an end no rule finds, and `{from: qualified_name}` takes `on_miss`.
+- `match.each` takes `through`, node types to look below, and `child: itself`. A reference rule takes `name_child: itself`.
+- An imports entry's `bind` takes `keep_when_field_matches` and `from_first_clause`.
+- A data rule reads its id from a key of the document with `id: {from: {key: a.b}}`.
+- `match.outside_body` names the children of a holder that are written where the holder stands.
+- A section of a text file type takes `code`, its parts that are code again, and `blank`, text the language ignores.
+- A reference rule takes `tested`, `not_tested`, `bound_by`, `maybe_bound_by` and `ever_bound_by`, and a manifest's `grammar.flow` says how the language writes each.
+- A map rule takes the step `first_ancestor`, and a `try` may start with an `edge_attribute` step for a value an edge may lack.
+- A node type takes `place_in_id`, an id that keeps when the code moves, and `own_name`, another type for a missed name of the project's own. With `along`, a missed name moves to the base class that declares it.
+- An attribute takes `copies_value`, and a pack file takes `withheld_words`. No value beside a name that holds a listed word reaches the map.
+- A `boundary` group takes `members`, names inside a listed one, and `names_from`, names a dependency file gives.
+- The rutter author guide has a section, "A rule never guesses".
+
+### Changed
+
+- A bundled rule states only what the code writes or a rutter lists. Rules that took a target, a type or a role from a name's shape, a folder or a likeness are gone or narrowed. Expect fewer edges from untyped code, and more `unresolved` names that show the next rule to add.
+- A call counts for a framework only when the code states its object: a declared type, an assignment, an import, a listed base class or the container. Otherwise it keeps its call site and gives no edge.
+- A short class or function name counts as a framework's only where the file's imports and namespace give it. `Url::fromRoute()` or `Flask()` with no import of it is a name of the project.
+- One situation has one state in every rutter. A name the code writes that nothing declares or lists is `unresolved`; some rules left it `referenced` or an `unknown_boundary`.
+- A name outside the map takes no type the code does not state. An unlisted outside name is a `go.name` or `go.named_type` in Go, a `py.external` in Python and a `php.callable` in PHP when it may be a function or a method.
+- An end no rule finds takes the nearest parent type its listed types share, never the first of the list.
+- `affected` and `neighbors` follow each edge kind the way a change goes. What reads a thing is affected by it, and what is written is affected by its writer. Many kinds changed direction, among them `reads_config_key`, `inherits` and `migration_requires`.
+- `periplus path` follows calls and uses first. With no such chain it prints a chain of links and says that it is not a chain of calls.
+- `periplus find` finds a name of several words in each spelling: `quota_manager`, `quota-manager` and `QuotaManager` list the same things. It says how many of all the things it shows.
+- A short name that fits several nodes lists the likeliest first, and names the `periplus find` command that lists the rest.
+- Walks print one line that says how to read the rows, print a call once, list tests last, and name a hub only when one stopped them. Labels keep a thing's own name whole, as `config.factory`.
+- Every command prints a problem as `error CODE: message`. Ids print with the backslashes the code writes, not doubled.
+- `periplus map` is faster and takes less memory, and writes the same map. A pass of the map rules walks again only from the ids whose answer an earlier pass may have changed, and a few patterns that took seconds on one file take milliseconds.
+- Text a user reads says "rutter", and the report's headings are `Rutters`, `Matched rutters` and `Rutter roots`. The schema keys, file names and JSON keys keep `pack`.
+- A skipped row says in a sentence what the code writes and why the map has no edge. No row is listed when another rule joined the same name at that line.
+- `drupal_basic@0.6.2` now reads who attaches a library and which permissions code asks for. `drupal_js_basic` and `drupal_more` did.
+- An edge sits at the line that writes the name of its end, not at the line the call or list starts on. A Drush command and a fact a file's name states have exact lines too.
+- `periplus map` takes less time on large projects.
+
+### Fixed
+
+- `python_basic@0.1.3` reads the requirements files: `requirements.txt` and its kin anywhere, and `base.txt`, `prod.txt` and the like in a folder `requirements`. Its two patterns held a `/` and selected nothing. `periplus validate` now refuses a rule with such a pattern.
+- `php_basic@0.5.2`: a property whose `@var` writes a whole class name with no leading backslash keeps the type of the parameter the constructor assigns to it.
+- `periplus find` says what it counts as not mapped: a name no rule found declared here, or a place whose name is made at run time. `periplus slice --help` no longer ends with a stray "Then stop."
+- `js_basic@0.0.4`, `typescript@0.3.1`, `fastapi_basic@0.1.1` and `drupal_bad_code@0.1.1`: a quote or a brace in a regex literal, `/['"]/g`, no longer ends the function around it. A parameter `$` called below such a line went to the global `$`.
+- `drupal_next@0.1.4` no longer copies the addresses of a Next.js site from its configuration file into the map.
+- No bundled text rule reads a comment or the inside of a string as code.
+- Two closures, function literals, nameless classes or routes that shared an id are now two nodes, and each joins its own handler.
+- Two templates with one file name were one node. A template is now named by its path, and a name that several files have stays `unresolved`.
+- A change to a route group, a blueprint, a router or a mux reaches its routes in `affected`.
+- `php_basic@0.5.2` types a call's object from what the code writes at that line, as an `instanceof` test or the last assignment. It follows traits, parents and interfaces in PHP's own order.
+- `php_basic@0.5.2` resolves a function call only through `use function` or the namespace, never through a class import of the same name.
+- `python_basic@0.1.3` finds an inherited member in Python's own order of bases, and a local name hides the module's name inside its function. It reads `from x import *`, every decorator of a function and nested types in annotations.
+- `python_basic@0.1.3` gives a call written in a decorator to the module, class or function around the definition, not to the decorated function.
+- `go_basic@0.1.2` reads a package by its import path, not by its last word, and types a local from more forms, as `new(T)`, a type assertion and the results of a method.
+- `typescript@0.3.1`, `react@0.2.1` and `js_basic@0.0.4` follow an imported name to the function that declares it, through default exports and re-exports. Import paths with three or more `../` are no longer cut.
+- `laravel_basic@0.1.2` ends a call on a project's facade at the class behind it, and reads a route's prefix, name and middleware from the groups written around it.
+- `symfony_basic@0.1.1` ends a controller written as a service id at that service.
+- `fastapi_basic@0.1.1` and `flask_basic@0.1.1` keep one route for each router or blueprint that registers the same path.
+- `gin_basic@0.1.1`, `echo_basic@0.1.1` and `nethttp_basic@0.1.1` no longer end a handler held in a parameter or a local at a function of that name.
+- `drupal_basic@0.6.2` and `migrate_plus_basic@0.0.4` name a migration by its `id` key, not by its file name.
+- `drupal_basic@0.6.2` ends callbacks written with `static::class`, `self::class` or `Foo::class` at the method they name, and reads array keys in double quotes.
+- `drupal_basic@0.6.2` gives a method to the class written around it, takes a function as a hook only when something names the hook, and links the most exact configuration schema key.
+- The bad-code rutters mark no code that writes the fix they recommend, and no project function that has the name of a marked one.
+- A map rule that made one edge at two places could stop the map with a `TypeError`.
+- An end no rule found stayed in the map with no edge and no place. It now leaves with the last edge that names it.
+- An `on_miss` mark is taken back when a later pass finds the place, so a call has its real target alone.
+- Rule forms the engine read wrongly or not at all are refused at load with exit 26, with a message that says what to write.
+
+### Removed
+
+- The edge kinds that joined a quoted text to a thing with an equal id: `mentions_route`, `mentions_service`, `mentions_config`, `mentions_queue`, `mentions_role` and `mentions_library`.
+- Edge kinds that rested on a likeness, in `drupal_basic`: `named_like_hook`, `accesses_shared_field_name`, `shared_field_name_of`, `shape_of_route`, `checks_entity_access` and `checks_menu`.
+- Edge kinds of other rutters: `script_links_to_route` in `drupal_js_basic`, `uses_field` in `drupal_more`, `uses_oauth_scope` in `drupal_next`, `eca_uses_field` in `eca_basic`, `acts_on_salesforce_mapping` in `salesforce_basic`, `uses_hook` and `prop_given_name` in `react`, and `names_route` in `nextjs`.
+- Node types: `py.constant` (now `py.variable`), `react.hook` (now a plain function), `django.field` (now a `py.variable`), and `laravel.middleware`, `laravel.event` and `laravel.observer`.
+- The attributes `flask_routed`, `django_routed` and `hook_known`, the edge attribute `receiver` of `drupal_basic`, and the marks `[no route]` and `[hook by name only]`.
+
+### Upgrading to 0.17.0
+
+Run `periplus update`, then `periplus map`. The first diff of a committed map will be large, for the reasons below. Commit the new map by itself, so that the next diff is small again.
+
+Ids that changed. A description or a script keyed by one of these needs the new id:
+
+- PHP closures and nameless classes, with their members: a number in place of the line, as `run::closure#2` and `Extra@class#1`.
+- Go function literals: the function around them and a number, as `example.com/app.main|func#1`. A function held in a variable and a method on an untyped local lose their line.
+- Routes, groups, engines and routers of Gin and Echo, and servers, muxes, routes and run-time URLs of `net/http`: the router, function or file that holds them in place of the file and line, as `main.go|/v1` for a Gin group.
+- Routes a FastAPI or Flask call or decorator registers, and FastAPI mounts: the object is part of the id.
+- Laravel scheduled tasks and morph targets: a number in place of the line.
+- Drupal JavaScript behaviors: the script's path stands before the name.
+- Templates in Drupal, Django, Flask, FastAPI, Gin, Echo and `net/http`: the path from the project folder. A Go `{{define}}` is `<path>:<name>`.
+- Drupal migrations whose `id` key differs from the file name: the `id` key.
+- Go names of packages outside the map that no rutter lists: `go.name::`, as `go.name::github.com/a/b.Do`. They were `go.function::` or `go.struct::`.
+- `js.function::$` for a parameter is a `js.held_function` with its script's path.
+
+States and types that changed, with the same id:
+
+- A name in a listed module, in a package a dependency file lists, or inside a listed class went from `unresolved` to `boundary`. The language's own functions and the standard libraries are listed. A count of unresolved names drops for that reason alone.
+- Names nothing declares that were `referenced` or `unknown_boundary` are `unresolved`.
+- A Python name under one of the project's own modules that nothing declares is a `py.unread`, not a `py.external`.
+- A method or constant named on a mapped PHP class that no class declares is a `php.undeclared_method` or `php.undeclared_constant`.
+- A name taken from a TypeScript file the map leaves out is a `typescript.left_out_name`, not a `typescript.outside_name`.
+
+Edge kinds, attributes and values that are gone:
+
+- The `mentions_*` kinds and the others under Removed. A rule of your own that names one stops at load until you change it.
+- The attributes `flask_routed` and `django_routed`, and the `GET` on a Flask route that writes no `methods`.
+- The addresses `drupal_next` copied from a Next.js site's configuration file.
+
+Rutters of your own:
+
+- `attaches_library`, `template_attaches_library`, `component_attaches_library` and `checks_permission` are now declared in `drupal_basic`. A rutter that named them through `drupal_js_basic` or `drupal_more` needs `drupal_basic` alone.
+- `realizes: true` with no `cause` means `both`; it meant `to`.
+- An end that lists types with no shared parent needs `on_miss_type`. Run `periplus validate` on each rutter: it says what to write.
+
+Walks and scripts:
+
+- `affected` and `neighbors` give other answers for the edge kinds that changed direction. Both still show one hop unless `--depth N` says more.
+- `changed` in `periplus diff` no longer counts moves, in the text, in JSON and in `--ids`. Add `--moves` to get them, under `moved`.
+- A problem line starts with `error CODE:`, not with the bare number.
+- New JSON keys. Walks: `zero`, `left_out`, `named_unread`, `named_unjoined`, and `declares` on a row. `path`: `chain`, `joining_kinds`, and `backward` on a step. `diff`: `state`, `from_state`, `to_state`, `details`, `moved`, `renamed`, `renumbered`, `was`, `possibly_moved`. The report: `excluded_by`, `outside`. The map: `cause_both_kinds`. A problem's `detail`: `find`.
+- `.periplus/map.inputs.json` has the new keys `skipped`, `skipped_names`, `not_read` and `root`. An older Periplus refuses that file as "not an inputs record", so everyone who runs `periplus fresh` on the project needs the new version.
+
 ## [0.16.0] - 2026-12-25
 
 ### Added

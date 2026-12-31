@@ -1,0 +1,253 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The render or form element code builds with '#type'. '#type' => 'container' in an array, or
+# $x['#type'] = 'container', gives a uses_render_element edge at its line from the method or
+# function around it to the drupal.render_element of that id:
+#
+# - an element a class of the project declares under src/Element, by the RenderElement or
+#   FormElement attribute or annotation: a mapped node, with its plugin_class edge to the class;
+# - an element of Drupal core, listed in the boundary group core_render_elements (pack.yaml): a
+#   boundary node;
+# - any other id, as a contributed module's: an unresolved node.
+#
+# A variable whose one value in the method or function is a text (constant/local_text.yaml) is that
+# text. Any other variable, a constant or another expression as the type ends at the
+# drupal.runtime_render_element <method or function>|<expression>, an unknown boundary; an expression
+# longer than one line is cut at the end of its first. A comparison, as $x['#type'] == 'form',
+# builds nothing. The key counts in either quotes.
+#
+# '#type' always names an element, so no rule looks at what the array is given to: Drupal's
+# Renderer::loadElementDefaults() gives $element['#type'] to ElementInfoManager::getInfo(). A schema
+# hook, a field definition and Views data write 'type', with no #. In the code of Drupal 10.6, 11.5
+# and main every '#type' key is in a render or form array.
+#
+# Not read: a '#type' in a property or a constant of a class, and an element class outside
+# src/Element.
+
+node_types:
+- name: drupal.render_element
+  description: "a render or form element, named by the id a '#type' key gives"
+  parent: drupal.plugin
+  id_namespace: drupal.plugin.element
+- name: drupal.runtime_render_element
+  description: "a render or form element only known when the code runs, <method or function>|<expression>"
+  id_namespace: drupal.runtime_render_element
+- name: drupal.element_type_site
+  description: "internal: a variable written as a '#type', <method or function>|$<name>, at its line"
+  id_namespace: drupal.element_type_site
+  internal: true
+
+edge_kinds:
+- kind: uses_render_element
+  cause: from
+  description: "the method or function builds a render array with that element as its #type"
+  from: [php.method, php.function]
+  to: [drupal.render_element, drupal.runtime_render_element]
+
+rules:
+# The elements the project declares.
+- &from_attribute
+  rule: render_element_from_attribute
+  reads: file
+  in: [render_element_classes]
+  match: {attribute: 'Drupal\Core\Render\Attribute\RenderElement', filetype: php, where: [{applies_to: class_declaration}]}
+  id: {from: {attribute_argument: '0'}, must_be: string_literal}
+  emits: &element [{node: {type: drupal.render_element}}]
+  confidence: declared
+- &attribute_class
+  <<: *from_attribute
+  rule: render_element_from_attribute_class
+  emits: &class [{edge: {kind: plugin_class, from: this_node, to: enclosing_class}}]
+- <<: *from_attribute
+  rule: form_element_from_attribute
+  match: &form_attribute {attribute: 'Drupal\Core\Render\Attribute\FormElement', filetype: php, where: [{applies_to: class_declaration}]}
+- <<: *attribute_class
+  rule: form_element_from_attribute_class
+  match: *form_attribute
+# The id given by its argument's name.
+- &from_named
+  <<: *from_attribute
+  rule: render_element_from_named_argument
+  id: {from: {attribute_argument: id}, must_be: string_literal}
+- &named_class
+  <<: *from_named
+  rule: render_element_from_named_argument_class
+  emits: *class
+- <<: *from_named
+  rule: form_element_from_named_argument
+  match: *form_attribute
+- <<: *named_class
+  rule: form_element_from_named_argument_class
+  match: *form_attribute
+- &from_annotation
+  rule: render_element_from_annotation
+  reads: file
+  in: [render_element_classes]
+  match: {annotation: RenderElement, filetype: php, where: [{applies_to: class_declaration}]}
+  id: {from: {annotation_key: '0'}, must_be: string_literal}
+  emits: *element
+  confidence: declared
+- &annotation_class
+  <<: *from_annotation
+  rule: render_element_from_annotation_class
+  emits: *class
+- <<: *from_annotation
+  rule: form_element_from_annotation
+  match: &form_annotation {annotation: FormElement, filetype: php, where: [{applies_to: class_declaration}]}
+- <<: *annotation_class
+  rule: form_element_from_annotation_class
+  match: *form_annotation
+
+# The '#type' keys. An element's id written as text.
+- &literal
+  rule: element_type_in_array
+  reads: file
+  in: [source]
+  match:
+    reference: array_element_initializer
+    name_child: [string]
+    filetype: php
+    where: [&key {name_matches: {child: string, pattern: '''#type'''}}, {name_matches: {child: string, nth: 2, pattern: '''(?<element>[^''\s\\]+)'''}}]
+  emits: [{edge: {kind: uses_render_element, from: enclosing_declaration, to: {template: '{element}', types: [drupal.render_element], on_miss: unresolved}}}]
+  confidence: declared
+- <<: *literal
+  rule: element_type_in_double_quotes
+  match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*key, {name_matches: {child: encapsed_string, pattern: '"(?<element>[^"\s\\${}]+)"'}}]}
+# The same with the key in double quotes, "#type" =>, another kind of node on the tree.
+- <<: *literal
+  rule: element_type_under_quoted_key
+  match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [&quoted_key {name_matches: {child: encapsed_string, pattern: '"#type"'}}, {name_matches: {child: string, pattern: '''(?<element>[^''\s\\]+)'''}}]}
+- <<: *literal
+  rule: element_type_in_double_quotes_under_quoted_key
+  match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*quoted_key, {name_matches: {child: encapsed_string, nth: 2, pattern: '"(?<element>[^"\s\\${}]+)"'}}]}
+- <<: *literal
+  rule: element_type_assigned
+  match:
+    reference: assignment_expression
+    name_child: left
+    filetype: php
+    where: [&type_key {name_matches: '(?s).*\[\s*[''"]#type[''"]\s*\]'}, {name_matches: {child: right, pattern: '[''"](?<element>[^''"\s\\${}]+)[''"]'}}]
+
+# Any other value, one rule for each kind of expression, as a rule reads the value of an array entry
+# by its kind, in a method and in a function.
+- &in_method
+  rule: runtime_element_type_assigned
+  reads: file
+  in: [source]
+  match:
+    reference: assignment_expression
+    name_child: left
+    filetype: php
+    where: [&method {within: [method_declaration]}, *type_key, &assigned {name_matches: {child: right, pattern: &not_text '(?![''"][^''"\s\\${}]+[''"]$|\$\w+$)(?<expression>\S[^\n]*?)\s*(?:\n[\s\S]*)?'}}]
+  emits: [{edge: {kind: uses_render_element, from: enclosing_declaration, to: {template: '{enclosing_type}::{enclosing_method}|{expression}', types: [drupal.runtime_render_element], on_miss: unknown_boundary}}}]
+  confidence: declared
+- &in_function
+  <<: *in_method
+  rule: runtime_element_type_assigned_in_function
+  match:
+    reference: assignment_expression
+    name_child: left
+    filetype: php
+    where: [&function {within: [function_definition]}, *type_key, *assigned]
+  emits: [{edge: {kind: uses_render_element, from: enclosing_declaration, to: {template: '{enclosing_type}|{expression}', types: [drupal.runtime_render_element], on_miss: unknown_boundary}}}]
+- {<<: *in_method, rule: runtime_element_type_encapsed_string, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v0 {name_matches: {child: encapsed_string, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_encapsed_string_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v0]}}
+- {<<: *in_method, rule: runtime_element_type_binary_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v1 {name_matches: {child: binary_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_binary_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v1]}}
+- {<<: *in_method, rule: runtime_element_type_member_access_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v3 {name_matches: {child: member_access_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_member_access_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v3]}}
+- {<<: *in_method, rule: runtime_element_type_nullsafe_member_access_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v4 {name_matches: {child: nullsafe_member_access_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_nullsafe_member_access_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v4]}}
+- {<<: *in_method, rule: runtime_element_type_scoped_property_access_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v5 {name_matches: {child: scoped_property_access_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_scoped_property_access_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v5]}}
+- {<<: *in_method, rule: runtime_element_type_subscript_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v6 {name_matches: {child: subscript_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_subscript_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v6]}}
+- {<<: *in_method, rule: runtime_element_type_function_call_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v7 {name_matches: {child: function_call_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_function_call_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v7]}}
+- {<<: *in_method, rule: runtime_element_type_member_call_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v8 {name_matches: {child: member_call_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_member_call_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v8]}}
+- {<<: *in_method, rule: runtime_element_type_nullsafe_member_call_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v9 {name_matches: {child: nullsafe_member_call_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_nullsafe_member_call_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v9]}}
+- {<<: *in_method, rule: runtime_element_type_scoped_call_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v10 {name_matches: {child: scoped_call_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_scoped_call_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v10]}}
+- {<<: *in_method, rule: runtime_element_type_class_constant_access_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v11 {name_matches: {child: class_constant_access_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_class_constant_access_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v11]}}
+- {<<: *in_method, rule: runtime_element_type_conditional_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v12 {name_matches: {child: conditional_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_conditional_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v12]}}
+- {<<: *in_method, rule: runtime_element_type_match_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v13 {name_matches: {child: match_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_match_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v13]}}
+- {<<: *in_method, rule: runtime_element_type_parenthesized_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v14 {name_matches: {child: parenthesized_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_parenthesized_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v14]}}
+- {<<: *in_method, rule: runtime_element_type_cast_expression, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*method, *key, &v15 {name_matches: {child: cast_expression, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_cast_expression_in_function, match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [*function, *key, *v15]}}
+# Under a key in double quotes.
+- {<<: *in_method, rule: runtime_element_type_encapsed_string_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, &v0q {name_matches: {child: encapsed_string, nth: 2, pattern: *not_text}}]}}
+- {<<: *in_function, rule: runtime_element_type_encapsed_string_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v0q]}}
+- {<<: *in_method, rule: runtime_element_type_binary_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v1]}}
+- {<<: *in_function, rule: runtime_element_type_binary_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v1]}}
+- {<<: *in_method, rule: runtime_element_type_member_access_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v3]}}
+- {<<: *in_function, rule: runtime_element_type_member_access_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v3]}}
+- {<<: *in_method, rule: runtime_element_type_nullsafe_member_access_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v4]}}
+- {<<: *in_function, rule: runtime_element_type_nullsafe_member_access_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v4]}}
+- {<<: *in_method, rule: runtime_element_type_scoped_property_access_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v5]}}
+- {<<: *in_function, rule: runtime_element_type_scoped_property_access_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v5]}}
+- {<<: *in_method, rule: runtime_element_type_subscript_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v6]}}
+- {<<: *in_function, rule: runtime_element_type_subscript_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v6]}}
+- {<<: *in_method, rule: runtime_element_type_function_call_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v7]}}
+- {<<: *in_function, rule: runtime_element_type_function_call_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v7]}}
+- {<<: *in_method, rule: runtime_element_type_member_call_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v8]}}
+- {<<: *in_function, rule: runtime_element_type_member_call_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v8]}}
+- {<<: *in_method, rule: runtime_element_type_nullsafe_member_call_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v9]}}
+- {<<: *in_function, rule: runtime_element_type_nullsafe_member_call_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v9]}}
+- {<<: *in_method, rule: runtime_element_type_scoped_call_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v10]}}
+- {<<: *in_function, rule: runtime_element_type_scoped_call_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v10]}}
+- {<<: *in_method, rule: runtime_element_type_class_constant_access_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v11]}}
+- {<<: *in_function, rule: runtime_element_type_class_constant_access_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v11]}}
+- {<<: *in_method, rule: runtime_element_type_conditional_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v12]}}
+- {<<: *in_function, rule: runtime_element_type_conditional_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v12]}}
+- {<<: *in_method, rule: runtime_element_type_match_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v13]}}
+- {<<: *in_function, rule: runtime_element_type_match_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v13]}}
+- {<<: *in_method, rule: runtime_element_type_parenthesized_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v14]}}
+- {<<: *in_function, rule: runtime_element_type_parenthesized_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v14]}}
+- {<<: *in_method, rule: runtime_element_type_cast_expression_under_quoted_key, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*method, *quoted_key, *v15]}}
+- {<<: *in_function, rule: runtime_element_type_cast_expression_under_quoted_key_in_function, match: {reference: array_element_initializer, name_child: [encapsed_string], filetype: php, where: [*function, *quoted_key, *v15]}}
+
+# A variable as the type: the text that is its one value, or an unknown boundary.
+- &variable
+  rule: element_type_variable
+  reads: file
+  in: [source]
+  match: &variable_match {declaration: array_element_initializer, name_child: [variable_name], filetype: php, where: [*key]}
+  id: &method_site {from: [enclosing_type, enclosing_method, declared_name], template: 'php.method::{enclosing_type}::{enclosing_method}|{declared_name}'}
+  emits: [{node: {type: drupal.element_type_site}}]
+  confidence: declared
+- &variable_in_function
+  <<: *variable
+  rule: element_type_variable_in_function
+  match: {<<: *variable_match, holder: function_definition}
+  id: &function_site {from: [enclosing_type, declared_name], template: 'php.function::{enclosing_type}|{declared_name}'}
+- {<<: *variable, rule: element_type_variable_under_quoted_key, match: &quoted_match {<<: *variable_match, where: [*quoted_key]}}
+- {<<: *variable_in_function, rule: element_type_variable_under_quoted_key_in_function, match: {<<: *quoted_match, holder: function_definition}}
+- <<: *variable
+  rule: element_type_variable_assigned
+  match: &assigned_match {declaration: assignment_expression, name_child: right, filetype: php, where: [{name_matches: {child: left, pattern: '(?s).*\[\s*[''"]#type[''"]\s*\]'}}, {name_matches: {child: right, pattern: '\$\w+'}}]}
+- <<: *variable_in_function
+  rule: element_type_variable_assigned_in_function
+  match: {<<: *assigned_match, holder: function_definition}
+- rule: element_type_of_local
+  reads: map
+  match:
+    node_type: drupal.element_type_site
+    where: [&site {id_matches: '^drupal\.element_type_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|(?<variable>\$\w+)$'}]
+    follow: [&local {node: 'drupal.local_written::{holder}::{variable}'}, {edge: written_text}, {id_matches: '^drupal\.(?:local|constant)_text::(?<element>.+)$'}, &owner {node: '{owner}'}]
+  emits: [{edge: {kind: uses_render_element, from: matched_node, to: {template: '{element}', types: [drupal.render_element], on_miss: unresolved}}}]
+  confidence: declared
+- rule: runtime_element_type_variable
+  reads: map
+  match:
+    node_type: drupal.element_type_site
+    where: [*site]
+    follow: [*owner]
+    unless: [[*local]]
+  emits: [{edge: {kind: uses_render_element, from: matched_node, to: {template: '{holder}|{variable}', types: [drupal.runtime_render_element], on_miss: unknown_boundary}}}]
+  confidence: declared

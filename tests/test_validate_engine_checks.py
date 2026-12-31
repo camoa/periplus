@@ -26,7 +26,7 @@ from test_validate import (
 
 from periplus.errors import ExitCode
 
-SOURCE = "drush_basic@0.1.2"
+SOURCE = "drush_basic@0.1.3"
 RULE_FILE = Path("command") / "command_docblock.yaml"
 TEXT_RULE_FILE = Path("command") / "command_text.yaml"
 TEXT_RULE = r"""$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
@@ -59,6 +59,7 @@ rules:
   confidence: inferred
 """
 RULE_NOT_EXECUTABLE = 26
+NOTHING_SELECTED = 33
 
 
 def _call(args: Sequence[str], *, cwd: Path, config: Path) -> tuple[int, dict[str, object]]:
@@ -489,7 +490,6 @@ def _acme(packs: Path, name: str, *, depends: str = "yaml_basic") -> Path:
     ("key", "old", "new"),
     [
         ("match.where.*.matches", "{id_matches: '^a'}", "{matches: '^a'}"),
-        ("id.from.key", "id: {from: key}", "id: {from: {key: name}}"),
         (
             "values.*.from.key",
             "id: {from: key}",
@@ -704,9 +704,29 @@ def test_validate_refuses_a_reference_rule_condition_as_map_does(
     assert map_status == RULE_NOT_EXECUTABLE
     assert [m for _, m in expected] == [
         "acmeref/rules.yaml: the rule acmeref_makes cannot be executed: the match.where of a "
-        "reference rule holds only name_matches, within, not_within, in_table and not_in_table "
-        "conditions, within and not_within each a list of tree node types, each alone or as "
-        "{type, field} with an optional direct: true and an optional with of a field and a kind, "
-        "a text or both"
+        "reference rule holds only name_matches, within, not_within, tested, not_tested, bound_by, "
+        "maybe_bound_by, ever_bound_by, in_table and not_in_table conditions, within and "
+        "not_within each a list of tree node types, each alone or as {type, field} with an "
+        "optional direct: true and an optional with of a field and a kind, a text or both"
     ]
     assert (status, actual) == (map_status, expected)
+
+
+def test_a_file_pattern_with_a_slash_is_named_by_validate_alone(
+    project: Project,  # noqa: F811
+) -> None:
+    pack = _fixture(project.packs, "globfix")
+    rule = TEXT_RULE.partition("- rule: command_method_from_text")[0]
+    (pack / TEXT_RULE_FILE).write_text(rule.replace("'**'", "'**/src/*'"), encoding="utf-8")
+    _pin(project, "globfix")
+    map_status, on_map, status, problems = _both(project, "globfix")
+    # The planted project holds no PHP file, which is all map refuses.
+    assert (map_status, len(on_map)) == (NOTHING_SELECTED, 1)
+    assert status == RULE_NOT_EXECUTABLE
+    assert problems == [
+        (
+            RULE_NOT_EXECUTABLE,
+            "globfix/command_from_text: the file pattern '**/src/*' holds a /, and names are "
+            "matched without their folder, so it selects no file: name the folder with in",
+        )
+    ]

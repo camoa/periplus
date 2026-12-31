@@ -1,0 +1,136 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# PyYAML's unsafe loading: yaml.unsafe_load() and yaml.unsafe_load_all(), which, as PyYAML 6.0.2's
+# yaml/__init__.py says at line 137, resolve all tags, even those known to be unsafe on untrusted
+# input; and yaml.load() or yaml.load_all() with no loader, or
+# with PyYAML's Loader, FullLoader, UnsafeLoader or their C forms, among its arguments. Bad practice. The file's import says the name is PyYAML's: import yaml, under
+# any name, or from yaml import load. A loader under any other name, as load(f, L), is not followed
+# and gives no mark.
+
+node_types:
+- {name: python_bad_code.yaml_call, id_namespace: python_bad_code.yaml_call, internal: true, description: "internal: a call of a YAML loading function, <first name>|<function>|<rule>"}
+
+edge_kinds:
+- {kind: py_bc_loads_yaml, cause: none, description: "internal step: the code makes that call", from: py.name, to: python_bad_code.yaml_call}
+
+rules:
+- rule: yaml_load_without_safe_loader_call
+  reads: file
+  in: [python_source]
+  match: {reference: call, name_child: function, filetype: python, where: [{name_matches: '(?<head>[A-Za-z_]\w*)\.(?<fn>load|load_all)'}, {name_matches: {child: arguments, pattern: '(?s)(?!.*\b(?:C?SafeLoader|BaseLoader)\b)(?:\((?:[^(),]|\([^()]*\))*,?\s*\)|.*\b(?:C?(?:Full|Unsafe)|C)?Loader\b(?!\s*=).*)'}}]}
+  emits: [{edge: {kind: py_bc_loads_yaml, from: enclosing_declaration, to: {template: '{head}|{fn}|yaml_load_without_safe_loader', types: [python_bad_code.yaml_call]}}}]
+  confidence: declared
+- rule: yaml_load_without_safe_loader_call_bound
+  reads: file
+  in: [python_source]
+  match: {reference: call, name_child: function, filetype: python, where: [{name_matches: '(?<fn>load|load_all)'}, {name_matches: {child: arguments, pattern: '(?s)(?!.*\b(?:C?SafeLoader|BaseLoader)\b)(?:\((?:[^(),]|\([^()]*\))*,?\s*\)|.*\b(?:C?(?:Full|Unsafe)|C)?Loader\b(?!\s*=).*)'}}]}
+  emits: [{edge: {kind: py_bc_loads_yaml, from: enclosing_declaration, to: {template: '{fn}|{fn}|yaml_load_without_safe_loader', types: [python_bad_code.yaml_call]}}}]
+  confidence: declared
+- rule: yaml_load_without_safe_loader
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_bc_loads_yaml}
+    - {place: edge}
+    - {id_matches: '^python_bad_code\.yaml_call::(?<head>\w+)\|(?<fn>\w+)\|yaml_load_without_safe_loader$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::yaml$'}
+    - {not: [{edge: py_defined_in}]}
+    - {not: [{incoming_edge: py_defined_in}]}
+  emits:
+  - {edge: {kind: py_uses_bad_practice, from: this_node, to: {template: 'yaml.{fn}() without a safe loader', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: 'yaml.safe_load(), or Loader=yaml.SafeLoader'}, py_source: {template: 'yaml/__init__.py:137 in PyYAML 6.0.2'}}}}
+  - {attribute: {name: py_bad_practice, template: 'yes'}}
+  confidence: declared
+- rule: yaml_load_without_safe_loader_bound
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_bc_loads_yaml}
+    - {place: edge}
+    - {id_matches: '^python_bad_code\.yaml_call::(?<head>\w+)\|(?<fn>\w+)\|yaml_load_without_safe_loader$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::yaml\.{fn}$'}
+    - {not: [{edge: py_defined_in}]}
+    - {not: [{incoming_edge: py_defined_in}]}
+  emits:
+  - {edge: {kind: py_uses_bad_practice, from: this_node, to: {template: 'yaml.{fn}() without a safe loader', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: 'yaml.safe_load(), or Loader=yaml.SafeLoader'}, py_source: {template: 'yaml/__init__.py:137 in PyYAML 6.0.2'}}}}
+  - {attribute: {name: py_bad_practice, template: 'yes'}}
+  confidence: declared
+- rule: yaml_unsafe_load_call
+  reads: file
+  in: [python_source]
+  match: {reference: call, name_child: function, filetype: python, where: [{name_matches: '(?<head>[A-Za-z_]\w*)\.(?<fn>unsafe_load|unsafe_load_all)'}]}
+  emits: [{edge: {kind: py_bc_loads_yaml, from: enclosing_declaration, to: {template: '{head}|{fn}|yaml_unsafe_load', types: [python_bad_code.yaml_call]}}}]
+  confidence: declared
+- rule: yaml_unsafe_load_call_bound
+  reads: file
+  in: [python_source]
+  match: {reference: call, name_child: function, filetype: python, where: [{name_matches: '(?<fn>unsafe_load|unsafe_load_all)'}]}
+  emits: [{edge: {kind: py_bc_loads_yaml, from: enclosing_declaration, to: {template: '{fn}|{fn}|yaml_unsafe_load', types: [python_bad_code.yaml_call]}}}]
+  confidence: declared
+- rule: yaml_unsafe_load
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_bc_loads_yaml}
+    - {place: edge}
+    - {id_matches: '^python_bad_code\.yaml_call::(?<head>\w+)\|(?<fn>\w+)\|yaml_unsafe_load$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::yaml$'}
+    - {not: [{edge: py_defined_in}]}
+    - {not: [{incoming_edge: py_defined_in}]}
+  emits:
+  - {edge: {kind: py_uses_bad_practice, from: this_node, to: {template: 'yaml.{fn}()', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: 'yaml.safe_load()'}, py_source: {template: 'yaml/__init__.py:137 in PyYAML 6.0.2'}}}}
+  - {attribute: {name: py_bad_practice, template: 'yes'}}
+  confidence: declared
+- rule: yaml_unsafe_load_bound
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_bc_loads_yaml}
+    - {place: edge}
+    - {id_matches: '^python_bad_code\.yaml_call::(?<head>\w+)\|(?<fn>\w+)\|yaml_unsafe_load$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::yaml\.{fn}$'}
+    - {not: [{edge: py_defined_in}]}
+    - {not: [{incoming_edge: py_defined_in}]}
+  emits:
+  - {edge: {kind: py_uses_bad_practice, from: this_node, to: {template: 'yaml.{fn}()', types: [python_bad_code.pattern]}, attributes: {py_instead: {template: 'yaml.safe_load()'}, py_source: {template: 'yaml/__init__.py:137 in PyYAML 6.0.2'}}}}
+  - {attribute: {name: py_bad_practice, template: 'yes'}}
+  confidence: declared

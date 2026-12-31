@@ -1,0 +1,197 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Where code adds cache tags to what it builds, each tag kept as an internal drupal.cache_tag_site
+# use|<owner>|<receiver>|<tag as written>, at the tag's line, owned by the method or the plain
+# function around it: php.method::<class>::<method> or php.function::<function>. The forms read:
+#
+# - an element of the first argument of ->addCacheTags([...]) or ->setCacheTags([...]), with -> or
+#   ?->, [...] or array(...), or that whole argument when it is a variable, a property or an array
+#   element, on an object the code states to take cache tags (cache_tag_metadata.yaml);
+# - an element of an array argument of Cache::mergeTags(), or of X::mergeTags() where X is Cache
+#   imported under another name, or a variable argument;
+# - an element of the array the first return statement of a getCacheTags() method returns;
+# - the value of $x['#cache']['tags'] = ... and of $x['#cache']['tags'][] = ..., an element when
+#   it is an array; a value that is a call, as $entity->getCacheTags(), is not read;
+# - an element under 'tags' => in a '#cache' => [...] array or in $x['#cache'] = [...], or a
+#   variable there.
+#
+# cache_tag_site.yaml gives the edge: a quoted tag uses the drupal.cache_tag, a quoted start with
+# a concatenation or an interpolation uses the drupal.cache_tag_prefix, and a variable, property
+# or array element is an unknown boundary at its line. A constant of the class is its text
+# (cache_tag_site.yaml); a call as a tag gives
+# nothing here; php_basic keeps the call. A mergeTags() site, use_static or use_alias, waits for
+# the check of cache_tag_invalidate.yaml that the class is core's Cache, and an addCacheTags() or
+# setCacheTags() site, use_typed, for a check of its object. An element is a list's own: a text in a call inside the list is not.
+
+rules:
+- &metadata_site
+  rule: cache_tag_site_in_metadata_call
+  reads: file
+  in: [source]
+  match: &metadata_list
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: [&metadata_call {name_matches: {child: name, pattern: '(?:add|set)CacheTags'}}]
+    each: {child: [arguments, argument, array_creation_expression], of: [array_element_initializer], pattern: &element '(?s)(?<el>(?![''"][^''"]*[''"]\s*=>).+)'}
+  id:
+    from: [enclosing_type, enclosing_method, object]
+    template: 'use_typed|php.method::{enclosing_type}::{enclosing_method}|{object}|{el}'
+    normalize: &one_line [{replace: '\s+', with: ' '}]
+  emits: &site [{node: {type: drupal.cache_tag_site}}]
+  confidence: declared
+- &metadata_function_site
+  <<: *metadata_site
+  rule: cache_tag_site_in_metadata_call_in_function
+  match: {<<: *metadata_list, holder: function_definition}
+  id:
+    from: [enclosing_type, object]
+    template: 'use_typed|php.function::{enclosing_type}|{object}|{el}'
+    normalize: *one_line
+- <<: *metadata_site
+  rule: cache_tag_list_in_metadata_call
+  match: &metadata_variable
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: [*metadata_call]
+    each: {child: [arguments, argument], of: &variables [variable_name, member_access_expression, subscript_expression], pattern: '(?s)(?<el>.+)'}
+- <<: *metadata_function_site
+  rule: cache_tag_list_in_metadata_call_in_function
+  match: {<<: *metadata_variable, holder: function_definition}
+
+# Cache::mergeTags(): the site waits for the check on Cache. A variable argument is read on the
+# tree; an element of an array argument as text, at the end of this file.
+- &merge_site
+  rule: cache_tag_list_in_merge
+  reads: file
+  in: [source]
+  match: &merge_variable
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    where: [{name_matches: mergeTags}, {name_matches: {child: scope, pattern: '\\?(?:Drupal\\Core\\Cache\\)?Cache'}}]
+    each: {child: arguments, of: [argument], pattern: &variable '(?<el>\$\w+(?:\??->\w+|\[[^\]]*\])*)'}
+  id: &method_id
+    from: [enclosing_type, enclosing_method]
+    template: 'use_static|php.method::{enclosing_type}::{enclosing_method}|mergeTags|{el}'
+    normalize: *one_line
+  emits: *site
+  confidence: declared
+- <<: *merge_site
+  rule: cache_tag_list_in_merge_in_function
+  match: {<<: *merge_variable, holder: function_definition}
+  id: &function_id
+    from: enclosing_type
+    template: 'use_static|php.function::{enclosing_type}|mergeTags|{el}'
+    normalize: *one_line
+- &alias_merge_site
+  <<: *merge_site
+  rule: cache_tag_list_in_aliased_merge
+  match: &alias_merge_variable
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    where: [{name_matches: mergeTags}, {name_matches: {child: scope, pattern: &alias_scope '(?!\\?(?:Drupal\\Core\\Cache\\)?Cache$)\\?[A-Za-z_]\w*(?:\\\w+)*'}}]
+    each: {child: arguments, of: [argument], pattern: *variable}
+  id: {<<: *method_id, template: 'use_alias|php.method::{enclosing_type}::{enclosing_method}|mergeTags|{el}'}
+- <<: *alias_merge_site
+  rule: cache_tag_list_in_aliased_merge_in_function
+  match: {<<: *alias_merge_variable, holder: function_definition}
+  id: {<<: *function_id, template: 'use_alias|php.function::{enclosing_type}|mergeTags|{el}'}
+
+# ->addCacheTags() and ->setCacheTags() written with ?->.
+- <<: *metadata_site
+  rule: cache_tag_site_in_nullsafe_metadata_call
+  match: &nullsafe_list {<<: *metadata_list, declaration: nullsafe_member_call_expression}
+- <<: *metadata_function_site
+  rule: cache_tag_site_in_nullsafe_metadata_call_in_function
+  match: {<<: *nullsafe_list, holder: function_definition}
+- <<: *metadata_site
+  rule: cache_tag_list_in_nullsafe_metadata_call
+  match: &nullsafe_variable {<<: *metadata_variable, declaration: nullsafe_member_call_expression}
+- <<: *metadata_function_site
+  rule: cache_tag_list_in_nullsafe_metadata_call_in_function
+  match: {<<: *nullsafe_variable, holder: function_definition}
+
+# getCacheTags() is a method, so it has no function twin.
+- &method_site
+  <<: *metadata_site
+  rule: cache_tag_site_returned
+  match:
+    declaration: method_declaration
+    name_child: name
+    filetype: php
+    where: [{name_matches: getCacheTags}]
+    each: {child: [body, return_statement, array_creation_expression], of: [array_element_initializer], pattern: *element}
+  id:
+    from: [enclosing_type, declared_name]
+    template: 'use|php.method::{enclosing_type}::{declared_name}||{el}'
+    normalize: *one_line
+
+- &assigned_site
+  <<: *method_site
+  rule: cache_tag_site_assigned
+  match: &assigned
+    declaration: assignment_expression
+    name_child: left
+    filetype: php
+    where:
+    - {name_matches: {child: left, pattern: '(?s).*\[\s*[''"]#cache[''"]\s*\]\s*\[\s*[''"]tags[''"]\s*\](?:\s*\[\s*\])?'}}
+    - {name_matches: {child: right, pattern: '(?s)\[.*|array\s*\(.*|[''"].*|\$\w+(?:\??->\w+|\[[^\]]*\])*'}}
+    each: {child: right, of: [array_element_initializer, string, encapsed_string, binary_expression, variable_name, member_access_expression, subscript_expression], pattern: *element}
+  id: {<<: *method_id, template: 'use|php.method::{enclosing_type}::{enclosing_method}||{el}'}
+- <<: *assigned_site
+  rule: cache_tag_site_assigned_in_function
+  match: {<<: *assigned, holder: function_definition}
+  id: {<<: *function_id, template: 'use|php.function::{enclosing_type}||{el}'}
+
+# The list under 'tags' => in a '#cache' array, the span cache_array of pack.yaml, and a
+# variable written there in place of the list. Text, as cache_tag.yaml says.
+- &text_method_site
+  rule: cache_tag_site_in_cache_array
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: &text_element '(?:(?<![\w\])}])\[|(?<=\barray)\s*\(|[,\s])(?<el>[''"][^''"\n]*[''"](?:\s*\.\s*[^,\]\n]+)?|\$\w+(?:->\w+)*)(?=\s*[,\])])'}
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+    in_list: &in_list {from: {enclosing: cache_array, capture: mark}, join: '|', normalize: [{replace: '\|.*', with: ''}]}
+    in_tags: &in_tags {from: {enclosing: cache_tag_call, capture: mark}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '^(?!tags$).*', with: ''}]}
+    method: &function {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id:
+    template: '{in_list}|{in_tags}|use|php.method::{own_class}::{method}||{el}'
+    normalize: &strip_list [{replace: '^[^|]*\|[^|]*\|', with: ''}, {replace: '\s+', with: ' '}]
+  line: {capture: el}
+  emits: *site
+  confidence: declared
+- &text_function_site
+  rule: cache_tag_site_in_cache_array_in_function
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, ending: [module, theme, inc, install, profile], text: *text_element}
+  values: {in_list: *in_list, in_tags: *in_tags, fn_name: *function, fn_class: {from: {enclosing: class_like_body, capture: class}, join: '|'}, function: {template: '{fn_class}§{fn_name}', normalize: [{replace: '^[^§]+§.*$', with: ''}, {replace: '^§', with: ''}]}}
+  id: {template: '{in_list}|{in_tags}|use|php.function::{function}||{el}', normalize: *strip_list}
+  line: {capture: el}
+  emits: *site
+  confidence: declared
+- <<: *text_method_site
+  rule: cache_tag_list_in_cache_array
+  match: {file: '**', filetype: php_text, text: &text_variable '(?:[\[,(\s][''"]#cache[''"]\s*=>|\[\s*[''"]#cache[''"]\s*\]\s*=)\s*(?:\[|array\s*\()(?:[^\[\]()]|\[[^\[\]]*\]|\([^()]*\))*?[''"]tags[''"]\s*=>\s*(?<el>\$\w+(?:->\w+)*)\s*[,\])]'}
+  values: {in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}, own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}, method: *function}
+  id: {template: 'use|php.method::{own_class}::{method}||{el}'}
+- <<: *text_function_site
+  rule: cache_tag_list_in_cache_array_in_function
+  match: {file: '**', filetype: php_text, ending: [module, theme, inc, install, profile], text: *text_variable}
+  values: {fn_name: *function, fn_class: {from: {enclosing: class_like_body, capture: class}, join: '|'}, function: {template: '{fn_class}§{fn_name}', normalize: [{replace: '^[^§]+§.*$', with: ''}, {replace: '^§', with: ''}]}}
+  id: {template: 'use|php.function::{function}||{el}'}
+- <<: *text_method_site
+  rule: cache_tag_site_in_merge
+  match: {file: '**', filetype: php_text, text: &merge_element '(?:(?<![\w\])}])\[|(?<=\barray)\s*\(|,)\s*(?<el>[''"][^''"\n]*[''"](?:\s*\.\s*[^,\]\n]+)?|\$\w+(?:->\w+)*)(?=\s*[,\])])'}
+  values: {in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}, own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}, act: &merge_act {from: {enclosing: cache_tag_call, capture: mark}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '^Cache::mergeTags$', with: 'static'}, {replace: '^\w+::mergeTags$', with: 'alias'}, {replace: '^(?!static$|alias$).*', with: ''}]}, method: *function}
+  id: {template: 'use_{act}|php.method::{own_class}::{method}|mergeTags|{el}', normalize: *one_line}
+- <<: *text_function_site
+  rule: cache_tag_site_in_merge_in_function
+  match: {file: '**', filetype: php_text, ending: [module, theme, inc, install, profile], text: *merge_element}
+  values: {act: *merge_act, fn_name: *function, fn_class: {from: {enclosing: class_like_body, capture: class}, join: '|'}, function: {template: '{fn_class}§{fn_name}', normalize: [{replace: '^[^§]+§.*$', with: ''}, {replace: '^§', with: ''}]}}
+  id: {template: 'use_{act}|php.function::{function}|mergeTags|{el}', normalize: *one_line}

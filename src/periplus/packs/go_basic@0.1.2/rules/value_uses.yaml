@@ -1,0 +1,148 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A package-level variable or constant the code names, read or assigned: V alone in its own package,
+# or pkg.V through an import. The function, method, variable or constant around the name gets a
+# go_uses_value edge to it at that line. A name the function binds itself, a parameter or a local, is
+# that value and gives nothing (held_names.yaml). A key of a literal, Port in Config{Port: 1}, is
+# read only in a map or a list literal, map[string]int{Name: 1}: elsewhere it is a field. A name
+# a dot import binds is not read.
+node_types:
+- name: go.value_name
+  description: "internal: a name written alone as a value, by its full name in the package"
+  id_namespace: go.value_name
+  internal: true
+- name: go.value_site
+  description: "internal: a name written through an import as a value, <file>:<line>|pkg.V"
+  id_namespace: go.value_site
+  internal: true
+
+edge_kinds:
+- kind: go_uses_value
+  cause: from
+  description: "the function, method, variable or constant names that package-level variable or constant, to read it or to assign it"
+  from: [go.function, go.method, go.var, go.const]
+  to: [go.var, go.const]
+- kind: go_names_value
+  cause: none
+  description: "internal step: the code writes that name as a value"
+  from: [go.function, go.method, go.var, go.const]
+  to: go.value_name
+- kind: go_value_site_in
+  cause: none
+  description: "internal step: the name written through an import stands in that declaration"
+  from: go.value_site
+  to: [go.function, go.method, go.var, go.const]
+
+rules:
+- rule: value_name
+  reads: file
+  in: [go_source]
+  match:
+    reference: identifier
+    name_child: itself
+    filetype: go
+    where:
+    - {name_matches: '(?!_$)(?<value>\w+)'}
+    - not_within:
+      - {type: keyed_element, field: key}
+      - {type: parameter_declaration, field: name, direct: true}
+      - {type: type_parameter_declaration, field: name, direct: true}
+      - {type: variadic_parameter_declaration, field: name, direct: true}
+      - {type: var_spec, field: name, direct: true}
+      - {type: const_spec, field: name, direct: true}
+      - {type: function_declaration, field: name, direct: true}
+      - {type: call_expression, field: function, direct: true}
+  emits: [{edge: {kind: go_names_value, from: enclosing_declaration, to: {types: [go.value_name]}}}]
+  confidence: declared
+- rule: value_name_as_key
+  reads: file
+  in: [go_source]
+  match:
+    reference: identifier
+    name_child: itself
+    filetype: go
+    where:
+    - {name_matches: '(?!_$)(?<value>\w+)'}
+    - {within: [{type: keyed_element, field: key}]}
+    - {within: [{type: composite_literal, field: body, with: {field: type, text: '(?s)(?:map)?\[.*'}}]}
+  emits: [{edge: {kind: go_names_value, from: enclosing_declaration, to: {types: [go.value_name]}}}]
+  confidence: declared
+- rule: value_site
+  reads: file
+  in: [go_source]
+  match: &value_site
+    declaration: selector_expression
+    name_child: operand
+    filetype: go
+    where:
+    - {name_matches: '\w+'}
+    - {name_matches: {child: field, pattern: '[A-Z]\w*'}}
+    - {not_within: [{type: call_expression, field: function, direct: true}]}
+  id: &value_site_id {from: [go_file, declared_name, field], template: '{go_file}:{line}|{declared_name}.{field}'}
+  emits: [{node: {type: go.value_site}}]
+  confidence: declared
+- rule: value_site_in
+  reads: file
+  in: [go_source]
+  match: *value_site
+  id: *value_site_id
+  emits: [{edge: {kind: go_value_site_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: uses_var
+  reads: map
+  match:
+    node_type: go.var
+    where: [{id_matches: '^go\.var::(?<full>.+\.(?<value>\w+))$'}]
+    follow:
+    - {node: 'go.value_name::{full}'}
+    - {incoming_edge: go_names_value}
+    - {place: edge}
+    - {id_matches: '^(?<user>.+)$'}
+    - {not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{value}$'}]}
+  emits: [{edge: {kind: go_uses_value, from: matched_node, to: this_node}}]
+  confidence: inferred
+- rule: uses_const
+  reads: map
+  match:
+    node_type: go.const
+    where: [{id_matches: '^go\.const::(?<full>.+\.(?<value>\w+))$'}]
+    follow:
+    - {node: 'go.value_name::{full}'}
+    - {incoming_edge: go_names_value}
+    - {place: edge}
+    - {id_matches: '^(?<user>.+)$'}
+    - {not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{value}$'}]}
+  emits: [{edge: {kind: go_uses_value, from: matched_node, to: this_node}}]
+  confidence: inferred
+- rule: uses_imported_var
+  reads: map
+  match:
+    node_type: go.value_site
+    where: [{id_matches: '^go\.value_site::(?<site>(?<file>[^|]+):\d+\|(?<x>\w+)\.(?<value>\w+))$'}]
+    follow:
+    - {edge: go_value_site_in}
+    - {not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{x}$'}]}
+    - {edge: go_in_package}
+    - {incoming_edge: go_file_import_in}
+    - {id_matches: '^go\.file_import::{file}\|{x}\|(?<path>.+)$'}
+    - {node: 'go.var::{path}.{value}'}
+    - {node: 'go.value_site::{site}'}
+    - {edge: go_value_site_in}
+  emits: [{edge: {kind: go_uses_value, from: matched_node, to: {template: '{path}.{value}', types: [go.var]}}}]
+  confidence: inferred
+- rule: uses_imported_const
+  reads: map
+  match:
+    node_type: go.value_site
+    where: [{id_matches: '^go\.value_site::(?<site>(?<file>[^|]+):\d+\|(?<x>\w+)\.(?<value>\w+))$'}]
+    follow:
+    - {edge: go_value_site_in}
+    - {not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{x}$'}]}
+    - {edge: go_in_package}
+    - {incoming_edge: go_file_import_in}
+    - {id_matches: '^go\.file_import::{file}\|{x}\|(?<path>.+)$'}
+    - {node: 'go.const::{path}.{value}'}
+    - {node: 'go.value_site::{site}'}
+    - {edge: go_value_site_in}
+  emits: [{edge: {kind: go_uses_value, from: matched_node, to: {template: '{path}.{value}', types: [go.const]}}}]
+  confidence: inferred

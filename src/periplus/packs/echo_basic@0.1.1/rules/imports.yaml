@@ -1,0 +1,79 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The import a written pkg. names. go_basic keeps what each file binds as an internal
+# go.file_import, <file>|<name>|<path>: an import's alias, else the last segment of its path. Each
+# argument (args.yaml), local (instances.yaml, binding.yaml) or Renderer assignment
+# (templates.yaml) whose first name its own file binds gets an echo_bound edge to it, so a rule
+# reads the import path off it, for a package the map holds or not. An argument whose first name a
+# parameter or a local of the function takes names no import.
+edge_kinds:
+- kind: echo_bound
+  cause: none
+  description: "internal step: the written pkg. of the argument, local or assignment names that import of its file"
+  from: [echo.arg, echo.call_var, echo.local_type, echo.renderer_set]
+  to: go.file_import
+
+rules:
+- rule: bound_arg
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [{id_matches: '^echo\.arg::(?<arg>[^|]+\|(?<file>[^|]+):\d+\|[^|]+\|(?<x>[A-Za-z_]\w*)\.[A-Za-z_]\w*)$'}]
+    follow:
+    - edge: echo_arg_in
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: '^go\.file_import::{file}\|{x}\|.+$'
+    unless_matched:
+    - [{node: 'echo.arg::{arg}'}, {edge: echo_arg_in}, {incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{x}$'}]
+  emits: [{edge: {kind: echo_bound, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: bound_call_var
+  reads: map
+  match:
+    node_type: echo.call_var
+    where: [{id_matches: '^echo\.call_var::[^|]+\|(?<file>[^|]+):\d+\|[^|]+\|(?<x>[A-Za-z_]\w*)\.[A-Za-z_]\w*$'}]
+    follow:
+    - edge: echo_var_in
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: '^go\.file_import::{file}\|{x}\|.+$'
+  emits: [{edge: {kind: echo_bound, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: bound_local_type
+  reads: map
+  match:
+    node_type: echo.local_type
+    where: [{id_matches: '^echo\.local_type::(?<file>[^|]+):\d+\|[^|]+\|(?<x>[A-Za-z_]\w*)\.[A-Za-z_]\w*$'}]
+    follow:
+    - edge: echo_local_in
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: '^go\.file_import::{file}\|{x}\|.+$'
+  emits: [{edge: {kind: echo_bound, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: bound_local_type_in_literal
+  reads: map
+  match:
+    node_type: echo.local_type
+    where: [{id_matches: '^echo\.local_type::(?<file>[^|]+):\d+\|[^|]+\|(?<x>[A-Za-z_]\w*)\.[A-Za-z_]\w*$'}]
+    follow:
+    - edge: echo_local_in
+    - edge: go_literal_in
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: '^go\.file_import::{file}\|{x}\|.+$'
+  emits: [{edge: {kind: echo_bound, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: bound_renderer
+  reads: map
+  match:
+    node_type: echo.renderer_set
+    where: [{id_matches: '^echo\.renderer_set::[^|]+\|(?<file>[^|]+):\d+\|[^|]+\|(?<x>[A-Za-z_]\w*)\.[A-Za-z_]\w*$'}]
+    follow:
+    - edge: echo_call_in
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: '^go\.file_import::{file}\|{x}\|.+$'
+  emits: [{edge: {kind: echo_bound, from: this_node, to: matched_node}}]
+  confidence: declared

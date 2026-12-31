@@ -262,7 +262,8 @@ def test_the_escape_turns_every_line_forging_character_into_its_ordinal() -> Non
         cases.append((f"name{chr(code)}tail", f"name{marker}tail"))
     cases += [
         ("plain", "plain"),
-        ("back\\slash", "back\\\\slash"),
+        ("back\\slash", "back\\slash"),
+        ("back\\slash\n", "back\\\\slash\\n"),
         ("surrogate\udcff", "surrogate\\udcff"),
         ("Émile", "Émile"),
         ("", ""),
@@ -308,7 +309,7 @@ def test_the_render_escapes_a_control_character_in_every_value_it_prints() -> No
         "periplus init created\n"
         f"  settings  {escaped_root / PROJECT_MARKER / SETTINGS_FILENAME}\n"
         f"  packs     {escaped_root / PROJECT_MARKER / 'packs'}\n"
-        "  matched   no rutter, so no pack is pinned\n"
+        "  matched   no rutter, so no rutter is pinned\n"
         "  next      periplus status shows the bundled rutters; list one under packs in "
         f"{PROJECT_MARKER}/{SETTINGS_FILENAME}\n"
     )
@@ -323,7 +324,7 @@ def test_the_render_escapes_a_control_character_in_every_value_it_prints() -> No
 
     assert refused == (
         "periplus init refused\n"
-        "  10  the settings file already exists and was not changed: "
+        "  error 10: the settings file already exists and was not changed: "
         f"{escaped_root / PROJECT_MARKER / SETTINGS_FILENAME}\n"
     )
 
@@ -332,7 +333,7 @@ def test_it_prefills_the_packs_it_was_given_into_the_settings_it_writes(tmp_path
     """Init in a matching fixture writes the pack name.
 
     Loaded back rather than searched for as a substring. `packs:` appears in the shipped stub as a
-    commented reference block naming `drupal_basic@0.6.1`, so a test asserting the text is in the
+    commented reference block naming `drupal_basic@0.6.2`, so a test asserting the text is in the
     file passes against a run that wrote nothing at all -- and against one that wrote a pin inside a
     comment, which is the failure that looks most like success. What
     "writes the pack name" means is that the settings loader reads it back as a declared value, and
@@ -342,7 +343,7 @@ def test_it_prefills_the_packs_it_was_given_into_the_settings_it_writes(tmp_path
     adding to it would satisfy everything above while throwing away the file's other declared key
     and all of its reference prose.
     """
-    report = initialise_project(tmp_path, packs=("drupal_basic@0.6.1", "acme@1.0.0"))
+    report = initialise_project(tmp_path, packs=("drupal_basic@0.6.2", "acme@1.0.0"))
 
     assert report.created is True
     assert report.problems == ()
@@ -351,7 +352,7 @@ def test_it_prefills_the_packs_it_was_given_into_the_settings_it_writes(tmp_path
     document = load_settings_document(_settings(tmp_path))
     packs = document.get("packs")
     assert packs is not None, "the settings file declares no `packs:`, so nothing was prefilled"
-    assert list(packs) == ["drupal_basic@0.6.1", "acme@1.0.0"]
+    assert list(packs) == ["drupal_basic@0.6.2", "acme@1.0.0"]
     assert document.get("periplus_version") == 0
     assert b"\r\n" not in _settings(tmp_path).read_bytes()
 

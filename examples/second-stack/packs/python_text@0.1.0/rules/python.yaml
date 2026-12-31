@@ -1,9 +1,16 @@
 node_types:
+# A name the code uses that no mapped file declares: a call does not say which of the three it is.
+- name: python.name
+  id_namespace: python.name
+  abstract: true
 - name: python.module
+  parent: python.name
   id_namespace: python.module
 - name: python.class
+  parent: python.name
   id_namespace: python.class
 - name: python.function
+  parent: python.name
   id_namespace: python.function
 edge_kinds:
 - kind: contains

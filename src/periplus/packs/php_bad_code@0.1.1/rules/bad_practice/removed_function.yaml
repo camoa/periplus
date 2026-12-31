@@ -1,0 +1,36 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call to a function PHP no longer has, each one named in the table removed_function (pack.yaml).
+# Read from php_basic's calls edge, a file rule's, which ends at the global name when no mapped
+# function has it. A global function the project declares under one of these names is
+# not PHP's, so a call to it is not marked (rules/called_function.yaml). The pattern rule
+# puts the pattern node at each call. A function only named like one of a removed extension, as
+# mysql_x() or eregx(), is not marked: the shape of a name lists nothing.
+
+rules:
+- rule: removed_function_call
+  reads: map
+  match:
+    node_type: php.callable
+    follow:
+    - edge: calls
+    - place: edge
+    - id_matches: '^php\.function::\\?(?<fn>\w+)$'
+    - not: [{node: 'php_bad_code.own_function::{fn}'}]
+    - in_table: {table: removed_function, capture: fn, value: pattern}
+    - in_table: {table: pattern_source, capture: pattern, value: source}
+  emits: [{edge: {kind: php_uses_bad_practice, from: this_node, to: {template: '{pattern}', types: [php_bad_code.pattern]}, attributes: {php_source: {template: '{source}'}}}}]
+  confidence: inferred
+- rule: removed_function_pattern
+  reads: file
+  in: [source]
+  match:
+    declaration: function_call_expression
+    name_child: function
+    filetype: php
+    where:
+    - name_matches: '\\?(?<fn>\w+)'
+    - in_table: {table: removed_function, capture: fn}
+  id: {from: declared_name, normalize: [{replace: '^\\?', with: 'function '}, {replace: '$', with: '()'}]}
+  emits: [{node: {type: php_bad_code.pattern}}]
+  confidence: inferred

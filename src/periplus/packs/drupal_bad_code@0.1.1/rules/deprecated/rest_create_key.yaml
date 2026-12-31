@@ -1,0 +1,59 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The key https://www.drupal.org/link-relations/create in uri_paths of a REST resource, in the
+# annotation @RestResource or the attribute #[RestResource]. Core 8.4.0 deprecates it for create
+# (core/modules/rest/src/Plugin/ResourceBase.php in 8.9.20), and 9.0.0 no longer reads it: a POST
+# goes to the default path, /<plugin id>, and not to the one written. The link relation type create
+# itself, whose uri core/core.link_relation_types.yml holds, is not deprecated. Not marked: the key
+# create, and the text in any other annotation or place. Declared: the class writes the key.
+
+node_types:
+- name: drupal_bad_code.attribute_key
+  description: "internal: the create link relation as a key in an attribute of a class"
+  id_namespace: drupal_bad_code.attribute_key
+  internal: true
+
+edge_kinds:
+- kind: drupal_bad_code_writes_key
+  cause: none
+  description: "internal step: an attribute on the class writes that key"
+  from: php.class_like
+  to: drupal_bad_code.attribute_key
+
+rules:
+# In the annotation, read from the docblock of the class, so with a space before its bracket too, as
+# @RestResource (. The mark sits at the class.
+- &annotated
+  rule: rest_create_key
+  reads: file
+  in: [source]
+  match: {declaration: class_declaration, name_child: name, filetype: php}
+  id:
+    from: [declared_name, {docblock: '(?ms)^[ \t]*\*?[ \t]*@RestResource\s*\((?:(?!^[ \t]*\*?[ \t]*@\w).)*?"(?<key>https://www\.drupal\.org/link-relations/create)"\s*='}]
+    template: '{declared_name}|{key}'
+    normalize: [{replace: '^[^|]*\|', with: 'REST uri_paths key '}]
+  emits: [{edge: {kind: uses_deprecated, from: {declared: php.class}, to: this_node}}]
+  confidence: declared
+- <<: *annotated
+  rule: rest_create_key_pattern
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+# In the attribute, whose class the has_attribute edge gives.
+- rule: rest_create_key_in_attribute
+  reads: file
+  in: [source]
+  match: {reference: array_element_initializer, name_child: [string], filetype: php, where: [{name_matches: '''https://www\.drupal\.org/link-relations/create'''}, {within: [attribute]}]}
+  emits: [{edge: {kind: drupal_bad_code_writes_key, from: enclosing_declaration, to: {template: 'create', types: [drupal_bad_code.attribute_key]}}}]
+  confidence: declared
+- rule: rest_create_key_of_attribute
+  reads: map
+  match:
+    node_type: php.class_like
+    where: [{id_matches: '^(?<class>.+)$'}]
+    follow:
+    - {edge: drupal_bad_code_writes_key}
+    - {place: edge}
+    - {node: '{class}'}
+    - {edge: has_attribute}
+    - {id_matches: '^php\.type::\\?Drupal\\rest\\Attribute\\RestResource$'}
+  emits: [{edge: {kind: uses_deprecated, from: this_node, to: {template: 'REST uri_paths key https://www.drupal.org/link-relations/create', types: [drupal_bad_code.pattern]}, attributes: {removed_in: {template: 'drupal:9.0.0'}, deprecated_in: {template: 'drupal:8.4.0'}, instead: {template: '"create" must be specified instead'}, source: {template: 'core/modules/rest/src/Plugin/ResourceBase.php in Drupal 8.9.20; https://www.drupal.org/node/2737401'}}}}]
+  confidence: declared

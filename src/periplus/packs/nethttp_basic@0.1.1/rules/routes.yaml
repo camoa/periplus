@@ -1,0 +1,252 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Routes. Each Handle or HandleFunc call whose first argument is a pattern written as one text
+# literal, as http.HandleFunc("/", f) or mux.Handle("GET /items/{id}", h), is a nethttp.route
+# named <package>|<pattern>. The call is also an internal nethttp.registration, <file>:<line>, the
+# start of the edges to the handler it names (handlers.yaml). http.Handle and http.HandleFunc
+# are read where the file binds http to net/http; x.Handle and x.HandleFunc only when the code states that x is a ServeMux: a
+# local assigned http.NewServeMux() or the result of a function declared to return one, a
+# *http.ServeMux parameter or local, a package-level variable or a field of the method's receiver
+# of that type. On any other value the call makes nothing. Map rules split the
+# pattern of the id into its method, host and path, as Go 1.22 reads [METHOD ][HOST]/[PATH].
+node_types:
+- name: nethttp.route
+  description: "a pattern registered with Handle or HandleFunc, named <package>|<pattern>; its method, host and path are attributes"
+  id_namespace: nethttp.route
+- name: nethttp.registration
+  description: "internal: one Handle or HandleFunc call, <file>:<line>, the start of the edges to the handler it names"
+  id_namespace: nethttp.registration
+  parent: nethttp.handler_site
+  internal: true
+
+edge_kinds:
+- kind: nethttp_registered_at
+  cause: none
+  description: "internal step: the route is registered by that call"
+  from: nethttp.route
+  to: nethttp.registration
+- kind: nethttp_registered_in
+  cause: to
+  description: "the route is registered by a call written in that function or method"
+  from: nethttp.route
+  to: [go.function, go.method]
+
+attributes:
+- {name: nethttp_pattern, on: [nethttp.route], description: "the pattern as written"}
+- {name: nethttp_method, on: [nethttp.route], description: "the HTTP method the pattern names, as GET"}
+- {name: nethttp_host, on: [nethttp.route], description: "the host the pattern names, as example.com"}
+- {name: nethttp_path, on: [nethttp.route], description: "the path of the pattern, as /items/{id}"}
+
+rules:
+
+- rule: registration
+  reads: file
+  in: [go_source]
+  match: &mux_call
+    declaration: call_expression
+    name_child: function
+    body_child: arguments
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:Handle|HandleFunc)'
+    - &pattern_first {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:"(?:[A-Z]+[ \t]+)?[^/"\s]*/[^"]*"|(?:"[^"]*"|[\w.]+)(?:\s*\+\s*(?:"[^"]*"|[\w.]+(?:\([^()]*\))?))+)\s*,.*'}}
+  id: &registration_id {from: go_file, template: '{go_file}:{line}'}
+  emits: [{node: {type: nethttp.registration}}]
+  confidence: inferred
+
+- rule: registration_in_function
+  reads: file
+  in: [go_source]
+  match: *mux_call
+  id: *registration_id
+  emits: [{edge: {kind: nethttp_site_in, from: this_node, to: enclosing_class}}]
+  confidence: inferred
+
+- rule: route
+  reads: file
+  in: [go_source]
+  match: &mux_route
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:Handle|HandleFunc)'
+    - *pattern_first
+    each: {child: arguments, of: [interpreted_string_literal], pattern: '"(?<pattern>(?:[A-Z]+[ \t]+)?[^/"\s]*/[^"]*)"'}
+  id: &route_id {from: pkg, template: '{pkg}|{pattern}'}
+  emits:
+  - {node: {type: nethttp.route}}
+  - {attribute: {name: nethttp_pattern, template: '{pattern}'}}
+  confidence: declared
+
+- rule: route_at
+  reads: file
+  in: [go_source]
+  match: *mux_route
+  id: *route_id
+  emits: [{edge: {kind: nethttp_registered_at, from: this_node, to: {declared: nethttp.registration}}}]
+  confidence: inferred
+
+# A pattern built when the code runs, basePath+"/": the route is named by the pattern as written, an
+# unknown boundary, with no method, host or path.
+- rule: built_route
+  reads: file
+  in: [go_source]
+  match: &built_route
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:Handle|HandleFunc)'
+    - *pattern_first
+    each: {child: arguments, of: [binary_expression], pattern: '(?<pattern>(?:"[^"]*"|[\w.]+)(?:\s*\+\s*(?:"[^"]*"|[\w.]+(?:\([^()]*\))?))+)'}
+  id: &built_route_id {from: pkg, template: '{pkg}|{pattern}'}
+  emits:
+  - {node: {type: nethttp.route}}
+  - {attribute: {name: nethttp_pattern, template: '{pattern}'}}
+  - {attribute: {name: resolution, template: runtime}}
+  confidence: declared
+
+- rule: built_route_at
+  reads: file
+  in: [go_source]
+  match: *built_route
+  id: *built_route_id
+  emits: [{edge: {kind: nethttp_registered_at, from: this_node, to: {declared: nethttp.registration}}}]
+  confidence: inferred
+
+- rule: route_in
+  reads: map
+  match:
+    node_type: nethttp.route
+    follow: [{edge: nethttp_registered_at}, {place: edge}, {edge: nethttp_site_in}]
+  emits: [{edge: {kind: nethttp_registered_in, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# The parts of the pattern, read from the route's id.
+- rule: route_method
+  reads: map
+  match:
+    node_type: nethttp.route
+    where: [{id_matches: '^nethttp\.route::[^|]+\|(?!.*")(?<method>[A-Z]+)[ \t]+.*$'}]
+  emits: [{attribute: {name: nethttp_method, template: '{method}'}}]
+  confidence: declared
+
+- rule: route_host
+  reads: map
+  match:
+    node_type: nethttp.route
+    where: [{id_matches: '^nethttp\.route::[^|]+\|(?!.*")(?:[A-Z]+[ \t]+)?(?<host>[^/ \t]+)/.*$'}]
+  emits: [{attribute: {name: nethttp_host, template: '{host}'}}]
+  confidence: declared
+
+- rule: route_path
+  reads: map
+  match:
+    node_type: nethttp.route
+    where: [{id_matches: '^nethttp\.route::[^|]+\|(?!.*")(?:[A-Z]+[ \t]+)?[^/ \t]*(?<path>/.*)$'}]
+  emits: [{attribute: {name: nethttp_path, template: '{path}'}}]
+  confidence: declared
+
+# Before the other map rules: x.Handle("/p", ...) where x is not stated to be a ServeMux is no
+# route of net/http, as another router library has these methods too. x is one when the function
+# assigns it http.NewServeMux(), takes it as a *http.ServeMux parameter, declares it with that
+# type, or assigns it what a function declared to return one returns, or when it is a package-level
+# variable or a field of the method's receiver of that type.
+- rule: route_on_no_mux
+  reads: map
+  match:
+    node_type: nethttp.route
+    unless:
+    - - {edge: nethttp_registered_at}
+      - {incoming_edge: nethttp_receiver_of}
+      - {id_matches: '^nethttp\.mux_receiver::[^|]+\|(?<x>[A-Za-z_]\w*)$'}
+      - {edge: nethttp_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k0>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k0}\.{x}\|net/http\.ServeMux$'}
+    - - {edge: nethttp_registered_at}
+      - {incoming_edge: nethttp_receiver_of}
+      - {id_matches: '^nethttp\.mux_receiver::[^|]+\|(?<x>[A-Za-z_]\w*)\.(?<g0>\w+)$'}
+      - {edge: nethttp_receiver_in}
+      - {id_matches: '^(?<m0>go\.method::(?<o0>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x}\.{g0}\.\w+$'}
+      - {node: 'go.struct::{o0}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o0}\.{g0}\|net/http\.ServeMux$'}
+    - - {edge: nethttp_registered_at}
+      - {id_matches: '^nethttp\.registration::(?<reg>.+)$'}
+      - {node: 'nethttp.default_registration::{reg}'}
+    - - {edge: nethttp_registered_at}
+      - {incoming_edge: nethttp_receiver_of}
+      - {id_matches: '^nethttp\.mux_receiver::[^|]+\|(?<x>[A-Za-z_]\w*)$'}
+      - {edge: nethttp_receiver_in}
+      - {incoming_edge: nethttp_mux_in}
+      - {id_matches: '^nethttp\.mux::(?<at>[^|]+)\|{x}$'}
+      - {node: 'nethttp.new_mux::{at}'}
+    - - {edge: nethttp_registered_at}
+      - {incoming_edge: nethttp_receiver_of}
+      - {id_matches: '^nethttp\.mux_receiver::[^|]+\|(?<x>[A-Za-z_]\w*)$'}
+      - {edge: nethttp_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x}\|net/http\.ServeMux$'}
+    - - {edge: nethttp_registered_at}
+      - {incoming_edge: nethttp_receiver_of}
+      - {id_matches: '^nethttp\.mux_receiver::[^|]+\|(?<x>[A-Za-z_]\w*)$'}
+      - {edge: nethttp_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|net/http\.ServeMux$'}
+  emits: [{withhold: this_node}]
+  confidence: declared
+
+- rule: registration_on_no_mux
+  reads: map
+  match:
+    node_type: nethttp.registration
+    unless:
+    - - {incoming_edge: nethttp_receiver_of}
+      - {id_matches: '^nethttp\.mux_receiver::[^|]+\|(?<x>[A-Za-z_]\w*)$'}
+      - {edge: nethttp_receiver_in}
+      - {not: [{incoming_edge: go_local_in}, {id_matches: '^go\.(?:short_)?local::[^|]+\|{x}(?:\||$)'}]}
+      - {edge: go_in_package}
+      - {id_matches: '^go\.package::(?<k0>.+)$'}
+      - {incoming_edge: go_var_type_in}
+      - {id_matches: '^go\.var_type::{k0}\.{x}\|net/http\.ServeMux$'}
+    - - {incoming_edge: nethttp_receiver_of}
+      - {id_matches: '^nethttp\.mux_receiver::[^|]+\|(?<x>[A-Za-z_]\w*)\.(?<g0>\w+)$'}
+      - {edge: nethttp_receiver_in}
+      - {id_matches: '^(?<m0>go\.method::(?<o0>.+)\.\w+)$'}
+      - {incoming_edge: go_typed_call_in}
+      - {id_matches: '^go\.field_call::[^|]+\|{x}\.{g0}\.\w+$'}
+      - {node: 'go.struct::{o0}'}
+      - {incoming_edge: go_field_pair_in}
+      - {id_matches: '^go\.field_type::{o0}\.{g0}\|net/http\.ServeMux$'}
+    - - {id_matches: '^nethttp\.registration::(?<reg>.+)$'}
+      - {node: 'nethttp.default_registration::{reg}'}
+    - - {incoming_edge: nethttp_receiver_of}
+      - {id_matches: '^nethttp\.mux_receiver::[^|]+\|(?<x>[A-Za-z_]\w*)$'}
+      - {edge: nethttp_receiver_in}
+      - {incoming_edge: nethttp_mux_in}
+      - {id_matches: '^nethttp\.mux::(?<at>[^|]+)\|{x}$'}
+      - {node: 'nethttp.new_mux::{at}'}
+    - - {incoming_edge: nethttp_receiver_of}
+      - {id_matches: '^nethttp\.mux_receiver::[^|]+\|(?<x>[A-Za-z_]\w*)$'}
+      - {edge: nethttp_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.local::[^|]+\|{x}\|net/http\.ServeMux$'}
+    - - {incoming_edge: nethttp_receiver_of}
+      - {id_matches: '^nethttp\.mux_receiver::[^|]+\|(?<x>[A-Za-z_]\w*)$'}
+      - {edge: nethttp_receiver_in}
+      - {incoming_edge: go_local_in}
+      - {id_matches: '^go\.short_local::[^|]+\|{x}$'}
+      - {edge: go_short_local_call}
+      - {incoming_edge: go_result_of}
+      - {id_matches: '^go\.result::[^|]+\|net/http\.ServeMux$'}
+  emits: [{withhold: this_node}]
+  confidence: declared

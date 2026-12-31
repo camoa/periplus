@@ -7,11 +7,14 @@ import json
 import shlex
 from pathlib import Path
 
-from _navigate import _edge, _node
+from _navigate import _document, _edge, _node
+from jsonschema import Draft202012Validator
 
 from periplus.cli import build_parser, main
 from periplus.errors import ExitCode
 from periplus.navigate import path
+
+SCHEMA = Path(__file__).parents[1] / "src/periplus/contract/schema/navigation.schema.json"
 
 # a->b->d, a->c->d, a->b->d via two kinds (calls, uses), a->d is absent; d->e; z is isolated.
 EDGES = [
@@ -145,6 +148,7 @@ def test_the_output_is_the_same_every_run(tmp_path: Path) -> None:
         "location": None,
         "source": None,
         "description": None,
+        "backward": False,
     }
 
 
@@ -183,3 +187,63 @@ def test_the_hint_quotes_each_id_so_it_pastes_into_a_shell(tmp_path: Path) -> No
     assert shlex.split(reverse)[:4] == ["periplus", "path", "x::c d|e", "x::a b"], hint
     show = hint.split("and ", 1)[1].split(" for every", 1)[0]
     assert shlex.split(show)[:4] == ["periplus", "show", "x::a b", "x::c d|e"], hint
+
+
+# a calls b and c, c calls e, and e sets off d; b and a hold d.
+CAUSED = [
+    ("calls", "x::a", "x::b"),
+    ("holds", "x::b", "x::d"),
+    ("calls", "x::a", "x::c"),
+    ("calls", "x::c", "x::e"),
+    ("runs_on", "x::d", "x::e"),
+    ("holds", "x::a", "x::d"),
+]
+
+
+def _caused(root: Path) -> Path:
+    document = _document(
+        [_node(f"x::{c}") for c in "abcdez"],
+        [_edge(*e) for e in sorted(CAUSED)],
+        {"from": ["calls"], "to": ["runs_on"], "none": ["holds"]},
+    )
+    target = root / "map.json"
+    target.write_text(json.dumps(document), encoding="utf-8")
+    return target
+
+
+def test_a_chain_of_causes_is_shown_first_and_says_what_it_is(tmp_path: Path) -> None:
+    """a reaches e by calls in two steps; a link that only holds is not taken for one."""
+    report = path.run(tmp_path, "x::a", "x::d", [], 10, _caused(tmp_path))
+    lines = path.render_text(report).splitlines()
+
+    assert lines[1] == (
+        "1 shortest chain by which the first depends on the last: each thing calls, uses or "
+        "reads the next, or (<--) is changed by it"
+    )
+    assert [(s.start, s.kind, s.end, s.backward) for s in report.chains.items[0]] == [
+        ("x::a", "calls", "x::c", False),
+        ("x::c", "calls", "x::e", False),
+        ("x::e", "runs_on", "x::d", True),
+    ]
+    assert any("    x::e <--runs_on-- x::d" in line for line in lines)
+
+
+def test_without_a_chain_of_causes_the_links_shown_say_they_are_not_one(tmp_path: Path) -> None:
+    report = path.run(tmp_path, "x::b", "x::d", [], 10, _caused(tmp_path))
+    document = json.loads(path.render_json(report))
+
+    assert path.render_text(report).splitlines()[1:3] == [
+        "1 shortest chain of links",
+        "not a chain of calls: by holds, one thing does not set off the next; periplus legend says "
+        "what each kind means",
+    ]
+    assert (document["chain"], document["joining_kinds"]) == ("links", ["holds"])
+
+
+def test_any_link_takes_the_shortest_chain_whatever_its_kinds(tmp_path: Path) -> None:
+    report = path.run(tmp_path, "x::a", "x::d", [], 10, _caused(tmp_path), any_link=True)
+
+    assert [(s.kind) for s in report.chains.items[0]] == ["holds"]
+    assert "not a chain of calls:" in path.render_text(report)
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    assert not list(Draft202012Validator(schema).iter_errors(json.loads(path.render_json(report))))

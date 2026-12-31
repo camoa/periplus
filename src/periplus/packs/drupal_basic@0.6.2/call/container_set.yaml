@@ -1,0 +1,70 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A service a method puts in the container, $this->container->set('my_module.helper', $mock), as a
+# kernel test does: a puts_service edge from the method to that service, at the call's line. The
+# member of $this is the container a core base class declares, which the table
+# core_container_members lists, as call/core_member_receivers.yaml reads it for get(). A set() on
+# a container a variable holds, and an id that is not a quoted text, give nothing.
+
+node_types:
+- name: drupal.container_set
+  description: "internal: a set() call on a member of $this that names a service, <class>::<method>::<member>|<service id>"
+  id_namespace: drupal.container_set
+  internal: true
+
+edge_kinds:
+- kind: container_set_in
+  cause: none
+  description: "internal step: the set() call sits in that method"
+  from: drupal.container_set
+  to: php.method
+- kind: puts_service
+  cause: from
+  description: "the method puts an object of its own in the container under that service's id, as a test does with $this->container->set('x', $mock)"
+  from: php.method
+  to: drupal.service
+
+rules:
+- rule: container_set
+  reads: file
+  in: [source]
+  match: &set
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: class_declaration
+    where:
+    - name_matches: {child: name, pattern: set}
+    - name_matches: {child: object, pattern: '\$this->\w+(?:\(\))?'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?:''[\w.-]+''|"[\w.-]+")\s*,.*'}
+  id: &set_id
+    from: [enclosing_type, enclosing_method, object, arguments]
+    template: '{enclosing_type}::{enclosing_method}::{object}|{arguments}'
+    normalize:
+    - {replace: '(?s)\|\(\s*[''"]', with: '|'}
+    - {replace: '(?s)[''"]\s*,.*$', with: ''}
+  emits: [{node: {type: drupal.container_set}}]
+  confidence: declared
+- rule: container_set_in
+  reads: file
+  in: [source]
+  match: *set
+  id: *set_id
+  emits: [{edge: {kind: container_set_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+- rule: puts_service_on_core_member
+  reads: map
+  match:
+    node_type: drupal.container_set
+    where: [{id_matches: '^drupal\.container_set::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?\|(?<service>.+))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_container_members, capture: owner, value: listed}
+    - node: 'drupal.container_set::{call}'
+    - id_matches: '^drupal\.container_set::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\|'
+    - edge: container_set_in
+  emits: [{edge: {kind: puts_service, from: matched_node, to: {template: '{service}', types: [drupal.service], on_miss: unresolved}}}]
+  confidence: declared

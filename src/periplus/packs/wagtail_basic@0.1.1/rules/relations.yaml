@@ -1,0 +1,140 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# How one page model names another.
+# - A ParentalKey or ParentalManyToManyField, the relation fields of django-modelcluster, names its
+#   target as a ForeignKey does. The rules below write the same internal references django_basic's
+#   rules/models.yaml writes, so its joins give django_relates_to; the two field classes join the
+#   table django_callables in pack.yaml.
+# - subpage_types = ["BlogPage"] and parent_page_types = ["blog.BlogIndexPage"], in a class, give
+#   wagtail_allows_page_type from the class to each class listed: a name alone is a class of the
+#   same module; 'app.Model' is the class Model of app.models, or of the app of that label nearest
+#   the class that INSTALLED_APPS names. Another label ends unresolved as written.
+node_types:
+- name: wagtail.page_type_ref
+  description: "internal: a page type a class lists, <class>|<name as written>"
+  id_namespace: wagtail.page_type_ref
+  internal: true
+
+edge_kinds:
+- kind: wagtail_page_type_named_by
+  cause: none
+  description: "internal step: the class lists that page type"
+  from: wagtail.page_type_ref
+  to: py.class
+- kind: wagtail_allows_page_type
+  cause: from
+  description: "the page class lists that page type as one it may hold or stand under, in subpage_types or parent_page_types"
+  from: py.class
+  to: py.name
+
+rules:
+- rule: parental_name_argument
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: &in_a_class_body
+    - {within: [class_definition]}
+    - {not_within: [function_definition, list, tuple]}
+    - {name_matches: {child: function, pattern: '(?<callee>(?:[A-Za-z_]\w*\.)*(?:ParentalKey|ParentalManyToManyField))'}}
+    each: {child: arguments, of: [identifier, attribute], pattern: '(?<target>[A-Za-z_][\w.]*)'}
+  emits: &by_position
+  - {edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'related|{callee}|{index}:{target}', types: [django.call_ref]}}}
+  - {edge: {kind: django_mentions, from: enclosing_declaration, to: {template: '{index}:{target}', type: django.model_ref}}}
+  confidence: declared
+- rule: parental_string_argument
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: *in_a_class_body
+    each: {child: arguments, of: [string], pattern: '[rR]?["''](?<target>[A-Za-z_][\w.]*)["'']'}
+  emits: *by_position
+  confidence: declared
+- rule: parental_to_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: *in_a_class_body
+    each: {child: arguments, of: [keyword_argument], pattern: 'to\s*=\s*[rR]?["'']?(?<target>[A-Za-z_][\w.]*)["'']?'}
+  emits:
+  - {edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'related|{callee}|1:{target}', types: [django.call_ref]}}}
+  - {edge: {kind: django_mentions, from: enclosing_declaration, to: {template: '1:{target}', type: django.model_ref}}}
+  confidence: declared
+
+- rule: page_type_ref
+  reads: file
+  in: [python_source]
+  match: &listed
+    declaration: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {within: [class_definition]}
+    - {not_within: [function_definition]}
+    - {name_matches: {child: left, pattern: 'subpage_types|parent_page_types'}}
+    each: {child: right, of: [string], pattern: '[rR]?["''](?<target>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)["'']'}
+  id: &listed_id {from: enclosing_type, template: '{enclosing_type}|{target}'}
+  emits: [{node: {type: wagtail.page_type_ref}}]
+  confidence: declared
+- rule: page_type_named_by
+  reads: file
+  in: [python_source]
+  match: *listed
+  id: *listed_id
+  emits: [{edge: {kind: wagtail_page_type_named_by, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: allows_own_page_type
+  reads: map
+  match:
+    node_type: wagtail.page_type_ref
+    where: [{id_matches: '^wagtail\.page_type_ref::[^|]+\|(?<model>\w+)$'}]
+    follow:
+    - {edge: wagtail_page_type_named_by}
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+  emits: [{edge: {kind: wagtail_allows_page_type, from: matched_node, to: {template: '{mod}.{model}', types: [py.class], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: declared
+- rule: allows_labelled_page_type
+  reads: map
+  match:
+    node_type: wagtail.page_type_ref
+    where: [{id_matches: &a_label '^wagtail\.page_type_ref::[^|]+\|(?<app>\w+)\.(?<model>\w+)$'}]
+    follow:
+    - {edge: wagtail_page_type_named_by}
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {prefixes: {of: '{mod}', on: '.', as: pkg, node: 'py::{pkg}.{app}'}}
+    - {incoming_edge: django_installs_app}
+    - {node: 'py.class::{pkg}.{app}.models.{model}'}
+    - {node: '{user}'}
+    unless: [[{node: 'py.class::{app}.models.{model}'}]]
+  emits: [{edge: {kind: wagtail_allows_page_type, from: matched_node, to: {template: '{pkg}.{app}.models.{model}', types: [py.class]}}}]
+  confidence: declared
+- rule: allows_app_page_type
+  reads: map
+  match:
+    node_type: wagtail.page_type_ref
+    where: [{id_matches: *a_label}]
+    follow:
+    - {edge: wagtail_page_type_named_by}
+    unless:
+    - - {edge: wagtail_page_type_named_by}
+      - {edge: py_defined_in}
+      - {id_matches: '^py::(?<mod>.+)$'}
+      - {not: [{node: 'py.class::{app}.models.{model}'}]}
+      - {prefixes: {of: '{mod}', on: '.', as: pkg, node: 'py::{pkg}.{app}'}}
+      - {incoming_edge: django_installs_app}
+      - {node: 'py.class::{pkg}.{app}.models.{model}'}
+  emits: [{edge: {kind: wagtail_allows_page_type, from: matched_node, to: {template: '{app}.models.{model}', types: [py.class], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: declared

@@ -5,23 +5,24 @@ from __future__ import annotations
 import posixpath
 import re
 from bisect import bisect_left, bisect_right
-from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from dataclasses import field as _field
 from fnmatch import fnmatchcase
-from functools import partial
-from itertools import chain, islice, product
+from functools import cache, partial
+from itertools import chain, islice, pairwise, product
 from types import CodeType
 from typing import Any
 
 from tree_sitter import Node
 
+from periplus.engine.flow import flow_values
 from periplus.engine.packload import (
     FIRE_COLUMN,
     FIRE_INDEX,
     FIRE_LINE,
+    ITSELF,
     PLACEHOLDER,
     TEXT,
     Condition,
@@ -35,6 +36,7 @@ from periplus.engine.packload import (
     KeyEquals,
     Rule,
     RuleSet,
+    Section,
     Value,
     _reads_imports,
     namespace_of,
@@ -171,7 +173,12 @@ class FoundEdge:
     declared_ends: tuple[str, ...] = ()
     #: The name and the value of each attribute the rule wrote on the edge at this place.
     attributes: tuple[tuple[str, Any], ...] = ()
-
+    #: The line of the match that made the edge, by which a withhold rule takes it out, when the
+    #: end's name is written on another line; else 0.
+    fired_at: int = 0
+    #: The ``last_words`` of the names a map rule's walk read to make the edge, such as the local
+    #: name of an import, but for those the edge's own ends hold. They tell no edge from another.
+    read_as: tuple[str, ...] = _field(default=(), compare=False)
 
 
 @dataclass(slots=True)
@@ -195,7 +202,12 @@ class _FileRun:
     texts: dict[str, str] = _field(default_factory=dict)
     paths: dict[tuple[str, str], dict[str, str]] = _field(default_factory=dict)
     sections: dict[tuple[str, str], list[tuple[str, int, int]]] = _field(default_factory=dict)
-    spans: dict[tuple[str, str], list[Span]] = _field(default_factory=dict)
+    # Each file's spans by name, and its text, by its type and the names of the sections read as
+    # spaces.
+    spans: dict[tuple[tuple[str, str], frozenset[str]], dict[str, list[Span]]] = _field(
+        default_factory=dict
+    )
+    blanked: dict[tuple[tuple[str, str], frozenset[str]], str] = _field(default_factory=dict)
     matched: dict[tuple[tuple[str, str], str, int, tuple[str, ...]], list[re.Match[str]]] = _field(
         default_factory=dict
     )
@@ -265,12 +277,16 @@ def _file_text_rule(
     own, watch = (file, rule.filetype), run.watch
     if file not in run.texts:
         run.texts[file] = load_text(run.listings.root / file, file)
-    text = run.texts[file]
     if own not in run.sections:
         watch.begin(f"the sections of file type {rule.filetype}", file)
-        run.sections[own] = _sections(text, info.sections)
+        run.sections[own] = _sections(run.texts[file], info.sections)
+        watch.begin(timed, file)
+    # A rule that reads comments finds the spans written in them too.
+    names = info.blank.difference(rule.reads_sections)
+    text = _blanked_text(run, own, names)
+    if (own, names) not in run.spans:
         begins = partial(_span_begins, watch, file)
-        run.spans[own] = _spans(text, info.spans, run.sections[own], begins)
+        run.spans[(own, names)] = _spans(text, info.spans, run.sections[own], begins)
         watch.begin(timed, file)
     # Rules that share a pattern, as anchored rules do, search the file once.
     searched = (own, pattern.pattern, pattern.flags, rule.reads_sections)
@@ -278,9 +294,25 @@ def _file_text_rule(
         found = _outside(pattern, text, run.sections[own], rule.reads_sections)
         run.matched[searched] = list(found)
     stemmed = {**run.paths[own], "file_stem": stem}
-    read_from = (text, stemmed, run.sections[own], run.spans[own])
+    read_from = (text, stemmed, run.sections[own], run.spans[(own, names)])
     made = (run.nodes, run.edges, run.bound.setdefault(file, []), run.skipped)
     return _texts(rule, run.matched[searched], run.rule_set, file, read_from, *made)
+
+
+def _blanked_text(run: _FileRun, own: tuple[str, str], names: frozenset[str]) -> str:
+    """The file's text with each character of a section in ``names`` as a space, line breaks
+    kept, so every offset and line stays; worked out once per file, type and set of names."""
+    text = run.texts[own[0]]
+    if not any(name in names for name, _, _ in run.sections[own]):
+        return text
+    if (own, names) not in run.blanked:
+        parts, at = [], 0
+        for name, begin, end in run.sections[own]:
+            if name in names:
+                parts += [text[at:begin], _NOT_A_BREAK.sub(" ", text[begin:end])]
+                at = end
+        run.blanked[(own, names)] = "".join([*parts, text[at:]])
+    return run.blanked[(own, names)]
 
 
 def _reference_scope(
@@ -288,11 +320,11 @@ def _reference_scope(
 ) -> tuple[Mapping[tuple[str, str], set[str]], list[tuple[Rule, bool]]]:
     """The files each declaration rule reads, and the rules that may enclose a reference of the
     rule, each worked out once."""
-    for other in run.rule_set.rules:
-        owner = (other.pack, other.name)
-        if other.supported and other.declaration and owner not in run.selected:
-            hits = _matches(run.listings, other, *run.picking)
-            run.selected[owner] = {found[0] for found in hits}
+    if run.enclosing is None:
+        for other in run.rule_set.rules:
+            if other.supported and other.declaration:
+                hits = _matches(run.listings, other, *run.picking)
+                run.selected[(other.pack, other.name)] = {found[0] for found in hits}
     if run.enclosing is None or run.enclosing[0] is not rule:
         run.enclosing = (rule, _enclosers(rule, run.rule_set, run.packs))
     return run.selected, run.enclosing[1]
@@ -322,7 +354,8 @@ def _file_tree_rule(run: _FileRun, rule: Rule, file: str, within: frozenset[str]
 
 def _data_of(run: _FileRun, rule: Rule, file: str) -> dict[str, Entry]:
     """The file's content as data, read once, when the rule reads content; else nothing."""
-    if not (rule.where or rule.attributes or rule.edges or rule.each is not None):
+    reads = rule.where or rule.attributes or rule.edges or rule.id_key
+    if not (reads or rule.each is not None):
         return {}
     if file not in run.contents:
         named = run.file_types.named(rule.filetype)
@@ -362,11 +395,19 @@ def _file_data_rule(run: _FileRun, rule: Rule, file: str, stem: str) -> int:
             continue
         fired += 1
         values = _entry_values(rule, paths, stem, key, line)
-        node_id = _fill(rule.id_template, values)
+        named = values
+        if rule.id_key:
+            hits = resolve_path(scope, rule.id_key)
+            text = _text(hits[0].value) if hits else None
+            if not text:
+                run.skipped.append((file, line, rule.name, f"no id: {_empty_key(rule.id_key)}"))
+                continue
+            named = {**values, "value": text}
+        node_id = _fill(rule.id_template, named)
         # Only the entry's own empty key is a row: an empty value is a filter.
         empty = key == "" and "key" in PLACEHOLDER.findall(rule.id_template or "")
         if empty:
-            run.skipped.append((file, line, rule.name, "id: no value for key"))
+            run.skipped.append((file, line, rule.name, "no id: the entry's own key is empty"))
         if node_id is None or empty:
             continue
         node_id = _reshape(node_id, rule.normalize, values=values)
@@ -463,10 +504,6 @@ def run_file_rules(
     return *found, sorted(run.skipped), run.filtered
 
 
-
-
-
-
 @dataclass(slots=True)
 class _MapRun:
     """What one run of the map rules holds: what the file rules found, and what the passes made
@@ -478,7 +515,6 @@ class _MapRun:
     known: set[str]
     # Only the file rules' values: a value a map rule wrote, read back, could grow every pass.
     held: _EdgeValues
-    placing: bool
     seed: frozenset[str]
     withheld: Mapping[str, str] | None
     watch: SlowWatch | None
@@ -487,6 +523,9 @@ class _MapRun:
     made_edges: list[FoundEdge] = _field(default_factory=list)
     seen: set[_Record] = _field(default_factory=set)
     passes: list[MapPass] = _field(default_factory=list)
+    # The start of each id a map rule may make, and each rule, matched id and unknown id with
+    # such a start its walk named: no other can turn out to be a made node.
+    makes: tuple[str, ...] = ()
     missed: set[tuple[str, str, str]] = _field(default_factory=set)
     # Each rule's pack and name, matched id, and the withheld id its follow named.
     hits: set[tuple[str, str, str, str]] = _field(default_factory=set)
@@ -495,12 +534,21 @@ class _MapRun:
     skips: set[Skipped] = _field(default_factory=set)
     # Each record a pass made, with that pass and the id its rule matched; each rule's last pass.
     made_in: dict[_Record, tuple[int, str]] = _field(default_factory=dict)
+    # The names a walk read to an edge that an earlier walk had made.
+    also_read_as: dict[FoundEdge, set[str]] = _field(default_factory=dict)
     ran: dict[tuple[str, str], int] = _field(default_factory=dict)
-    # What each rule gave in the pass, new or not, by the id it matched.
-    gave: dict[tuple[str, str], dict[_Record, str]] = _field(default_factory=dict)
+    # What each rule gave from each id it matched, new or not, on its last walk from it.
+    gave: dict[tuple[str, str], dict[str, list[_Record]]] = _field(default_factory=dict)
+    # The kinds of edge the rules of the passes make, the only ones a pass can change, and each
+    # key of such a kind in ``out``, or of an unknown id, with the rules and ids whose walk looked
+    # it up.
+    changing: frozenset[str] = frozenset()
+    readers: dict[tuple[str, str, str], set[tuple[tuple[str, str], str]]] = _field(
+        default_factory=dict
+    )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _PassIndex:
     """The map as one pass reads it, as of the pass start: the types and places of each id, the
     ids map rules made that no file rule found, the ids an edge step reaches, the places of each
@@ -532,6 +580,27 @@ def _map_rules(rule_set: RuleSet) -> tuple[list[Rule], list[Rule]]:
     return rules, marking
 
 
+def _index_edge(
+    run: _MapRun,
+    edge: FoundEdge,
+    out: dict[tuple[str, str, str], set[str]],
+    walked: dict[tuple[str, str, str], set[tuple[str, int]]],
+    made: bool,
+) -> tuple[tuple[str, str, str], ...]:
+    """Add an edge between two ids a walk reads to the index of one pass, with its attributes when
+    a map rule ``made`` it; the keys of ``out`` it sits under, none for another edge."""
+    if edge.source not in run.known or edge.target not in run.known:
+        return ()
+    keys = ("edge", edge.kind, edge.source), ("incoming_edge", edge.kind, edge.target)
+    out.setdefault(keys[0], set()).add(edge.target)
+    out.setdefault(keys[1], set()).add(edge.source)
+    ends = (edge.kind, edge.source, edge.target)
+    walked.setdefault(ends, set()).add((edge.file, edge.line))
+    if made and edge.attributes:
+        run.held.made.setdefault(ends, []).append(_attribute_texts(edge))
+    return keys
+
+
 def _pass_index(run: _MapRun) -> _PassIndex:
     """Index the map for one pass."""
     known = run.known
@@ -547,14 +616,11 @@ def _pass_index(run: _MapRun) -> _PassIndex:
     out: dict[tuple[str, str, str], set[str]] = {}
     # The places of each edge a step walks, by kind, from and to, for a place step.
     walked: dict[tuple[str, str, str], set[tuple[str, int]]] = {}
-    for edge in (*run.ends, *(_landed_end(edge, found) for edge in run.made_edges)):
-        if edge.source not in known or edge.target not in known:
-            continue
-        out.setdefault(("edge", edge.kind, edge.source), set()).add(edge.target)
-        out.setdefault(("incoming_edge", edge.kind, edge.target), set()).add(edge.source)
-        if run.placing:
-            at = (edge.file, edge.line)
-            walked.setdefault((edge.kind, edge.source, edge.target), set()).add(at)
+    for edge in run.ends:
+        _index_edge(run, edge, out, walked, made=False)
+    run.held.made.clear()
+    for edge in run.made_edges:
+        _index_edge(run, _landed_end(edge, found), out, walked, made=True)
     by_type: dict[str, set[str]] = {}
     for node_id, names in typed.items():
         for name in names:
@@ -567,25 +633,28 @@ def _map_node(
     index: _PassIndex,
     rule: Rule,
     node_id: str,
-    given: dict[_Record, str],
+    out: Mapping[tuple[str, str, str], set[str]],
+    given: dict[str, list[_Record]],
     added: list[_Record],
 ) -> int:
-    """Run a map rule on one id it matches; how many of its walks made a new record."""
+    """Run a map rule on one id it matches, reading the edges in ``out``; how many of its walks
+    made a new record."""
+    given.pop(node_id, None)
     values = _captured(rule.where, node_id, dict(run.rule_set.values))
     if values is None:
         return 0
     walk: set[tuple[bool, str]] = set()
-    more = (run.known, index.out, None, run.held, index.unread, walk)
+    more = (run.known, out, None, run.held, index.unread, walk)
     if any(_follow(chain, node_id, dict(values), *more) for chain in rule.unless):
         run.crossed.update((rule.name, node_id, *step) for step in walk)
         return 0
     misses: set[str] = set()
     followed = _follow(
-        rule.follow, node_id, values, run.known, index.out, misses, run.held, index.unread, walk
+        rule.follow, node_id, values, run.known, out, misses, run.held, index.unread, walk
     )
-    run.missed.update((rule.name, node_id, miss) for miss in misses)
+    run.missed.update((rule.name, node_id, m) for m in misses if m.startswith(run.makes))
     withheld = run.withheld
-    if withheld:
+    if withheld and misses:
         run.hits.update(
             (rule.pack, rule.name, node_id, miss)
             for miss in misses
@@ -597,46 +666,125 @@ def _map_node(
             continue
         made = [
             record
-            for place in sorted(index.walked[placed] if placed else index.places[node_id])
+            for place in sorted(_placed_at(placed, node_id, index.places, index.walked, run.held))
             for record in _made(
                 rule, run.rule_set, node_id, reached, captured, place, index.typed, run.skips
             )
         ]
-        for record in made:
-            given.setdefault(record, node_id)
+        if made:
+            given.setdefault(node_id, []).extend(made)
         new = [record for record in made if record not in run.seen]
+        for record in made if len(new) < len(made) else ():
+            if isinstance(record, FoundEdge) and record.read_as and record in run.seen:
+                run.also_read_as.setdefault(record, set()).update(record.read_as)
         run.seen.update(new)
         added.extend(new)
         run.made_in.update((record, (len(run.passes) + 1, node_id)) for record in new)
         count += bool(new)
-    run.crossed.update((rule.name, node_id, *step) for step in walk)
+    if walk:
+        run.crossed.update((rule.name, node_id, *step) for step in walk)
     return count
 
 
-def _map_rule(run: _MapRun, index: _PassIndex, rule: Rule, added: list[_Record]) -> int:
-    """Run a map rule on each id of its type and the types below it, in id order; how many of
-    its walks made a new record."""
-    if run.watch is not None:
-        run.watch.begin(f"rule {rule.name} of rutter {rule.pack}", _ON_THE_MAP)
-    run.ran[(rule.pack, rule.name)] = len(run.passes) + 1
-    given = run.gave[(rule.pack, rule.name)] = {}
-    by_type = index.by_type
+def _candidates_of(run: _MapRun, index: _PassIndex, rule: Rule) -> list[str]:
+    """The ids of the rule's type and the types below it, in id order."""
     if rule.matches_type not in index.candidates:
+        by_type = index.by_type
         allowed = (t for t in by_type if _allows(run.rule_set, t, (rule.matches_type,)))
         ids = set[str]().union(*(by_type[t] for t in allowed))
         index.candidates[rule.matches_type] = sorted(ids)
-    return sum(
-        _map_node(run, index, rule, node_id, given, added)
-        for node_id in index.candidates[rule.matches_type]
-    )
+    return index.candidates[rule.matches_type]
 
 
-def _map_pass(run: _MapRun, index: _PassIndex, active: Sequence[Rule]) -> list[_Record]:
-    """Run one pass of the rules and note it; the records it made that no pass made before."""
+def _starting(run: _MapRun, index: _PassIndex, rule: Rule, ids: list[str]) -> list[str]:
+    """The ids whose walk can reach anything: when the rule's first step takes an edge, those the
+    map holds such an edge at. An id left out is a reader of that edge, if a pass may make one."""
+    name, kind = rule.follow[0] if rule.follow else ("", "")
+    # A prefixes step in an unless chain notes the ids it passes, so that chain must run.
+    if name not in ("edge", "incoming_edge") or _reads_unread(rule):
+        return ids
+    if kind in run.changing:
+        reader = (rule.pack, rule.name)
+        for node_id in ids:
+            if (name, kind, node_id) not in index.out:
+                run.readers.setdefault((name, kind, node_id), set()).add((reader, node_id))
+    return [node_id for node_id in ids if (name, kind, node_id) in index.out]
+
+
+def _map_rule(
+    run: _MapRun,
+    index: _PassIndex,
+    rule: Rule,
+    added: list[_Record],
+    changed: Mapping[tuple[str, str], set[str]] | None,
+) -> int:
+    """Run a map rule on each id it matches, in id order; how many of its walks made a new record.
+    ``changed`` holds, for each rule, the ids whose walk read an edge the pass before made: from
+    any other id the walk would give what it gave, so it does not run. ``None`` runs them all."""
+    key = (rule.pack, rule.name)
+    run.ran[key] = len(run.passes) + 1
+    if changed is None:
+        ids = _candidates_of(run, index, rule)
+        run.gave[key] = {}
+    else:
+        ids = sorted(changed.get(key, ()))
+    if not ids:
+        return 0
+    if run.watch is not None:
+        run.watch.begin(f"rule {rule.name} of rutter {rule.pack}", _ON_THE_MAP)
+    given = run.gave[key]
+    ids = _starting(run, index, rule, ids)
+    if not _kinds_named(rule) & run.changing and not _reads_unread(rule):
+        return sum(_map_node(run, index, rule, one, index.out, given, added) for one in ids)
+    count = 0
+    for node_id in ids:
+        read: set[tuple[str, str, str]] = set()
+        out = _Watched(index.out, read, run.changing)
+        count += _map_node(run, index, rule, node_id, out, given, added)
+        for looked in read:
+            run.readers.setdefault(looked, set()).add((key, node_id))
+    return count
+
+
+def _changed_by(
+    run: _MapRun, index: _PassIndex, added: Sequence[_Record]
+) -> dict[tuple[str, str], set[str]] | None:
+    """Put what a pass made into its index, and give, for each rule, the ids whose walk may read
+    it: those that looked one of its edges up, and those ``_read_nodes`` gives; ``None`` when that
+    gives ``None``, so that the next pass indexes the map again and runs every rule on every id. A
+    node of an id no file rule found is read by a ``prefixes`` step alone, which stops there, so
+    the ids whose walk passed over it are given too."""
+    changed = _read_nodes(run, index, added)
+    if changed is None:
+        return None
+    found = index.typed.keys()
+    fresh = _fresh_ids(run, index, added)
+    index.unread |= fresh
+    for node_id in fresh:
+        for rule, reader in run.readers.get(_unknown_key(node_id), ()):
+            changed.setdefault(rule, set()).add(reader)
+    for record in added:
+        if isinstance(record, FoundNode):
+            continue
+        edge = _landed_end(record, found)
+        for key in _index_edge(run, edge, index.out, index.walked, made=True):
+            for rule, node_id in run.readers.get(key, ()):
+                changed.setdefault(rule, set()).add(node_id)
+    return changed
+
+
+def _map_pass(
+    run: _MapRun,
+    index: _PassIndex,
+    active: Sequence[Rule],
+    changed: Mapping[tuple[str, str], set[str]] | None,
+) -> list[_Record]:
+    """Run one pass of the rules, on the ids ``changed`` holds for each or on all of them, and
+    note it; the records it made that no pass made before."""
     added: list[_Record] = []
     fired: list[tuple[str, str, int]] = []
     for rule in active:
-        count = _map_rule(run, index, rule, added)
+        count = _map_rule(run, index, rule, added, changed)
         if count:
             fired.append((rule.pack, rule.name, count))
             run.fires[(rule.pack, rule.name)] += count
@@ -646,20 +794,65 @@ def _map_pass(run: _MapRun, index: _PassIndex, active: Sequence[Rule]) -> list[_
     return added
 
 
-def _made_unread(run: _MapRun, index: _PassIndex, added: Sequence[_Record]) -> bool:
-    """Whether the pass made a node it did not read: a type or place of a found id, or an id it
-    cannot read."""
+def _read_nodes(
+    run: _MapRun, index: _PassIndex, added: Sequence[_Record]
+) -> dict[tuple[str, str], set[str]] | None:
+    """Put each new type and place of a found id a pass made into its index, and give, for each
+    rule, the ids whose walk reads one: a walk reads the types and places of the id it starts from,
+    and an attribute write on the id it reached reads that id's types. ``None`` when a type is the
+    first of an id an earlier edge may land on, since that edge can move to it."""
     typed, places = index.typed, index.places
-    return any(
-        isinstance(r, FoundNode)
-        and not r.attribute_only
-        and (
-            r.type not in typed.get(r.id, ()) or (r.file, r.line) not in places.get(r.id, ())
-            if r.id in run.known
-            else r.id not in index.unread
-        )
-        for r in added
-    )
+    touched: set[str] = set()
+    first: set[str] = set()
+    retyped = False
+    for r in added:
+        if not isinstance(r, FoundNode) or r.attribute_only or r.id not in run.known:
+            continue
+        if r.type not in typed.get(r.id, ()):
+            if r.id not in typed:
+                first.add(r.id)
+            retyped = True
+            typed.setdefault(r.id, set()).add(r.type)
+            index.by_type.setdefault(r.type, set()).add(r.id)
+        elif (r.file, r.line) in places.get(r.id, ()):
+            continue
+        places.setdefault(r.id, set()).add((r.file, r.line))
+        touched.add(r.id)
+    if not touched:
+        return {}
+    before = len(run.made_edges) - sum(isinstance(r, FoundEdge) for r in added)
+    if first and any(not first.isdisjoint(e.candidates) for e in run.made_edges[:before]):
+        return None
+    if retyped:
+        index.candidates.clear()
+    changed: dict[tuple[str, str], set[str]] = {}
+    for rule in run.rule_set.rules:
+        key = (rule.pack, rule.name)
+        if key not in run.gave:
+            continue
+        ids = _candidates_of(run, index, rule)
+        if retyped and any(target == "matched_node" for _, _, target in rule.writes):
+            changed[key] = set(ids)
+        elif reads := touched.intersection(ids):
+            changed[key] = reads
+    return changed
+
+
+def _fresh_ids(run: _MapRun, index: _PassIndex, added: Sequence[_Record]) -> frozenset[str]:
+    """The ids of the nodes the pass made that no file rule found and the pass did not know of."""
+    made = {r.id for r in added if isinstance(r, FoundNode) and not r.attribute_only}
+    return frozenset(made - run.known - index.unread)
+
+
+def _unknown_key(node_id: str) -> tuple[str, str, str]:
+    """The key of ``readers`` for the walks a ``prefixes`` step of which named the unknown id."""
+    return "prefixes", "", node_id
+
+
+def _reads_unread(rule: Rule) -> bool:
+    """Whether a step of the rule stops at an id a map rule made: a ``prefixes`` step, at any
+    depth."""
+    return any(name == "prefixes" for name, _ in _steps_of(rule))
 
 
 def _map_result(
@@ -667,7 +860,7 @@ def _map_result(
     places: Mapping[str, set[tuple[str, int]]],
     rules: Sequence[Rule],
     made_ids: frozenset[str],
-    ended: dict[tuple[str, str], dict[_Record, str]] | None,
+    ended: _Gave | None,
 ) -> tuple[
     list[FoundNode],
     list[FoundEdge],
@@ -689,13 +882,20 @@ def _map_result(
         if stopped and to in gone
         for file, line in places[start]
     }
-    unread = _unread(rules, rule_set, run.made_nodes, known, run.missed, places)
+    nodes = known | made_ids
+    short = {name for name, _, miss in run.missed if miss not in known}
+    asked = {spec.kind for rule in rules if rule.name in short for spec in rule.edges}
+    joined = {
+        (edge.kind, frozenset((edge.source, edge.target)))
+        for found in (*run.ends, *run.made_edges)
+        if found.kind in asked
+        for edge in [_landed_end(found, nodes)]
+    }
+    unread = _unread(rules, rule_set, run.made_nodes, known, run.missed, places, joined)
     early: list[ReadEarly] = []
     if run.made_in:
-        finished = _Finished(
-            run.nodes, run.ends, run.made_nodes, run.made_edges, known, run.placing
-        )
-        early = _read_early(
+        finished = _Finished(run.nodes, run.ends, run.made_nodes, run.made_edges, known)
+        early, taken = _read_early(
             rules,
             rule_set,
             finished,
@@ -705,6 +905,14 @@ def _map_result(
             run.ran,
             ended,
         )
+        run.made_edges = [edge for edge in run.made_edges if edge not in taken]
+    if run.also_read_as:
+        run.made_edges = [
+            replace(edge, read_as=tuple(sorted({*edge.read_as, *run.also_read_as[edge]})))
+            if edge in run.also_read_as
+            else edge
+            for edge in run.made_edges
+        ]
     return (
         run.made_nodes,
         run.made_edges,
@@ -749,9 +957,12 @@ def run_map_rules(
 
     A fire is one matched node that each ``where`` pattern fits and from which no ``unless`` chain
     reaches a node, with one node its ``follow`` reaches, that makes a node or edge record no pass
-    made before. A fire makes one record at each location of the matched node, or, when a ``place``
+    made before. A fire makes one record at each location of the matched node, only at those an
+    edge its walk took from or to that node is written at when there are any, or, when a ``place``
     step placed its result, at each location of the edge that step walked. An ``unless`` chain
-    reads the pass's map too, so an edge a later pass makes does not take back an earlier fire.
+    reads the pass's map too, so an edge a later pass makes does not take back an earlier fire,
+    but for an edge to an end no file rule found or named: no walk reads one, so it goes when the
+    finished map refuses it.
     An ``unless_matched`` chain runs from the node ``follow`` reached, with its captures, and when
     it reaches a node that one result makes nothing. An ``edge_attribute`` step reads the values
     the file rules wrote on an edge, never a map rule's, so its values are finite too.
@@ -789,32 +1000,43 @@ def run_map_rules(
         ends=ends,
         known=known,
         held=_edge_values_of(ends),
-        placing=any(_places(rule.follow) for rule in rules),
         seed=seed,
         withheld=withheld,
         watch=watch,
+        changing=frozenset(spec.kind for rule in active for spec in rule.edges),
+        makes=tuple(
+            {f"{namespace_of(rule_set.types, r.node_type)}::" for r in rules if r.node_type}
+        ),
         fires={(rule.pack, rule.name): 0 for rule in rules},
     )
-    # What each rule gave as of the end of the passes.
-    ended: dict[tuple[str, str], dict[_Record, str]] | None = {}
+    changed: dict[tuple[str, str], set[str]] | None = None
+    index = _pass_index(run)
     while True:
-        index = _pass_index(run)
-        added = _map_pass(run, index, active)
+        added = _map_pass(run, index, active, changed)
         if added and not last:
+            changed = _changed_by(run, index, added)
+            if changed is None:
+                index = _pass_index(run)
             continue
-        # A pass that added nothing read the finished map; the last pass read it too, unless it
-        # made a node the pass did not read.
-        if ended is not None:
-            ended = None if _made_unread(run, index, added) else {**ended, **run.gave}
+        # A pass that added nothing read the finished map; the last pass read it too, but for what
+        # it made itself.
         if marking and not last:
-            active, last = marking, True
+            active, last, changed = marking, True, None
             continue
+        # The rows of a stopped or missed walk sit at the places the walk read.
+        read = {r.id: set(index.places.get(r.id, ())) for r in added if isinstance(r, FoundNode)}
+        places = {**index.places, **read}
+        redo = _changed_by(run, index, added)
+        ended = None if redo is None else (run.gave, redo)
         made_ids = frozenset(node.id for node in run.made_nodes)
         passed = {to for _, _, stopped, to in run.crossed if not stopped}
         late = (made_ids - known - seed) & passed
         if late:
             return run_map_rules(rule_set, nodes, edges, seed | late, withheld, watch)
-        return _map_result(run, index.places, rules, made_ids, ended)
+        # The finished map is indexed anew below: let go of what only the passes read.
+        del index
+        run.readers.clear()
+        return _map_result(run, places, rules, made_ids, ended)
 
 
 def _withhold_node(
@@ -903,20 +1125,25 @@ def withhold_found(
     left = [
         edge
         for edge, landed in zip(edges, ends, strict=True)
-        if (landed.source, edge.file, edge.line) not in taken
-        and (landed.target, edge.file, edge.line) not in taken
+        if (landed.source, edge.file, edge.fired_at or edge.line) not in taken
+        and (landed.target, edge.file, edge.fired_at or edge.line) not in taken
     ]
     return kept, left, fires, by
 
 
+#: Each character of a section but a line break.
+_NOT_A_BREAK = re.compile(r"[^\n]")
 #: What a step of the map rules runs on, in place of a file.
 _ON_THE_MAP = "the map"
 #: What a skipped row says of a fire that made nothing, and of a value a rule cannot read.
 _EMITTED_NOTHING = "fired and emitted nothing"
+_NO_HOLDER = (
+    "this code is in no function, method or class the map holds, so an edge has nothing to start at"
+)
 _MISSING = "is missing"
 _NOT_QUOTED = "is not quoted text"
 
-_READ_ONLY = "a map rule reads only nodes whose ids the file rules found"
+_READ_ONLY = "this rule reads only what the files write, so it made nothing from it"
 _DEPENDS = (
     "its nearest match {} is a node a map rule makes only when this rule's own edge exists, so "
     "the rule gives nothing here"
@@ -930,12 +1157,15 @@ def _unread(
     known: set[str],
     missed: set[tuple[str, str, str]],
     places: Mapping[str, set[tuple[str, int]]],
+    joined: Collection[tuple[str, frozenset[str]]],
 ) -> list[Skipped]:
     """A row for each rule whose ``node_type`` and ``where`` fit a node a map rule made with an id
     no file rule found, at that node's place, and for each ``node`` step that named such a node,
-    at the place of the node the rule matched."""
+    at the place of the node the rule matched. No row where ``joined``, the kind and the two ends
+    of each edge of those rules' kinds, holds one of the rule's kinds between those two nodes:
+    another rule made the edge, so the map lacks nothing."""
     unread = {node.id: node for node in made if node.id not in known}
-    why = "{} {}, which map rule {}/{} made; " + _READ_ONLY
+    why = "{} {}, which the rule {}/{} worked out from other rules' results; " + _READ_ONLY
     rows: set[Skipped] = set()
     for rule in rules:
         for node in unread.values():
@@ -951,8 +1181,11 @@ def _unread(
                         why.format("starts from", node.id, node.pack, node.rule),
                     )
                 )
+    kinds = {rule.name: {spec.kind for spec in rule.edges} for rule in rules}
     for name, start, miss in missed:
-        if miss in unread:
+        if miss in unread and not any(
+            (kind, frozenset((start, miss))) in joined for kind in kinds[name]
+        ):
             maker = unread[miss]
             rows.update(
                 (file, line, name, why.format("follows to", miss, maker.pack, maker.rule))
@@ -962,6 +1195,12 @@ def _unread(
 
 
 _Record = FoundNode | FoundEdge
+#: What each rule, by its pack and name, gave from each id on its last walk from it, and the ids
+#: of each rule that may give something else on the finished map.
+_Gave = tuple[
+    Mapping[tuple[str, str], Mapping[str, Sequence[FoundNode | FoundEdge]]],
+    Mapping[tuple[str, str], Set[str]],
+]
 
 
 class _Finished:
@@ -976,14 +1215,15 @@ class _Finished:
         made_nodes: Sequence[FoundNode],
         made_edges: Sequence[FoundEdge],
         known: set[str],
-        placing: bool,
     ) -> None:
-        self.known, self.placing = known, placing
+        self.known = known
         self.typed: dict[str, set[str]] = {}
         self.places: dict[str, set[tuple[str, int]]] = {}
         self.out: dict[tuple[str, str, str], set[str]] = {}
         self.walked: dict[tuple[str, str, str], set[tuple[str, int]]] = {}
-        self._count: Counter[tuple[str, Any, Any]] = Counter()
+        # How many records hold a value, unless that is one, or none; a record ``without`` takes
+        # out twice counts below none until it is back.
+        self._count: dict[tuple[str, Any, Any], int] = {}
         for node in (*nodes, *made_nodes):
             self._add(node, 1)
         self.found = set(self.typed)
@@ -999,6 +1239,13 @@ class _Finished:
                 self._by_type.setdefault(name, set()).add(node_id)
         self._matched: dict[str, list[str]] = {}
 
+    def unwalked(self, record: _Record) -> bool:
+        """Whether the record is an edge with an end no file rule found or named."""
+        if isinstance(record, FoundNode):
+            return False
+        edge = self.landed.get(record, record)
+        return edge.source not in self.known or edge.target not in self.known
+
     def _add(self, record: _Record, step: int) -> None:
         if isinstance(record, FoundNode):
             if record.id in self.known and not record.attribute_only:
@@ -1010,16 +1257,18 @@ class _Finished:
             return
         self._hold("out", self.out, ("edge", edge.kind, edge.source), edge.target, step)
         self._hold("out", self.out, ("incoming_edge", edge.kind, edge.target), edge.source, step)
-        if self.placing:
-            walked = (edge.kind, edge.source, edge.target)
-            self._hold("walked", self.walked, walked, (edge.file, edge.line), step)
+        walked = (edge.kind, edge.source, edge.target)
+        self._hold("walked", self.walked, walked, (edge.file, edge.line), step)
 
     def _hold(self, tag: str, table: dict[Any, set[Any]], at: Any, value: Any, step: int) -> None:
-        self._count[(tag, at, value)] += step
-        if self._count[(tag, at, value)] > 0:
-            table.setdefault(at, set()).add(value)
+        held, key = table.setdefault(at, set()), (tag, at, value)
+        count = self._count.pop(key, int(value in held)) + step
+        if count not in (0, 1):
+            self._count[key] = count
+        if count > 0:
+            held.add(value)
         else:
-            table.get(at, set()).discard(value)
+            held.discard(value)
 
     @contextmanager
     def without(self, records: Sequence[_Record]) -> Iterator[None]:
@@ -1064,8 +1313,7 @@ class _Finished:
         for reached, captured, placed in _follow(rule.follow, node_id, values, *more):
             if any(_follow(chain, reached, dict(captured), *more) for chain in rule.unless_matched):
                 continue
-            at = self.walked.get(placed, set()) if placed else self.places.get(node_id, set())
-            for place in sorted(at):
+            for place in sorted(_placed_at(placed, node_id, self.places, self.walked, held)):
                 made.update(
                     _made(rule, rule_set, node_id, reached, captured, place, self.typed, set())
                 )
@@ -1112,15 +1360,22 @@ def _answer_now(
     finished: _Finished,
     held: _EdgeValues,
     unread: frozenset[str],
-    ended: Mapping[tuple[str, str], Mapping[_Record, str]] | None,
+    ended: _Gave | None,
 ) -> dict[_Record, str]:
-    """The rule's answer on the finished map, each record with the id it came from: from ``ended``
-    when given, else from one more run of the rule."""
-    if ended is not None:
-        return dict(ended.get((rule.pack, rule.name), {}))
+    """The rule's answer on the finished map, each record with the first id, in order, it came
+    from: what the walk from each id gave, by ``ended``, and one more walk from each id that may
+    give something else there, from every id when ``ended`` is ``None``."""
+    key = (rule.pack, rule.name)
+    given = ended[0].get(key, {}) if ended else {}
+    again = ended[1].get(key, frozenset()) if ended else None
     now: dict[_Record, str] = {}
+    if not given and again is not None and not again:
+        return now
     for node_id in finished.matched(rule, rule_set):
-        for record in finished.fires(rule, rule_set, node_id, held, unread):
+        records: Collection[_Record] = given.get(node_id, ())
+        if again is None or node_id in again:
+            records = finished.fires(rule, rule_set, node_id, held, unread)
+        for record in records:
             now.setdefault(record, node_id)
     return now
 
@@ -1133,7 +1388,8 @@ def _differ(
     key: tuple[str, str],
 ) -> list[tuple[str, int, str, _Record, str, int, bool]]:
     """The records the rule made and would not make on the finished map, then those it would make
-    there and did not make, as rows sorted by place, fact and which of the two."""
+    there and did not make, as rows sorted by place, fact, which of the two, and the record as it
+    is written out, which parts two records that state one fact at one place."""
     return sorted(
         [
             (r.file, r.line, finished.fact(r), r, mine[r][1], mine[r][0], True)
@@ -1145,7 +1401,7 @@ def _differ(
             for r in now
             if r not in mine
         ],
-        key=lambda row: (*row[:3], row[6]),
+        key=lambda row: (*row[:3], row[6], repr(row[3])),
     )
 
 
@@ -1261,31 +1517,36 @@ def _read_early(
     unread: frozenset[str],
     made_in: Mapping[_Record, tuple[int, str]],
     ran: Mapping[tuple[str, str], int],
-    ended: Mapping[tuple[str, str], Mapping[_Record, str]] | None,
-) -> list[ReadEarly]:
+    ended: _Gave | None,
+) -> tuple[list[ReadEarly], set[_Record]]:
     """Each map rule's answer on the finished map, compared with what it made; a row for each
     record it made that it would not make there, and for each it would make there that it did not
-    make. ``ended`` holds each rule's answer as the pass that read the finished map gave it, else
-    ``None``, and then each rule runs once more, changing nothing.
+    make. ``ended`` holds each rule's answer as its last walks gave it, and the ids to walk from
+    once more; every rule runs once more, changing nothing, when it is ``None``.
+
+    An edge it would not make there, with an end no rule can walk to, is no row: no other answer
+    rests on it, so it is in the set returned beside the rows, the edges to take back.
 
     A difference that the rule's own records decide is no row: a rule that refuses where its own
     edge already is, or that builds on its own edges. Only a record under a key of ``out`` the walk
     from the matched id looked up, or a node of an id it looked up from, can change the answer, so
     the search for a cause reads only those, made in the pass the rule read or later by another
     rule. It takes out each key's records together, one fire per key; inside the first key whose
-    absence gives back the rule's answer, it tries single records, at most ``_TRIES`` a row and
+    absence gives back the rule's answer, it tries single facts, at most ``_TRIES`` a row and
     ``_RULE_TRIES`` a rule. Rows of a rule with the same keys share one search, and only the first
     ``_ROWS`` rows of a rule are searched; the others name the map rules that make what its steps
     name.
     """
     stated, under, made_kinds = _made_index(made_in, finished)
     rows: list[ReadEarly] = []
+    taken: set[_Record] = set()
     last = max(ran.values(), default=0)
     for rule in rules:
         key = (rule.pack, rule.name)
         mine = stated.get(key, {})
         now = _answer_now(rule, rule_set, finished, held, unread, ended)
-        differ = _differ(mine, now, finished, ran, key)
+        taken.update(r for r in mine if r not in now and finished.unwalked(r))
+        differ = [d for d in _differ(mine, now, finished, ran, key) if d[3] not in taken]
         named = _kinds_named(rule)
         # Its own records can decide only when the rule reads what it makes, or makes nodes.
         reads_own = bool(rule.node_type) or bool(named & made_kinds.get(key, set()))
@@ -1313,28 +1574,37 @@ def _read_early(
                 )
             why = _why(cause, in_map, since, ran, last, groups, makers)
             rows.append((rule.pack, rule.name, file, line, fact, in_map, why))
-    return sorted(rows)
+    return sorted(rows), taken
 
 
-def _kinds_named(rule: Rule) -> set[str]:
-    """The edge kinds the rule's steps walk, in ``follow`` and its ``unless`` chains, at any
-    depth."""
-    named: set[str] = set()
+def _steps_of(rule: Rule) -> Iterator[tuple[str, Any]]:
+    """Each step of the rule, in ``follow`` and its ``unless`` chains, at any depth."""
     chains = [rule.follow, *rule.unless, *rule.unless_matched]
     while chains:
         for name, value in chains.pop():
-            if name in ("edge", "incoming_edge"):
-                named.add(value)
-            elif name == "ancestors":
-                named.update(value)
+            yield name, value
+            if name == "first_ancestor":
+                chains.extend(value[2])
             elif name in ("try", "not"):
                 chains.append(value)
+
+
+def _kinds_named(rule: Rule) -> set[str]:
+    """The edge kinds the rule's steps walk."""
+    named: set[str] = set()
+    for name, value in _steps_of(rule):
+        if name in ("edge", "incoming_edge"):
+            named.add(value)
+        elif name == "ancestors":
+            named.update(value)
+        elif name == "first_ancestor":
+            named.update(value[0])
     return named
 
 
 #: The most rows of one rule the cause search reads.
 _ROWS = 16
-#: The most single records the cause search tries for one row, and for one rule.
+#: The most single facts the cause search tries for one row, and for one rule.
 _TRIES = 8
 _RULE_TRIES = 64
 
@@ -1346,20 +1616,21 @@ def _cause(
     made_in: Mapping[_Record, tuple[int, str]],
     budget: list[int],
 ) -> tuple[str, set[tuple[str, str]]] | None:
-    """The record, else the records under one key, whose absence gives back the rule's answer, as
+    """The fact, else the records under one key, whose absence gives back the rule's answer, as
     the words that name it and the pass it was made in, with the rules that made it; ``None`` when
-    no key's records do. ``budget`` holds the single tries the rule has left."""
+    no key's records do. Records of one rule and one pass that state one fact, as an edge made at
+    two places, are taken out together: neither is picked over the other. ``budget`` holds the
+    tries of one fact the rule has left."""
     for _, group in sorted(groups.items(), key=lambda item: str(item[0])):
         if not gives(group):
             continue
-        ordered = sorted(((made_in[o][0], o.pack, o.rule, finished.fact(o)), o) for o in group)
-        for (*_, fact), other in ordered[: min(_TRIES, budget[0])]:
+        stated: dict[tuple[int, str, str, str], list[_Record]] = {}
+        for o in group:
+            stated.setdefault((made_in[o][0], o.pack, o.rule, finished.fact(o)), []).append(o)
+        for made, pack, name, fact in sorted(stated)[: min(_TRIES, budget[0])]:
             budget[0] -= 1
-            if gives([other]):
-                made = made_in[other][0]
-                return f"{other.pack}/{other.rule} made {fact} in pass {made}", {
-                    (other.pack, other.rule)
-                }
+            if gives(stated[(made, pack, name, fact)]):
+                return f"{pack}/{name} made {fact} in pass {made}", {(pack, name)}
         made = min(made_in[o][0] for o in group)
         return f"{_makers([group])} in pass {made}", {(o.pack, o.rule) for o in group}
     return None
@@ -1384,10 +1655,26 @@ _GIVES = "the rule gives this on the finished map"
 
 
 class _Watched(Mapping[tuple[str, str, str], set[str]]):
-    """``out`` as a walk reads it, each key looked up added to ``read``."""
+    """``out`` as a walk reads it, each key looked up, of a kind in ``kinds`` when given, added to
+    ``read``."""
 
-    def __init__(self, out: Mapping[tuple[str, str, str], set[str]], read: set[Any]) -> None:
-        self._out, self._read = out, read
+    def __init__(
+        self,
+        out: Mapping[tuple[str, str, str], set[str]],
+        read: set[Any],
+        kinds: frozenset[str] | None = None,
+    ) -> None:
+        self._out, self._read, self._kinds = out, read, kinds
+
+    def get(self, key: tuple[str, str, str], default: Any = None) -> Any:
+        if self._kinds is None or key[1] in self._kinds:
+            self._read.add(key)
+        return self._out.get(key, default)
+
+    def unknown(self, node_id: str) -> None:
+        """Note the unknown id a ``prefixes`` step named, for a pass, which gives the kinds."""
+        if self._kinds is not None:
+            self._read.add(_unknown_key(node_id))
 
     def __getitem__(self, key: tuple[str, str, str]) -> set[str]:
         self._read.add(key)
@@ -1434,7 +1721,7 @@ def _walks_to_withheld(
     ]
 
 
-def _landed_end(edge: FoundEdge, found: set[str]) -> FoundEdge:
+def _landed_end(edge: FoundEdge, found: Collection[str]) -> FoundEdge:
     """The edge with its composed end on the first candidate id a rule found, else the one at
     ``miss_at``."""
     if not edge.candidates:
@@ -1489,23 +1776,90 @@ def _fills_in_tables(where: Sequence[Condition], fills: Mapping[str, str]) -> bo
     return True
 
 
-#: The texts each edge attribute holds on an edge, by the edge's kind, from and to, and its name.
-_EdgeValues = Mapping[tuple[str, str, str, str], set[str]]
+class _EdgeValues(dict[tuple[str, str, str], list[tuple[tuple[str, int], dict[str, str]]]]):
+    """The sites of each edge a file rule gives an attribute, by the edge's kind, from and to: the
+    place and the text of each attribute written there. ``made`` holds the same for the edges map
+    rules make. Only the order of a ``first_ancestor`` step reads it, which takes no text from it:
+    an ``edge_attribute`` step that did could feed a value back to the rule that wrote it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.made: dict[tuple[str, str, str], list[dict[str, str]]] = {}
 
 
-def _edge_values_of(edges: Iterable[FoundEdge]) -> dict[tuple[str, str, str, str], set[str]]:
-    """The text of each attribute value the edges hold, by kind, from, to and attribute name; a
-    value with no text is left out."""
-    found: dict[tuple[str, str, str, str], set[str]] = {}
+def _attribute_texts(edge: FoundEdge) -> dict[str, str]:
+    return {n: text for n, value in edge.attributes if (text := _text(value)) is not None}
+
+
+#: The edge a step walked, by kind, from and to, with the name and text of each attribute an
+#: ``edge_attribute`` step read on it, which leave only the sites that write them all; an attribute
+#: read as ``None`` leaves those that do not write it.
+_Walked = tuple[str, str, str, tuple[tuple[str, str | None], ...]]
+#: What a walk knows of where its result was written: the edge its last ``place`` step named, or
+#: ``None``, and each edge an ``edge`` or ``incoming_edge`` step walked, in order.
+_Placed = tuple[_Walked | None, tuple[_Walked, ...]]
+_NOWHERE: _Placed = (None, ())
+
+
+def _edge_values_of(edges: Sequence[FoundEdge]) -> _EdgeValues:
+    """The attributes each site of the edges writes, by the edge's kind, from and to; a value with
+    no text is left out, and so is an edge no site gives an attribute."""
+    found = _EdgeValues()
+    found.update({(e.kind, e.source, e.target): [] for e in edges if e.attributes})
     for edge in edges:
-        for name, value in edge.attributes:
-            text = _text(value)
-            if text is not None:
-                found.setdefault((edge.kind, edge.source, edge.target, name), set()).add(text)
+        sites = found.get((edge.kind, edge.source, edge.target))
+        if sites is not None:
+            sites.append(((edge.file, edge.line), _attribute_texts(edge)))
     return found
 
 
-_Reached = list[tuple[str, dict[str, str], tuple[str, str, str] | None]]
+def _sites(
+    held: _EdgeValues | None, walked: _Walked
+) -> list[tuple[tuple[str, int], dict[str, str]]]:
+    """The sites of the walked edge that write every attribute read on it so far."""
+    kind, source, target, read = walked
+    return [
+        site
+        for site in (held.get((kind, source, target), ()) if held is not None else ())
+        if all(site[1].get(name) == text for name, text in read)
+    ]
+
+
+def _placed_at(
+    placed: _Placed,
+    node_id: str,
+    places: Mapping[str, set[tuple[str, int]]],
+    walked: Mapping[tuple[str, str, str], set[tuple[str, int]]],
+    held: _EdgeValues,
+) -> set[tuple[str, int]]:
+    """The places a fire on ``node_id`` sits at. With a ``place`` step: those of the edge it named.
+    Else those of the node; when an edge the walk took from or to the node is written at some of
+    them, only those, since the node's other places say nothing of that edge. Edges written at no
+    place in common narrow the places to all of theirs."""
+
+    def written(edge: _Walked) -> set[tuple[str, int]]:
+        # An edge whose attributes were read holds only at the sites that write them.
+        return {at for at, _ in _sites(held, edge)} if edge[3] else walked.get(edge[:3], set())
+
+    named, path = placed
+    if named is not None:
+        return written(named)
+    own = places.get(node_id, set())
+    if len(own) < 2:
+        return own
+    sites = [at for edge in path if node_id in edge[1:3] and (at := written(edge) & own)]
+    if not sites:
+        return own
+    return set.intersection(*sites) or set.union(*sites)
+
+
+def _read_on(placed: _Placed, walked: _Walked, kept: _Walked) -> _Placed:
+    """``placed`` with ``kept``, the edge ``walked`` and the attributes read on it, in its place."""
+    named, path = placed
+    return kept if named == walked else named, tuple(kept if e == walked else e for e in path)
+
+
+_Reached = list[tuple[str, dict[str, str], _Placed]]
 _More = tuple[
     set[str],
     Mapping[tuple[str, str, str], set[str]],
@@ -1516,6 +1870,18 @@ _More = tuple[
 ]
 
 
+def _fitting(
+    ids: Collection[str], rest: Sequence[tuple[str, Any]], values: Mapping[str, str]
+) -> Collection[str]:
+    """The ids the next step can go on from: when it is an ``id_matches`` step, those its pattern
+    fits."""
+    if not ids or not rest or rest[0][0] != "id_matches":
+        return ids
+    expression, pattern = rest[0][1]
+    filled = filled_pattern(expression, values) if value_names(expression) else pattern
+    return [] if filled is None else [i for i in ids if filled.search(i)]
+
+
 def _follow_edges(
     name: str,
     value: Any,
@@ -1523,23 +1889,31 @@ def _follow_edges(
     at: str,
     values: dict[str, str],
     more: _More,
-    placed: tuple[str, str, str] | None,
+    placed: _Placed,
 ) -> _Reached:
     """What the steps after an ``edge`` or ``incoming_edge`` step reach from each id it reaches
-    from ``at``, with the edge it walked."""
-    _, out, *_ = more
-    return [
-        r
-        for to in sorted(out.get((name, value, at), ()))
-        for r in _follow(
-            rest,
-            to,
-            values,
-            *more,
-            (value, at, to) if name == "edge" else (value, to, at),
-            placed,
-        )
-    ]
+    from ``at``, with the edge it walked. An ``id_matches`` step right after it runs here, its
+    pattern filled and searched once, since one name may lead to a thousand ids."""
+    ids = more[1].get((name, value, at))
+    if not ids:
+        return []
+    named, path = placed
+    reached: _Reached = []
+    if rest and rest[0][0] == "id_matches":
+        expression, pattern = rest[0][1]
+        filled = filled_pattern(expression, values) if value_names(expression) else pattern
+        if filled is None:
+            return []
+        fits = [(to, found) for to in ids if (found := filled.search(to)) is not None]
+        for to, found in sorted(fits, key=lambda fit: fit[0]):
+            walked: _Walked = (value, at, to, ()) if name == "edge" else (value, to, at, ())
+            got = _with_captures(values, found)
+            reached.extend(_follow(rest[1:], to, got, *more, None, (named, (*path, walked))))
+        return reached
+    for to in sorted(ids):
+        walked = (value, at, to, ()) if name == "edge" else (value, to, at, ())
+        reached.extend(_follow(rest, to, values, *more, walked, (named, (*path, walked))))
+    return reached
 
 
 def _follow_edge_attribute(
@@ -1548,18 +1922,20 @@ def _follow_edge_attribute(
     at: str,
     values: dict[str, str],
     more: _More,
-    walked: tuple[str, str, str] | None,
-    placed: tuple[str, str, str] | None,
+    walked: _Walked | None,
+    placed: _Placed,
 ) -> _Reached:
-    """What the steps after an ``edge_attribute`` step reach from ``at`` for each text ``held``
-    gives that attribute on the edge ``walked``; nothing when no edge was walked."""
-    held = more[3]
-    texts = (held or {}).get((*walked, value), set()) if walked else set()
-    return [
-        r
-        for text in sorted(texts)
-        for r in _follow(rest, at, {**values, value: text}, *more, walked, placed)
-    ]
+    """What the steps after an ``edge_attribute`` step reach from ``at`` for each text a site of the
+    edge ``walked`` writes for that attribute; nothing when no edge was walked. The sites that
+    write it are the ones left to a later step, and to a ``place`` step before this one."""
+    if walked is None:
+        return []
+    reached = []
+    for text in sorted({texts[value] for _, texts in _sites(more[3], walked) if value in texts}):
+        kept = (*walked[:3], (*walked[3], (value, text)))
+        got = {**values, value: text}
+        reached.extend(_follow(rest, at, got, *more, kept, _read_on(placed, walked, kept)))
+    return reached
 
 
 def _follow_in_table(
@@ -1568,7 +1944,7 @@ def _follow_in_table(
     at: str,
     values: dict[str, str],
     more: _More,
-    placed: tuple[str, str, str] | None,
+    placed: _Placed,
 ) -> _Reached:
     """What the steps after an ``in_table`` step reach from ``at``; nothing when its capture's
     value is not a key of its table."""
@@ -1617,11 +1993,11 @@ def _follow_prefixes(
     rest: Sequence[tuple[str, Any]],
     values: dict[str, str],
     more: _More,
-    placed: tuple[str, str, str] | None,
+    placed: _Placed,
 ) -> _Reached:
     """What the steps after a ``prefixes`` step reach from the node of each prefix of its
     filled value, longest first: the first known node's only, or each one's with ``every``."""
-    known, _, misses, _, unread, crossed = more
+    known, out, misses, _, unread, crossed = more
     of, on, under, template, every, join, left, each_part = value
     text = _fill(of, values)
     parts = text.split(on) if text else []
@@ -1638,6 +2014,8 @@ def _follow_prefixes(
         if to is None:
             break
         if to not in known:
+            if isinstance(out, _Watched) and not every:
+                out.unknown(to)
             if _prefix_stops(to, every, misses, unread, crossed, over):
                 break
             continue
@@ -1653,7 +2031,7 @@ def _follow_node(
     rest: Sequence[tuple[str, Any]],
     values: dict[str, str],
     more: _More,
-    placed: tuple[str, str, str] | None,
+    placed: _Placed,
 ) -> _Reached:
     """What the steps after a ``node`` step reach from the id it names; nothing when that id is
     not known, which ``misses`` then gets."""
@@ -1674,16 +2052,28 @@ def _follow_id_matches(
     at: str,
     values: dict[str, str],
     more: _More,
-    placed: tuple[str, str, str] | None,
+    placed: _Placed,
 ) -> _Reached:
     """What the steps after an ``id_matches`` step reach from ``at`` with its captures; nothing
     when its pattern does not fit the id."""
+    captured = _id_captures(value, at, values)
+    return [] if captured is None else _follow(rest, at, captured, *more, None, placed)
+
+
+def _id_captures(value: Any, at: str, values: dict[str, str]) -> dict[str, str] | None:
+    """The values with the captures an ``id_matches`` step's pattern takes in the id; ``None`` when
+    it does not fit."""
     expression, pattern = value
     filled = filled_pattern(expression, values) if value_names(expression) else pattern
-    captured = None if filled is None else _captured((IdMatches(filled),), at, dict(values))
-    if captured is None:
-        return []
-    return _follow(rest, at, captured, *more, None, placed)
+    found = None if filled is None else filled.search(at)
+    return None if found is None else _with_captures(values, found)
+
+
+def _with_captures(values: dict[str, str], found: re.Match[str]) -> dict[str, str]:
+    """The values with each named capture that took part in the match."""
+    if not found.re.groupindex:
+        return values
+    return {**values, **{k: v for k, v in found.groupdict().items() if v is not None}}
 
 
 def _follow_ancestors(
@@ -1692,7 +2082,7 @@ def _follow_ancestors(
     at: str,
     values: dict[str, str],
     more: _More,
-    placed: tuple[str, str, str] | None,
+    placed: _Placed,
 ) -> _Reached:
     """What the steps after an ``ancestors`` step reach from ``at``, else from the nearest ids its
     kinds reach, breadth first, that give any."""
@@ -1709,6 +2099,81 @@ def _follow_ancestors(
     return []
 
 
+def _merged(
+    lines: list[tuple[list[str], bool]], written: list[str]
+) -> tuple[list[str], bool] | None:
+    """The C3 merge of the lists, the last the bases as ``written``: each step takes the first head
+    no other list holds further on. A list is whole, or known only so far: then the merge stops
+    where what is not known may come next, and is not whole itself. ``None`` when no head is
+    free."""
+    merged: list[str] = []
+    while lines := [(line, whole) for line, whole in lines if line or not whole]:
+        later = {i for line, _ in lines for i in line[1:]}
+        heads = (line[0] if line else "" for line, _ in lines if not later.intersection(line[:1]))
+        head = next(heads, None)
+        if head is None:
+            return None
+        # Only the base written next is known to come before all that a list leaves out.
+        sure = head in written[:1] or all(whole for _, whole in lines)
+        if not head or not sure:
+            return merged, False
+        merged.append(head)
+        written = written[1:] if written[:1] == [head] else written
+        lines = [(line[1:] if line[:1] == [head] else line, whole) for line, whole in lines]
+    return merged, True
+
+
+def _in_order(
+    at: str, kinds: Sequence[str], order: str, more: _More, below: tuple[str, ...] = ()
+) -> tuple[list[str], bool] | None:
+    """``at`` and its ancestors as the C3 merge orders them, the bases of each taken by the number
+    their edge holds under ``order``, and whether that is all of them: the order is known up to a
+    base with no number or the number of another. ``None`` when a node is its own ancestor or the
+    merge finds no order."""
+    if at in below:
+        return None
+    held = more[3]
+    bases = {to: kind for kind in kinds for to in more[1].get(("edge", kind, at), ())}
+    if not bases:
+        return [at], True
+    numbered = []
+    for to, kind in bases.items():
+        sites = [texts for _, texts in _sites(held, (kind, at, to, ()))]
+        sites += held.made.get((kind, at, to), []) if held is not None else []
+        numbers = [int(texts[order]) for texts in sites if texts.get(order, "").isdecimal()]
+        if not numbers and len(bases) > 1:
+            return [at], False
+        numbered.append((min(numbers, default=0), to))
+    numbered.sort()
+    twice = next((n for (n, _), (m, _) in pairwise(numbered) if n == m), None)
+    written = [to for number, to in numbered if twice is None or number < twice]
+    lines = [_in_order(to, kinds, order, more, (*below, at)) for to in written]
+    if any(line is None for line in lines):
+        return None
+    merged = _merged([*(line for line in lines if line), (written, twice is None)], written)
+    return None if merged is None else ([at, *merged[0]], merged[1])
+
+
+def _follow_first_ancestor(
+    value: Any,
+    rest: Sequence[tuple[str, Any]],
+    at: str,
+    values: dict[str, str],
+    more: _More,
+    placed: _Placed,
+) -> _Reached:
+    """What the steps after a ``first_ancestor`` step reach from the first ancestor, in order, that
+    one of its ``until`` chains reaches an id from."""
+    kinds, order, until = value
+    # The node itself comes first whatever its bases are, so its bases are ordered only after it.
+    if any(_reaches(steps, at, values, more) for steps in until):
+        return _follow(rest, at, values, *more, None, placed)
+    for here in (_in_order(at, kinds, order, more) or ([at], False))[0][1:]:
+        if any(_reaches(steps, here, values, more) for steps in until):
+            return _follow(rest, here, values, *more, None, placed)
+    return []
+
+
 def _follow(
     steps: Sequence[tuple[str, Any]],
     at: str,
@@ -1719,24 +2184,28 @@ def _follow(
     held: _EdgeValues | None = None,
     unread: frozenset[str] = frozenset(),
     crossed: set[tuple[bool, str]] | None = None,
-    walked: tuple[str, str, str] | None = None,
-    placed: tuple[str, str, str] | None = None,
-) -> list[tuple[str, dict[str, str], tuple[str, str, str] | None]]:
+    walked: _Walked | None = None,
+    placed: _Placed = _NOWHERE,
+) -> _Reached:
     """Each id the steps reach from the id ``at``, in order, with the values its ``id_matches``
-    steps captured and the edge its last ``place`` step placed the result at, or ``None``. ``out``
+    steps captured and what the walk knows of the result's place. ``out``
     holds the ids an ``edge`` or ``incoming_edge`` step of a kind reaches from an id. An
     ``ancestors`` step runs the steps after it from ``at``, else from the nearest ids its kinds
-    reach, breadth first, that give any. A ``try`` step runs its steps and the steps after it from
-    ``at``, else the steps after it from ``at`` with the values and place it had. A ``not`` step
-    reaches nothing when its own steps reach an id from ``at``, so an ``ancestors`` step before it
-    moves on, and else runs the steps after it from ``at``; its captures stay inside it. An
-    ``id_matches`` step fills each ``{name}`` with that value as literal text. An
-    ``edge_attribute`` step runs the steps after it once for each text ``held`` gives that
-    attribute on the edge ``walked``, the kind, from and to of the edge the step before walked,
-    with that text under the attribute's name; a ``place`` step places the result at that edge.
-    Both pass that edge on, so either may follow the other. An ``in_table`` step stays at ``at``
-    when the value of its capture is a key of its table, with the table's value for that key under
-    its own name when it gives one, and reaches nothing otherwise. A ``prefixes`` step cuts its
+    reach, breadth first, that give any. A ``first_ancestor`` step runs them from one ancestor only
+    (``_follow_first_ancestor``). A ``try`` step runs its steps and the steps after it from
+    ``at``, else the steps after it from ``at`` with the values and place it had; an
+    ``edge_attribute`` that is its first step reads the edge the step before it walked, and the
+    steps after the ``try`` also run once for the sites that do not write that attribute. A ``not``
+    step reaches nothing when its own steps reach an id from ``at``, so an ``ancestors`` step
+    before it moves on, and else runs the steps after it from ``at``; its captures stay inside it.
+    An ``id_matches`` step fills each ``{name}`` with that value as literal text. An
+    ``edge_attribute`` step runs the steps after it once for each text a site in ``held`` gives
+    that attribute on the edge ``walked``, the one the step before walked, with that text under the
+    attribute's name, and leaves only the sites that write it; a ``place`` step places the result
+    at the sites left. Both pass that edge on, so either may follow the other.
+    An ``in_table`` step stays at ``at`` when the value of its capture is a key of its table, with
+    the table's value for that key under its own name when it gives one, and reaches nothing
+    otherwise. A ``prefixes`` step cuts its
     filled value at its separator and, longest prefix first, runs the steps after it from the
     first node its template names that is known, with that prefix, its parts joined by its join
     text, under its name; a nearer such node blocks a farther one even when the steps after it
@@ -1750,33 +2219,54 @@ def _follow(
         return [(at, values, placed)]
     (name, value), rest = steps[0], steps[1:]
     more = (known, out, misses, held, unread, crossed)
-    if name == "try":
-        tried = _follow((*value, *rest), at, values, *more, None, placed)
-        return tried or _follow(rest, at, values, *more, None, placed)
-    if name == "not":
-        if _follow(value, at, values, known, out, None, held, unread, crossed):
-            return []
-        return _follow(rest, at, values, *more, None, placed)
+    if name == "id_matches":
+        return _follow_id_matches(value, rest, at, values, more, placed)
     if name in ("edge", "incoming_edge"):
         return _follow_edges(name, value, rest, at, values, more, placed)
+    if name == "node":
+        return _follow_node(value, rest, values, more, placed)
+    if name == "try":
+        tried = _follow((*value, *rest), at, values, *more, walked, placed)
+        if tried and walked and value[0][0] == "edge_attribute":
+            lacking = (*walked[:3], (*walked[3], (value[0][1], None)))
+            if _sites(held, lacking):
+                left = _read_on(placed, walked, lacking)
+                return [*tried, *_follow(rest, at, values, *more, None, left)]
+        return tried or _follow(rest, at, values, *more, None, placed)
+    if name == "not":
+        if _reaches(value, at, values, (known, out, None, held, unread, crossed)):
+            return []
+        return _follow(rest, at, values, *more, None, placed)
     if name == "place":
-        return _follow(rest, at, values, *more, walked, walked)
+        return _follow(rest, at, values, *more, walked, (walked, placed[1]))
     if name == "edge_attribute":
         return _follow_edge_attribute(value, rest, at, values, more, walked, placed)
     if name == "in_table":
         return _follow_in_table(value, rest, at, values, more, placed)
     if name == "prefixes":
         return _follow_prefixes(value, rest, values, more, placed)
-    if name == "node":
-        return _follow_node(value, rest, values, more, placed)
-    if name == "id_matches":
-        return _follow_id_matches(value, rest, at, values, more, placed)
+    if name == "first_ancestor":
+        return _follow_first_ancestor(value, rest, at, values, more, placed)
     return _follow_ancestors(value, rest, at, values, more, placed)
 
 
-def _places(steps: Sequence[tuple[str, Any]]) -> bool:
-    """Whether a ``place`` step sits among the steps, inside a ``try`` at any depth."""
-    return any(name == "place" or (name == "try" and _places(value)) for name, value in steps)
+def _reaches(
+    steps: Sequence[tuple[str, Any]], at: str, values: dict[str, str], more: _More
+) -> bool:
+    """Whether the steps reach any id from ``at``. Leading edge and ``id_matches`` steps stop at
+    the first one that does: a function that binds one name a thousand times is walked once."""
+    if not steps:
+        return True
+    (name, value), rest = steps[0], steps[1:]
+    # An edge_attribute or place step reads the edge walked, and a prefixes step fills crossed.
+    plain = all(n in ("edge", "incoming_edge", "id_matches", "node") for n, _ in steps)
+    if not plain or name == "node":
+        return bool(_follow(steps, at, values, *more))
+    if name == "id_matches":
+        captured = _id_captures(value, at, values)
+        return captured is not None and _reaches(rest, at, captured, more)
+    ids = _fitting(more[1].get((name, value, at), ()), rest, values)
+    return any(_reaches(rest, to, values, more) for to in ids)
 
 
 def _table_typed(rule: Rule, spec: EdgeSpec, values: Mapping[str, str]) -> str:
@@ -1870,6 +2360,7 @@ def _made(
         ]
     ends = {"this_node": this, "matched_node": reached}
     made: list[FoundNode | FoundEdge] = []
+    words = {word for value in values.values() for word in last_words(value)}
     for spec in rule.edges:
         written = _filled(spec.attributes, values)
         if spec.template is None:
@@ -1902,7 +2393,26 @@ def _made(
         )
         if write is not None:
             made.append(write)
-    return made
+    return [_read_as(record, words) for record in made]
+
+
+_LAST_WORDS = re.compile(r"(?:(\w+)\W+)?(\w+)$")
+
+
+def last_words(name: str) -> tuple[str, ...]:
+    """The name's last word, and the last two as ``a.b`` whatever stands between them."""
+    found = _LAST_WORDS.search(name)
+    if found is None:
+        return ()
+    return (found[2],) if found[1] is None else (found[2], f"{found[1]}.{found[2]}")
+
+
+def _read_as(record: FoundNode | FoundEdge, words: Set[str]) -> FoundNode | FoundEdge:
+    """The record, an edge with those of the ``words`` its two ends do not end in."""
+    if isinstance(record, FoundNode):
+        return record
+    own = {word for end in (record.source, record.target) for word in last_words(end)}
+    return replace(record, read_as=tuple(sorted(words - own)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1932,7 +2442,7 @@ class _TextFire:
 
 def _text_values(
     rule: Rule,
-    spans: list[Span],
+    spans: Mapping[str, list[Span]],
     start: int,
     values: dict[str, str],
     captures: Mapping[str, str | None],
@@ -1989,7 +2499,7 @@ def _text_id(reading: _TextReading, fire: _TextFire, skipped: list[Skipped]) -> 
             tables=reading.tables,
         )
     if not node_id and empty:
-        row = f"id: no value for {', '.join(empty)}"
+        row = f"no id: {_blank(empty)}"
         skipped.append((reading.file, fire.line, rule.name, row))
     return node_id
 
@@ -2025,7 +2535,7 @@ def _text_end(
     rule, values, line = reading.rule, fire.values, fire.line
     if spec.key and not values.get(spec.key):
         if spec.key in values:
-            row = f"edge {spec.kind}: no value for capture {spec.key}"
+            row = f"no {spec.kind} edge: {_blank([f'the capture {spec.key}'])}"
             skipped.append((reading.file, line, rule.name, row))
         return None, spec.key not in values
     if spec.template is None:
@@ -2035,7 +2545,7 @@ def _text_end(
         return end, False
     empty = sorted(set(PLACEHOLDER.findall(spec.template or "")) - set(fire.present))
     if all(name in values for name in empty):
-        row = f"edge {spec.kind}: no value for {', '.join(empty)}"
+        row = f"no {spec.kind} edge: {_blank(empty)}"
         skipped.append((reading.file, line, rule.name, row))
     return None, any(name not in values for name in empty)
 
@@ -2066,16 +2576,31 @@ def _text_edges(
             end, steps.resolve, steps.separator, reading.names, fire.present, tables=reading.tables
         )
     if not resolved:
-        lacking = f"capture {spec.key}" if spec.key else ""
-        reason = f"no resolution step holds for {lacking or spec.template}"
-        skipped.append((file, line, rule.name, f"edge {spec.kind}: {reason}"))
+        of = f"edge {spec.kind}: " if len(rule.edges) > 1 else ""
+        skipped.append((file, line, rule.name, of + _undeclared(end)))
         return False
     at = fire.lines[spec.key] if spec.key else line
+    if spec.template is not None and not spec.finish and not rule.line_capture:
+        at = _capture_line(rule, fire, spec.template) or line
     given = _filled(spec.attributes, fire.present, fire.captures)
-    edges.extend(
-        _edges(rule, reading.rule_set, spec, file, node_id, [(resolved, at)], fallback, given)
-    )
+    made = _edges(rule, reading.rule_set, spec, file, node_id, [(resolved, at)], fallback, given)
+    edges.extend(made if at == line else [replace(edge, fired_at=line) for edge in made])
     return False
+
+
+def _capture_line(rule: Rule, fire: _TextFire, template: str) -> int | None:
+    """The line of the last capture the template reads, itself or through a value, or ``None``."""
+    for name in reversed(PLACEHOLDER.findall(template)):
+        if name in fire.lines:
+            return fire.lines[name]
+        for value in rule.values:
+            if value.name != name:
+                continue
+            source = f"{{{value.capture}}}" if value.capture else value.template
+            at = _capture_line(rule, fire, source or "")
+            if at is not None:
+                return at
+    return None
 
 
 def _stop_rows(
@@ -2097,7 +2622,7 @@ def _texts(
     matches: Sequence[re.Match[str]],
     rule_set: RuleSet,
     file: str,
-    read_from: tuple[str, dict[str, str], list[tuple[str, int, int]], list[Span]],
+    read_from: tuple[str, dict[str, str], list[tuple[str, int, int]], dict[str, list[Span]]],
     nodes: list[FoundNode],
     edges: list[FoundEdge],
     bound: list[tuple[int, str, str]],
@@ -2120,9 +2645,10 @@ def _texts(
     a capture that took no part as empty text when another capture it names took part. An edge
     end that makes nothing is listed in ``skipped`` with the edge's kind and the value it lacks,
     and the other edges still emit. A capture, and an attribute or edge end from it, sits at the
-    line it starts on; the node, a value and anything made from a template at the line the match
-    starts on, or the line its ``line`` capture starts on. With a split, the match fires once per
-    item, and the split capture is the item, starting where the item does.
+    line it starts on, as does a ``to`` end whose template reads captures, at the last one's line;
+    the node, a value and any other template at the line the match starts on, or the line its
+    ``line`` capture starts on, which holds for every template end too. With a split, the match
+    fires once per item, and the split capture is the item, starting where the item does.
     """
     text, paths, _, spans = read_from
     fired = 0
@@ -2186,39 +2712,75 @@ def _outside(
         at = found.end() if found.end() > found.start() else found.end() + 1
 
 
-def _sections(
-    text: str, declared: Sequence[tuple[str, re.Pattern[str], str]]
-) -> list[tuple[str, int, int]]:
+def _sections(text: str, declared: Sequence[Section]) -> list[tuple[str, int, int]]:
     """Each section of the text in one pass from the start: its name, start and end.
 
     The earliest opening wins, the first declared on a tie. A section runs to the end of the first
     closing match after its opening, or to the end of the text, and the search resumes after it.
     In the closing template a braced name of a capture of the opening stands for the text that
-    capture matched, escaped.
+    capture matched, escaped. A section with a ``code`` part is given in pieces, one before, between
+    and after its parts; a part runs from the end of a match of its opening to the token that
+    brings the count of its balance to zero, and is read as the text around the section is.
     """
     found: list[tuple[str, int, int]] = []
-    upcoming = [opening.search(text) for _, opening, _ in declared]
+    upcoming = [one.opening.search(text) for one in declared]
+    # The sections whose code part the pass is in, the innermost last: the section, its closing
+    # pattern, and how many brackets of the part are open.
+    inside: list[tuple[Section, re.Pattern[str], int]] = []
     at = 0
-    while True:
-        for index, (_, opening, _) in enumerate(declared):
+    while at <= len(text):
+        for index, one in enumerate(declared):
             match = upcoming[index]
             if match is not None and match.start() < at:
-                upcoming[index] = opening.search(text, at)
+                upcoming[index] = one.opening.search(text, at)
         opened = [
             (match.start(), index, match)
             for index, match in enumerate(upcoming)
             if match is not None
         ]
-        if not opened:
+        first = min(opened, key=lambda one: (one[0], one[1])) if opened else None
+        if inside:
+            section, closing, depth = inside[-1]
+            _, up, down = section.code
+            token = _next_token(up.search(text, at), down.search(text, at))
+            if token is not None and (first is None or token[0].start() <= first[0]):
+                here, step = token
+                at = max(here.end(), here.start() + 1)
+                if depth + step > 0:
+                    inside[-1] = (section, closing, depth + step)
+                    continue
+                inside.pop()
+                at = _section_pieces(text, section, closing, here.start(), at, found, inside)
+                continue
+        if first is None:
             break
-        begin, index, match = min(opened, key=lambda one: (one[0], one[1]))
-        name, _, close = declared[index]
-        closing = _closing(close, match)
-        closed = closing.search(text, match.end())
-        end = closed.end() if closed is not None else len(text)
-        found.append((name, begin, end))
-        at = max(end, begin + 1)
+        begin, index, match = first
+        section = declared[index]
+        closing = _closing(section.close, match)
+        at = _section_pieces(text, section, closing, begin, match.end(), found, inside)
     return found
+
+
+def _section_pieces(
+    text: str,
+    section: Section,
+    closing: re.Pattern[str],
+    begin: int,
+    at: int,
+    found: list[tuple[str, int, int]],
+    inside: list[tuple[Section, re.Pattern[str], int]],
+) -> int:
+    """Add the piece of a section that starts at ``begin`` and is searched from ``at``: to its end,
+    or to the end of the opening of its next code part, which then goes on ``inside``. Where the
+    search resumes."""
+    closed = closing.search(text, at)
+    end = closed.end() if closed is not None else len(text)
+    part = section.code[0].search(text, at) if section.code else None
+    if part is not None and part.start() < end:
+        inside.append((section, closing, 1))
+        end = part.end()
+    found.append((section.name, begin, end))
+    return max(end, begin + 1)
 
 
 def _closing(close: str, opened: re.Match[str]) -> re.Pattern[str]:
@@ -2237,8 +2799,9 @@ def _spans(
     declared: Sequence[tuple[str, str, re.Pattern[str], re.Pattern[str], re.Pattern[str]]],
     sections: list[tuple[str, int, int]],
     starting: Callable[[str, str], None],
-) -> list[Span]:
-    """Each span of the text, sorted by start: one per match of its opening outside the sections.
+) -> dict[str, list[Span]]:
+    """Each span of the text by its name, sorted by start: one per match of its opening outside
+    the sections.
 
     From the end of the opening, each opening and closing token outside the sections counts one up
     and one down; the span ends after the closing token that brings the count to zero or below, or
@@ -2257,7 +2820,10 @@ def _spans(
                     break
             captured = {k: v for k, v in match.groupdict().items() if v is not None}
             found.append((name, match.start(), end, captured))
-    return sorted(found, key=lambda span: (span[1], span[2], span[0]))
+    named: dict[str, list[Span]] = {}
+    for span in sorted(found, key=lambda span: (span[1], span[2])):
+        named.setdefault(span[0], []).append(span)
+    return named
 
 
 def _next_token(
@@ -2306,7 +2872,10 @@ def _tokens(
 
 
 def _held(
-    spans: list[Span], enclosing: tuple[str, str], at: int, excluding_own: bool = False
+    spans: Mapping[str, list[Span]],
+    enclosing: tuple[str, str],
+    at: int,
+    excluding_own: bool = False,
 ) -> list[str]:
     """The capture of each span of the name that holds the offset, outermost first; a span whose
     capture is absent or empty adds nothing. With ``excluding_own``, a span that opens at the
@@ -2315,9 +2884,8 @@ def _held(
     name, capture = enclosing
     return [
         captured[capture]
-        for span, begin, end, captured in spans
-        if span == name and begin <= at < end and captured.get(capture)
-        and not (excluding_own and begin == at)
+        for _, begin, end, captured in spans.get(name, ())
+        if begin <= at < end and captured.get(capture) and not (excluding_own and begin == at)
     ]
 
 
@@ -2426,7 +2994,7 @@ def _declaration_fires(reading: _Reading) -> Iterator[tuple[Node, dict[str, Any]
         if values is None:
             continue
         if not (rule.docblock_each or rule.split):
-            reads = _children_reads(match, rule) if rule.each_pattern else [{}]
+            reads = _children_reads(match, rule, parsed) if rule.each_pattern else [{}]
         for read in reads:
             yield match, {**values, **read}
 
@@ -2497,7 +3065,10 @@ def _list_id_misses(
     at = _unheld(reading, match) if holder is None and unheld - rows.absent else None
     for name in sorted(unheld - rows.absent) if at is not None else ():
         rows.absent.add(name)
-        row = f"the id source {name} is absent: the holder at line {at} mints no id"
+        row = (
+            f"it is written inside the code that starts at line {at}, which has no name the map "
+            f"can use, so its {name.replace('_', ' ')} is not known and it is left out"
+        )
         skipped.append((file, line, rule.name, row))
     lacked = "enclosing_method" in unheld - rows.absent
     if holder is not None and lacked and _hands_on_id(reading, match):
@@ -2530,9 +3101,7 @@ def _file_end(
     return [(found[0], line)] if found else []
 
 
-def _written_ends(
-    reading: _Reading, match: Node, namespace: str | None
-) -> list[tuple[str, int]]:
+def _written_ends(reading: _Reading, match: Node, namespace: str | None) -> list[tuple[str, int]]:
     """The id of each written name among the match's children that resolves, with its line."""
     grammar = reading.grammar
     return [
@@ -2608,7 +3177,7 @@ def _declaration_edges(
     silent = 0
     for end, allowed, declared in (
         (spec.start, kind.from_types, spec.declared[0]),
-        (spec.finish, kind.to_types, spec.declared[1]),
+        (spec.finish, (spec.to_type,) if spec.to_type else kind.to_types, spec.declared[1]),
     ):
         found, named, unwritten = _declaration_end(
             reading, match, holder, method, node_id, line, end, allowed, declared
@@ -2616,7 +3185,7 @@ def _declaration_edges(
         ends.append(found)
         silent += unwritten
         if not found and not unwritten:
-            skipped.append((file, line, rule.name, f"edge {spec.kind}: no value for {named}"))
+            skipped.append((file, line, rule.name, f"no {spec.kind} edge: {_no_end(named)}"))
     marks = tuple((n, v) for n, v, _ in _read_attributes(spec.attributes, values, line))
     edges.extend(
         FoundEdge(
@@ -2628,8 +3197,11 @@ def _declaration_edges(
             rule.pack,
             rule.name,
             rule.confidence,
-            target_type=spec.declared[1],
+            target_type=spec.declared[1] or spec.to_type,
             source_type=spec.declared[0],
+            on_miss="target" if spec.on_miss else "",
+            searched_for=target.partition("::")[2] if spec.on_miss else "",
+            miss=spec.on_miss,
             declared_ends=tuple(
                 side
                 for side, named in zip(("source", "target"), spec.declared, strict=True)
@@ -2842,7 +3414,7 @@ def _attribute_edge(
         ends.append(found)
         silent += absent
         if not found and not absent:
-            skipped.append((file, line, rule.name, f"edge {spec.kind}: no value for {named}"))
+            skipped.append((file, line, rule.name, f"no {spec.kind} edge: {_no_end(named)}"))
     source, target = ends
     if source and target:
         enclosing = holder[0] if holder else None
@@ -2994,9 +3566,7 @@ def _stopped_row(
     """The line and the row for where reading the groups stopped, when it stopped inside a group
     the path reads, or one above it, or before any group the path fits; ``None`` otherwise."""
     open_paths, at = broken
-    reading = any(
-        p and len(p) <= len(wanted) and _fits(p, wanted[: len(p)]) for p in open_paths
-    )
+    reading = any(p and len(p) <= len(wanted) and _fits(p, wanted[: len(p)]) for p in open_paths)
     if not reading and found:
         return None
     inner = next((p for p in reversed(open_paths) if p), ())
@@ -3085,7 +3655,7 @@ def _annotation_id(
     given = {name for name, value in names.items() if value}
     lacking = ", ".join(sorted(set(PLACEHOLDER.findall(rule.id_template)) - given))
     if not rule.twin_type:
-        skipped.append((reading.file, line, rule.name, f"id: no value for {lacking}"))
+        skipped.append((reading.file, line, rule.name, f"no id: {lacking} is empty here"))
     return None, names
 
 
@@ -3143,14 +3713,15 @@ def _annotation_end(
         twin = (rule.twin_type,) if rule.twin_type else allowed
         found = f"{next(iter(namespaces(types, twin)), None)}::{node_id}"
     elif end == "template":
-        found = _template_end(spec, names, namespace)
+        typed = namespace_of(types, spec.to_type) if spec.to_type else namespace
+        found = _template_end(spec, names, typed)
     else:
         # The declaration's first child has the declaration itself as its nearest enclosing type.
         first = match.children[0]
         held = _holder(first, reading.holders, rule_set, reading.grammar, reading.parsed, allowed)
         found = held[1] if held else None
     if not found:
-        skipped.append((file, line, rule.name, f"edge {spec.kind}: no value for {end}"))
+        skipped.append((file, line, rule.name, f"no {spec.kind} edge: {_no_end(end)}"))
     return found
 
 
@@ -3169,9 +3740,7 @@ def _annotation_edge(
     rule = reading.rule
     kind = reading.rule_set.edge_kinds[spec.kind]
     source, target = (
-        _annotation_end(
-            reading, match, entries, names, node_id, line, spec, end, allowed, skipped
-        )
+        _annotation_end(reading, match, entries, names, node_id, line, spec, end, allowed, skipped)
         for end, allowed in ((spec.start, kind.from_types), (spec.finish, kind.to_types))
     )
     if source and target:
@@ -3186,6 +3755,7 @@ def _annotation_edge(
                 rule.pack,
                 rule.name,
                 rule.confidence,
+                target_type=spec.to_type,
                 attributes=tuple((n, v) for n, v in keyed if v is not None),
             )
         )
@@ -3580,13 +4150,18 @@ def _entry(
     return name, read.group(1) if read else None, line, inner >= 0 and value[0] == syntax.groups[0]
 
 
-def _has_children(rule: Rule, node: Node) -> bool:
+def _has_children(rule: Rule, node: Node, parsed: ParsedFile) -> bool:
     """Whether the tree node has a direct child of each ``has_child`` type and each
     ``name_matches`` child, whose whole text matches that condition's pattern."""
-    return all(any(c.type == kind for c in node.children) for kind in rule.has_child) and all(
-        (found := _child(node, child, nth)) is not None and pattern.fullmatch(text_of(found))
-        for child, pattern, nth in rule.name_matches
-    )
+    if rule.has_child:
+        held = {c.type for c in node.children}
+        if not all(kind in held for kind in rule.has_child):
+            return False
+    for child, pattern, nth in rule.name_matches:
+        found = _child(node, child, nth)
+        if found is None or not pattern.fullmatch(parsed.code_of(found)):
+            return False
+    return True
 
 
 def _passes_where(
@@ -3601,7 +4176,7 @@ def _passes_where(
     conditions, as ``_fires`` describes them."""
     named = _child(node, rule.name_child)
     name = None if named is None else text_of(named)
-    if not _in_tables(rule.where, name, _name_groups(rule, node)):
+    if not _in_tables(rule.where, name, _name_groups(rule, node, parsed)):
         return False
     if any(isinstance(c, InTable) and c.fill for c in rule.where):
         holder = _holder(node, holders, rule_set, grammar, parsed)
@@ -3626,11 +4201,13 @@ def _passes_within(
     """Whether the tree nodes ``_holder_walk`` passes hold one of each ``within`` condition's
     types and none of the ``not_within`` types."""
     walked = _holder_walk(node, holders, rule_set, grammar, parsed)[0]
-    passed: set[str | FieldStep] = {n.type for n in walked}
+    passed: Set[str | FieldStep] = parsed.holder_walks[(node.id, id(holders))][3]
     steps = {t for t in chain(rule.not_within, *rule.within) if not isinstance(t, str)}
     if steps:
         filled = any(e[3] is not None and isinstance(e[3][2], str) for e in steps)
-        passed |= _field_steps(node, walked, steps, _name_groups(rule, node) if filled else {})
+        passed |= _field_steps(
+            node, walked, steps, _name_groups(rule, node, parsed) if filled else {}, parsed
+        )
     return not (passed & rule.not_within or not all(passed & kinds for kinds in rule.within))
 
 
@@ -3649,7 +4226,9 @@ def _fires(
     of its name child, on a capture of those patterns, on ``enclosing_type``, the full name
     ``_holder`` gives the node's nearest enclosing type among ``holders``, or on a reference
     rule's ``qualified_name``, its name child resolved as a written name."""
-    if not _has_children(rule, node):
+    if not _has_children(rule, node, parsed):
+        return False
+    if rule.flow_tests and _flow_groups(rule, node, grammar, parsed) is None:
         return False
     # The table conditions are tested before the climb, which costs more.
     if rule.where and not _passes_where(rule, node, holders, rule_set, grammar, parsed):
@@ -3660,7 +4239,11 @@ def _fires(
 
 
 def _field_steps(
-    node: Node, walked: Sequence[Node], steps: set[FieldStep], values: Mapping[str, str]
+    node: Node,
+    walked: Sequence[Node],
+    steps: set[FieldStep],
+    values: Mapping[str, str],
+    parsed: ParsedFile,
 ) -> set[FieldStep]:
     """The entries among ``steps`` the climb from the node meets: a walked node of the entry's
     type, arrived at from the entry's field, on the first step when the entry is direct, with a
@@ -3682,7 +4265,7 @@ def _field_steps(
             for entry in steps
             if (entry[0], entry[1]) == (parent.type, field)
             and (step == 0 or not entry[2])
-            and (entry[3] is None or _has_tested_child(parent, *entry[3], values))
+            and (entry[3] is None or _has_tested_child(parent, *entry[3], values, parsed))
         }
         child = parent
     return found
@@ -3694,6 +4277,7 @@ def _has_tested_child(
     kind: str,
     text: re.Pattern[str] | str | None,
     values: Mapping[str, str],
+    parsed: ParsedFile,
 ) -> bool:
     """Whether the node has a child in the field of that kind, ``""`` for any, whose whole text
     matches the pattern, ``None`` for any. A text given as an expression has each ``{name}`` filled
@@ -3708,19 +4292,36 @@ def _has_tested_child(
     else:
         pattern = text
     return any(
-        (not kind or c.type == kind) and (pattern is None or pattern.fullmatch(text_of(c)))
+        (not kind or c.type == kind) and (pattern is None or pattern.fullmatch(parsed.code_of(c)))
         for c in node.children_by_field_name(field)
     )
 
 
-def _name_groups(rule: Rule, node: Node) -> dict[str, str]:
+def _name_groups(rule: Rule, node: Node, parsed: ParsedFile) -> dict[str, str]:
     """The named groups of each of the rule's ``name_matches`` patterns that fits its child."""
     values: dict[str, str] = {}
     for child, pattern, nth in rule.name_matches:
         found = _child(node, child, nth)
-        fits = pattern.fullmatch(text_of(found)) if found is not None else None
+        fits = pattern.fullmatch(parsed.code_of(found)) if found is not None else None
         if fits is not None:
             values.update({k: v for k, v in fits.groupdict().items() if v is not None})
+    return values
+
+
+def _flow_groups(
+    rule: Rule, node: Node, grammar: Grammar, parsed: ParsedFile
+) -> dict[str, str] | None:
+    """The captures of the rule's conditions on what the code writes about a child at the node;
+    ``None`` when one of them does not hold."""
+    values: dict[str, str] = {}
+    for test in rule.flow_tests:
+        place = _child(node, test.child)
+        if place is None or grammar.flow is None:
+            return None
+        found = flow_values(test, place, grammar.flow, parsed)
+        if found is None:
+            return None
+        values.update(found)
     return values
 
 
@@ -3754,7 +4355,7 @@ def _argument(
     elif literal == "":
         state = "is empty"
     elif value.type == grammar.constant_access:
-        state = "is a class constant with no declared text"
+        state = "is a class constant whose class gives it no written text in the project"
     else:
         state = "is not a text literal"
     return value, literal, f"argument {key} {state}"
@@ -3895,28 +4496,53 @@ _holders_of: tuple[
 ] = ((), {})
 
 
+def _node_rules(
+    rule_set: RuleSet, filetype: str, within: frozenset[str]
+) -> dict[str, tuple[Rule, ...]]:
+    """The supported node rules of the packs in ``within`` that read the file type, by declaration
+    type, in load order."""
+    global _node_rules_of
+    rules, known = _node_rules_of
+    if rules is not rule_set.rules:
+        rules, known = rule_set.rules, {}
+        _node_rules_of = (rules, known)
+    if (filetype, within) not in known:
+        found: dict[str, list[Rule]] = {}
+        for rule in rule_set.rules:
+            if (
+                rule.supported
+                and rule.node_type
+                and rule.declaration
+                and rule.filetype == filetype
+                and rule.pack in within
+            ):
+                found.setdefault(rule.declaration, []).append(rule)
+        known[(filetype, within)] = {name: tuple(held) for name, held in found.items()}
+    return known[(filetype, within)]
+
+
+#: The rules ``_node_rules`` last read, and its answers for them, as ``_holders_of`` holds them.
+_node_rules_of: tuple[
+    tuple[Rule, ...], dict[tuple[str, frozenset[str]], dict[str, tuple[Rule, ...]]]
+] = ((), {})
+
+
 def _mint_candidate(
     rule: Rule,
     node: Node,
-    filetype: str,
     rule_set: RuleSet,
-    within: frozenset[str],
     grammar: Grammar,
     parsed: ParsedFile,
     node_type: str,
     keep: Callable[[str], bool] | None,
     holders: Mapping[str, tuple[Rule, ...]],
 ) -> bool:
-    """Whether the node rule is one ``_minted`` tries on the tree node: supported, of the wanted
-    type, for the node's declaration, file type and packs, and firing there."""
+    """Whether the rule of ``_node_rules`` is one ``_minted`` tries on the tree node: of the wanted
+    type, and firing there."""
     return bool(
-        rule.supported
-        and rule.node_type
+        rule.node_type
         and rule.node_type == (node_type or rule.node_type)
         and (keep is None or keep(rule.node_type))
-        and rule.declaration == node.type
-        and rule.filetype == filetype
-        and rule.pack in within
         and _fires(rule, node, holders, rule_set, grammar, parsed)
     )
 
@@ -3940,10 +4566,8 @@ def _minted(
     mints no id passes the node to the next, for ``enclosing_method`` as for ``{declared: <type>}``.
     """
     holders = _holder_rules(rule_set, filetype, within)
-    for rule in rule_set.rules:
-        if not _mint_candidate(
-            rule, node, filetype, rule_set, within, grammar, parsed, node_type, keep, holders
-        ):
+    for rule in _node_rules(rule_set, filetype, within).get(node.type, ()):
+        if not _mint_candidate(rule, node, rule_set, grammar, parsed, node_type, keep, holders):
             continue
         values = _names(node, rule, grammar, parsed)
         if values is None:
@@ -4044,7 +4668,9 @@ def _read_attributes(
     return tuple(read)
 
 
-def _name_values(node: Node, rule: Rule, grammar: Grammar, values: dict[str, Any]) -> bool:
+def _name_values(
+    node: Node, rule: Rule, grammar: Grammar, parsed: ParsedFile, values: dict[str, Any]
+) -> bool:
     """Adds to ``values`` the declared name, its line and column and the full name ``_names``
     reads from the rule's name child and name path; ``False`` when the node has no such name."""
     name = node.child_by_field_name(rule.name_child) if rule.name_child else node
@@ -4052,7 +4678,7 @@ def _name_values(node: Node, rule: Rule, grammar: Grammar, values: dict[str, Any
         name = _child(name, step) if name is not None else None
     if name is None:
         return False
-    values["declared_name"], values[FIRE_LINE] = text_of(name), line_of(name)
+    values["declared_name"], values[FIRE_LINE] = parsed.code_of(name), line_of(name)
     values[FIRE_COLUMN] = column_of(name)
     qualified = grammar.join(values)
     if qualified is not None:
@@ -4073,7 +4699,7 @@ def _field_values(
                 return False
         if child is not None:
             written = parsed.resolve(child, grammar) if field in rule.qualified else None
-            values[field] = written or text_of(child)
+            values[field] = written or parsed.code_of(child)
     return True
 
 
@@ -4100,7 +4726,9 @@ def _names(
     values: dict[str, Any] = dict(parsed.values)
     if not grammar.namespace_value or grammar.namespace_value in parsed.values:
         values["namespace"] = parsed.namespace_at(node)
-    if (rule.name_child or rule.name_path) and not _name_values(node, rule, grammar, values):
+    if (rule.name_child or rule.name_path) and not _name_values(
+        node, rule, grammar, parsed, values
+    ):
         return None
     if not _field_values(node, rule, grammar, parsed, values):
         return None
@@ -4240,6 +4868,8 @@ def _docblock_reads(
 def _each_members(node: Node, rule: Rule) -> list[Node]:
     """The nodes ``match.each`` counts as children, comments and other extras still among them;
     none when a step is absent."""
+    if rule.each_child == ITSELF:
+        return _reached_through([node], rule) if rule.each_through else list(node.named_children)
     steps = rule.each_path or (rule.each_child,)
     held: Node | None = node
     for step in steps[:-1]:
@@ -4250,6 +4880,8 @@ def _each_members(node: Node, rule: Rule) -> list[Node]:
     members = [c for c in held.children_by_field_name(last) if c.is_named]
     if not members and rule.each_path:
         members = [c for c in held.named_children if c.type == last][:1]
+    if rule.each_through:
+        return _reached_through(members, rule)
     if not members:
         return []
     if not any(member.type in rule.each_of for member in members):
@@ -4257,13 +4889,28 @@ def _each_members(node: Node, rule: Rule) -> list[Node]:
     return members
 
 
-def _children_reads(node: Node, rule: Rule) -> list[dict[str, Any]]:
+def _reached_through(members: Sequence[Node], rule: Rule) -> list[Node]:
+    """The nodes of an ``of`` type among the members and under them, to any depth, in document
+    order; the walk enters a node of a ``through`` type only."""
+    reached, left = [], list(reversed(members))
+    while left:
+        node = left.pop()
+        if node.type in rule.each_of:
+            reached.append(node)
+        if node.type in rule.each_through:
+            left.extend(reversed(node.named_children))
+    return reached
+
+
+def _children_reads(node: Node, rule: Rule, parsed: ParsedFile) -> list[dict[str, Any]]:
     """With ``match.each``, the children the rule fires on, in order, each the value its pattern's
     group takes in the child's whole text, with ``index``, the child's number from 1, and ``line``
     and ``column``, its line and column. The path walks every step but its last as ``name_child``
-    does. The last step reaches the members of that field, or else the first named child of that
+    does; ``ITSELF`` is the matched node, whose named children are the children. The last step
+    reaches the members of that field, or else the first named child of that
     type: when a member is of an ``of`` type, every member is a child; otherwise the children are
-    the named children of the first member. A comment or other extra is no child. A child of a
+    the named children of the first member. With ``through``, the children are the nodes of an
+    ``of`` type ``_reached_through`` finds. A comment or other extra is no child. A child of a
     type outside ``of``, that the pattern does not fit, or whose group is empty or took no part,
     reads nothing and still counts; an absent step reads nothing."""
     if rule.each_pattern is None:
@@ -4275,7 +4922,8 @@ def _children_reads(node: Node, rule: Rule) -> list[dict[str, Any]]:
     reads = []
     counted = (child for child in members if not child.is_extra)
     for index, child in enumerate(counted, 1):
-        fits = rule.each_pattern.fullmatch(text_of(child)) if child.type in rule.each_of else None
+        written = parsed.code_of(child) if child.type in rule.each_of else None
+        fits = None if written is None else rule.each_pattern.fullmatch(written)
         if fits is not None and fits.group(group):
             read = {group: fits.group(group), FIRE_INDEX: str(index), FIRE_LINE: line_of(child)}
             read[FIRE_COLUMN] = str(column_of(child))
@@ -4414,25 +5062,49 @@ def _holder_walk(
 
     A holder is a tree node a rule among ``holders`` fires on. A nearer node that holds such a
     rule's body but no rule fires on, an anonymous class, ends the walk, last, with no rules; so
-    does the root.
+    does the root. A holder reached from a child its rule names under ``outside_body`` holds
+    nothing of it, and the walk goes on. The walk is kept, since each rule on a node asks for it.
     """
+    key = (node.id, id(holders))
+    if key not in parsed.holder_walks:
+        up, fired = _walk_up(node, holders, rule_set, grammar, parsed)
+        parsed.holder_walks[key] = (holders, up, fired, frozenset(n.type for n in up))
+    _, passed, rules, _ = parsed.holder_walks[key]
+    if not rules:
+        return passed, iter(())
+    rest = (r for r in rules[1:] if _fires(r, passed[-1], holders, rule_set, grammar, parsed))
+    return passed, chain(rules[:1], rest)
+
+
+def _walk_up(
+    node: Node,
+    holders: Mapping[str, tuple[Rule, ...]],
+    rule_set: RuleSet,
+    grammar: Grammar,
+    parsed: ParsedFile,
+) -> tuple[list[Node], tuple[Rule, ...]]:
+    """What ``_holder_walk`` keeps: the nodes passed, and the holder's rules from the first that
+    fires on it."""
     bodies = frozenset(rule.body_child for rules in holders.values() for rule in rules)
     passed: list[Node] = []
-    parent = node.parent
+    below, parent = node, parsed.parent_of(node)
     while parent is not None:
         passed.append(parent)
-        firing = (
-            r
-            for r in holders.get(parent.type, ())
-            if _fires(r, parent, holders, rule_set, grammar, parsed)
-        )
-        first = next(firing, None)
-        if first is not None:
-            return passed, chain((first,), firing)
+        rules = holders.get(parent.type, ())
+        outside = below.type
+        if any(
+            outside in r.outside_body and _fires(r, parent, holders, rule_set, grammar, parsed)
+            for r in rules
+        ):
+            below, parent = parent, parsed.parent_of(parent)
+            continue
+        for at, rule in enumerate(rules):
+            if _fires(rule, parent, holders, rule_set, grammar, parsed):
+                return passed, tuple(rules[at:])
         if parsed.has_child_of(parent, bodies):
             break
-        parent = parent.parent
-    return passed, iter(())
+        below, parent = parent, parsed.parent_of(parent)
+    return passed, ()
 
 
 def _entries(each: str | None, data: dict[str, Entry]) -> list[tuple[str | None, int, Any, bool]]:
@@ -4487,7 +5159,7 @@ def _spec_found(
     stated = reached and (not filtered or bool(lost))
     removed = bool(reached and filtered and not ends and not lost)
     if reached and (lost or (not ends and not filtered)):
-        row = f"edge {spec.kind}: no value for key {', '.join(sources)}"
+        row = f"no {spec.kind} edge: {_empty_key(', '.join(sources))}"
         skipped.append((file, line, rule.name, row))
     for end, at, held in ends:
         edges.extend(_edges(rule, rule_set, spec, file, node_id, [(end, at)], None, held))
@@ -4562,7 +5234,7 @@ def _own_namespace(
 def _end_edge(
     rule: Rule,
     spec: EdgeSpec,
-    types: Mapping[str, Any],
+    rule_set: RuleSet,
     file: str,
     this: str,
     end_at: tuple[str, int],
@@ -4575,7 +5247,7 @@ def _end_edge(
     end, at = end_at
     flipped = not spec.start
     composed = end if spec.full_id else f"{other}::{end}"
-    miss_at, searched = _missed(spec, candidates, end, fallback)
+    candidates, miss_at, searched = _missed(spec, rule_set, candidates, end, fallback)
     composed = candidates[miss_at] if candidates else composed
     far_end = "source" if flipped else "target"
     return FoundEdge(
@@ -4592,7 +5264,7 @@ def _end_edge(
         on_miss=far_end if spec.on_miss or spec.into else "",
         searched_for=end.partition("::")[2] if spec.full_id else searched,
         miss=spec.on_miss,
-        into=_into(spec, types),
+        into=_into(spec, rule_set.types),
         candidates=candidates,
         miss_at=miss_at,
         types_tried=spec.types,
@@ -4635,7 +5307,7 @@ def _edges(
             continue
         this = whole or f"{own}::{node_id}"
         edge = _end_edge(
-            rule, spec, types, file, this, (end, at), candidates, fallback, other, written
+            rule, spec, rule_set, file, this, (end, at), candidates, fallback, other, written
         )
         found.append(edge)
     return found
@@ -4682,14 +5354,28 @@ def _into(spec: EdgeSpec, types: Mapping[str, Any]) -> tuple[str, str, str] | No
 
 
 def _missed(
-    spec: EdgeSpec, candidates: tuple[str, ...], end: str, fallback: str | None
-) -> tuple[int, str]:
-    """The index of the candidate an end takes when none is mapped, and the name it searched for:
-    under ``on_miss_name: fallback``, the fallback name's first candidate, else the first name's."""
-    if spec.miss_fallback and candidates and fallback is not None and fallback != end:
-        # _candidates lists the first name under each type, then the fallback name under each.
-        return len(candidates) // 2, fallback
-    return 0, end
+    spec: EdgeSpec,
+    rule_set: RuleSet,
+    candidates: tuple[str, ...],
+    end: str,
+    fallback: str | None,
+) -> tuple[tuple[str, ...], int, str]:
+    """The candidates with the id an end takes when none is mapped, that id's index, and the name
+    it searched for: the end's own, or the fallback name under ``on_miss_name: fallback``. The id
+    is the first candidate a boundary group lists, else the name under the namespace of
+    ``to_type``, added last when no candidate has it."""
+    second = spec.miss_fallback and candidates and fallback is not None and fallback != end
+    name = str(fallback) if second else end
+    if not candidates:
+        return (), 0, name
+    # _candidates lists the first name under each type, then the fallback name under each.
+    missed = candidates[len(candidates) // 2 if second else 0]
+    if spec.to_type:
+        missed = f"{namespace_of(rule_set.types, spec.to_type)}::{name}"
+    missed = next((c for c in candidates if c in rule_set.boundary), missed)
+    if missed not in candidates:
+        candidates = (*candidates, missed)
+    return candidates, candidates.index(missed), name
 
 
 def _within(pack: str, packs: Sequence[LoadedPack]) -> frozenset[str]:
@@ -4777,7 +5463,7 @@ def _reference_fires(reading: _Reading) -> Iterator[tuple[Node, dict[str, Any]]]
             rule, match, reading.holders, reading.rule_set, reading.grammar, reading.parsed
         ):
             continue
-        reads = _children_reads(match, rule) if rule.each_pattern else [{}]
+        reads = _children_reads(match, rule, reading.parsed) if rule.each_pattern else [{}]
         for read in reads:
             yield match, read
 
@@ -4801,13 +5487,13 @@ def _reference_place(
         or (rule.member_child and member is None)
         or (reads_name and rule.whole_written and not _all_written(written, grammar.written))
     ):
-        skipped.append((file, line, rule.name, f"{rule.name_child} is not a written name"))
+        skipped.append((file, line, rule.name, _unnamed(rule, written)))
         return None
     source: str | None = ""
     if referring.needed:
         source = _enclosing(match, referring.declared, rule_set, grammar, parsed)
     if source is None:
-        skipped.append((file, line, rule.name, "no enclosing declaration is mapped"))
+        skipped.append((file, line, rule.name, _NO_HOLDER))
         return None
     known = {"namespace": parsed.namespace_at(match)}
     values = {}
@@ -4831,11 +5517,14 @@ def _reference_name(
     rule, grammar, parsed = reading.rule, reading.grammar, reading.parsed
     written, member, source = shared[:3]
     separator = spec.separator or grammar.separator
-    reason = f"no resolution step holds for {rule.name_child}"
-    start = source if spec.from_template is None else _fill(spec.from_template, values)
+    reason = _undeclared(text_of(written))
+    # A name_matches group that took no part fills as empty, as in a text rule's template.
+    groups = {g: values.get(g) for _, pattern, _ in rule.name_matches for g in pattern.groupindex}
+    start = source if spec.from_template is None else _fill(spec.from_template, values, groups)
     if spec.template is not None or start is None:
-        name = _fill(spec.template, values) if start is not None else None
-        return name, None, "no enclosing type is mapped", start
+        name = _fill(spec.template, values, groups) if start is not None else None
+        unfilled = spec.template if start is not None else spec.from_template
+        return name, None, _no_value(unfilled, values, written), start
     if spec.key:
         holder = _holder(match, reading.holders, reading.rule_set, grammar, parsed)
         enclosing = holder[0] if holder else None
@@ -4850,6 +5539,39 @@ def _reference_name(
         name = separator.join((name, text_of(member)))
         as_written = separator.join((as_written, text_of(member)))
     return name, as_written, reason, start
+
+
+def _no_value(template: str | None, values: Mapping[str, Any], written: Node) -> str:
+    """The skipped row of a reference rule's template end that ``_fill`` left unfilled."""
+    missing = [name for name in PLACEHOLDER.findall(template or "") if name not in values]
+    if "enclosing_type" in missing:
+        return "this code is in no type the map holds, so an edge has nothing to start at"
+    said = " or ".join(name.replace("_", " ") for name in missing)
+    return f"the code does not say the {said} of {_shown(text_of(written))}, so the map has no edge"
+
+
+def _unnamed(rule: Rule, written: Node | None) -> str:
+    """The skipped row of a reference rule's name child that is absent or no written name."""
+    if written is None:
+        return f"the code writes no {rule.name_child} here, so the map has no edge"
+    return (
+        f"the {rule.name_child} {_shown(text_of(written))} is not a plain written name, so the "
+        "rule cannot say what it is and the map has no edge"
+    )
+
+
+def _undeclared(name: str) -> str:
+    """The skipped row of a name no resolution step of a rule gives a target."""
+    return (
+        f"nothing here declares or imports {_shown(name)} in a way the rule reads, so the map has "
+        "no edge"
+    )
+
+
+def _shown(text: str) -> str:
+    """Source text as a skipped row quotes it: on one line, in back quotes, and cut at 60."""
+    line = " ".join(text.split())
+    return f"`{line if len(line) <= 60 else line[:57] + '...'}`"
 
 
 def _reference_end(
@@ -4892,7 +5614,7 @@ def _reference_edge(
     kind = reading.rule_set.edge_kinds[spec.kind]
     far = next(iter(namespaces(types, kind.to_types)), None)
     candidates = () if spec.full_id else _candidates(spec, types, name, fallback, far)
-    miss_at, searched = _missed(spec, candidates, name, fallback)
+    candidates, miss_at, searched = _missed(spec, reading.rule_set, candidates, name, fallback)
     if spec.from_template is not None:
         start = f"{next(iter(namespaces(types, kind.from_types)))}::{start}"
     if spec.full_id:
@@ -4922,9 +5644,35 @@ def _reference_edge(
     )
 
 
-def _list_once(
-    rows: Iterable[Skipped], listed: set[Skipped], skipped: list[Skipped]
-) -> None:
+def _written_line(
+    reading: _Reading, match: Node, shared: tuple[Any, ...], spec: EdgeSpec, line: int
+) -> int:
+    """The line that writes the name of an edge's end, ``line``, the fire's own, when none does:
+    the last line of the name child, since a name over several lines ends with its last part; the
+    argument's line; or, of a template end, the line where the last capture it names starts, the
+    ``from`` end's when both are templates."""
+    rule = reading.rule
+    if match.start_point[0] == match.end_point[0]:
+        return line
+    if spec.template is None:
+        if spec.key:
+            value = argument_of(match, spec.key, reading.grammar, True)
+            return line if value is None else line_of(value)
+        named: Node = shared[1] or shared[0]
+        return line_of(named) + text_of(named).count("\n")
+    for name in reversed(PLACEHOLDER.findall(spec.from_template or spec.template)):
+        if rule.each_pattern is not None and name in rule.each_pattern.groupindex:
+            return line
+        for child, pattern, nth in rule.name_matches:
+            at = _child(match, child, nth) if name in pattern.groupindex else None
+            text = text_of(at) if at is not None else ""
+            fits = pattern.fullmatch(text) if at is not None else None
+            if at is not None and fits is not None and fits.start(name) >= 0:
+                return line_of(at) + text.count("\n", 0, fits.start(name))
+    return line
+
+
+def _list_once(rows: Iterable[Skipped], listed: set[Skipped], skipped: list[Skipped]) -> None:
     """Append each row not yet in ``listed`` to ``skipped``, once."""
     for once in rows:
         if once not in listed:
@@ -4947,9 +5695,7 @@ def _reference_fire(
     a name or a start; whether it fired. When no edge reads a name, each reason is listed once
     per match and the rule does not fire."""
     rule, file = reading.rule, reading.file
-    ends = [
-        _reference_end(reading, referring, match, shared, spec, values) for spec in rule.edges
-    ]
+    ends = [_reference_end(reading, referring, match, shared, spec, values) for spec in rule.edges]
     if ends and not any(name for name, _, _, _ in ends):
         # No name depends on the child: list the row once per match, at the match's line.
         at = line_of(match) if rule.each_pattern else line
@@ -4960,7 +5706,9 @@ def _reference_fire(
         if not name or start is None:
             skipped.append((file, line, rule.name, f"edge {spec.kind}: {reason}"))
             continue
-        edges.append(_reference_edge(reading, spec, name, start, fallback, line, values))
+        at = _written_line(reading, match, shared, spec, line)
+        edge = _reference_edge(reading, spec, name, start, fallback, at, values)
+        edges.append(edge if at == line else replace(edge, fired_at=line))
     return True
 
 
@@ -4992,8 +5740,8 @@ def _references(
     missing, empty or not a text literal, or that no step gives a name, makes nothing and is listed
     in ``skipped``. A name child written exactly as one of the rule's ``skip_names``, written name
     or not, or a match failing a ``name_matches`` condition, makes nothing, is not listed and is
-    not a fire. An edge sits at the reference's line. ``enclosers`` are the declaration rules that
-    can enclose the reference, as ``_enclosers`` gives them.
+    not a fire. An edge sits at the line that writes its end's name. ``enclosers`` are the
+    declaration rules that can enclose the reference, as ``_enclosers`` gives them.
     """
     within = _within(rule.pack, packs)
     holders = _holder_rules(rule_set, rule.filetype, within)
@@ -5040,7 +5788,10 @@ def _template_values(
     ``name_matches`` conditions; ``enclosing_type``, the full name of the nearest enclosing type
     declaration; and ``enclosing_method``, the declared name of that type's member holding the
     match. A value the match lacks is left out."""
-    values = _name_groups(rule, match)
+    values = {
+        **_name_groups(rule, match, parsed),
+        **(_flow_groups(rule, match, grammar, parsed) or {}),
+    }
     holder = _holder(match, holders, rule_set, grammar, parsed)
     if holder is not None:
         values["enclosing_type"] = holder[0]
@@ -5066,7 +5817,9 @@ def _allows(rule_set: RuleSet, name: str, allowed: Sequence[str]) -> bool:
 
 def _child(node: Node, name: str, nth: int = 0) -> Node | None:
     """The node's child in the field ``name``, else its first named child of that type; with
-    ``nth``, its nth named child of that type, the field not read."""
+    ``nth``, its nth named child of that type, the field not read; the node for ``ITSELF``."""
+    if name == ITSELF:
+        return node
     if nth:
         return next(islice((c for c in node.named_children if c.type == name), nth - 1, None), None)
     found = node.child_by_field_name(name)
@@ -5105,11 +5858,14 @@ def _enclosing(
     """The id the nearest enclosing tree node a declaration rule maps was given, or ``None``.
 
     The id is minted as the first declaration rule that fires on the node mints it, each rule with
-    the holder rules it is listed beside; an ancestor it mints no id for is passed.
+    the holder rules it is listed beside; an ancestor it mints no id for is passed, and so is one
+    whose rule names under ``outside_body`` the child the node is reached from.
     """
-    parent = node.parent
+    below, parent = node, node.parent
     while parent is not None:
         rule, holders = _first_fired(parent, declared, rule_set, grammar, parsed)
+        if rule is not None and below.type in rule.outside_body:
+            rule = None
         values = _names(parent, rule, grammar, parsed) if rule is not None else None
         if rule is not None and values is not None:
             holder = _holder(parent, holders, rule_set, grammar, parsed)
@@ -5118,7 +5874,7 @@ def _enclosing(
             node_id = _node_id(rule, values)
             if node_id is not None:
                 return f"{namespace_of(rule_set.types, rule.node_type)}::{node_id}"
-        parent = parent.parent
+        below, parent = parent, parent.parent
     return None
 
 
@@ -5376,6 +6132,38 @@ def _composed(
     return ends
 
 
+#: What a skipped row says of an edge end that is the place its code is written in.
+_NO_PLACE = {
+    "enclosing_class": "the code is in no class, function or method the map holds",
+    "enclosing_method": "the code is in no function or method the map holds",
+    "enclosing_file": "the map holds no thing for the file",
+}
+
+
+def _no_end(named: str) -> str:
+    """Why an end a skipped row names as ``named`` gave no node."""
+    if named in _NO_PLACE:
+        return _NO_PLACE[named]
+    if named.startswith("{declared: "):
+        return f"no rule makes a {named[len('{declared: ') : -1]} of the code there"
+    return f"{named} gives no name there"
+
+
+def _blank(names: Sequence[str]) -> str:
+    """Why a value built from ``names``, a match's captures or values, is not built."""
+    return f"{', '.join(names)} matched empty text"
+
+
+def _empty_key(path: str) -> str:
+    return f"the value under {path} is empty or not text"
+
+
+@cache
+def _template_parts(template: str) -> tuple[str, ...]:
+    """The template cut at its names: text, name, text, and so on."""
+    return tuple(PLACEHOLDER.split(template))
+
+
 def _fill(
     template: str | None,
     values: Mapping[str, str],
@@ -5388,7 +6176,13 @@ def _fill(
     """
     if template is None:
         return None
-    captures = captures or {}
+    if not captures:
+        parts = list(_template_parts(template))
+        for at in range(1, len(parts), 2):
+            if parts[at] not in values:
+                return None
+            parts[at] = values[parts[at]]
+        return "".join(parts)
     names = PLACEHOLDER.findall(template)
     unfilled = [name for name in names if name not in values]
     if any(captures.get(name, "") is not None for name in unfilled):

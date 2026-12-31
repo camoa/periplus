@@ -1,0 +1,21 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A React component. Its name alone does not make a function one, since a capital first letter says
+# nothing of what the function gives.
+
+node_types:
+- name: react.component
+  description: "A function a JSX tag names, <Card/>, so React renders it as a component"
+  parent: typescript.function
+
+rules:
+# <Card/> joined to the function Card: React renders it, so it is a component.
+- rule: component_by_tag
+  reads: map
+  match:
+    node_type: typescript.function
+    where: [{id_matches: '^typescript\.callable::(?<function>.+)$'}]
+    follow: [{incoming_edge: renders_component}]
+  id: {template: '{function}'}
+  emits: [{node: {type: react.component}}]
+  confidence: declared

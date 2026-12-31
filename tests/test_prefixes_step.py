@@ -519,7 +519,7 @@ def test_a_step_of_the_wrong_shape_inside_try_or_not_is_refused(
     step = f"{holder}: [{inner}]"
     report, doc = _map(tmp_path, NEAREST.replace("STEP", step), "box a\nitem a x\n")
     assert any(
-        f"a step inside {holder} is not a follow step the pack schema allows: " in m
+        f"a step inside {holder} is not a follow step the rutter schema allows: " in m
         and m.endswith(message)
         for m in _refused(report)
     ), report
@@ -559,7 +559,7 @@ MADE_BOX = r"""- rule: made_box
   confidence: declared
 """
 
-MADE_ROW = "follows to own.box::a/b, which map rule own/made_box made"
+MADE_ROW = "follows to own.box::a/b, which the rule own/made_box worked out"
 
 
 def test_a_nearer_node_a_map_rule_made_stops_the_walk_as_a_node_step_does(tmp_path: Path) -> None:

@@ -263,11 +263,13 @@ class GapReport:
         """
         if not any(e["kind"] == "renders_theme_hook" for e in self.edges_to.get(n["id"], [])):
             return None
-        template = self.nodes.get("drupal.template::" + name(n["id"]).replace("_", "-"))
-        if template is None or not first_party(template):
-            return None
-        files = [x["file"] for x in template["locations"]]
-        if any(f.startswith(d) for f in files for d in self.module_folders):
+        file = "/" + name(n["id"]).replace("_", "-") + ".html.twig"
+        templates = [
+            i.partition("::")[2]
+            for i, x in self.nodes.items()
+            if x["type"] == "drupal.template" and i.endswith(file) and first_party(x)
+        ]
+        if any(f.startswith(d) for f in templates for d in self.module_folders):
             return "theme hook no hook_theme declares"
         return None
 

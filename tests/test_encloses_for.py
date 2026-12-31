@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from test_demo_a_support import plant
+from test_demo_a_support import NO_HOLDER, plant
 
 from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
@@ -163,7 +163,7 @@ def test_without_the_key_or_the_dependent_nothing_changes(tmp_path: Path) -> Non
     expected = {("base.fn::alpha", "base.fn::beta"), ("base.fn::unit_one", "base.fn::beta")}
     assert _calls(plain) == expected
     assert _calls(alone) == expected
-    assert [s[2:] for s in _run(alone).skipped] == [("call", "no enclosing declaration is mapped")]
+    assert [s[2:] for s in _run(alone).skipped] == [("call", NO_HOLDER)]
     assert (plain / "map.json").read_bytes().count(b"ext.unit::Widget") == 1
 
 
@@ -220,8 +220,8 @@ def test_a_pack_the_rule_pack_does_not_depend_on_is_refused(tmp_path: Path) -> N
         root = tmp_path / name
         _project(root, EXT_RULES, encloses=f", encloses_for: [{name}]")
         reason = (
-            f"cannot be executed: match.encloses_for names the pack {name}, which the rule's pack "
-            "does not depend on"
+            f"cannot be executed: match.encloses_for names the rutter {name}, which the "
+            "rule's rutter does not depend on"
         )
         assert _refused(root) == [
             f"ext/rules/ext.yaml: the rule {rule} {reason}" for rule in ("unit_class", "unit_fn")
@@ -232,7 +232,7 @@ def test_a_type_no_reference_rule_of_the_pack_may_start_at_is_refused(tmp_path: 
     rules = EXT_RULES.replace("parent: {parent}, ", "")
     _project(tmp_path, rules)
     reason = (
-        "cannot be executed: match.encloses_for names the pack base, no reference rule of which "
+        "cannot be executed: match.encloses_for names the rutter base, no reference rule of which "
         "reads php, starts an edge at enclosing_declaration and has only edges of kinds that allow "
         "ext.unit at their from end"
     )

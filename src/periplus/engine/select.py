@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from errno import EBADF, ELOOP, ENOENT, ENOTDIR
 from pathlib import Path, PurePosixPath
 from stat import S_ISDIR, S_ISLNK, S_ISREG
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from periplus.engine.source import SHORT_FORM_FORMAT, SourceUnreadable
 from periplus.errors import ExitCode, HarnessError, Problem
@@ -566,11 +566,12 @@ def _glob(pattern: str) -> re.Pattern[str]:
 
 @dataclass(frozen=True, slots=True)
 class Selection:
-    """Which candidate files are read: the settings' patterns and the packs' excludes.
+    """Which candidate files are read: the settings' patterns and the packs' excludes, and
+    under ``written`` each excluding pattern as it was written and who wrote it.
 
     ``extensions`` is the settings key of that name, a mapping of extension to file type. Every
-    other field holds compiled patterns, each matched against a whole path relative to the project
-    root.
+    other field of patterns holds them compiled, each matched against a whole path relative to the
+    project root.
     """
 
     extensions: Mapping[str, str]
@@ -578,6 +579,7 @@ class Selection:
     first_party_exclude: tuple[re.Pattern[str], ...]
     exclude: tuple[re.Pattern[str], ...]
     re_include: tuple[re.Pattern[str], ...]
+    written: tuple[tuple[re.Pattern[str], str, str], ...] = ()
 
     @classmethod
     def build(
@@ -591,18 +593,20 @@ class Selection:
     ) -> Selection:
         """The settings' lists plus the packs' ``files.exclude`` and ``files.add_excludes``."""
         excluded = list(exclude)
+        lists = (("first_party.exclude", first_party_exclude), ("exclude", exclude))
+        written = [(_glob(p), p, f"{key} in the settings") for key, globs in lists for p in globs]
         for pack in packs:
             files = pack.manifest.document.get("files")
             for key in ("exclude", "add_excludes"):
                 listed = files.get(key) if isinstance(files, dict) else None
-                excluded.extend(listed if isinstance(listed, list) else [])
-        return cls(
-            extensions,
-            *(
-                tuple(_glob(p) for p in patterns)
-                for patterns in (include, first_party_exclude, excluded, re_include)
-            ),
+                listed = listed if isinstance(listed, list) else []
+                excluded.extend(listed)
+                written += [(_glob(p), p, f"rutter {pack.name.pack}") for p in listed]
+        included, lent, out, back = (
+            tuple(_glob(p) for p in patterns)
+            for patterns in (include, first_party_exclude, excluded, re_include)
         )
+        return cls(extensions, included, lent, out, back, tuple(written))
 
     def skips(self, folder: str) -> bool:
         """Whether every file below the folder is excluded: no ``re_include`` is set and one
@@ -620,6 +624,13 @@ class Selection:
             and (not _any(self.exclude, path) or _any(self.re_include, path))
         )
 
+    def excluder(self, path: str) -> tuple[str | None, str]:
+        """The first pattern that takes out a file the selection does not read, as it was written,
+        and who wrote it; ``None`` for a file outside the folders ``first_party.include`` names."""
+        if self.include and not _any(self.include, path):
+            return None, "outside first_party.include in the settings"
+        return next((glob, by) for pattern, glob, by in self.written if pattern.fullmatch(path))
+
 
 def _any(patterns: Sequence[re.Pattern[str]], path: str) -> bool:
     return any(pattern.fullmatch(path) for pattern in patterns)
@@ -632,9 +643,7 @@ def _own(path: str) -> bool:
     control's own files are not the project's code. The project's own rutters there are read by
     the pack loader."""
     return (
-        path == PROJECT_MARKER
-        or path.startswith(f"{PROJECT_MARKER}/")
-        or ".git" in path.split("/")
+        path == PROJECT_MARKER or path.startswith(f"{PROJECT_MARKER}/") or ".git" in path.split("/")
     )
 
 
@@ -738,3 +747,80 @@ def select_files(
         )
     read = sorted(path for path in candidates if selection.reads(path))
     return read, sorted(candidates.difference(read))
+
+
+def written_maps(paths: Iterable[str]) -> set[str]:
+    """The paths a map ``--output`` wrote may have among these: each inputs record, and the map
+    beside it."""
+    records = {path for path in paths if path.endswith(".inputs.json")}
+    return records | {f"{path.removesuffix('.inputs.json')}.json" for path in records}
+
+
+def outside_files(
+    listings: Listings, covered: Iterable[str], selection: Selection
+) -> dict[str, list[str]]:
+    """The files no rule's folder covers, by folder, both sorted: each file is counted at the
+    topmost folder above it that holds none of the ``covered`` files, or ``.`` at the root. A file
+    the settings or a pack exclude, or a ``.gitignore`` file of the project ignores, is not
+    counted, nor is a map ``--output`` wrote in the project."""
+    held = set(covered)
+    above = {""}
+    for path in held:
+        while path := posixpath.dirname(path):
+            above.add(path)
+    found: dict[str, list[str]] = {}
+    pending: list[tuple[str, str, tuple[_Ignore, ...]]] = [("", "", ())]
+    while pending:
+        directory, counted_at, ignores = pending.pop()
+        children = _examined(listings, directory) or []
+        if any(posixpath.basename(path) == ".gitignore" and file for path, file, *_ in children):
+            ignores += _ignores(listings.root / directory / ".gitignore", directory)
+        maps = written_maps(path for path, *_ in children)
+        for path, is_file, is_dir, is_link in children:
+            if _own(path) or path in held or path in maps or _ignored(path, is_dir, ignores):
+                continue
+            at = path if is_dir and not counted_at and path not in above else counted_at
+            if is_file and selection.reads(path):
+                found.setdefault(counted_at or directory or ".", []).append(path)
+            elif is_dir and not is_link and not selection.skips(path):
+                pending.append((path, at, ignores))
+    return {folder: sorted(files) for folder, files in sorted(found.items())}
+
+
+class _Ignore(NamedTuple):
+    """One pattern of a ``.gitignore`` file, matched against a path of the project."""
+
+    pattern: re.Pattern[str]
+    takes_back: bool
+    folders_only: bool
+
+
+def _ignores(file: Path, directory: str) -> tuple[_Ignore, ...]:
+    """The patterns of one ``.gitignore`` file, in order; none when it cannot be read. A pattern
+    with a slash before its end starts at the file's folder, any other fits at any depth."""
+    try:
+        lines = file.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return ()
+    found = []
+    base = f"{re.escape(directory)}/" if directory else ""
+    for line in lines:
+        text = line.rstrip()
+        if not text or text.startswith("#"):
+            continue
+        takes_back = text.startswith("!")
+        text = text.removeprefix("!").removeprefix("\\")
+        folders_only = text.endswith("/")
+        text = text.rstrip("/")
+        depth = "" if "/" in text else "(?:.*/)?"
+        glob = _glob(text.removeprefix("/")).pattern
+        found.append(_Ignore(re.compile(f"{base}{depth}{glob}"), takes_back, folders_only))
+    return tuple(found)
+
+
+def _ignored(path: str, is_dir: bool, ignores: Sequence[_Ignore]) -> bool:
+    """Whether the last pattern that fits the path ignores it."""
+    for pattern, takes_back, folders_only in reversed(ignores):
+        if (is_dir or not folders_only) and pattern.fullmatch(path):
+            return not takes_back
+    return False

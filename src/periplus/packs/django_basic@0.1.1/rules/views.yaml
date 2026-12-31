@@ -1,0 +1,203 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The view a URL pattern names, joined in the map from its internal django.view_ref,
+# <module>:<dotted name>, as python_basic joins a call: a name whose first segment the URL
+# module's imports bind joins the bound target with the rest of the name, a class, function,
+# method or variable of that name, unresolved when no file defines it; else the module's own
+# function, class, method or variable of that name, unresolved under the module when it has none. An error handler named so joins the same way, by
+# django_error_handler, and include(name) by django_includes to the module or variable the name
+# means; a view written <name>.urls, as a router's, by django_includes to the variable that holds
+# the router, else to the name. Inferred: the join reads names, not run-time values.
+rules:
+
+- rule: routes_to_imported
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_view}
+    - {place: edge}
+    - {id_matches: '^django\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - &no_reexport {not: [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    # A function of the module that writes such a call and binds the name itself: the reference holds
+    # the module only, so no call of the module joins by that name.
+    - &own_name [{node: 'py::{mod}'}, {incoming_edge: py_defined_in}, {id_matches: '^(?<caller>.+)$'}, {edge: py_makes_call}, {id_matches: '^py\.call_site::[^:]+:(?:re_path|path|url)$'}, {node: '{caller}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]
+    # <name>.urls is a set of patterns, unless the project declares a view of that name.
+    - [{node: 'django.view_ref::{mod}:{head}{rest}'}, {id_matches: '\.urls$'}, {not: [{node: 'py::{target}{rest}'}]}]
+  emits: [{edge: {kind: django_routes_to, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: routes_to_local
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_view}
+    - {place: edge}
+    - {id_matches: '^django\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    unless_matched:
+    - *own_name
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'django.view_ref::{mod}:{head}{rest}'}, {id_matches: '\.urls$'}, {not: [{node: 'py::{mod}.{head}{rest}'}]}]
+  emits: [{edge: {kind: django_routes_to, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.class, py.method, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: error_handler_imported
+  reads: map
+  match:
+    node_type: py.module
+    follow:
+    - {edge: django_names_handler}
+    - {place: edge}
+    - {id_matches: '^django\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: django_error_handler, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: error_handler_local
+  reads: map
+  match:
+    node_type: py.module
+    follow:
+    - {edge: django_names_handler}
+    - {place: edge}
+    - {id_matches: '^django\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_error_handler, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.function, py.class, py.method, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: includes_imported
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_urlconf}
+    - {place: edge}
+    - {id_matches: '^django\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+    unless_matched:
+    - *own_name
+  emits: [{edge: {kind: django_includes, from: this_node, to: {template: '{target}{rest}', types: [py.module, py.external], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: includes_local
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_urlconf}
+    - {place: edge}
+    - {id_matches: '^django\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    unless_matched:
+    - *own_name
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_includes, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+# A route whose view is <name>.urls, as path('api/', api_router.urls) or admin.site.urls: the URL
+# pattern includes the patterns the object gives. It ends at the project's variable that holds the
+# object, through the URL module's imports or in the module itself, else at the name as written. A
+# view the project declares under that name is a view.
+- rule: includes_urls_of_variable
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_view}
+    - {place: edge}
+    - {id_matches: '^django\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\.urls$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+    - {node: 'py.variable::{target}{rest}'}
+    unless_matched:
+    - *own_name
+  emits: [{edge: {kind: django_includes, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: includes_urls_of_name
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_view}
+    - {place: edge}
+    - {id_matches: '^django\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\.urls$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py(?:\.class|\.variable)?::(?<target>.+)$'}
+    unless_matched:
+    - *own_name
+    - [{node: 'py.variable::{target}{rest}'}]
+    - [{node: 'py::{target}{rest}.urls'}]
+  emits: [{edge: {kind: django_includes, from: this_node, to: {template: '{target}{rest}.urls', types: [py.module, py.external], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: includes_urls_of_own_variable
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_view}
+    - {place: edge}
+    - {id_matches: '^django\.view_ref::(?<mod>[^:]+):(?<head>[A-Za-z_]\w*)\.urls$'}
+    unless_matched:
+    - *own_name
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py::{mod}.{head}.urls'}]
+  emits: [{edge: {kind: django_includes, from: this_node, to: {template: '{mod}.{head}', types: [py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+# The view a decorator call wraps.
+- rule: routes_to_wrapped_imported
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_wrapped}
+    - {place: edge}
+    - {id_matches: '^django\.wrapper_ref::(?<mod>[^:]+):(?<deco>[A-Za-z_]\w*)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{deco}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py::(?<decorator>.+)$'}
+    - {in_table: {table: django_view_decorators, capture: decorator}}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - *own_name
+  emits: [{edge: {kind: django_routes_to, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: declared
+
+- rule: routes_to_wrapped_local
+  reads: map
+  match:
+    node_type: django.url_pattern
+    follow:
+    - {edge: django_names_wrapped}
+    - {place: edge}
+    - {id_matches: '^django\.wrapper_ref::(?<mod>[^:]+):(?<deco>[A-Za-z_]\w*)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{deco}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py::(?<decorator>.+)$'}
+    - {in_table: {table: django_view_decorators, capture: decorator}}
+    unless_matched:
+    - *own_name
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_routes_to, from: this_node, to: {template: '{mod}.{head}{rest}', types: [py.class, py.function, py.method, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: declared

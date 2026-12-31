@@ -1,0 +1,87 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A call by a plain name to a function the same file declares, save() in the function that declares
+# save or in one inside it: JavaScript's own scoping says which function the name is. The nearest
+# function around the call that declares a function of that name gives it, else the module. A
+# parameter or a non-function local of that name in a function between them (local_name.yaml) hides
+# it, so the call makes nothing; so does one among the parameters of any top-level function of the
+# file, as text does not tell whose they are. A function nested more than three deep between the
+# call and the declaration is not looked past.
+
+node_types:
+# One name called inside one function: <module>:<the functions around it, joined by :>|<name>.
+- name: typescript.called_name
+  description: "Internal: a name a function calls; a map rule joins it to the function of that name the file declares nearest around the call"
+  id_namespace: typescript.called_name
+  internal: true
+
+rules:
+- rule: called_name
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?<![\w$]|(?<!\.\.)\.)(?<!function )(?<!function  )(?<!new )(?!(?:if|for|while|switch|catch|with|return|typeof|void|delete|await|yield|in|of|instanceof|function|super|import)\b)(?<callee>[A-Za-z_$][\w$]*)(?:<(?:[^<>()\n]|<(?:[^<>()\n]|<(?:[^<>()\n]|<[^<>()\n]*>)*>)*>)*>)?\('
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{callee}'}
+  line: {capture: callee}
+  emits: [{node: {type: typescript.called_name}}]
+  confidence: declared
+- rule: call_in_holder
+  reads: map
+  match:
+    node_type: typescript.called_name
+    where: [{id_matches: '^typescript\.called_name::(?<holder>(?<scope>(?<module>[^|:]+)(?::[^|:]+)*?))\|(?<callee>.+)$'}]
+    follow: [{node: 'typescript.callable::{holder}'}, {node: 'typescript.callable::{scope}:{callee}'}]
+    unless:
+    - [{node: 'typescript.local_name::{scope}|{callee}'}]
+    - [{node: 'typescript.local_name::{module}:|{callee}'}]
+  emits: [{edge: {kind: function_calls_function, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared
+- rule: call_one_out
+  reads: map
+  match:
+    node_type: typescript.called_name
+    where: [{id_matches: '^typescript\.called_name::(?<holder>(?<scope>(?<module>[^|:]+)(?::[^|:]+)*?):(?<n0>[^|:]+))\|(?<callee>.+)$'}]
+    follow: [{node: 'typescript.callable::{holder}'}, {node: 'typescript.callable::{scope}:{callee}'}]
+    unless:
+    - [{node: 'typescript.callable::{scope}:{n0}:{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}|{callee}'}]
+    - [{node: 'typescript.local_name::{module}:|{callee}'}]
+  emits: [{edge: {kind: function_calls_function, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared
+- rule: call_two_out
+  reads: map
+  match:
+    node_type: typescript.called_name
+    where: [{id_matches: '^typescript\.called_name::(?<holder>(?<scope>(?<module>[^|:]+)(?::[^|:]+)*?):(?<n0>[^|:]+):(?<n1>[^|:]+))\|(?<callee>.+)$'}]
+    follow: [{node: 'typescript.callable::{holder}'}, {node: 'typescript.callable::{scope}:{callee}'}]
+    unless:
+    - [{node: 'typescript.callable::{scope}:{n0}:{n1}:{callee}'}]
+    - [{node: 'typescript.callable::{scope}:{n0}:{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}:{n1}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}|{callee}'}]
+    - [{node: 'typescript.local_name::{module}:|{callee}'}]
+  emits: [{edge: {kind: function_calls_function, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared
+- rule: call_three_out
+  reads: map
+  match:
+    node_type: typescript.called_name
+    where: [{id_matches: '^typescript\.called_name::(?<holder>(?<scope>(?<module>[^|:]+)(?::[^|:]+)*?):(?<n0>[^|:]+):(?<n1>[^|:]+):(?<n2>[^|:]+))\|(?<callee>.+)$'}]
+    follow: [{node: 'typescript.callable::{holder}'}, {node: 'typescript.callable::{scope}:{callee}'}]
+    unless:
+    - [{node: 'typescript.callable::{scope}:{n0}:{n1}:{n2}:{callee}'}]
+    - [{node: 'typescript.callable::{scope}:{n0}:{n1}:{callee}'}]
+    - [{node: 'typescript.callable::{scope}:{n0}:{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}:{n1}:{n2}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}:{n1}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}:{n0}|{callee}'}]
+    - [{node: 'typescript.local_name::{scope}|{callee}'}]
+    - [{node: 'typescript.local_name::{module}:|{callee}'}]
+  emits: [{edge: {kind: function_calls_function, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: declared

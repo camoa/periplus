@@ -73,7 +73,7 @@ def test_an_unresolved_id_a_mapped_id_matches_without_its_end_marks_is_a_report_
         ("crate.item::bit!", "crate.item::bit", "crate/holds", "unresolved"),
     )
     text = render_text(report)
-    assert "crate/holds: crate.item::\\\\saw is unresolved; the map holds crate.item::saw" in text
+    assert "crate/holds: crate.item::\\saw is unresolved; the map holds crate.item::saw" in text
     assert json.loads(render_json(report))["near_misses"][0] == {
         "id": "crate.item::\\saw",
         "state": "unresolved",
@@ -108,7 +108,7 @@ def test_a_referenced_end_a_mapped_id_matches_without_its_end_marks_is_a_report_
         ("crate.item::bit!", "crate.item::bit", "crate/holds", "referenced"),
     )
     text = render_text(report)
-    assert "crate/holds: crate.item::\\\\saw is referenced; the map holds crate.item::saw" in text
+    assert "crate/holds: crate.item::\\saw is referenced; the map holds crate.item::saw" in text
     assert json.loads(render_json(report))["near_misses"][0] == {
         "id": "crate.item::\\saw",
         "state": "referenced",

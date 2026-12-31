@@ -4,6 +4,7 @@ them off), and the tree those commands print."""
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from periplus import cli
 from periplus.cli import main
 from periplus.errors import ExitCode
 from periplus.navigate import walk
-from periplus.navigate.mapfile import MapIndex
+from periplus.navigate.mapfile import MapIndex, short_digest
 
 SCHEMA = Path(__file__).parents[1] / "src/periplus/contract/schema/navigation.schema.json"
 
@@ -201,9 +202,10 @@ def test_a_row_prints_id_type_state_kind_and_file_line_indented_by_hop(tmp_path:
 
 
 def test_a_row_reached_backward_says_rev(tmp_path: Path) -> None:
-    assert "  x::c  t.x  mapped  implements_hook (rev)  src/a.php:5" in _text(
-        tmp_path, "x::a"
-    ).splitlines()
+    assert (
+        "  x::c  t.x  mapped  implements_hook (rev)  src/a.php:5"
+        in _text(tmp_path, "x::a").splitlines()
+    )
 
 
 def test_a_child_prints_under_the_node_it_was_reached_from(tmp_path: Path) -> None:
@@ -228,7 +230,8 @@ def test_the_first_line_says_what_the_depth_left_out_and_the_command_for_all(
     first = _text(tmp_path, "x::n0", "--depth", "2", edges=CHAIN).splitlines()[0]
 
     assert first == (
-        f"showing 2 of 4 (hops 1-2 of 4); all: periplus neighbors x::n0 --depth all --limit 0"
+        "showing the 2 things within 2 hops (--depth N goes further), of 4 within 4 hops; "
+        "all: periplus neighbors x::n0 --depth all --limit 0"
         f" --full --map {tmp_path / 'map.json'}"
     )
 
@@ -240,11 +243,13 @@ def test_a_whole_walk_has_no_showing_line(tmp_path: Path) -> None:
     assert "showing" not in text
 
 
-def test_each_hop_not_shown_prints_one_count_line_by_type(tmp_path: Path) -> None:
+def test_the_summary_leads_with_the_hops_asked_for_and_no_line_counts_a_farther_hop(
+    tmp_path: Path,
+) -> None:
     lines = _text(tmp_path, "x::n0", "--depth", "2", edges=CHAIN).splitlines()
 
-    assert "hop 3: 1 thing (t.x 1)" in lines
-    assert "hop 4: 1 thing (t.x 1)" in lines
+    assert "sets off:   2 things within 2 hops; to the end 4 things within 4 hops" in lines
+    assert not [line for line in lines if line.startswith("hop ")]
 
 
 def test_over_the_budget_the_farthest_hops_become_count_lines_and_hop_one_stays(
@@ -252,7 +257,7 @@ def test_over_the_budget_the_farthest_hops_become_count_lines_and_hop_one_stays(
 ) -> None:
     lines = _text(tmp_path, "x::n0", "--depth", "4", "--limit", "10", edges=CHAIN).splitlines()
 
-    assert lines[0].startswith("showing 1 of 4 (hops 1-1 of 4); all: ")
+    assert lines[0].startswith("showing the 1 thing within 1 hop, of 4 within 4 hops; all: ")
     assert "  x::n1  t.x  mapped  calls  src/a.php:1" in lines
     assert [line for line in lines if line.startswith("hop ")] == [
         f"hop {n}: 1 thing (t.x 1)" for n in (2, 3, 4)
@@ -263,6 +268,32 @@ def test_limit_zero_has_no_budget(tmp_path: Path) -> None:
     text = _text(tmp_path, "x::n0", "--depth", "4", "--limit", "0", edges=CHAIN)
 
     assert "showing" not in text
+
+
+def test_a_walk_says_in_one_line_what_the_defaults_left_out_and_the_flag_for_each(
+    tmp_path: Path,
+) -> None:
+    edges = [*HUB_EDGES, ("links_to", "x::a", "x::t", 5), ("calls", "x::h1", "x::h4", 6)]
+    path = _write(tmp_path, edges)
+
+    def left(**options: Any) -> list[str]:
+        report = walk.run_cause(tmp_path, ["x::a"], "off", 1, [], None, path, **options)
+        lines = walk.render_text(report).splitlines()
+        document = json.loads(walk.render_json(report))
+        assert not list(Draft202012Validator(json.loads(SCHEMA.read_text())).iter_errors(document))
+        said = document["left_out"]
+        return [*[line for line in lines if line.startswith("not shown:")], said]
+
+    assert left(hub=2) == [
+        "not shown: 1 thing these only point at (--touch); 4 things past 1 hub (--through ID, or "
+        "--hub 0)",
+        {"touch": 1, "past_hubs": 4},
+    ]
+    assert left(touch=True) == [{"touch": 0, "past_hubs": 0}]
+
+
+def test_no_line_speaks_of_hubs_when_the_walk_met_none(tmp_path: Path) -> None:
+    assert "hub" not in "".join(_text(tmp_path, "x::n0", edges=CHAIN).splitlines(True)[1:])
 
 
 def test_a_hub_row_says_how_many_links_were_not_walked(tmp_path: Path) -> None:
@@ -290,9 +321,9 @@ def test_without_touch_no_touching_row_prints(tmp_path: Path) -> None:
 
 
 def test_the_walk_names_the_kinds_it_walked_undeclared(tmp_path: Path) -> None:
-    assert "undeclared kinds, walked by raw direction: uses_x" in _text(
-        tmp_path, "x::a"
-    ).splitlines()
+    assert (
+        "undeclared kinds, walked by raw direction: uses_x" in _text(tmp_path, "x::a").splitlines()
+    )
 
 
 def test_an_old_map_with_no_cause_lists_walks_as_before_and_says_so(tmp_path: Path) -> None:
@@ -354,18 +385,14 @@ def test_raw_keeps_the_old_walk(
     assert capsys.readouterr().out == old
 
 
-def test_depth_all_walks_to_the_end(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_depth_all_walks_to_the_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = _write(tmp_path, CHAIN)
 
     assert main(["neighbors", "x::n0", "--depth", "all", "--full", "--map", str(path)]) == 0
     assert "x::n4" in capsys.readouterr().out
 
 
-def test_hub_and_through_reach_the_walk(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_hub_and_through_reach_the_walk(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = _write(tmp_path, HUB_EDGES)
     argv = ["neighbors", "x::a", "--depth", "all", "--hub", "2", "--full", "--map", str(path)]
 
@@ -385,3 +412,220 @@ def test_raw_with_a_cause_option_is_a_usage_error(tmp_path: Path) -> None:
 
 def test_the_help_states_the_walk_defaults() -> None:
     assert (cli.BUDGET, cli.HUB) == (walk.BUDGET, walk.HUB)
+
+
+# --- how to read it ---------------------------------------------------------------------------
+
+READ = "how to read a row: B with KIND, indented under A, says A KIND B"
+
+
+def test_one_line_before_the_rows_says_how_to_read_them(tmp_path: Path) -> None:
+    lines = _text(tmp_path, "x::n0", "--depth", "2", edges=CHAIN).splitlines()
+
+    assert lines.index(READ) == lines.index("x::n0  t.x  mapped  start  src/a.php:1") - 1
+
+
+def test_the_line_says_what_rev_means_when_a_row_holds_it(tmp_path: Path) -> None:
+    assert f"{READ}; KIND (rev) says B KIND A" in _text(tmp_path, "x::a").splitlines()
+
+
+def test_a_blank_attribute_does_not_print(tmp_path: Path) -> None:
+    index = _index([("calls", "x::a", "x::b", 3)])
+    index.edges[0]["attributes"] = {"priority": "  ", "tag": "", "key": "k"}
+    path = tmp_path / "map.json"
+    nodes = list(index.nodes.values())
+    path.write_text(json.dumps(_document(nodes, index.edges, CAUSES)), encoding="utf-8")
+
+    text = walk.render_text(walk.run_cause(tmp_path, ["x::a"], "off", 1, [], None, path))
+
+    assert "  b  t.x  mapped  calls [key: k]  :3" in text.splitlines()
+
+
+# --- a walk that reached nothing --------------------------------------------------------------
+
+
+def _open_map(root: Path) -> Path:
+    nodes = [
+        _node("x::a", line=1),
+        _node("x::u", state="unresolved"),
+        _node("x::v", state="unknown_boundary"),
+        _node("x::alone", line=1, file="src/b.php"),
+    ]
+    edges = [_edge("calls", "x::a", "x::u", 2), _edge("calls", "x::a", "x::v", 3)]
+    path = root / "map.json"
+    path.write_text(json.dumps(_document(nodes, edges, CAUSES)), encoding="utf-8")
+    return path
+
+
+def _record(
+    path: Path, names: dict[str, dict[str, int]], digest: str = "", not_read: Sequence[str] = ()
+) -> None:
+    digest = digest or short_digest(path.read_bytes())
+    record = {"map": digest, "skipped_names": names, "not_read": list(not_read), "root": "."}
+    path.with_name("map.inputs.json").write_text(json.dumps(record), encoding="utf-8")
+
+
+def _affected(root: Path, path: Path, start: str) -> walk.CauseReport:
+    report = walk.run_cause(root, [start], "by", 1, [], None, path)
+    assert isinstance(report, walk.CauseReport)
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    document = json.loads(walk.render_json(report))
+    assert list(Draft202012Validator(schema).iter_errors(document)) == []
+    return report
+
+
+def test_zero_says_what_it_means_and_counts_what_the_map_leaves_open(tmp_path: Path) -> None:
+    path = _open_map(tmp_path)
+    _record(path, {"a": {"src/a.php": 3}, "b": {"src/a.php": 1}})
+    report = _affected(tmp_path, path, "x::a")
+
+    assert walk.render_text(report).splitlines()[2:4] == [
+        "0 things: the map holds no link by which anything sets this off",
+        "one may be missing: the short name a is written in 3 places in src/a.php where no rule "
+        "could tell what it belongs to, listed when the map is built: "
+        f"periplus map --output {path} | grep 'has no edge$' | grep -w a",
+    ]
+    zero = {"skipped": 3, "unknown_boundary": 0, "unresolved": 0}
+    assert json.loads(walk.render_json(report))["zero"] == zero
+
+
+def test_a_walk_that_reaches_things_says_where_the_name_has_no_edge(tmp_path: Path) -> None:
+    path = _open_map(tmp_path)
+    _record(path, {"u": {"src/a.php": 2, "src/b.php": 1}})
+    report = _affected(tmp_path, path, "x::u")
+    text = walk.render_text(report)
+
+    assert "1 hop, 1 thing" in text and "0 things" not in text
+    assert "one may be missing: the short name u is written in 3 places in src/a.php" in text
+    assert json.loads(walk.render_json(report))["named_unjoined"] == 3
+
+
+def test_zero_does_not_cite_the_links_that_leave_the_start(tmp_path: Path) -> None:
+    """What x::a itself calls says nothing about what a change to x::a sets off."""
+    text = walk.render_text(_affected(tmp_path, _open_map(tmp_path), "x::a"))
+
+    assert "0 things" in text and "one may be missing" not in text
+
+
+def test_zero_with_nothing_open_is_one_line(tmp_path: Path) -> None:
+    text = walk.render_text(_affected(tmp_path, _open_map(tmp_path), "x::alone"))
+
+    assert "0 things: the map holds no link by which anything sets this off" in text
+    assert "one may be missing" not in text
+
+
+def test_a_record_of_another_map_counts_no_skipped_match(tmp_path: Path) -> None:
+    path = _open_map(tmp_path)
+    _record(path, {"alone": {"src/b.php": 1}}, digest="0" * 16)
+
+    assert "one may be missing" not in walk.render_text(_affected(tmp_path, path, "x::alone"))
+
+
+def test_a_start_named_in_files_the_map_did_not_read_says_so(tmp_path: Path) -> None:
+    path = _open_map(tmp_path)
+    held = {"t/one.txt": "x alone;", "t/two.txt": "alone_too", "t/bin": "alone\0", "t/gone": ""}
+    (tmp_path / "t").mkdir()
+    for name, text in held.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    (tmp_path / "t/gone").unlink()
+    _record(path, {}, not_read=sorted(held))
+    report = _affected(tmp_path, path, "x::alone")
+
+    said = "the name appears in 1 file the map did not read: t/one.txt"
+    assert said in walk.render_text(report).splitlines()
+    assert json.loads(walk.render_json(report))["named_unread"] == ["t/one.txt"]
+    off = walk.run_cause(tmp_path, ["x::alone"], "off", 1, [], None, path)
+    assert "the name appears" not in walk.render_text(off)
+
+
+def test_the_name_searched_for_is_the_one_its_line_writes(tmp_path: Path) -> None:
+    nodes = [_node("x::Box.open", line=2), _node("x::shop.settings", line=1, file="shop.settings")]
+    path = tmp_path / "map.json"
+    path.write_text(json.dumps(_document(nodes, [], CAUSES)), encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/a.php").write_text("Box\ndef open(self)\n", encoding="utf-8")
+    (tmp_path / "shop.settings").write_text("a: 1\n", encoding="utf-8")
+    (tmp_path / "one").write_text("b.open()", encoding="utf-8")
+    (tmp_path / "two").write_text("settings", encoding="utf-8")
+    _record(path, {}, not_read=["one", "two"])
+
+    assert _affected(tmp_path, path, "x::Box.open").named_in == ("one",)
+    assert _affected(tmp_path, path, "x::shop.settings").named_in == ()
+
+
+def test_a_walk_that_reached_something_has_no_zero(tmp_path: Path) -> None:
+    report = walk.run_cause(tmp_path, ["x::a"], "by", 1, [], None, _write(tmp_path))
+
+    assert "0 things:" not in walk.render_text(report)
+    assert json.loads(walk.render_json(report))["zero"] is None
+
+
+# --- a call shown once ------------------------------------------------------------------------
+
+
+def _calls(root: Path) -> Path:
+    """``x::a`` calls ``x::shop.pay`` at line 3 and an unread name at line 4, each also held as
+    the call is written; ``x::a:log`` at line 5 has no other row."""
+    nodes = [
+        _node("x::a", line=1),
+        _node("x::shop.pay", line=9, file="src/b.php"),
+        _node("x::shop.Cart.all", state="unresolved"),
+        *(_node(f"y::a:{name}", state="referenced") for name in ("s.pay", "Cart.all", "log")),
+        _node("y::a:other.pay", state="referenced"),
+    ]
+    edges = [
+        _edge("calls", "x::a", "x::shop.pay", 3),
+        _edge("calls", "x::a", "x::shop.Cart.all", 4),
+        _edge("calls", "x::a", "y::a:s.pay", 3),
+        _edge("calls", "x::a", "y::a:Cart.all", 4),
+        _edge("calls", "x::a", "y::a:log", 5),
+        _edge("calls", "x::a", "y::a:other.pay", 6),
+    ]
+    path = root / "map.json"
+    path.write_text(json.dumps(_document(nodes, edges, CAUSES)), encoding="utf-8")
+    return path
+
+
+def test_a_call_two_rows_name_at_one_line_prints_once(tmp_path: Path) -> None:
+    report = walk.run_cause(tmp_path, ["x::a"], "off", 1, [], None, _calls(tmp_path))
+    lines = walk.render_text(report).splitlines()
+
+    assert "sets off:     1 hop, 6 things" in lines
+    assert [line.split()[0] for line in lines if line.startswith("  ")] == [
+        "shop.Cart.all",
+        "shop.pay",
+        "a:log",
+        "a:other.pay",
+        "+2",
+    ]
+    assert lines[-1] == (
+        "  +2 more name a link shown above again, at its line, as the code writes it; "
+        "--full lists them"
+    )
+    assert len(json.loads(walk.render_json(report))["rows"]) == 6
+
+
+def test_full_lists_a_call_by_each_name(tmp_path: Path) -> None:
+    path = _calls(tmp_path)
+    report = walk.run_cause(tmp_path, ["x::a"], "off", 1, [], None, path, full=True)
+
+    assert "y::a:s.pay" in walk.render_text(report)
+    assert "more name a link" not in walk.render_text(report)
+
+
+def test_supporting_code_prints_after_the_other_rows_of_a_thing(tmp_path: Path) -> None:
+    nodes = [
+        _node("x::a", line=1),
+        _node("x::b", line=2, file="tests/b.php"),
+        _node("x::c", line=3, file="src/c.php"),
+    ]
+    edges = [_edge("calls", "x::b", "x::a", 2), _edge("calls", "x::c", "x::a", 3)]
+    path = tmp_path / "map.json"
+    document = {**_document(nodes, edges, CAUSES), "supporting_paths": ["tests/**"]}
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    lines = walk.render_text(
+        walk.run_cause(tmp_path, ["x::a"], "by", 1, [], None, path)
+    ).splitlines()
+
+    assert [line.split()[0] for line in lines if line.startswith("  ")] == ["c", "b"]

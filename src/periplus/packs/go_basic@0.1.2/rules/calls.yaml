@@ -1,0 +1,351 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+node_types:
+- name: go.bare_call
+  description: "internal: a call f(), or a conversion, of a name the function does not bind, <file>:<line>|<package>|<name>"
+  id_namespace: go.bare_call
+  internal: true
+- name: go.predeclared_call
+  description: "internal: a call, or a conversion, of a name the language predeclares, <file>:<line>|<package>|<name>"
+  id_namespace: go.predeclared_call
+  internal: true
+- name: go.func_value
+  description: "a function value a parameter or a local holds, called by its name, as cancel(); an unknown boundary named <package>.<function or method>|<name>, the second such call <name>#2"
+  id_namespace: go.func_value
+  place_in_id: {text: '@\d+(?=\|)', written: ''}
+- name: go.func_call
+  description: "internal: a call of a parameter or a local by its name, <file>:<line>|<name>"
+  id_namespace: go.func_call
+  internal: true
+- name: go.local_func
+  description: "internal: a local assigned a function literal with :=, <file>:<line>|<name>, at the literal's line"
+  id_namespace: go.local_func
+  internal: true
+
+edge_kinds:
+- kind: go_bare_call_in
+  cause: none
+  description: "internal step: the call of a bare name is written in that function or method, or in a package-level value"
+  from: go.bare_call
+  to: [go.function, go.method, go.var, go.const]
+- kind: go_predeclared_call_in
+  cause: none
+  description: "internal step: the call of a predeclared name is written in that function or method, or in a package-level value"
+  from: go.predeclared_call
+  to: [go.function, go.method, go.var, go.const]
+- kind: go_func_call_in
+  cause: none
+  description: "internal step: the call of a local or a parameter by its name is written in that function or method"
+  from: go.func_call
+  to: [go.function, go.method]
+- kind: go_local_func_in
+  cause: none
+  description: "internal step: the local assigned a function literal is declared in that function or method"
+  from: go.local_func
+  to: [go.function, go.method]
+
+rules:
+# f(x) in a function or method: an edge to <package>.f; pkg.F(x): to <import path>.F, through the
+# grammar's resolve. The end gives no resolve of its own, since its steps would run again on the
+# resolved name. whole_written skips a chained call, a.B().C(). A builtin and a
+# conversion to a predeclared type are read by predeclared_calls below. A bare name the function declares as a parameter or a local is left to
+# local_func_calls.
+- rule: bare_calls
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    whole_written: true
+    skip_names: [append, cap, clear, close, complex, copy, delete, imag, len, make, max, min, new,
+      panic, print, println, real, recover, any, bool, byte, comparable, complex64, complex128,
+      error, float32, float64, int, int8, int16, int32, int64, rune, string, uint, uint8, uint16,
+      uint32, uint64, uintptr]
+    where:
+    - {name_matches: '(?<callee>[A-Za-z_]\w*)'}
+    - not_within: &local_func
+      - {type: function_declaration, field: body, with: {field: body, text: &declares_callee '(?s).*(?:(?<![\w.]){callee}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|,\s*{callee}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|(?<!\w)var\s+{callee}(?!\w)).*'}}
+      - {type: method_declaration, field: body, with: {field: body, text: *declares_callee}}
+      - {type: function_declaration, field: body, with: {field: parameters, text: &names_callee '(?s).*(?<![\w.]){callee}(?:\s*,\s*[A-Za-z_]\w*)*\s+[^,)].*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: *names_callee}}
+      - {type: func_literal, field: body, with: {field: parameters, text: *names_callee}}
+    - not_within: &own_type
+      - {type: function_declaration, field: body, with: {field: body, text: &types_callee '(?s).*(?<!\w)type\s+{callee}(?!\w).*'}}
+      - {type: method_declaration, field: body, with: {field: body, text: *types_callee}}
+  emits: [{edge: {kind: go_calls, from: enclosing_declaration, to: {types: [go.function, go.struct, go.interface, go.type, go.alias, go.var], on_miss: unresolved}}}]
+  confidence: declared
+# A name the package's mapped files do not declare is an unresolved <package>.f, as a generated
+# file's function, or, where the file writes a dot import, . "path", the name that import binds,
+# <path>.f, unresolved. With two dot imports in the file the name stays as written.
+- rule: bare_call
+  reads: file
+  in: [go_source]
+  match: &bare_call_site
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - {name_matches: '(?!(?:append|cap|clear|close|complex|copy|delete|imag|len|make|max|min|new|panic|print|println|real|recover|any|bool|byte|comparable|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr)$)(?<callee>[A-Za-z_]\w*)'}
+    - {within: [function_declaration, method_declaration, {type: var_spec, field: value}, {type: const_spec, field: value}]}
+    - not_within: *local_func
+    - not_within: *own_type
+  id: &bare_call_id {from: [go_file, pkg, declared_name], template: '{go_file}:{line}|{pkg}|{declared_name}'}
+  emits: [{node: {type: go.bare_call}}]
+  confidence: declared
+- rule: bare_call_in
+  reads: file
+  in: [go_source]
+  match: *bare_call_site
+  id: *bare_call_id
+  emits: [{edge: {kind: go_bare_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: bare_call_not_of_package
+  reads: map
+  match:
+    node_type: go.bare_call
+    where: [{id_matches: '^go\.bare_call::(?<site>(?<file>[^|:]+):\d+\|(?<pkg>[^|]+)\|(?<callee>\w+))$'}]
+    follow: [{edge: go_bare_call_in}, {edge: go_in_package}, {incoming_edge: go_file_import_in}, {id_matches: '^go\.file_import::{file}\|\.\|'}, {node: 'go.name::{pkg}.{callee}'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: bare_calls_dot_import
+  reads: map
+  match:
+    node_type: go.bare_call
+    where: [{id_matches: &bare_site '^go\.bare_call::(?<site>(?<file>[^|:]+):\d+\|(?<pkg>[^|]+)\|(?<callee>\w+))$'}]
+    follow: [{edge: go_bare_call_in}, {edge: go_in_package}, {incoming_edge: go_file_import_in}, {id_matches: '^go\.file_import::{file}\|\.\|(?<path>.+)$'}, {node: 'go.bare_call::{site}'}, {edge: go_bare_call_in}]
+    unless:
+    - [{node: 'go.function::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.struct::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.interface::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.type::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.alias::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.var::{pkg}.{callee}'}, {edge: go_in_package}]
+    unless_matched: [[{node: 'go.bare_call::{site}'}, {edge: go_bare_call_in}, {edge: go_in_package}, {incoming_edge: go_file_import_in}, {id_matches: '^go\.file_import::{file}\|\.\|(?!{path}$).+$'}]]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{path}.{callee}', type: go.function, on_miss: unresolved, on_miss_type: go.name}}}]
+  confidence: declared
+- rule: bare_calls_two_dot_imports
+  reads: map
+  match:
+    node_type: go.bare_call
+    where: [{id_matches: *bare_site}]
+    follow: [{edge: go_bare_call_in}, {edge: go_in_package}, {incoming_edge: go_file_import_in}, {id_matches: '^go\.file_import::{file}\|\.\|(?<path>.+)$'}, {node: 'go.bare_call::{site}'}, {edge: go_bare_call_in}, {edge: go_in_package}, {incoming_edge: go_file_import_in}, {id_matches: '^go\.file_import::{file}\|\.\|(?!{path}$).+$'}, {node: 'go.bare_call::{site}'}, {edge: go_bare_call_in}]
+    unless:
+    - [{node: 'go.function::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.struct::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.interface::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.type::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.alias::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.var::{pkg}.{callee}'}, {edge: go_in_package}]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{callee}', type: go.function, on_miss: unresolved, on_miss_type: go.name}}}]
+  confidence: declared
+# len(x) and byte(x): the language's own function or type, builtin.len, a boundary node. A package
+# that declares the name itself takes the call: f is then <package>.f.
+- rule: predeclared_call
+  reads: file
+  in: [go_source]
+  match: &predeclared_site
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - {name_matches: '(?<callee>[A-Za-z_]\w*)'}
+    - {in_table: go_predeclared}
+    - {within: [function_declaration, method_declaration, {type: var_spec, field: value}, {type: const_spec, field: value}]}
+    - not_within: *local_func
+    - not_within: *own_type
+  id: &predeclared_id {from: [go_file, pkg, declared_name], template: '{go_file}:{line}|{pkg}|{declared_name}'}
+  emits: [{node: {type: go.predeclared_call}}]
+  confidence: declared
+- rule: predeclared_call_in
+  reads: file
+  in: [go_source]
+  match: *predeclared_site
+  id: *predeclared_id
+  emits: [{edge: {kind: go_predeclared_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: predeclared_calls
+  reads: map
+  match:
+    node_type: go.predeclared_call
+    where: [{id_matches: &predeclared_parts '^go\.predeclared_call::(?<site>[^|]+\|(?<pkg>[^|]+)\|(?<callee>\w+))$'}]
+    follow: [{edge: go_predeclared_call_in}]
+    unless:
+    - [{node: 'go.function::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.struct::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.interface::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.type::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.alias::{pkg}.{callee}'}, {edge: go_in_package}]
+    - [{node: 'go.var::{pkg}.{callee}'}, {edge: go_in_package}]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: 'builtin.{callee}', types: [go.function, go.type], on_miss: unresolved, on_miss_type: go.name}}}]
+  confidence: declared
+- rule: predeclared_calls_of_package
+  reads: map
+  match:
+    node_type: go.predeclared_call
+    where: [{id_matches: *predeclared_parts}]
+    follow:
+    - not:
+      - {not: [{node: 'go.function::{pkg}.{callee}'}, {edge: go_in_package}]}
+      - {not: [{node: 'go.struct::{pkg}.{callee}'}, {edge: go_in_package}]}
+      - {not: [{node: 'go.interface::{pkg}.{callee}'}, {edge: go_in_package}]}
+      - {not: [{node: 'go.type::{pkg}.{callee}'}, {edge: go_in_package}]}
+      - {not: [{node: 'go.alias::{pkg}.{callee}'}, {edge: go_in_package}]}
+      - {not: [{node: 'go.var::{pkg}.{callee}'}, {edge: go_in_package}]}
+    - {edge: go_predeclared_call_in}
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{pkg}.{callee}', types: [go.function, go.struct, go.interface, go.type, go.alias, go.var]}}}]
+  confidence: declared
+# pkg.F(x), as above.
+- rule: calls
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    whole_written: true
+    where:
+    # The second form, a.B().C() or a.(T).M(), is one whole_written lists under skipped.
+    - {name_matches: '(?<q>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)(?:\.\w+\.\w.*)?|[A-Za-z_]\w*\.[\s\S]*[^\w.\s][\s\S]*'}
+    # x.F() where x is the receiver, a parameter, or a local declared above a place this call is
+    # written: x is no package there (local_calls.yaml).
+    - not_within: &on_a_value
+      - {type: function_declaration, field: body, with: {field: body, text: &declares_first '(?s).*(?:(?<![\w.]){q}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|,\s*{q}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|(?<!\w)var\s+{q}(?!\w))[^\n;]*[\n;].*(?<![\w.]){q}\.{m}(?!\w).*'}}
+      - {type: method_declaration, field: body, with: {field: body, text: *declares_first}}
+      - {type: function_declaration, field: body, with: {field: parameters, text: &names_first '(?s).*(?<![\w.]){q}(?:\s*,\s*[A-Za-z_]\w*)*\s+[^,)].*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: *names_first}}
+      - {type: method_declaration, field: body, with: {field: receiver, text: *names_first}}
+      - {type: function_declaration, field: body, with: {field: result, text: *names_first}}
+      - {type: method_declaration, field: body, with: {field: result, text: *names_first}}
+      - {type: func_literal, field: body, with: {field: parameters, text: *names_first}}
+  emits:
+  - edge:
+      kind: go_calls
+      from: enclosing_declaration
+      to: {types: [go.function, go.struct, go.interface, go.type, go.alias, go.var], on_miss: unresolved}
+  confidence: declared
+
+# The call the rule above leaves out, x.F() or x.f.M() on a receiver, a parameter or a local x. The
+# typed rules give it its edge where the code states x's type; here it only gets its row under
+# skipped, "no value for package", so no such call goes unlisted. The group package holds a space,
+# which no written name does.
+- rule: calls_on_a_value
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    whole_written: true
+    where:
+    - {name_matches: '(?<q>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)(?:\.\w+)*|(?<package> )'}
+    - within: *on_a_value
+  emits: [{edge: {kind: go_calls, from: enclosing_declaration, to: {template: '{package}', types: [go.function]}}}]
+  confidence: declared
+
+# f() where f is a parameter of the function, of a function literal around the call, or a local
+# the function declares with := or var, as cancel() after ctx, cancel := context.WithCancel(ctx):
+# the function value is decided at run time. The call is a go_calls edge to a go.func_value,
+# <package>.<function or method>|<name>, an unknown boundary, <name>#2 at the second such call. local_func_literal_calls adds an edge to the
+# function literal a local is assigned, fn := func() {...}, and literal_func_value then takes the
+# go.func_value of that call back, since the literal is its target. A predeclared type, as
+# string(b), is a conversion, not a call of a local, and makes nothing here; a builtin's name, as
+# close after db, close := open(), may name a local.
+- rule: local_func_calls
+  reads: file
+  in: [go_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: go
+    whole_written: true
+    where:
+    - &local_callee {name_matches: '(?!(?:any|bool|byte|comparable|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr)$)(?<callee>[A-Za-z_]\w*)'}
+    - within: *local_func
+  emits:
+  - edge:
+      kind: go_calls
+      from: enclosing_declaration
+      to: {template: '{enclosing_type}@{line}|{callee}', types: [go.func_value], on_miss: unknown_boundary}
+  confidence: inferred
+
+- rule: local_func_call
+  reads: file
+  in: [go_source]
+  match: &local_func_call
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - *local_callee
+    - within: *local_func
+  id: &local_func_call_id {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}'}
+  emits: [{node: {type: go.func_call}}]
+  confidence: declared
+- rule: local_func_call_in
+  reads: file
+  in: [go_source]
+  match: *local_func_call
+  id: *local_func_call_id
+  emits: [{edge: {kind: go_func_call_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+# fn := func() {...}: the local, <file>:<line>:<column>|fn, at the literal's place, so the join
+# reaches that go.func_literal.
+- rule: local_func
+  reads: file
+  in: [go_source]
+  match: &local_func_decl
+    declaration: short_var_declaration
+    name_child: left
+    filetype: go
+    where:
+    - {name_matches: '[A-Za-z_]\w*'}
+    - {within: [function_declaration, method_declaration]}
+    each: {child: right, of: [func_literal], pattern: '(?s)(?<literal>func\b.*)'}
+  id: &local_func_id {from: [go_file, declared_name], template: '{go_file}:{line}:{column}|{declared_name}'}
+  emits: [{node: {type: go.local_func}}]
+  confidence: declared
+- rule: local_func_in
+  reads: file
+  in: [go_source]
+  match: *local_func_decl
+  id: *local_func_id
+  emits: [{edge: {kind: go_local_func_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: local_func_literal_calls
+  reads: map
+  match:
+    node_type: go.func_call
+    where: [{id_matches: '^go\.func_call::(?<site>[^|]+\|(?<callee>\w+))$'}]
+    follow:
+    - edge: go_func_call_in
+    - incoming_edge: go_local_func_in
+    - id_matches: '^go\.local_func::(?<literal>[^|]+)\|{callee}$'
+    - node: 'go.func_literal::{literal}'
+    - node: 'go.func_call::{site}'
+    - edge: go_func_call_in
+    unless_matched:
+    - [{node: 'go.func_call::{site}'}, {edge: go_func_call_in}, {incoming_edge: go_local_func_in}, {id_matches: '^go\.local_func::(?!{literal}\|)[^|]+\|{callee}$'}]
+  emits: [{edge: {kind: go_calls, from: matched_node, to: {template: '{literal}', types: [go.func_literal]}}}]
+  confidence: inferred
+# The go.func_value of a call of a local assigned one function literal in the function, taken
+# back at the call's line: the call's edge to that literal, from local_func_literal_calls, is its
+# target. A local assigned two literals keeps its go.func_value.
+- rule: literal_func_value
+  reads: map
+  match:
+    node_type: go.func_call
+    where: [{id_matches: '^go\.func_call::(?<site>[^|:]+:(?<line>\d+)\|(?<callee>\w+))$'}]
+    follow:
+    - edge: go_func_call_in
+    - incoming_edge: go_local_func_in
+    - id_matches: '^go\.local_func::(?<literal>[^|]+)\|{callee}$'
+    - node: 'go.func_literal::{literal}'
+    - node: 'go.func_call::{site}'
+    - edge: go_func_call_in
+    - id_matches: '^go\.(?:function|method)::(?<holder>.+)$'
+    - node: 'go.func_value::{holder}@{line}|{callee}'
+    unless_matched:
+    - [{node: 'go.func_call::{site}'}, {edge: go_func_call_in}, {incoming_edge: go_local_func_in}, {id_matches: '^go\.local_func::(?!{literal}\|)[^|]+\|{callee}$'}]
+  emits: [{withhold: matched_node}]
+  confidence: inferred

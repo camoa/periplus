@@ -1,0 +1,29 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An alias of a Drush command, from the @aliases tag in the docblock that also holds the @command
+# tag, read as command/command_docblock_parts.yaml reads an option, at its own line. Each alias is a
+# node in its own namespace, so an alias written like another command's name stays apart from that
+# command, and alias_of_command joins it to the command the docblock names. Every alias of the list
+# is read, split by commas with or without spaces; the list ends at the first item that is not a
+# name.
+
+rules:
+- &alias
+  rule: command_alias
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    reads_sections: [block_comment]
+    text: '@aliases[ \t]+(?<alias>[\w:.-]+(?:[ \t]*,[ \t]*[\w:.-]+)*)'
+    split: {group: alias, on: '[ \t]*,[ \t]*'}
+  values:
+    command: {from: {enclosing: drush_command_docblock, capture: command}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{command}|{alias}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  line: {capture: alias}
+  emits: [{node: {type: drush.command_alias}}]
+  confidence: declared
+- <<: *alias
+  rule: command_alias_edges
+  emits: [{edge: {kind: alias_of_command, from: this_node, to: {template: '{command}', type: drush.command}}}]

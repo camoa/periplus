@@ -1,0 +1,768 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Templates. Each .html, .jinja, .jinja2, .j2, .txt, .htm, .xml, .md, .rst, .csv or .ics file below a templates folder is a flask.template,
+# named by its path from the project folder, so two files of one name are two nodes. A name reaches the
+# file whose path below the first templates folder of its path it is, as auth/login.html: the one
+# file of that name, else the one in the templates folder of the application's package; unresolved
+# under the name as written when several files have it and none is there. {% extends %}, {% include %}, {% import %} and {% from ... import %} that name a
+# template in quotes give flask_extends, flask_includes and flask_imports_template, and each
+# quoted name of an include list too; unresolved when no templates folder holds it. A tag that
+# names a variable gives nothing, and so does a tag inside {# #} or {% raw %}.
+# The Python that renders a template: render_template('x'), stream_template('x'), each name of
+# render_template(['a', 'b']), template_name_or_list='x', get_template_attribute('x', ...) and
+# a get_template('x') or select_template([...]) on a Jinja environment, from the function, method
+# or module around the call. render_template_string() names no file and gives nothing.
+node_types:
+
+- name: flask.themed_template
+  description: "a template Flask-Themes2 looks up in the active theme first, by the name the code writes, when several files have that name: which one it gives is decided at run time"
+  id_namespace: flask.themed_template
+
+- name: flask.template
+  description: "a Jinja template file below a templates folder, named by its path from the project folder"
+  id_namespace: flask.template
+
+- name: flask.template_ref
+  description: "internal: a template's name, as a call, a tag or Jinja's loader names it"
+  id_namespace: flask.template_ref
+  internal: true
+
+- name: flask.template_root
+  description: "internal: the package a templates folder is in, dotted, or . for the project folder"
+  id_namespace: flask.template_root
+  internal: true
+
+- name: flask.other_template_folder
+  description: "internal: a call that gives template_folder= a value other than 'templates', <module>:<name called>"
+  id_namespace: flask.other_template_folder
+  internal: true
+
+- name: flask.application_class
+  description: "internal: a class that extends Flask, by its full name"
+  id_namespace: flask.application_class
+  internal: true
+
+- name: flask.class_call
+  description: "internal: a call of a name that starts with a capital, <module>|<name>"
+  id_namespace: flask.class_call
+  internal: true
+
+edge_kinds:
+
+- kind: flask_theme_names
+  cause: from
+  description: "the template file has that name below its templates folder, one of several files a theme may give for it"
+  from: flask.template
+  to: flask.themed_template
+
+- kind: flask_extends
+  cause: from
+  description: "the template extends that template, {% extends 'base.html' %}"
+  from: flask.template
+  to: [flask.template, flask.themed_template]
+
+- kind: flask_includes
+  cause: from
+  description: "the template includes that template, {% include 'nav.html' %}"
+  from: flask.template
+  to: [flask.template, flask.themed_template]
+
+- kind: flask_imports_template
+  cause: from
+  description: "the template imports macros from that template, {% import 'm.html' as m %} or {% from 'm.html' import x %}"
+  from: flask.template
+  to: [flask.template, flask.themed_template]
+
+- kind: flask_renders
+  cause: from
+  description: "the code renders that template: render_template(), stream_template(), get_template_attribute() or get_template()"
+  from: [py.module, py.class, py.function, py.method]
+  to: [flask.template, flask.themed_template]
+
+- kind: flask_names_template
+  cause: from
+  description: "internal step: a call of a bare name, as render_template('x'), names that template"
+  from: [py.module, py.class, py.function, py.method]
+  to: flask.template_ref
+
+- kind: flask_module_names_template
+  cause: from
+  description: "internal step: a call of a module's function, as flask.render_template('x'), names that template"
+  from: [py.module, py.class, py.function, py.method]
+  to: flask.template_ref
+
+- kind: flask_env_names_template
+  cause: from
+  description: "internal step: a call on a jinja_env, as current_app.jinja_env.get_template('x'), names that template"
+  from: [py.module, py.class, py.function, py.method]
+  to: flask.template_ref
+
+- kind: flask_names_extends
+  cause: none
+  description: "internal step: the template extends the template of that name"
+  from: flask.template
+  to: flask.template_ref
+
+- kind: flask_names_includes
+  cause: none
+  description: "internal step: the template includes the template of that name"
+  from: flask.template
+  to: flask.template_ref
+
+- kind: flask_names_imports_template
+  cause: none
+  description: "internal step: the template imports macros from the template of that name"
+  from: flask.template
+  to: flask.template_ref
+
+- kind: flask_template_named
+  cause: none
+  description: "internal step: Jinja's loader finds the file under that name"
+  from: flask.template
+  to: flask.template_ref
+
+- kind: flask_template_below
+  cause: none
+  description: "internal step: the file is below the templates folder of that package"
+  from: flask.template
+  to: flask.template_root
+
+- kind: flask_reads_template_root
+  cause: none
+  description: "internal step: the module calls Flask(), which reads the templates folder beside it"
+  from: py.module
+  to: flask.template_root
+
+- kind: flask_module_beside_templates
+  cause: none
+  description: "internal step: a templates folder stands beside the module"
+  from: py.module
+  to: flask.template_root
+
+- kind: flask_application_reads
+  cause: none
+  description: "internal step: the module makes the application, which reads the templates folder beside it"
+  from: py.module
+  to: flask.template_root
+
+- kind: flask_template_root_seen
+  cause: none
+  description: "internal step: marks the pass after which the applications' folders are known"
+  from: flask.template_root
+  to: flask.template_root
+
+- kind: flask_name_means
+  cause: none
+  description: "internal step: the name is that template's, or its own when several files have it"
+  from: flask.template_ref
+  to: [flask.template, flask.template_ref]
+
+edge_attributes:
+- {name: flask_called, on: [flask_names_template, flask_module_names_template, flask_env_names_template], description: "the first name of the call, as written"}
+
+rules:
+
+- rule: template
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{flask_template_file}'}
+  emits: [{node: {type: flask.template}}]
+  confidence: declared
+
+- rule: template_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template}
+  id: {template: '{flask_template_file}'}
+  emits: [{node: {type: flask.template}}]
+  confidence: declared
+
+- rule: extends
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: &extends '\{%-?\s*extends\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_names_extends, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: extends_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: *extends}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_names_extends, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: include
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: &include '\{%-?\s*include\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_names_includes, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: include_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: *include}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_names_includes, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+# {% include ['a.html', 'b.html'] %}: each quoted name of the list.
+- rule: include_list
+  reads: file
+  in: [flask_templates]
+  match:
+    file: '**'
+    filetype: wp_html
+    text: &include_list '\{%-?\s*include\s+\[(?<names>[^\]\n]*)\]'
+    split: &names {group: names, on: '\s*,\s*', item: '["''](?<name>[^"''\n]+)["'']'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_names_includes, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: include_list_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: *include_list, split: *names}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_names_includes, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: import
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: &import '\{%-?\s*(?:import|from)\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_names_imports_template, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: import_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: *import}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_names_imports_template, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: template_steps_html
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, reads_sections: [jinja_comment, jinja_raw], text: '\A'}
+  id: {template: '{flask_template_file}'}
+  emits: &template_steps
+  - {edge: {kind: flask_template_named, from: this_node, to: {template: '{flask_template}', types: [flask.template_ref]}}}
+  - {edge: {kind: flask_template_below, from: this_node, to: {template: '{flask_template_root}', types: [flask.template_root]}}}
+  confidence: declared
+- rule: template_steps_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, reads_sections: [jinja_comment, jinja_raw], text: '\A'}
+  id: {template: '{flask_template_file}'}
+  emits: *template_steps
+  confidence: declared
+- rule: template_steps_text
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: django_template, reads_sections: [jinja_comment, jinja_raw], text: '\A'}
+  id: {template: '{flask_template_file}'}
+  emits: *template_steps
+  confidence: declared
+- rule: template_name_html
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{flask_template}'}
+  emits: [{node: {type: flask.template_ref}}]
+  confidence: declared
+- rule: template_root_html
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{flask_template_root}'}
+  emits: [{node: {type: flask.template_root}}]
+  confidence: declared
+- rule: template_name_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template}
+  id: {template: '{flask_template}'}
+  emits: [{node: {type: flask.template_ref}}]
+  confidence: declared
+- rule: template_root_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template}
+  id: {template: '{flask_template_root}'}
+  emits: [{node: {type: flask.template_root}}]
+  confidence: declared
+- rule: template_name_text
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: django_template}
+  id: {template: '{flask_template}'}
+  emits: [{node: {type: flask.template_ref}}]
+  confidence: declared
+- rule: template_root_text
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: django_template}
+  id: {template: '{flask_template_root}'}
+  emits: [{node: {type: flask.template_root}}]
+  confidence: declared
+
+# The template a name resolves to, tried by each rule below: the one file of that name below any
+# templates folder, else the one below the templates folder beside a module that calls Flask(), the
+# folder Flask reads when it is given no template_folder=, or 'templates' itself. The module may call
+# a project class that extends Flask instead, as Shop() of class Shop(Flask). Several files and no
+# such folder, or two of them, leave the name unresolved.
+- rule: template_root_of_app
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])(?:flask\.)?Flask\((?![^()]*\btemplate_folder\b(?!\s*=\s*["'']templates/?["'']))'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: flask_reads_template_root, from: this_node, to: {template: '{flask_app_root}', types: [flask.template_root]}}}]
+  confidence: declared
+- rule: module_beside_templates
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, reads_sections: [comment, long_string, string], text: '\A'}
+  id: {template: '{module}'}
+  emits: [{edge: {kind: flask_module_beside_templates, from: this_node, to: {template: '{flask_app_root}', types: [flask.template_root]}}}]
+  confidence: declared
+# A call or an __init__ that gives template_folder= another value: <module>:<the name called>.
+- rule: other_template_folder
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<!\w)(?<cls>\w+)\((?=[^()]*\btemplate_folder\b(?!\s*=\s*["'']templates/?["'']))'}
+  id: {template: '{module}:{cls}'}
+  emits: [{node: {type: flask.other_template_folder}}]
+  confidence: declared
+- rule: application_class
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^class\s+(?<cls>\w+)\((?:[^()]*,\s*)?(?:flask\.)?Flask\s*[,)]'}
+  id: {template: '{module}.{cls}'}
+  emits: [{node: {type: flask.application_class}}]
+  confidence: declared
+- rule: class_call
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])(?<!class )(?<cls>[A-Z]\w*)\('}
+  id: {template: '{module}|{cls}'}
+  emits: [{node: {type: flask.class_call}}]
+  confidence: declared
+- rule: application_reads
+  reads: map
+  match:
+    node_type: py.module
+    where: [{id_matches: '^py::(?<own>.+)$'}]
+    follow:
+    - &binds_flask
+      not:
+      - {not: [{node: 'py.binding::{own}:Flask'}, {edge: py_binds}, {id_matches: '^py::flask\.(?:app\.)?Flask$'}]}
+      - {not: [{node: 'py.binding::{own}:flask'}, {edge: py_binds}, {id_matches: '^py::flask$'}]}
+    - {edge: flask_reads_template_root}
+  emits: [{edge: {kind: flask_application_reads, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: application_of_class_reads
+  reads: map
+  match:
+    node_type: flask.class_call
+    where: [{id_matches: '^flask\.class_call::(?<app>[^|]+)\|(?<cls>\w+)$'}]
+    unless: &other_folder [[{node: 'flask.other_template_folder::{app}:{cls}'}]]
+    follow:
+    - {node: 'py.binding::{app}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<full>.+)$'}
+    - {node: 'flask.application_class::{full}'}
+    - {id_matches: '^flask\.application_class::(?<own>.+)\.\w+$'}
+    - &own_folder {not: [{node: 'flask.other_template_folder::{own}:__init__'}]}
+    - *binds_flask
+    - {node: 'py::{app}'}
+    - {edge: flask_module_beside_templates}
+  emits: &class_reads [{edge: {kind: flask_application_reads, from: {template: '{app}', types: [py.module]}, to: matched_node}}]
+  confidence: declared
+- rule: application_of_own_class_reads
+  reads: map
+  match:
+    node_type: flask.class_call
+    where: [{id_matches: '^flask\.class_call::(?<app>[^|]+)\|(?<cls>\w+)$'}]
+    unless: *other_folder
+    follow:
+    - {node: 'flask.application_class::{app}.{cls}'}
+    - {id_matches: '^flask\.application_class::(?<own>.+)\.\w+$'}
+    - *own_folder
+    - *binds_flask
+    - {node: 'py::{app}'}
+    - {edge: flask_module_beside_templates}
+  emits: *class_reads
+  confidence: declared
+# The rules above run in the first pass, as this one does, so where its edge stands theirs do too.
+- rule: template_root_seen
+  reads: map
+  match: {node_type: flask.template_root}
+  emits: [{edge: {kind: flask_template_root_seen, from: this_node, to: this_node}}]
+  confidence: declared
+# What each name of a template file means: that file, or the name itself when none can be told.
+- rule: name_means
+  reads: map
+  match:
+    node_type: flask.template_ref
+    where: [{id_matches: '^flask\.template_ref::(?<tpl>.+)$'}]
+    unless: [[{incoming_edge: flask_template_named}, {edge: flask_template_below}, {id_matches: '^(?<root>.+)$'}, {not: [{node: '{root}'}, {edge: flask_template_root_seen}]}]]
+    follow:
+    - try:
+      - {incoming_edge: flask_template_named}
+      - {id_matches: '^flask\.template::(?<file>.+)$'}
+      - {not: [{node: 'flask.template_ref::{tpl}'}, {incoming_edge: flask_template_named}, {id_matches: '^flask\.template::(?!{file}$)'}]}
+    - try:
+      - {incoming_edge: flask_template_named}
+      - {id_matches: '^flask\.template::(?<file>.+)$'}
+      - {edge: flask_template_below}
+      - {incoming_edge: flask_application_reads}
+      - {not: [{node: 'flask.template_ref::{tpl}'}, {incoming_edge: flask_template_named}, {id_matches: '^flask\.template::(?!{file}$)'}, {edge: flask_template_below}, {incoming_edge: flask_application_reads}]}
+      - {node: 'flask.template::{file}'}
+  emits: [{edge: {kind: flask_name_means, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: template_extends
+  reads: map
+  match:
+    node_type: flask.template
+    where: [{id_matches: '^flask\.template::(?<own>.+)$'}]
+    follow:
+    - {edge: flask_names_extends}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    # Wait for name_means, which runs one pass later; a name no file has needs no wait.
+    - &name_settled {not: [{node: 'flask.template_ref::{tpl}'}, {incoming_edge: flask_template_named}, {not: [{node: 'flask.template_ref::{tpl}'}, {edge: flask_name_means}]}]}
+    # No template extends its own file: the name it writes then stands for a file outside the map.
+    - {try: [{node: 'flask.template_ref::{tpl}'}, {edge: flask_name_means}, {id_matches: '^flask\.template::(?!{own}$)(?<tpl>.+)$'}]}
+  emits: [{edge: {kind: flask_extends, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: template_includes
+  reads: map
+  match:
+    node_type: flask.template
+    follow:
+    - {edge: flask_names_includes}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - *name_settled
+    - &file_of_name {try: [{node: 'flask.template_ref::{tpl}'}, {edge: flask_name_means}, {id_matches: '^flask\.template::(?<tpl>.+)$'}]}
+  emits: [{edge: {kind: flask_includes, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: template_imports_template
+  reads: map
+  match:
+    node_type: flask.template
+    follow:
+    - {edge: flask_names_imports_template}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - *name_settled
+    - *file_of_name
+  emits: [{edge: {kind: flask_imports_template, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: inferred
+
+# url_for('name') in a template, as an endpoint and as the template's flask_template_url_for edge.
+- rule: template_endpoint
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: &template_url_for '(?<![\w.])url_for\(\s*["''](?<ep>[A-Za-z_][\w.]*)["'']'}
+  id: {template: '{ep}'}
+  emits: [{node: {type: flask.endpoint}}]
+  confidence: declared
+
+- rule: template_endpoint_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: *template_url_for}
+  id: {template: '{ep}'}
+  emits: [{node: {type: flask.endpoint}}]
+  confidence: declared
+
+- rule: template_url_for
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: *template_url_for}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_template_url_for, from: this_node, to: {template: '{ep}', types: [flask.endpoint]}}}]
+  confidence: declared
+
+- rule: template_url_for_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: *template_url_for}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_template_url_for, from: this_node, to: {template: '{ep}', types: [flask.endpoint]}}}]
+  confidence: declared
+
+# The text templates, read the same way.
+- rule: template_text
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: django_template}
+  id: {template: '{flask_template_file}'}
+  emits: [{node: {type: flask.template}}]
+  confidence: declared
+
+- rule: extends_text
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: django_template, text: *extends}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_names_extends, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: include_text
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: django_template, text: *include}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_names_includes, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: template_endpoint_text
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: django_template, text: *template_url_for}
+  id: {template: '{ep}'}
+  emits: [{node: {type: flask.endpoint}}]
+  confidence: declared
+
+- rule: template_url_for_text
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: django_template, text: *template_url_for}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_template_url_for, from: this_node, to: {template: '{ep}', types: [flask.endpoint]}}}]
+  confidence: declared
+
+# The calls, each by its form, with the template named first, in a list, or by keyword.
+- rule: names_template
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<head>render_template|stream_template|get_template_attribute)'}]
+  emits: [{edge: {kind: flask_names_template, from: enclosing_declaration, to: {from: {argument: 0}, types: [flask.template_ref]}, attributes: {flask_called: {template: '{head}'}}}}]
+  confidence: declared
+
+- rule: names_template_list
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<head>render_template|stream_template|get_template_attribute)'}]
+    each: {child: [arguments, list], of: [string], pattern: '[rR]?["''](?<tpl>[^"''\\]+)["'']'}
+  emits: [{edge: {kind: flask_names_template, from: enclosing_declaration, to: {template: '{tpl}', types: [flask.template_ref]}, attributes: {flask_called: {template: '{head}'}}}}]
+  confidence: declared
+
+- rule: names_template_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<head>render_template|stream_template|get_template_attribute)'}]
+    each: {child: arguments, of: [keyword_argument], pattern: '(?:template_name_or_list|template_name)\s*=\s*[rR]?["''](?<tpl>[^"''\\]+)["'']'}
+  emits: [{edge: {kind: flask_names_template, from: enclosing_declaration, to: {template: '{tpl}', types: [flask.template_ref]}, attributes: {flask_called: {template: '{head}'}}}}]
+  confidence: declared
+
+- rule: names_template_module
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<head>[A-Za-z_]\w*)\.(?:render_template|stream_template|get_template_attribute)'}]
+  emits: [{edge: {kind: flask_module_names_template, from: enclosing_declaration, to: {from: {argument: 0}, types: [flask.template_ref]}, attributes: {flask_called: {template: '{head}'}}}}]
+  confidence: declared
+
+- rule: names_template_module_list
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<head>[A-Za-z_]\w*)\.(?:render_template|stream_template|get_template_attribute)'}]
+    each: {child: [arguments, list], of: [string], pattern: '[rR]?["''](?<tpl>[^"''\\]+)["'']'}
+  emits: [{edge: {kind: flask_module_names_template, from: enclosing_declaration, to: {template: '{tpl}', types: [flask.template_ref]}, attributes: {flask_called: {template: '{head}'}}}}]
+  confidence: declared
+
+- rule: names_template_module_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<head>[A-Za-z_]\w*)\.(?:render_template|stream_template|get_template_attribute)'}]
+    each: {child: arguments, of: [keyword_argument], pattern: '(?:template_name_or_list|template_name)\s*=\s*[rR]?["''](?<tpl>[^"''\\]+)["'']'}
+  emits: [{edge: {kind: flask_module_names_template, from: enclosing_declaration, to: {template: '{tpl}', types: [flask.template_ref]}, attributes: {flask_called: {template: '{head}'}}}}]
+  confidence: declared
+
+- rule: names_template_env
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<head>[A-Za-z_]\w*)\.jinja_env\.(?:get_template|select_template|get_or_select_template)'}]
+  emits: [{edge: {kind: flask_env_names_template, from: enclosing_declaration, to: {from: {argument: 0}, types: [flask.template_ref]}, attributes: {flask_called: {template: '{head}'}}}}]
+  confidence: declared
+
+- rule: names_template_env_list
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<head>[A-Za-z_]\w*)\.jinja_env\.(?:get_template|select_template|get_or_select_template)'}]
+    each: {child: [arguments, list], of: [string], pattern: '[rR]?["''](?<tpl>[^"''\\]+)["'']'}
+  emits: [{edge: {kind: flask_env_names_template, from: enclosing_declaration, to: {template: '{tpl}', types: [flask.template_ref]}, attributes: {flask_called: {template: '{head}'}}}}]
+  confidence: declared
+
+- rule: names_template_env_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<head>[A-Za-z_]\w*)\.jinja_env\.(?:get_template|select_template|get_or_select_template)'}]
+    each: {child: arguments, of: [keyword_argument], pattern: '(?:template_name_or_list|template_name)\s*=\s*[rR]?["''](?<tpl>[^"''\\]+)["'']'}
+  emits: [{edge: {kind: flask_env_names_template, from: enclosing_declaration, to: {template: '{tpl}', types: [flask.template_ref]}, attributes: {flask_called: {template: '{head}'}}}}]
+  confidence: declared
+
+# The joins: the module's import says what the name is.
+- rule: renders
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_names_template}
+    - {edge_attribute: flask_called}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{flask_called}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{flask_called}'}]}
+    - {node: 'py.binding::{mod}:{flask_called}'}
+    - {edge: py_binds}
+    - &no_reexport {not: [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: flask_template_functions, capture: target}}
+    - *name_settled
+    - *file_of_name
+  emits: [{edge: {kind: flask_renders, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: renders_by_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_module_names_template}
+    - {edge_attribute: flask_called}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{flask_called}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{flask_called}'}]}
+    - {node: 'py.binding::{mod}:{flask_called}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: flask_function_modules, capture: target}}
+    - *name_settled
+    - *file_of_name
+  emits: [{edge: {kind: flask_renders, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: renders_by_current_app
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_env_names_template}
+    - {edge_attribute: flask_called}
+    - {place: edge}
+    - {not: [{node: '{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{flask_called}'}]}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - {node: 'py.binding::{mod}:{flask_called}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {id_matches: '^py::flask\.(?:globals\.)?current_app$'}
+    - *name_settled
+    - *file_of_name
+  emits: [{edge: {kind: flask_renders, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: renders_by_app
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_env_names_template}
+    - {edge_attribute: flask_called}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - {node: 'flask.app::{mod}.{flask_called}'}
+    - *name_settled
+    - *file_of_name
+  emits: [{edge: {kind: flask_renders, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: renders_by_imported_app
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_env_names_template}
+    - {edge_attribute: flask_called}
+    - {place: edge}
+    - {not: [{node: '{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{flask_called}'}]}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - {node: 'py.binding::{mod}:{flask_called}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py\.variable::(?<target>.+)$'}
+    - {node: 'flask.app::{target}'}
+    - *name_settled
+    - *file_of_name
+  emits: [{edge: {kind: flask_renders, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: declared

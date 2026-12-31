@@ -1,0 +1,212 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Functions and methods. Each kind of place has its own rules: a function at module level, also
+# inside an if or try at module level, is <module>.<name>; a function in a class body is a method,
+# <class>.<name>; a function in a module-level function is <function>.<name>. Each is also found
+# on its decorated_definition, the node that holds the function and its decorators, under the same
+# id, so the decorators' uses start at it. The _module twin gives the py_defined_in edge to its
+# module, and the _in twin a nested one's py_contains edge from what holds it; the _async twin
+# marks async def.
+# A function is the holder of what it nests, through body_child.
+rules:
+- rule: function
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{not_within: [class_definition, function_definition]}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: py.function}}]
+  confidence: declared
+- rule: function_module
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{not_within: [class_definition, function_definition]}]}
+  id: {from: qualified_name}
+  emits: [{edge: {kind: py_defined_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: function_decorated
+  reads: file
+  in: [python_source]
+  match: {declaration: decorated_definition, name_child: [definition, name], filetype: python, where: [{has_child: function_definition}, {not_within: [class_definition, function_definition]}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: py.function}}]
+  confidence: declared
+- rule: function_async
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{not_within: [class_definition, function_definition]}, {has_child: async}]}
+  id: {from: qualified_name}
+  emits: [{node: {type: py.function}}, {attribute: {name: async, template: 'yes'}}]
+  confidence: declared
+- rule: method
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.method}}]
+  confidence: declared
+- rule: method_in
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits:
+  - edge: {kind: py_contains, from: enclosing_class, to: this_node}
+  - edge: {kind: py_has_scope, from: this_node, to: {declared: py.scope}}
+  - edge: {kind: py_scope_in, from: {declared: py.scope}, to: enclosing_class}
+  confidence: declared
+- rule: method_inside
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.scope}}]
+  confidence: declared
+- rule: method_module
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: py_defined_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: method_decorated
+  reads: file
+  in: [python_source]
+  match: {declaration: decorated_definition, name_child: [definition, name], filetype: python, where: [{has_child: function_definition}, {within: [class_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.method}}]
+  confidence: declared
+- rule: method_async
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [class_definition]}, {has_child: async}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.method}}, {attribute: {name: async, template: 'yes'}}]
+  confidence: declared
+- rule: nested_function
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.function}}]
+  confidence: declared
+- rule: nested_function_in
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits:
+  - edge: {kind: py_contains, from: enclosing_class, to: this_node}
+  - edge: {kind: py_has_scope, from: this_node, to: {declared: py.scope}}
+  - edge: {kind: py_scope_in, from: {declared: py.scope}, to: enclosing_class}
+  confidence: declared
+- rule: nested_function_inside
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.scope}}]
+  confidence: declared
+- rule: nested_function_module
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{edge: {kind: py_defined_in, from: this_node, to: enclosing_file}}]
+  confidence: declared
+- rule: nested_function_decorated
+  reads: file
+  in: [python_source]
+  match: {declaration: decorated_definition, name_child: [definition, name], filetype: python, where: [{has_child: function_definition}, {within: [function_definition]}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.function}}]
+  confidence: declared
+- rule: nested_function_async
+  reads: file
+  in: [python_source]
+  match: {declaration: function_definition, name_child: name, body_child: body, filetype: python, where: [{within: [function_definition]}, {has_child: async}]}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.function}}, {attribute: {name: async, template: 'yes'}}]
+  confidence: declared
+
+# A classmethod's internal py.classmethod marker, which uses/calls.yaml reads: cls() there is the
+# class, and cls in any other method is a local.
+- rule: method_classmethod
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: [{has_child: function_definition}, {within: [class_definition]}]
+    each: {child: itself, through: [decorated_definition], of: [decorator], pattern: '@(?<role>classmethod)(?:[ \t]*#[^\n]*)?'}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.classmethod}}]
+  confidence: declared
+# The same marker for a staticmethod, whose first parameter is an ordinary one.
+- rule: method_staticmethod
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: [{has_child: function_definition}, {within: [class_definition]}]
+    each: {child: itself, through: [decorated_definition], of: [decorator], pattern: '@(?<role>staticmethod)(?:[ \t]*#[^\n]*)?'}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.staticmethod}}]
+  confidence: declared
+# The same marker for a property.
+- rule: method_property
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: [{has_child: function_definition}, {within: [class_definition]}]
+    each: {child: itself, through: [decorated_definition], of: [decorator], pattern: '@(?<role>property)(?:[ \t]*#[^\n]*)?'}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: py.property}}]
+  confidence: declared
+# The role a builtin decorator gives a method. The method sits at its def, as every function does,
+# so the markers above, which sit at the decorator, are read here.
+- rule: role_classmethod
+  reads: map
+  match: {node_type: py.method, follow: [{id_matches: '^py::(?<method>.+)$'}, {node: 'py.classmethod::{method}'}]}
+  emits: [{attribute: {name: role, template: classmethod}}]
+  confidence: declared
+- rule: role_staticmethod
+  reads: map
+  match: {node_type: py.method, follow: [{id_matches: '^py::(?<method>.+)$'}, {node: 'py.staticmethod::{method}'}]}
+  emits: [{attribute: {name: role, template: staticmethod}}]
+  confidence: declared
+- rule: role_property
+  reads: map
+  match: {node_type: py.method, follow: [{id_matches: '^py::(?<method>.+)$'}, {node: 'py.property::{method}'}]}
+  emits: [{attribute: {name: role, template: property}}]
+  confidence: declared
+# The first parameter of a method, by its written name, <method>|<name>: Python passes the instance
+# or the class there. uses/calls.yaml and uses/instances.yaml read it.
+- rule: method_first_parameter
+  reads: file
+  in: [python_source]
+  match:
+    declaration: function_definition
+    name_child: name
+    filetype: python
+    where: [{within: [class_definition]}, {name_matches: {child: parameters, pattern: '(?s)\((?:\s|#[^\n]*\n)*[A-Za-z_]\w*\s*[,:=)].*'}}]
+  id:
+    from: [enclosing_type, declared_name, parameters]
+    template: '{enclosing_type}.{declared_name}|{parameters}'
+    normalize: [{replace: '\|\((?:\s|#[^\n]*\n)*', with: '|'}, {replace: '(?s)(?<=\w)\s*[,:=)].*$', with: ''}]
+  emits: [{node: {type: py.receiver}}]
+  confidence: declared
+# A staticmethod is passed neither, so its first parameter is taken back before the other map rules.
+- rule: staticmethod_has_no_receiver
+  reads: map
+  match:
+    node_type: py.receiver
+    where: [{id_matches: '^py\.receiver::(?<method>[^|]+)\|'}]
+    follow: [{node: 'py.staticmethod::{method}'}]
+  emits: [{withhold: this_node}]
+  confidence: declared

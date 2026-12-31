@@ -194,10 +194,8 @@ def _kinds(counted: Sequence[tuple[str, int]]) -> str:
 def _alone(label: str, rows: Sequence[CauseRow]) -> str:
     last = max((r.hop for r in rows), default=0)
     hubs = sum(r.hub is not None for r in rows)
-    return (
-        f"{label} {amount(last, 'hop')}, {amount(len(rows), 'thing')},"
-        f" {amount(hubs, 'hub')} stopped"
-    )
+    stopped = f", {amount(hubs, 'hub')} stopped" if hubs else ""
+    return f"{label} {amount(last, 'hop')}, {amount(len(rows), 'thing')}{stopped}"
 
 
 def _entrance_lines(report: DepthReport) -> list[str]:

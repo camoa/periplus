@@ -1,0 +1,111 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The cache tags a table's Views data names: a 'cache_tags' => [...] key, or
+# $data[...]['cache_tags'] = [...], in the body of an implementation of hook_views_data(), a function
+# named for its module or a method with #[Hook('views_data')]. Core's Views reads no such key; a
+# query plugin that extends core's reads it for the views on that table. Each quoted tag is a
+# drupal.cache_tag, or a drupal.cache_tag_prefix, with a uses_cache_tag edge from the function or
+# method at its line. The site use_views waits for the implements_hook edge, and a tag in any other
+# function is taken back. A tag a function hook_views_data() calls builds is not read.
+
+rules:
+- &tag_node
+  rule: cache_tag_in_views_data
+  reads: file
+  in: [source]
+  match: &entry
+    declaration: array_element_initializer
+    name_child: [string]
+    filetype: php
+    where: [{name_matches: {child: string, pattern: '''cache_tags'''}}]
+    each: {child: [array_creation_expression], of: [array_element_initializer], pattern: '[''"](?<tag>[^''"\s$\\{}|]+)[''"]'}
+  id: {from: declared_name, template: '{declared_name}|{tag}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: drupal.cache_tag}}]
+  confidence: declared
+- <<: *tag_node
+  rule: cache_tag_prefix_in_views_data
+  match: {<<: *entry, each:  {child: [array_creation_expression], of: [array_element_initializer], pattern: '(?s)[''"](?<tag>[^''"\s$\\{}|]+)(?:[''"]\s*\..+|\{?\$.*")'}}
+  emits: [{node: {type: drupal.cache_tag_prefix}}]
+# The same with the key in double quotes, "cache_tags" =>, another kind of node on the tree.
+- <<: *tag_node
+  rule: cache_tag_under_quoted_key_in_views_data
+  match: &quoted_entry {<<: *entry, name_child: [encapsed_string], where: [{name_matches: {child: encapsed_string, pattern: '"cache_tags"'}}]}
+- <<: *tag_node
+  rule: cache_tag_prefix_under_quoted_key_in_views_data
+  match: {<<: *quoted_entry, each:  {child: [array_creation_expression], of: [array_element_initializer], pattern: '(?s)[''"](?<tag>[^''"\s$\\{}|]+)(?:[''"]\s*\..+|\{?\$.*")'}}
+  emits: [{node: {type: drupal.cache_tag_prefix}}]
+- <<: *tag_node
+  rule: cache_tag_assigned_in_views_data
+  match: &assigned
+    declaration: assignment_expression
+    name_child: left
+    filetype: php
+    where: [{name_matches: '(?s)\$\w+\s*\[.*\[\s*[''"]cache_tags[''"]\s*\](?:\s*\[\s*\])?'}]
+    each: {child: right, of: &values [array_element_initializer, string, encapsed_string, binary_expression], pattern: '[''"](?<tag>[^''"\s$\\{}|]+)[''"]'}
+- <<: *tag_node
+  rule: cache_tag_prefix_assigned_in_views_data
+  match: {<<: *assigned, each: {child: right, of: *values, pattern: '(?s)[''"](?<tag>[^''"\s$\\{}|]+)(?:[''"]\s*\..+|\{?\$.*")'}}
+  emits: [{node: {type: drupal.cache_tag_prefix}}]
+
+- &site
+  rule: cache_tag_site_in_views_data
+  reads: file
+  in: [source]
+  match: &site_entry {<<: *entry, each: {child: [array_creation_expression], of: [array_element_initializer], pattern: &element '(?s)(?<el>(?![''"][^''"]*[''"]\s*=>).+)'}}
+  id:
+    from: [enclosing_type, enclosing_method]
+    template: 'use_views|php.method::{enclosing_type}::{enclosing_method}||{el}'
+    normalize: &one_line [{replace: '\s+', with: ' '}]
+  emits: [{node: {type: drupal.cache_tag_site}}]
+  confidence: declared
+- <<: *site
+  rule: cache_tag_site_in_views_data_function
+  match: {<<: *site_entry, holder: function_definition}
+  id: &function_id
+    from: enclosing_type
+    template: 'use_views|php.function::{enclosing_type}||{el}'
+    normalize: *one_line
+- <<: *site
+  rule: cache_tag_site_under_quoted_key_in_views_data
+  match: &quoted_site {<<: *quoted_entry, each: {child: [array_creation_expression], of: [array_element_initializer], pattern: *element}}
+- <<: *site
+  rule: cache_tag_site_under_quoted_key_in_views_data_function
+  match: {<<: *quoted_site, holder: function_definition}
+  id: *function_id
+- <<: *site
+  rule: cache_tag_site_assigned_in_views_data
+  match: &site_assigned {<<: *assigned, each: {child: right, of: [array_element_initializer, string, encapsed_string, binary_expression, variable_name, member_access_expression, subscript_expression], pattern: *element}}
+- <<: *site
+  rule: cache_tag_site_assigned_in_views_data_function
+  match: {<<: *site_assigned, holder: function_definition}
+  id: *function_id
+
+- rule: cache_tag_receiver_is_views_data
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &views_data
+    - {id_matches: '^(?<site>drupal\.cache_tag_site::use_views\|(?<owner>[^|]+)\|.*)$'}
+    - {node: '{owner}'}
+    - {edge: implements_hook}
+    - {id_matches: '^drupal\.hook::views_data$'}
+    - {node: '{site}'}
+  emits: [{edge: {kind: cache_tag_receiver_known, from: this_node, to: matched_node}}]
+  confidence: declared
+- &outside
+  rule: cache_tag_outside_views_data
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use_views\|.*\|[''"](?<tag>[^''"\s$\\{}|]+)[''"]$'}]
+    follow: [{node: 'drupal.cache_tag::{tag}'}]
+    unless: [*views_data]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- <<: *outside
+  rule: cache_tag_prefix_outside_views_data
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '(?s)^drupal\.cache_tag_site::use_views\|.*\|[''"](?<prefix>[^''"\s$\\{}|]+)(?:[''"] ?\..+|\{?\$.*")$'}]
+    follow: [{node: 'drupal.cache_tag_prefix::{prefix}'}]
+    unless: [*views_data]

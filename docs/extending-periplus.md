@@ -18,8 +18,9 @@ without an engine change is the measure. A rule can:
 - Mark a call or a place whose target is decided at run time, rather than guess one.
 - Cite the line that shows each fact, also when a join walks an edge found on another line.
 - Fire once per item, with `{index}`: per match in a docblock (`each: true`), per child of a tree
-  node (`match.each: {child, of, pattern}`), per item of a list in one value (`split`), and per
-  item of a list whose items may hold the separator (`split` with `item`).
+  node (`match.each: {child, of, pattern}`), per node at any depth under one (`through`), per item
+  of a list in one value (`split`), and per item of a list whose items may hold the separator
+  (`split` with `item`).
 - Read every top-level annotation of a docblock, whatever its name (`annotation: '*'`), and the
   value written first without a key (`annotation_key: '0'`).
 - Read a docblock that stands past a line comment or above the namespace statement
@@ -203,7 +204,7 @@ is refused:
 ```text
 $ periplus validate invoice_routes
 Problems:
-  26  invoice_routes/rules/handled_by.yaml: the rule route_handler cannot be executed: an edge of a text rule does not run between this_node and a capture or a template
+  error 26: invoice_routes/rules/handled_by.yaml: the rule route_handler cannot be executed: an edge of a text rule does not run between this_node and a capture or a template
 ```
 
 The same edge with `from: this_node` runs, and the map holds it. That gap was a rule written the

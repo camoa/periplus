@@ -1,0 +1,763 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What a call gives a function of the project that passes it on unchanged. def render(template,
+# **context): return render_template(template, **context) renders the template its caller names, so
+# render('a.html') is a flask_renders edge from the code that calls render() to a.html. def
+# add_view(bp, routes, view): for route in routes: bp.add_url_rule(route, view_func=view) adds each
+# URL its caller lists, so add_view(shop, routes=['/a'], view=A.as_view('a')) is the flask.route
+# <module>:shop|/a, with its view, its blueprint or application and its endpoint. The names shown
+# are the example's: a function counts by what its body writes.
+#
+# One step only, by a function of a module, a parameter given by position or by name. Its body passes the parameter as it is, to one of the calls the tables flask_template_first
+# and flask_template_second list or to add_url_rule() in a loop over the parameter; a parameter the
+# body assigns, joins to a text or gives by a condition is not followed. The routes stand in a list of
+# texts after the object, and the view after them; another shape of that call gives nothing.
+#
+# {% include theme('a.html') %}, and extends, import and from the same way, names a template through
+# Flask-Themes2's theme(), a name that extension adds to Jinja: it is read where the project
+# imports its Themes. Which file it is depends on the theme in use, so a name that several templates
+# folders hold ends at a flask.themed_template, an unknown boundary, and so does one that
+# render_theme_template() gives.
+node_types:
+
+- name: flask.taken
+  description: "internal: a parameter of a function, <function>|<place, or its name>|<name>"
+  id_namespace: flask.taken
+  internal: true
+
+- name: flask.passed
+  description: "internal: a call given a parameter unchanged, <function called>|<place>|<parameter>"
+  id_namespace: flask.passed
+  internal: true
+
+- name: flask.passed_rule
+  description: "internal: add_url_rule() in a loop over a parameter, <object>|<parameter of the routes>|<parameter of the view>"
+  id_namespace: flask.passed_rule
+  internal: true
+
+- name: flask.text_given
+  description: "internal: a text a call gives, <function called>|<place or name>|<text>"
+  id_namespace: flask.text_given
+  internal: true
+
+- name: flask.routes_given
+  description: "internal: a call given an object, a list of routes and a view, <function called>|<object>|<name or place of the routes>|<of the view>|<view>|<endpoint>|<route>"
+  id_namespace: flask.routes_given
+  internal: true
+
+edge_kinds:
+- {kind: flask_passes, cause: none, description: "internal step: the function passes its parameter to that call", from: py.name, to: flask.passed}
+- {kind: flask_passes_rule, cause: none, description: "internal step: the function adds a URL rule for each route of its parameter", from: py.name, to: flask.passed_rule}
+- {kind: flask_gives_text, cause: none, description: "internal step: the code calls that function with that text", from: py.name, to: flask.text_given}
+- {kind: flask_gives_routes, cause: none, description: "internal step: the code calls that function with that route", from: py.name, to: flask.routes_given}
+- {kind: flask_themes_extends, cause: none, description: "internal step: the template extends theme(name)", from: flask.template, to: flask.template_ref}
+- {kind: flask_themes_includes, cause: none, description: "internal step: the template includes theme(name)", from: flask.template, to: flask.template_ref}
+- {kind: flask_themes_imports_template, cause: none, description: "internal step: the template imports from theme(name)", from: flask.template, to: flask.template_ref}
+
+rules:
+
+- rule: takes
+  reads: file
+  in: [python_source]
+  match:
+    declaration: function_definition
+    name_child: name
+    filetype: python
+    where: [{not_within: [class_definition, function_definition]}, {name_matches: {child: parameters, pattern: '(?s)(?!.*,\s*/\s*[,)]).*'}}]
+    each: {child: parameters, of: [identifier, typed_parameter, default_parameter, typed_default_parameter], pattern: '(?s)(?<p>[A-Za-z_]\w*)\s*(?:[:=].*)?'}
+  id: {from: qualified_name, template: '{qualified_name}|{index}|{p}'}
+  emits: [{node: {type: flask.taken}}]
+  confidence: declared
+
+- rule: takes_by_name
+  reads: file
+  in: [python_source]
+  match:
+    declaration: function_definition
+    name_child: name
+    filetype: python
+    where: [{not_within: [class_definition, function_definition]}, {name_matches: {child: parameters, pattern: '(?s)(?!.*,\s*/\s*[,)]).*'}}]
+    each: {child: parameters, of: [identifier, typed_parameter, default_parameter, typed_default_parameter], pattern: '(?s)(?<p>[A-Za-z_]\w*)\s*(?:[:=].*)?'}
+  id: {from: qualified_name, template: '{qualified_name}|{p}|{p}'}
+  emits: [{node: {type: flask.taken}}]
+  confidence: declared
+
+- rule: passes_0
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: '(?<callee>[A-Za-z_]\w*)'}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<p>[A-Za-z_]\w*)\s*(?:,.*)?\)'}}
+    - {within: [{type: function_definition, field: body, with: {field: parameters, text: '(?s).*(?<![\w.]){p}\b(?!\s*\.).*'}}]}
+    - {not_within: [{type: function_definition, field: body, with: {field: parameters, text: '(?s)(?!.*(?<![\w.]){p}\b).*'}}, lambda, class_definition]}
+    - {not_within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*(?:(?:^|\n)[ \t]*(?:[\w.]+[ \t]*,[ \t]*)*{p}[ \t]*(?:,[^=\n(]*)?(?::[^=\n]+)?[-+*/|&%]?=(?!=)|(?<!\w){p}[ \t]*:=|\b(?:for|as)[ \t]+\(?(?:\w+[ \t]*,[ \t]*)*{p}\b).*'}}]}
+  emits: [{edge: {kind: flask_passes, from: enclosing_declaration, to: {template: '{callee}|1|{p}', types: [flask.passed]}}}]
+  confidence: declared
+
+- rule: passes_1
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: '(?<callee>[A-Za-z_]\w*)'}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:[^,()\[\]{}"'']|"[^"\n]*"|''[^''\n]*''|\((?:[^()]|\([^()]*\))*\)|\[[^\[\]]*\]|\{[^{}]*\})*,\s*(?<p>[A-Za-z_]\w*)\s*(?:,.*)?\)'}}
+    - {within: [{type: function_definition, field: body, with: {field: parameters, text: '(?s).*(?<![\w.]){p}\b(?!\s*\.).*'}}]}
+    - {not_within: [{type: function_definition, field: body, with: {field: parameters, text: '(?s)(?!.*(?<![\w.]){p}\b).*'}}, lambda, class_definition]}
+    - {not_within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*(?:(?:^|\n)[ \t]*(?:[\w.]+[ \t]*,[ \t]*)*{p}[ \t]*(?:,[^=\n(]*)?(?::[^=\n]+)?[-+*/|&%]?=(?!=)|(?<!\w){p}[ \t]*:=|\b(?:for|as)[ \t]+\(?(?:\w+[ \t]*,[ \t]*)*{p}\b).*'}}]}
+  emits: [{edge: {kind: flask_passes, from: enclosing_declaration, to: {template: '{callee}|2|{p}', types: [flask.passed]}}}]
+  confidence: declared
+
+- rule: passes_rule
+  reads: file
+  in: [python_source]
+  match:
+    reference: for_statement
+    name_child: itself
+    filetype: python
+    where:
+    - {name_matches: '(?s)for\s+(?<v>\w+)\s+in\s+(?<routes>[A-Za-z_]\w*)\s*:\s*(?<on>[A-Za-z_]\w*)\.add_url_rule\(\s*(?P=v)\s*,\s*(?:[^()]*,)?\s*view_func\s*=\s*(?<view>[A-Za-z_]\w*)\s*(?:,[^()]*)?\)\s*'}
+    - {within: [{type: function_definition, field: body, with: {field: parameters, text: '(?s).*(?<![\w.]){routes}\b(?!\s*\.).*'}}]}
+    - {not_within: [{type: function_definition, field: body, with: {field: parameters, text: '(?s)(?!.*(?<![\w.]){routes}\b).*'}}, lambda, class_definition]}
+    - {not_within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*(?:(?:^|\n)[ \t]*(?:[\w.]+[ \t]*,[ \t]*)*{routes}[ \t]*(?:,[^=\n(]*)?(?::[^=\n]+)?[-+*/|&%]?=(?!=)|(?<!\w){routes}[ \t]*:=|\b(?:for|as)[ \t]+\(?(?:\w+[ \t]*,[ \t]*)*{routes}\b).*'}}]}
+    - {within: [{type: function_definition, field: body, with: {field: parameters, text: '(?s).*(?<![\w.]){view}\b(?!\s*\.).*'}}]}
+    - {not_within: [{type: function_definition, field: body, with: {field: parameters, text: '(?s)(?!.*(?<![\w.]){view}\b).*'}}, lambda, class_definition]}
+    - {not_within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*(?:(?:^|\n)[ \t]*(?:[\w.]+[ \t]*,[ \t]*)*{view}[ \t]*(?:,[^=\n(]*)?(?::[^=\n]+)?[-+*/|&%]?=(?!=)|(?<!\w){view}[ \t]*:=|\b(?:for|as)[ \t]+\(?(?:\w+[ \t]*,[ \t]*)*{view}\b).*'}}]}
+    - {within: [{type: function_definition, field: body, with: {field: parameters, text: '(?s).*(?<![\w.]){on}\b(?!\s*\.).*'}}]}
+    - {not_within: [{type: function_definition, field: body, with: {field: parameters, text: '(?s)(?!.*(?<![\w.]){on}\b).*'}}, lambda, class_definition]}
+    - {not_within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*(?:(?:^|\n)[ \t]*(?:[\w.]+[ \t]*,[ \t]*)*{on}[ \t]*(?:,[^=\n(]*)?(?::[^=\n]+)?[-+*/|&%]?=(?!=)|(?<!\w){on}[ \t]*:=|\b(?:for|as)[ \t]+\(?(?:\w+[ \t]*,[ \t]*)*{on}\b).*'}}]}
+  emits: [{edge: {kind: flask_passes_rule, from: enclosing_declaration, to: {template: '{on}|{routes}|{view}', types: [flask.passed_rule]}}}]
+  confidence: declared
+
+- rule: gives_text
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<callee>[A-Za-z_]\w*)'}, {name_matches: {child: arguments, pattern: '(?s)(?!.*[(,]\s*\*[^*]).*'}}]
+    each: {child: arguments, of: [string], pattern: '[rR]?["''](?<text>[^"''\\\n]+)["'']'}
+  emits: [{edge: {kind: flask_gives_text, from: enclosing_declaration, to: {template: '{callee}|{index}|{text}', types: [flask.text_given]}}}]
+  confidence: declared
+
+- rule: gives_text_by_name
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where: [{name_matches: '(?<callee>[A-Za-z_]\w*)'}]
+    each: {child: arguments, of: [keyword_argument], pattern: '(?<given>\w+\s*=\s*[rR]?["''][^"''\\\n]+)["'']'}
+  emits: [{edge: {kind: flask_gives_text, from: enclosing_declaration, to: {template: '{callee}|{given}', types: [flask.text_given]}}}]
+  confidence: declared
+
+- rule: gives_routes_named
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: '(?<callee>[A-Za-z_]\w*)'}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<owner>[A-Za-z_]\w*)\s*,\s*(?<rk>\w+)\s*=\s*\[[^\[\]]*\]\s*,\s*(?<vk>\w+)\s*=\s*(?<view>[A-Za-z_]\w*(?:\.(?!as_view\b)\w+)*)\.as_view\(\s*[rR]?["''](?<ep>\w+)["''][^()]*\)\s*(?:,.*)?\)'}}
+    each: {child: [arguments, keyword_argument, list], of: [string], pattern: '[rR]?["''](?<rule>[^"''\\\n]*)["'']'}
+  emits: [{edge: {kind: flask_gives_routes, from: enclosing_declaration, to: {template: '{callee}|{owner}|{rk}|{vk}|{view}|{ep}|{rule}', types: [flask.routes_given]}}}]
+  confidence: declared
+
+- rule: gives_routes_named_function
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: '(?<callee>[A-Za-z_]\w*)'}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<owner>[A-Za-z_]\w*)\s*,\s*(?<rk>\w+)\s*=\s*\[[^\[\]]*\]\s*,\s*(?<vk>\w+)\s*=\s*(?<view>[A-Za-z_]\w*(?:\.(?!as_view\b)\w+)*)\s*(?:,.*)?\)'}}
+    each: {child: [arguments, keyword_argument, list], of: [string], pattern: '[rR]?["''](?<rule>[^"''\\\n]*)["'']'}
+  emits: [{edge: {kind: flask_gives_routes, from: enclosing_declaration, to: {template: '{callee}|{owner}|{rk}|{vk}|{view}||{rule}', types: [flask.routes_given]}}}]
+  confidence: declared
+
+- rule: gives_routes_placed
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: '(?<callee>[A-Za-z_]\w*)'}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<owner>[A-Za-z_]\w*)\s*,\s*\[[^\[\]]*\]\s*,\s*(?<view>[A-Za-z_]\w*(?:\.(?!as_view\b)\w+)*)\.as_view\(\s*[rR]?["''](?<ep>\w+)["''][^()]*\)\s*(?:,.*)?\)'}}
+    each: {child: [arguments, list], of: [string], pattern: '[rR]?["''](?<rule>[^"''\\\n]*)["'']'}
+  emits: [{edge: {kind: flask_gives_routes, from: enclosing_declaration, to: {template: '{callee}|{owner}|2|3|{view}|{ep}|{rule}', types: [flask.routes_given]}}}]
+  confidence: declared
+
+- rule: gives_routes_placed_function
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: '(?<callee>[A-Za-z_]\w*)'}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<owner>[A-Za-z_]\w*)\s*,\s*\[[^\[\]]*\]\s*,\s*(?<view>[A-Za-z_]\w*(?:\.(?!as_view\b)\w+)*)\s*(?:,.*)?\)'}}
+    each: {child: [arguments, list], of: [string], pattern: '[rR]?["''](?<rule>[^"''\\\n]*)["'']'}
+  emits: [{edge: {kind: flask_gives_routes, from: enclosing_declaration, to: {template: '{callee}|{owner}|2|3|{view}||{rule}', types: [flask.routes_given]}}}]
+  confidence: declared
+
+# A template named to a function that passes it on.
+- rule: renders_through_first
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    # Most names give nothing: end the walk there before it looks further.
+    - {not: [{not: [{node: '{user}'}, {edge: flask_gives_text}]}]}
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_gives_text}
+    - {place: edge}
+    - {id_matches: '^flask\.text_given::(?<callee>\w+)\|(?<at>\w+)(?:\||\s*=\s*[rR]?["''])(?<tpl>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{callee}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{callee}'}]}
+    - {try: [{node: 'py::{mod}.{callee}'}]}
+    - {try: [{node: 'py.binding::{mod}:{callee}'}, {edge: py_binds}]}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: flask_passes}
+    - {id_matches: '^flask\.passed::(?<inner>\w+)\|1\|(?<p>\w+)$'}
+    - {node: 'flask.taken::{fn}|{at}|{p}'}
+    - {node: 'py::{fn}'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<fmod>.+)$'}
+    - {node: 'py.binding::{fmod}:{inner}'}
+    - {edge: py_binds}
+    - &no_reexport {not: [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: flask_template_first, capture: target}}
+    - {not: [{node: 'flask.template_ref::{tpl}'}, {not: [{node: 'flask.template_ref::{tpl}'}, {edge: flask_name_means}]}]}
+    - {try: [{node: 'flask.template_ref::{tpl}'}, {edge: flask_name_means}, {id_matches: '^flask\.template::(?<tpl>.+)$'}]}
+  emits: [{edge: {kind: flask_renders, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: renders_through_second
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {not: [{not: [{node: '{user}'}, {edge: flask_gives_text}]}]}
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_gives_text}
+    - {place: edge}
+    - {id_matches: '^flask\.text_given::(?<callee>\w+)\|(?<at>\w+)(?:\||\s*=\s*[rR]?["''])(?<tpl>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{callee}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{callee}'}]}
+    - {try: [{node: 'py::{mod}.{callee}'}]}
+    - {try: [{node: 'py.binding::{mod}:{callee}'}, {edge: py_binds}]}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: flask_passes}
+    - {id_matches: '^flask\.passed::(?<inner>\w+)\|2\|(?<p>\w+)$'}
+    - {node: 'flask.taken::{fn}|{at}|{p}'}
+    - {node: 'py::{fn}'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<fmod>.+)$'}
+    - {node: 'py.binding::{fmod}:{inner}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: flask_template_second, capture: target}}
+    - &one_theme {not: [{node: 'flask.template_ref::{tpl}'}, {incoming_edge: flask_template_named}, {id_matches: '^flask\.template::(?<file>.+)$'}, {node: 'flask.template_ref::{tpl}'}, {incoming_edge: flask_template_named}, {id_matches: '^flask\.template::(?!{file}$)'}]}
+    - try:
+      - {node: 'flask.template_ref::{tpl}'}
+      - {incoming_edge: flask_template_named}
+      - {id_matches: '^flask\.template::(?<file>.+)$'}
+      - {not: [{node: 'flask.template_ref::{tpl}'}, {incoming_edge: flask_template_named}, {id_matches: '^flask\.template::(?!{file}$)'}]}
+      - {id_matches: '^flask\.template::(?<tpl>.+)$'}
+  emits: [{edge: {kind: flask_renders, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: renders_through_second_by_theme
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {not: [{not: [{node: '{user}'}, {edge: flask_gives_text}]}]}
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_gives_text}
+    - {place: edge}
+    - {id_matches: '^flask\.text_given::(?<callee>\w+)\|(?<at>\w+)(?:\||\s*=\s*[rR]?["''])(?<tpl>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{callee}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{callee}'}]}
+    - {try: [{node: 'py::{mod}.{callee}'}]}
+    - {try: [{node: 'py.binding::{mod}:{callee}'}, {edge: py_binds}]}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: flask_passes}
+    - {id_matches: '^flask\.passed::(?<inner>\w+)\|2\|(?<p>\w+)$'}
+    - {node: 'flask.taken::{fn}|{at}|{p}'}
+    - {node: 'py::{fn}'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<fmod>.+)$'}
+    - {node: 'py.binding::{fmod}:{inner}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: flask_template_second, capture: target}}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {id_matches: '^flask\.template::(?<file>.+)$'}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {id_matches: '^flask\.template::(?!{file}$)'}
+  emits: [{edge: {kind: flask_renders, from: this_node, to: {template: '{tpl}', types: [flask.themed_template], on_miss: unknown_boundary}}}]
+  confidence: declared
+
+# A route listed to a function that adds it.
+- rule: route_through
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {not: [{not: [{node: '{user}'}, {edge: flask_gives_routes}]}]}
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_gives_routes}
+    - {place: edge}
+    - {id_matches: '^flask\.routes_given::(?<callee>\w+)\|(?<owner>\w+)\|(?<rk>\w+)\|(?<vk>\w+)\|(?<vhead>[A-Za-z_]\w*)(?<vrest>[\w.]*)\|(?<ep>\w*)\|(?<rule>.*)$'}
+    - {not: [{node: 'py.local::{caller}|{callee}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{callee}'}]}
+    - {try: [{node: 'py::{mod}.{callee}'}]}
+    - {try: [{node: 'py.binding::{mod}:{callee}'}, {edge: py_binds}]}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: flask_passes_rule}
+    - {id_matches: '^flask\.passed_rule::(?<on>\w+)\|(?<rp>\w+)\|(?<vp>\w+)$'}
+    - {node: 'flask.taken::{fn}|1|{on}'}
+    - {node: 'flask.taken::{fn}|{rk}|{rp}'}
+    - {node: 'flask.taken::{fn}|{vk}|{vp}'}
+    - {try: [{node: 'py.variable::{mod}.{owner}'}, {edge: flask_holds}]}
+    - {try: [{node: 'py.binding::{mod}:{owner}'}, {edge: py_binds}, {edge: flask_holds}]}
+    - {try: [{node: 'flask.app::{caller}.{owner}'}]}
+    - {try: [{node: '{user}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{owner}\|(?<bpname>.+)$'}, {node: 'flask.blueprint::{bpname}'}]}
+    - {id_matches: '^flask\.(?:app|blueprint)::'}
+  id: {template: '{mod}:{owner}|{rule}'}
+  emits: [{node: {type: flask.route}}]
+  confidence: declared
+
+- rule: route_through_on
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {not: [{not: [{node: '{user}'}, {edge: flask_gives_routes}]}]}
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_gives_routes}
+    - {place: edge}
+    - {id_matches: '^flask\.routes_given::(?<callee>\w+)\|(?<owner>\w+)\|(?<rk>\w+)\|(?<vk>\w+)\|(?<vhead>[A-Za-z_]\w*)(?<vrest>[\w.]*)\|(?<ep>\w*)\|(?<rule>.*)$'}
+    - {not: [{node: 'py.local::{caller}|{callee}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{callee}'}]}
+    - {try: [{node: 'py::{mod}.{callee}'}]}
+    - {try: [{node: 'py.binding::{mod}:{callee}'}, {edge: py_binds}]}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: flask_passes_rule}
+    - {id_matches: '^flask\.passed_rule::(?<on>\w+)\|(?<rp>\w+)\|(?<vp>\w+)$'}
+    - {node: 'flask.taken::{fn}|1|{on}'}
+    - {node: 'flask.taken::{fn}|{rk}|{rp}'}
+    - {node: 'flask.taken::{fn}|{vk}|{vp}'}
+    - {try: [{node: 'py.variable::{mod}.{owner}'}, {edge: flask_holds}]}
+    - {try: [{node: 'py.binding::{mod}:{owner}'}, {edge: py_binds}, {edge: flask_holds}]}
+    - {try: [{node: 'flask.app::{caller}.{owner}'}]}
+    - {try: [{node: '{user}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{owner}\|(?<bpname>.+)$'}, {node: 'flask.blueprint::{bpname}'}]}
+    - {id_matches: '^flask\.(?:app|blueprint)::'}
+  emits: [{edge: {kind: flask_route_on, from: {template: '{mod}:{owner}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: declared
+
+- rule: route_through_to
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {not: [{not: [{node: '{user}'}, {edge: flask_gives_routes}]}]}
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_gives_routes}
+    - {place: edge}
+    - {id_matches: '^flask\.routes_given::(?<callee>\w+)\|(?<owner>\w+)\|(?<rk>\w+)\|(?<vk>\w+)\|(?<vhead>[A-Za-z_]\w*)(?<vrest>[\w.]*)\|(?<ep>\w*)\|(?<rule>.*)$'}
+    - {not: [{node: 'py.local::{caller}|{callee}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{callee}'}]}
+    - {try: [{node: 'py::{mod}.{callee}'}]}
+    - {try: [{node: 'py.binding::{mod}:{callee}'}, {edge: py_binds}]}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: flask_passes_rule}
+    - {id_matches: '^flask\.passed_rule::(?<on>\w+)\|(?<rp>\w+)\|(?<vp>\w+)$'}
+    - {node: 'flask.taken::{fn}|1|{on}'}
+    - {node: 'flask.taken::{fn}|{rk}|{rp}'}
+    - {node: 'flask.taken::{fn}|{vk}|{vp}'}
+    - {try: [{node: 'py.variable::{mod}.{owner}'}, {edge: flask_holds}]}
+    - {try: [{node: 'py.binding::{mod}:{owner}'}, {edge: py_binds}, {edge: flask_holds}]}
+    - {try: [{node: 'flask.app::{caller}.{owner}'}]}
+    - {try: [{node: '{user}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{owner}\|(?<bpname>.+)$'}, {node: 'flask.blueprint::{bpname}'}]}
+    - {id_matches: '^flask\.(?:app|blueprint)::'}
+    - {node: 'py::{mod}'}
+    - {try: [{node: 'py::{mod}.{vhead}{vrest}'}]}
+    - {try: [{node: 'py.class::{mod}.{vhead}{vrest}'}]}
+    - {try: [{node: 'py.binding::{mod}:{vhead}'}, {edge: py_binds}, {id_matches: '^py::(?<vtarget>.+)$'}, {node: 'py::{vtarget}{vrest}'}]}
+    - {try: [{node: 'py.binding::{mod}:{vhead}'}, {edge: py_binds}, {id_matches: '^py\.class::(?<vtarget>.+)$'}, {node: 'py.class::{vtarget}{vrest}'}]}
+    - {not: [{id_matches: '^py::{mod}$'}]}
+  emits: [{edge: {kind: flask_routes_to, from: {template: '{mod}:{owner}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: declared
+
+- rule: route_through_endpoint
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {not: [{not: [{node: '{user}'}, {edge: flask_gives_routes}]}]}
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_gives_routes}
+    - {place: edge}
+    - {id_matches: '^flask\.routes_given::(?<callee>\w+)\|(?<owner>\w+)\|(?<rk>\w+)\|(?<vk>\w+)\|(?<vhead>[A-Za-z_]\w*)(?<vrest>[\w.]*)\|(?<ep>\w*)\|(?<rule>.*)$'}
+    - {not: [{node: 'py.local::{caller}|{callee}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{callee}'}]}
+    - {try: [{node: 'py::{mod}.{callee}'}]}
+    - {try: [{node: 'py.binding::{mod}:{callee}'}, {edge: py_binds}]}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: flask_passes_rule}
+    - {id_matches: '^flask\.passed_rule::(?<on>\w+)\|(?<rp>\w+)\|(?<vp>\w+)$'}
+    - {node: 'flask.taken::{fn}|1|{on}'}
+    - {node: 'flask.taken::{fn}|{rk}|{rp}'}
+    - {node: 'flask.taken::{fn}|{vk}|{vp}'}
+    - {try: [{node: 'py.variable::{mod}.{owner}'}, {edge: flask_holds}]}
+    - {try: [{node: 'py.binding::{mod}:{owner}'}, {edge: py_binds}, {edge: flask_holds}]}
+    - {try: [{node: 'flask.app::{caller}.{owner}'}]}
+    - {try: [{node: '{user}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{owner}\|(?<bpname>.+)$'}, {node: 'flask.blueprint::{bpname}'}]}
+    - {id_matches: '^flask\.(?:app|blueprint)::'}
+    - {id_matches: '^flask\.blueprint::(?<bp>.+)$'}
+    - {node: 'flask.endpoint::{bp}.{ep}'}
+  emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: {template: '{mod}:{owner}|{rule}', types: [flask.route]}}}]
+  confidence: declared
+
+- rule: route_through_app_endpoint
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {not: [{not: [{node: '{user}'}, {edge: flask_gives_routes}]}]}
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: flask_gives_routes}
+    - {place: edge}
+    - {id_matches: '^flask\.routes_given::(?<callee>\w+)\|(?<owner>\w+)\|(?<rk>\w+)\|(?<vk>\w+)\|(?<vhead>[A-Za-z_]\w*)(?<vrest>[\w.]*)\|(?<ep>\w*)\|(?<rule>.*)$'}
+    - {not: [{node: 'py.local::{caller}|{callee}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{callee}'}]}
+    - {try: [{node: 'py::{mod}.{callee}'}]}
+    - {try: [{node: 'py.binding::{mod}:{callee}'}, {edge: py_binds}]}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: flask_passes_rule}
+    - {id_matches: '^flask\.passed_rule::(?<on>\w+)\|(?<rp>\w+)\|(?<vp>\w+)$'}
+    - {node: 'flask.taken::{fn}|1|{on}'}
+    - {node: 'flask.taken::{fn}|{rk}|{rp}'}
+    - {node: 'flask.taken::{fn}|{vk}|{vp}'}
+    - {try: [{node: 'py.variable::{mod}.{owner}'}, {edge: flask_holds}]}
+    - {try: [{node: 'py.binding::{mod}:{owner}'}, {edge: py_binds}, {edge: flask_holds}]}
+    - {try: [{node: 'flask.app::{caller}.{owner}'}]}
+    - {try: [{node: '{user}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{owner}\|(?<bpname>.+)$'}, {node: 'flask.blueprint::{bpname}'}]}
+    - {id_matches: '^flask\.(?:app|blueprint)::'}
+    - {id_matches: '^flask\.app::'}
+    - {node: 'flask.endpoint::{ep}'}
+  emits: [{edge: {kind: flask_endpoint_of, from: matched_node, to: {template: '{mod}:{owner}|{rule}', types: [flask.route]}}}]
+  confidence: declared
+
+# theme('x') of Flask-Themes2 in a template tag.
+- rule: themed_extends
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: '\{%-?\s*extends\s+theme\(\s*["''](?<name>[^"''\n]+)["'']\s*\)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_themes_extends, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: themed_extends_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: '\{%-?\s*extends\s+theme\(\s*["''](?<name>[^"''\n]+)["'']\s*\)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_themes_extends, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: themed_extends_text
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: django_template, text: '\{%-?\s*extends\s+theme\(\s*["''](?<name>[^"''\n]+)["'']\s*\)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_themes_extends, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: extends_of_theme
+  reads: map
+  match:
+    node_type: flask.template
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {node: 'py::flask_themes2.Themes'}
+    - {incoming_edge: py_binds}
+    - {node: '{me}'}
+    - {edge: flask_themes_extends}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - *one_theme
+    - try:
+      - {node: 'flask.template_ref::{tpl}'}
+      - {incoming_edge: flask_template_named}
+      - {id_matches: '^flask\.template::(?<file>.+)$'}
+      - {not: [{node: 'flask.template_ref::{tpl}'}, {incoming_edge: flask_template_named}, {id_matches: '^flask\.template::(?!{file}$)'}]}
+      - {id_matches: '^flask\.template::(?<tpl>.+)$'}
+  emits: [{edge: {kind: flask_extends, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: extends_of_theme_by_theme
+  reads: map
+  match:
+    node_type: flask.template
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {node: 'py::flask_themes2.Themes'}
+    - {incoming_edge: py_binds}
+    - {node: '{me}'}
+    - {edge: flask_themes_extends}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {id_matches: '^flask\.template::(?<file>.+)$'}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {id_matches: '^flask\.template::(?!{file}$)'}
+  emits: [{edge: {kind: flask_extends, from: this_node, to: {template: '{tpl}', types: [flask.themed_template], on_miss: unknown_boundary}}}]
+  confidence: declared
+
+- rule: themed_includes
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: '\{%-?\s*include\s+theme\(\s*["''](?<name>[^"''\n]+)["'']\s*\)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_themes_includes, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: themed_includes_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: '\{%-?\s*include\s+theme\(\s*["''](?<name>[^"''\n]+)["'']\s*\)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_themes_includes, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: themed_includes_text
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: django_template, text: '\{%-?\s*include\s+theme\(\s*["''](?<name>[^"''\n]+)["'']\s*\)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_themes_includes, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: includes_of_theme
+  reads: map
+  match:
+    node_type: flask.template
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {node: 'py::flask_themes2.Themes'}
+    - {incoming_edge: py_binds}
+    - {node: '{me}'}
+    - {edge: flask_themes_includes}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - *one_theme
+    - try:
+      - {node: 'flask.template_ref::{tpl}'}
+      - {incoming_edge: flask_template_named}
+      - {id_matches: '^flask\.template::(?<file>.+)$'}
+      - {not: [{node: 'flask.template_ref::{tpl}'}, {incoming_edge: flask_template_named}, {id_matches: '^flask\.template::(?!{file}$)'}]}
+      - {id_matches: '^flask\.template::(?<tpl>.+)$'}
+  emits: [{edge: {kind: flask_includes, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: includes_of_theme_by_theme
+  reads: map
+  match:
+    node_type: flask.template
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {node: 'py::flask_themes2.Themes'}
+    - {incoming_edge: py_binds}
+    - {node: '{me}'}
+    - {edge: flask_themes_includes}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {id_matches: '^flask\.template::(?<file>.+)$'}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {id_matches: '^flask\.template::(?!{file}$)'}
+  emits: [{edge: {kind: flask_includes, from: this_node, to: {template: '{tpl}', types: [flask.themed_template], on_miss: unknown_boundary}}}]
+  confidence: declared
+
+- rule: themed_imports_template
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: wp_html, text: '\{%-?\s*(?:import|from)\s+theme\(\s*["''](?<name>[^"''\n]+)["'']\s*\)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_themes_imports_template, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: themed_imports_template_jinja
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: flask_template, text: '\{%-?\s*(?:import|from)\s+theme\(\s*["''](?<name>[^"''\n]+)["'']\s*\)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_themes_imports_template, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: themed_imports_template_text
+  reads: file
+  in: [flask_templates]
+  match: {file: '**', filetype: django_template, text: '\{%-?\s*(?:import|from)\s+theme\(\s*["''](?<name>[^"''\n]+)["'']\s*\)'}
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_themes_imports_template, from: this_node, to: {template: '{name}', types: [flask.template_ref]}}}]
+  confidence: declared
+
+- rule: imports_template_of_theme
+  reads: map
+  match:
+    node_type: flask.template
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {node: 'py::flask_themes2.Themes'}
+    - {incoming_edge: py_binds}
+    - {node: '{me}'}
+    - {edge: flask_themes_imports_template}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - *one_theme
+    - try:
+      - {node: 'flask.template_ref::{tpl}'}
+      - {incoming_edge: flask_template_named}
+      - {id_matches: '^flask\.template::(?<file>.+)$'}
+      - {not: [{node: 'flask.template_ref::{tpl}'}, {incoming_edge: flask_template_named}, {id_matches: '^flask\.template::(?!{file}$)'}]}
+      - {id_matches: '^flask\.template::(?<tpl>.+)$'}
+  emits: [{edge: {kind: flask_imports_template, from: this_node, to: {template: '{tpl}', types: [flask.template], on_miss: unresolved}}}]
+  confidence: declared
+- rule: imports_template_of_theme_by_theme
+  reads: map
+  match:
+    node_type: flask.template
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {node: 'py::flask_themes2.Themes'}
+    - {incoming_edge: py_binds}
+    - {node: '{me}'}
+    - {edge: flask_themes_imports_template}
+    - {place: edge}
+    - {id_matches: '^flask\.template_ref::(?<tpl>.+)$'}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {id_matches: '^flask\.template::(?<file>.+)$'}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {id_matches: '^flask\.template::(?!{file}$)'}
+  emits: [{edge: {kind: flask_imports_template, from: this_node, to: {template: '{tpl}', types: [flask.themed_template], on_miss: unknown_boundary}}}]
+  confidence: declared
+
+# Each file of a name several have, when a tag looks that name up in the theme.
+- rule: file_of_themed_extends
+  reads: map
+  match:
+    node_type: flask.template_ref
+    where: [{id_matches: '^flask\.template_ref::(?<tpl>.+)$'}]
+    follow:
+    - {node: 'py::flask_themes2.Themes'}
+    - {incoming_edge: py_binds}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_themes_extends}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {id_matches: '^flask\.template::(?<file>.+)$'}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {place: edge}
+    - {id_matches: '^flask\.template::(?!{file}$)'}
+  emits: [{edge: {kind: flask_theme_names, from: matched_node, to: {template: '{tpl}', types: [flask.themed_template], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: file_of_themed_includes
+  reads: map
+  match:
+    node_type: flask.template_ref
+    where: [{id_matches: '^flask\.template_ref::(?<tpl>.+)$'}]
+    follow:
+    - {node: 'py::flask_themes2.Themes'}
+    - {incoming_edge: py_binds}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_themes_includes}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {id_matches: '^flask\.template::(?<file>.+)$'}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {place: edge}
+    - {id_matches: '^flask\.template::(?!{file}$)'}
+  emits: [{edge: {kind: flask_theme_names, from: matched_node, to: {template: '{tpl}', types: [flask.themed_template], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: file_of_themed_imports_template
+  reads: map
+  match:
+    node_type: flask.template_ref
+    where: [{id_matches: '^flask\.template_ref::(?<tpl>.+)$'}]
+    follow:
+    - {node: 'py::flask_themes2.Themes'}
+    - {incoming_edge: py_binds}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_themes_imports_template}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {id_matches: '^flask\.template::(?<file>.+)$'}
+    - {node: 'flask.template_ref::{tpl}'}
+    - {incoming_edge: flask_template_named}
+    - {place: edge}
+    - {id_matches: '^flask\.template::(?!{file}$)'}
+  emits: [{edge: {kind: flask_theme_names, from: matched_node, to: {template: '{tpl}', types: [flask.themed_template], on_miss: unknown_boundary}}}]
+  confidence: declared

@@ -1,0 +1,57 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An interface's method set: each method it lists is <interface>.<method>, a go.interface_method,
+# with a go_has_method edge from the interface.
+rules:
+- rule: interface_method
+  reads: file
+  in: [go_source]
+  match: &method_elem {declaration: method_elem, name_child: name, filetype: go, where: [{not_within: [function_declaration, method_declaration, func_literal]}]}
+  id: &method_elem_id {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}'}
+  emits: [{node: {type: go.interface_method}}]
+  confidence: declared
+- rule: interface_method_in
+  reads: file
+  in: [go_source]
+  match: *method_elem
+  id: *method_elem_id
+  emits: [{edge: {kind: go_has_method, from: enclosing_class, to: this_node}}]
+  confidence: declared
+
+# An interface embeds each type written alone in its body. pkg.Reader is the type of the path the
+# file binds pkg to, and Base one of the interface's own package. Each is an internal
+# go.interface_embed, <interface>|<file>|<name>. A predeclared name, such as error or comparable,
+# and a union of types, ~int | float64 or constraints.Float | int, embed nothing.
+- rule: interface_embed_name
+  reads: file
+  in: [go_source]
+  match:
+    declaration: type_spec
+    name_child: name
+    filetype: go
+    where: [{has_child: interface_type}, {not_within: [function_declaration, method_declaration, func_literal]}]
+    each: {child: [type], of: [type_elem], pattern: '(?!(?:bool|byte|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr|any|comparable)$)(?<embedded>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[.*\])?'}
+  id: {from: [qualified_name, go_file], template: '{qualified_name}|{go_file}|{embedded}'}
+  emits: [{node: {type: go.interface_embed}}]
+  confidence: declared
+- rule: interface_embeds
+  reads: map
+  match:
+    node_type: go.interface_embed
+    where: [{id_matches: '^go\.interface_embed::(?<holder>(?<pkg>[^|]+)\.[^.|]+)\|[^|]+\|(?<name>\w+)$'}]
+    follow: [{node: 'go.interface::{holder}'}]
+  emits: [{edge: {kind: go_embeds, from: matched_node, to: {template: '{pkg}.{name}', types: [go.interface, go.struct, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared
+- rule: interface_embeds_imported
+  reads: map
+  match:
+    node_type: go.interface_embed
+    where: [{id_matches: '^go\.interface_embed::(?<holder>[^|]+)\|(?<file>[^|]+)\|(?<x>\w+)\.(?<name>\w+)$'}]
+    follow:
+    - node: 'go.interface::{holder}'
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: '^go\.file_import::{file}\|{x}\|(?<path>.+)$'
+    - node: 'go.interface::{holder}'
+  emits: [{edge: {kind: go_embeds, from: matched_node, to: {template: '{path}.{name}', types: [go.interface, go.struct, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared

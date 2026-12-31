@@ -1,0 +1,143 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# query() on Drupal's database connection with a written text that changes the schema: one that
+# starts with ALTER, CREATE, DROP, RENAME or TRUNCATE. Core calls these DDL queries, "those that
+# change the schema, such as ALTER queries" (core/lib/Drupal/Core/Database/Connection.php), and has
+# a method for each on Connection::schema() (core/lib/Drupal/Core/Database/Schema.php), which each
+# database driver writes in its own SQL; TRUNCATE has Connection::truncate().
+#
+# The object is the connection when the code writes \Drupal::database(), Database::getConnection()
+# or \Drupal::service('database'), by the names the file's imports give, when it is a parameter or a
+# property of $this typed Drupal\Core\Database\Connection or given such a parameter, or when it is a
+# local variable whose one value is one of those calls. query() on any other object, as a PDO, gives
+# nothing, nor does a connection taken in another way, as $container->get('database').
+# Not read: a query in a variable or a constant, and one that starts with a comment.
+# Inferred: the text is written; that the Schema API can do the same is not checked, and some
+# changes have no method there.
+
+node_types:
+- name: drupal_bad_code.ddl_object
+  description: "internal: the object query() runs on with a written DDL text, as written"
+  id_namespace: drupal_bad_code.ddl_object
+  internal: true
+
+edge_kinds:
+- kind: drupal_bad_code_runs_ddl
+  cause: none
+  description: "internal step: the code calls query() on that object with a written DDL text"
+  from: [php.callable, php.class_like]
+  to: drupal_bad_code.ddl_object
+
+rules:
+- &call
+  rule: ddl_query
+  reads: file
+  in: [source]
+  match: &member
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: query
+    - name_matches: {child: object, pattern: '(?s)(?<object>.+)'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"]\s*(?i:ALTER|CREATE|DROP|RENAME|TRUNCATE)\s.*'}
+  emits: [{edge: {kind: drupal_bad_code_runs_ddl, from: enclosing_declaration, to: {template: '{object}', types: [drupal_bad_code.ddl_object]}}}]
+  confidence: declared
+- {<<: *call, rule: ddl_query_nullsafe, match: {<<: *member, reference: nullsafe_member_call_expression}}
+
+# --- The object is the connection -----------------------------------------------------------------
+# A call written in place. The calls edge says which class Drupal and Database are.
+- &mark
+  rule: ddl_on_connection_call
+  reads: map
+  match:
+    node_type: php.callable
+    where: [&code {id_matches: '^(?<code>php\.(?:method|function)::(?<holder>.+))$'}]
+    follow:
+    - &runs {edge: drupal_bad_code_runs_ddl}
+    - &at {place: edge}
+    - {id_matches: '^drupal_bad_code\.ddl_object::\\?(?:\w+\\)*(?<made>Drupal::(?:database(?=\(\s*\)$)|service(?=\(\s*[''"]database[''"]\s*\)$))|Database::getConnection(?=\([^()]*\)$))'}
+    - &code_node {node: '{code}'}
+    - &calls {edge: calls}
+    - &made_call {id_matches: '^php\.method::\\?(?:Drupal\\Core\\Database\\)?{made}$'}
+    - *code_node
+  emits: &edge [{edge: {kind: uses_bad_practice, from: this_node, to: {template: 'schema change in a raw query()', types: [drupal_bad_code.pattern]}, attributes: {instead: {template: "$database->schema() and its methods, as addIndex(), changeField() or dropTable(), in hook_update_N(); $database->truncate() for TRUNCATE"}, source: {template: 'core/lib/Drupal/Core/Database/Connection.php and Schema.php in Drupal 11.5.x'}}}}]
+  confidence: inferred
+# A local variable whose one value is such a call.
+- <<: *mark
+  rule: ddl_on_local_connection
+  match:
+    node_type: php.callable
+    where: [*code]
+    follow:
+    - *runs
+    - *at
+    - &variable {id_matches: '^drupal_bad_code\.ddl_object::\$(?<var>(?!this$)\w+)$'}
+    - not: [&parameter {node: 'php.parameter::{holder}::${var}'}]
+    - &local {node: 'php.local_variable::{holder}::${var}'}
+    - &value {edge: local_assigned}
+    - {id_matches: '(?s)^php\.local_value::(?<value>[^=]+=\\?(?:\w+\\)*(?<made>Drupal::(?:database(?=\(\s*\)$)|service(?=\(\s*[''"]database[''"]\s*\)$))|Database::getConnection(?=\([^()]*\)$)).*)$'}
+    - not: [*local, *value, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]
+    - *code_node
+    - *calls
+    - *made_call
+    - *code_node
+# A parameter typed as the connection.
+- <<: *mark
+  rule: ddl_on_parameter
+  match:
+    node_type: php.callable
+    where: [*code]
+    follow:
+    - *runs
+    - *at
+    - *variable
+    - not: [*local]
+    - *parameter
+    - {edge: parameter_typed_as}
+    - &connection {id_matches: '^php\.(?:parameter|property)_type::[^$]+\$\w+::\\?Drupal\\Core\\Database\\Connection$'}
+    - *code_node
+# A property of $this typed so, in the class or one above it.
+- <<: *mark
+  rule: ddl_on_property
+  match:
+    node_type: php.callable
+    where: [*code]
+    follow:
+    - *runs
+    - *at
+    - &property {id_matches: '^drupal_bad_code\.ddl_object::\$this->(?<member>\w+)$'}
+    - *code_node
+    - &class {id_matches: '^php\.method::(?<class>[^:]+)::'}
+    - {node: 'php.type::{class}'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - &owner {id_matches: '^php\.type::(?<owner>.+)$'}
+    - {node: 'php.property::{owner}::${member}'}
+    - {edge: property_typed_as}
+    - *connection
+    - *code_node
+# A property whose one value is a parameter typed so.
+- <<: *mark
+  rule: ddl_on_assigned_property
+  match:
+    node_type: php.callable
+    where: [*code]
+    follow:
+    - *runs
+    - *at
+    - *property
+    - *code_node
+    - *class
+    - {node: 'php.type::{class}'}
+    - {ancestors: [inherits]}
+    - {ancestors: [mixes_in]}
+    - *owner
+    - &assigned {node: 'php.member_assignment::{owner}::$this->{member}'}
+    - &assigned_value {edge: assigned_value}
+    - {id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'}
+    - {node: 'php.parameter::{owner}::{setter}::${parameter}'}
+    - {edge: parameter_typed_as}
+    - *connection
+    - not: [*assigned, *assigned_value, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+    - *code_node

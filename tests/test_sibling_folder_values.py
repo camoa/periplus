@@ -125,7 +125,7 @@ def test_two_unrelated_packs_that_give_a_folder_different_values_are_still_refus
     assert problems == [
         (
             FOLDER_EXIT,
-            "folder src has different values in the loaded packs: "
+            "folder src has different values in the loaded rutters: "
             "./base in b/pack.yaml; ./p in p/pack.yaml; ./u in u/pack.yaml",
         )
     ]
@@ -146,7 +146,7 @@ def test_siblings_whose_common_dependency_does_not_declare_the_folder_are_still_
     assert code == FOLDER_EXIT
     assert (
         FOLDER_EXIT,
-        "folder lib has different values in the loaded packs: "
+        "folder lib has different values in the loaded rutters: "
         "./p in p/pack.yaml; ./q in q/pack.yaml",
     ) in problems
 

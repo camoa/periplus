@@ -1,0 +1,279 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A field the code names on a value, c.Dir in a function with a parameter c conf.Conf: a go_uses_field
+# edge from the function, method or package-level variable around it to the field, read or set. Each
+# x.F written out, x.G.F too, is an internal go.field_use at its line. The type of x is what the code
+# writes: a parameter's or a local's type, a local's composite literal, the first result of the
+# function a := calls, the receiver, or a package-level variable's type or literal. In x.G.F the type
+# of x.G is the field G's written type. F is the type's own field or that of the nearest struct it
+# embeds. A name bound at two lines of the function, or that the file also imports, gives nothing:
+# which one is meant is not read. F: v in T{F: v} names the field F of T.
+node_types:
+- name: go.field_use
+  description: "internal: a name after a dot that is not called, <file>:<line>|<text before>.<name>"
+  id_namespace: go.field_use
+  internal: true
+- name: go.field_set
+  description: "internal: a field a composite literal gives a value, <file>:<line>|<type>.<field>"
+  id_namespace: go.field_set
+  internal: true
+
+edge_kinds:
+- kind: go_uses_field
+  cause: from
+  description: "the function, method, package-level variable or constant names that struct field, to read it or to set it"
+  from: [go.function, go.method, go.var, go.const]
+  to: go.field
+- kind: go_field_use_in
+  cause: none
+  description: "internal step: the name after the dot, or the literal's key, is written in that declaration"
+  from: [go.field_use, go.field_set]
+  to: [go.function, go.method, go.var, go.const]
+- kind: go_field_use_on
+  cause: none
+  description: "internal step: the value before the dot has that type"
+  from: go.field_use
+  to: go.receiver_scope
+- kind: go_field_use_of_receiver
+  cause: none
+  description: "internal step: the value before the dot is the receiver of that method"
+  from: go.field_use
+  to: go.method
+- kind: go_field_use_at
+  cause: none
+  description: "internal step: the name after the dot is that field"
+  from: go.field_use
+  to: go.field
+
+rules:
+- rule: field_use
+  reads: file
+  in: [go_source]
+  match: &field_use
+    declaration: selector_expression
+    name_child: operand
+    filetype: go
+    where:
+    - {name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*'}
+    - &not_called {not_within: [{type: call_expression, field: function, direct: true}]}
+  id: &use_id {from: [go_file, declared_name, field], template: '{go_file}:{line}|{declared_name}.{field}'}
+  emits: [{node: {type: go.field_use}}]
+  confidence: declared
+- rule: field_use_in
+  reads: file
+  in: [go_source]
+  match: *field_use
+  id: *use_id
+  emits: [{edge: {kind: go_field_use_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: field_use_of_receiver
+  reads: file
+  in: [go_source]
+  match:
+    declaration: selector_expression
+    name_child: operand
+    filetype: go
+    where:
+    - {name_matches: '(?<x>[A-Za-z_]\w*)'}
+    - *not_called
+    - {within: [{type: method_declaration, field: body, with: {field: receiver, text: '(?s)\(\s*{x}\s.*'}}]}
+  id: *use_id
+  emits: [{edge: {kind: go_field_use_of_receiver, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: field_set
+  reads: file
+  in: [go_source]
+  match: &field_set
+    declaration: composite_literal
+    name_child: type
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'}]
+    each: {child: body, of: [keyed_element], pattern: '(?s)(?<field>[A-Za-z_]\w*)\s*:.*'}
+  id: &set_id {from: [go_file, {qualified: type}], template: '{go_file}:{line}|{type}.{field}'}
+  emits: [{node: {type: go.field_set}}]
+  confidence: declared
+- rule: field_set_in
+  reads: file
+  in: [go_source]
+  match: *field_set
+  id: *set_id
+  emits: [{edge: {kind: go_field_use_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: field_use_on_local
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: &one_step '^go\.field_use::(?<file>[^|:]+):\d+\|(?<x>\w+)\.\w+$'}]
+    follow:
+    - edge: go_field_use_in
+    - incoming_edge: go_local_in
+    - id_matches: '^(?<local>go\.local::[^|]+\|{x}\|(?<type>.+))$'
+    - &the_type {node: 'go.receiver_scope::{type}'}
+    # Back to the function, for the checks that read all it binds.
+    - &back {node: '{local}'}
+    - &its_function {edge: go_local_in}
+    - &bound_once
+      not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::(?<first>[^|]+)\|{x}$'}, {edge: go_held_name_in}, {incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::(?!{first}\|)[^|]+\|{x}$'}]
+    - &no_import
+      not: [{edge: go_in_package}, {incoming_edge: go_file_import_in}, {id_matches: '^go\.file_import::{file}\|{x}\|.+$'}]
+    - *the_type
+  emits: &on_type [{edge: {kind: go_field_use_on, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: field_use_on_literal
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: *one_step}]
+    follow:
+    - edge: go_field_use_in
+    - incoming_edge: go_local_in
+    - id_matches: &short '^(?<local>go\.short_local::[^|]+\|{x})$'
+    - edge: go_short_local_type
+    - id_matches: &value_type '^go\.value_type::(?<type>.+)$'
+    - *the_type
+    - *back
+    - *its_function
+    - *bound_once
+    - *no_import
+    - *the_type
+  emits: *on_type
+  confidence: inferred
+- rule: field_use_on_result
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: *one_step}]
+    follow:
+    - edge: go_field_use_in
+    - incoming_edge: go_local_in
+    - id_matches: *short
+    - edge: go_short_local_call
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<type>.+)$'
+    - *the_type
+    - *back
+    - *its_function
+    - *bound_once
+    - *no_import
+    - *the_type
+  emits: *on_type
+  confidence: inferred
+- rule: field_use_on_receiver
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: *one_step}]
+    follow:
+    - edge: go_field_use_of_receiver
+    - *bound_once
+    - *no_import
+    - edge: go_receiver_type
+  emits: *on_type
+  confidence: inferred
+- rule: field_use_on_var
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: *one_step}]
+    follow:
+    - edge: go_field_use_in
+    - &not_held {not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{x}$'}]}
+    - edge: go_in_package
+    - id_matches: '^go\.package::(?<pkg>.+)$'
+    - incoming_edge: go_var_type_in
+    - id_matches: '^go\.var_type::{pkg}\.{x}\|(?<type>.+)$'
+    - *the_type
+  emits: *on_type
+  confidence: inferred
+- rule: field_use_on_var_literal
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: *one_step}]
+    follow:
+    - edge: go_field_use_in
+    - *not_held
+    - edge: go_in_package
+    - id_matches: '^go\.package::(?<pkg>.+)$'
+    - node: 'go.var::{pkg}.{x}'
+    - edge: go_var_literal_type
+    - id_matches: *value_type
+    - *the_type
+  emits: *on_type
+  confidence: inferred
+- rule: field_use_on_imported_var
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: &two_steps '^go\.field_use::(?<file>[^|:]+):\d+\|(?<x>\w+)\.(?<var>\w+)\.\w+$'}]
+    follow:
+    - edge: go_field_use_in
+    - *not_held
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: '^go\.file_import::{file}\|{x}\|(?<path>.+)$'
+    - node: 'go.package::{path}'
+    - incoming_edge: go_var_type_in
+    - id_matches: '^go\.var_type::{path}\.{var}\|(?<type>.+)$'
+    - *the_type
+  emits: *on_type
+  confidence: inferred
+- rule: field_use_on_imported_var_literal
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: *two_steps}]
+    follow:
+    - edge: go_field_use_in
+    - *not_held
+    - edge: go_in_package
+    - incoming_edge: go_file_import_in
+    - id_matches: '^go\.file_import::{file}\|{x}\|(?<path>.+)$'
+    - node: 'go.var::{path}.{var}'
+    - edge: go_var_literal_type
+    - id_matches: *value_type
+    - *the_type
+  emits: *on_type
+  confidence: inferred
+# x.G.F: the value x.G is the field G, at the same line, and has the type G is declared with.
+- rule: field_use_on_field
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: '^go\.field_use::(?<before>[^|]+\|\w+(?:\.\w+)+)\.\w+$'}]
+    follow:
+    - node: 'go.field_use::{before}'
+    - edge: go_field_use_at
+    - edge: go_field_value_type
+    - id_matches: *value_type
+    - *the_type
+  emits: *on_type
+  confidence: inferred
+- rule: uses_field
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: '^go\.field_use::(?<site>[^|]+\|.+\.(?<field>\w+))$'}]
+    follow:
+    - edge: go_field_use_on
+    - id_matches: '^go\.receiver_scope::(?<owner>.+)$'
+    - not: [{node: 'go.method::{owner}.{field}'}]
+    - node: 'go.struct::{owner}'
+    - ancestors: [go_embeds]
+    - id_matches: '^go\.struct::(?<holder>.+)$'
+    - node: 'go.field::{holder}.{field}'
+    - node: 'go.field_use::{site}'
+    - edge: go_field_use_in
+  emits:
+  - {edge: {kind: go_uses_field, from: matched_node, to: {template: '{holder}.{field}', types: [go.field]}}}
+  - {edge: {kind: go_field_use_at, from: this_node, to: {template: '{holder}.{field}', types: [go.field]}}}
+  confidence: inferred
+- rule: sets_field
+  reads: map
+  match:
+    node_type: go.field_set
+    where: [{id_matches: '^go\.field_set::(?<site>[^|]+\|(?<field>.+))$'}]
+    follow: [{node: 'go.field::{field}'}, {node: 'go.field_set::{site}'}, {edge: go_field_use_in}]
+  emits: [{edge: {kind: go_uses_field, from: matched_node, to: {template: '{field}', types: [go.field]}}}]
+  confidence: inferred

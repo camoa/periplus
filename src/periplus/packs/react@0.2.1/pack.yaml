@@ -1,0 +1,21 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# React, on TypeScript read as text. Components, hooks and the client directive. A component is a
+# function a JSX tag names, <Card/>; a function no tag in the map names, as a page a router loads by
+# its file, stays a plain function, whatever its name. Every tag with a capital or a dot has an
+# edge: to the function, class or const the name binds, const Card = observer(...) being the const;
+# to the name of a package, react-router:Route, unresolved; or to a react.held_component, an unknown
+# boundary, when the name is a variable's (component_render/tag.yaml). A hook is a plain function too: the prefix
+# use is a naming habit, and a call of one is typescript's function_calls_function edge.
+# A fetch(name) is typescript's fetch of the module's name: no rule takes it for a prop by a
+# guess, since a prop's value is set by whatever renders the component.
+
+pack: react
+version: 0.2.1
+depends: [typescript]
+
+# Detected by a .tsx file in src, as a React app on TypeScript keeps one; this rutter reads no
+# .js or .jsx file, so a package.json naming react is not enough.
+detect:
+  any_of:
+    - path: "src/*.tsx"

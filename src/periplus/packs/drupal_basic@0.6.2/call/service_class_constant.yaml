@@ -1,0 +1,295 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A service id written as a class constant, X::class, as Drupal 10.1 and later name a service by
+# its class or interface:
+# - \Drupal::service(X::class), and get(X::class) on \Drupal::getContainer(): a uses_service edge to the service whose id is X's full name, from the method
+#   around the call, or the function around it in a module, install, inc, theme or profile file,
+#   at the call's line. The container is asked for that id, so an id no mapped file declares and
+#   no table or boundary group lists ends unresolved, as a quoted id does
+#   (service/service_unlisted.yaml).
+# - \Drupal::classResolver(X::class), and getInstanceFromDefinition(X::class) on
+#   \Drupal::classResolver(), \Drupal::service('class_resolver'), or a parameter or a property of
+#   $this whose written type is core's ClassResolverInterface or ClassResolver: the class
+#   resolver returns the service of that id when the container has one, else a new X. So the
+#   uses_service edge is made only when the map holds a service of that id, from the method or
+#   function around the call, at the call's line.
+# X is read as text: a leading backslash names the class in full, else X's first segment goes
+# through the file's use statements, else X is in the file's own namespace, as PHP reads it. All
+# inferred: the class is resolved from text. A container held in a parameter or a property is read by
+# call/typed_receivers.yaml for a quoted id only.
+#
+# Limits: getInstanceFromDefinition() on any other object gives nothing; php_basic keeps the call.
+# self::class, static::class and parent::class give nothing, nor does a class written
+# with no namespace in a file outside src. A call in a closure counts the named function around
+# it.
+
+node_types:
+- name: drupal.resolved_class
+  description: "internal: a class the class resolver is asked for by X::class, before the map joins it to a service of that id"
+  id_namespace: drupal.resolved_class
+  internal: true
+- name: drupal.class_resolver_call
+  description: "internal: one class resolver call by X::class at its line, m|<class>::<method>|<X>, f|<function>|<X>, or t|<class>::<method>|<object>|<X> on an object the map reads"
+  id_namespace: drupal.class_resolver_call
+  internal: true
+
+edge_kinds:
+- kind: resolves_class
+  cause: none
+  description: "internal: the class resolver call asks for that class by X::class"
+  from: drupal.class_resolver_call
+  to: drupal.resolved_class
+
+- kind: class_resolver_known
+  cause: none
+  description: "internal, a self-link: the object of the call is typed as core's class resolver"
+  from: drupal.class_resolver_call
+  to: drupal.class_resolver_call
+
+rules:
+- rule: service_by_class_constant
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: &service_text '(?:^|[^\w\\])\\?Drupal::(?:service|getContainer\(\)\??->get)\(\s*(?!(?:self|static|parent)::)(?<class>\\?[A-Za-z_][\w\\]*)::class\s*\)'
+  values: &method_value
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+    method: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: &class_in_src {template: '{class}', resolve: [full_if_prefixed: "\\", bound_first_segment, prefix_with: psr4_namespace], separator: '\', normalize: [{replace: '\\\\', with: '\'}]}
+  line: {capture: class}
+  emits:
+  - edge: {kind: uses_service, from: {template: '{own_class}::{method}', types: [php.method]}, to: this_node}
+  confidence: inferred
+
+- rule: service_by_class_constant_in_function
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    ending: &module_endings [module, install, inc, theme, profile]
+    text: *service_text
+  values: &function_value
+    fn_name: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    fn_class: {from: {enclosing: class_like_body, capture: class}, join: '|'}
+    function: {template: '{fn_class}§{fn_name}', normalize: [{replace: '^[^§]+§.*$', with: ''}, {replace: '^§', with: ''}]}
+  id: &class_in_function {template: '{class}', resolve: [full_if_prefixed: "\\", bound_first_segment], separator: '\', normalize: [{replace: '\\\\', with: '\'}]}
+  line: {capture: class}
+  emits:
+  - edge: {kind: uses_service, from: {template: '{function}', types: [php.function]}, to: this_node}
+  confidence: inferred
+
+# A class resolver call is a node at its line, with its class resolved apart, so the map rule's
+# edge sits at the call.
+- rule: class_resolver_call
+  reads: file
+  in: [source]
+  match: &resolver_match
+    file: '**'
+    filetype: php_text
+    text: &resolver_text '(?:(?:^|[^\w\\])\\?Drupal::classResolver(?:\(\s*\)\s*->\s*getInstanceFromDefinition)?|(?:^|[^\w\\])\\?Drupal::service\(\s*[''"]class_resolver[''"]\s*\)\s*->\s*getInstanceFromDefinition)\(\s*(?!(?:self|static|parent)::)(?<class>\\?[A-Za-z_][\w\\]*)::class\s*\)'
+  values: *method_value
+  id: &resolver_call_id {template: 'm|{own_class}::{method}|{class}'}
+  line: {capture: class}
+  emits: [{node: {type: drupal.class_resolver_call}}]
+  confidence: inferred
+
+- rule: class_resolver_class
+  reads: file
+  in: [source]
+  match: *resolver_match
+  values: *method_value
+  id: *resolver_call_id
+  line: {capture: class}
+  emits:
+  - edge: {kind: resolves_class, from: this_node, to: {template: '{class}', resolve: [full_if_prefixed: "\\", bound_first_segment, prefix_with: psr4_space], separator: '\', types: [drupal.resolved_class]}}
+  confidence: inferred
+
+# getInstanceFromDefinition() on a parameter or a property of $this: its type is read in the map.
+- rule: class_resolver_call_on_object
+  reads: file
+  in: [source]
+  match: &object_match
+    file: '**'
+    filetype: php_text
+    text: '(?<on>(?<![\w$>:])\$(?:this->)?\w+)\s*->\s*getInstanceFromDefinition\(\s*(?!(?:self|static|parent)::)(?<class>\\?[A-Za-z_][\w\\]*)::class\s*\)'
+  values: *method_value
+  id: &object_call_id {template: 't|{own_class}::{method}|{on}|{class}'}
+  line: {capture: class}
+  emits: [{node: {type: drupal.class_resolver_call}}]
+  confidence: inferred
+
+- rule: class_resolver_class_on_object
+  reads: file
+  in: [source]
+  match: *object_match
+  values: *method_value
+  id: *object_call_id
+  line: {capture: class}
+  emits:
+  - edge: {kind: resolves_class, from: this_node, to: {template: '{class}', resolve: [full_if_prefixed: "\\", bound_first_segment, prefix_with: psr4_space], separator: '\', types: [drupal.resolved_class]}}
+  confidence: inferred
+
+- rule: class_resolver_is_typed_parameter
+  reads: map
+  match:
+    node_type: drupal.class_resolver_call
+    where: [{id_matches: '^drupal\.class_resolver_call::t\|(?<holder>[^|]+)\|\$(?<var>\w+)\|'}]
+    follow:
+    - node: 'php.parameter::{holder}::${var}'
+    - edge: parameter_typed_as
+    - &resolver_type {id_matches: '::\\?Drupal\\Core\\DependencyInjection\\ClassResolver(?:Interface)?$'}
+    unless:
+    - [{node: 'php.local_variable::{holder}::${var}'}]
+    - [{node: 'drupal.closure_parameter::{holder}::${var}'}]
+  emits: &resolver_known [{edge: {kind: class_resolver_known, from: this_node, to: this_node}}]
+  confidence: inferred
+
+- rule: class_resolver_is_typed_property
+  reads: map
+  match:
+    node_type: drupal.class_resolver_call
+    where: [&on_property {id_matches: '^drupal\.class_resolver_call::t\|(?<class>[^:|]+)::[^|]+\|\$this->(?<member>\w+)\|'}]
+    follow:
+    - &p1 {node: 'php.type::{class}'}
+    - &p2 {id_matches: '^(?<from_node>.+)$'}
+    - &p3 {ancestors: [inherits]}
+    - &p4 {ancestors: [mixes_in]}
+    - &p5 {id_matches: '^php\.type::(?<owner>.+)$'}
+    - &p6 {not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]}
+    - &p7 {node: 'php.property::{owner}::${member}'}
+    - edge: property_typed_as
+    - *resolver_type
+  emits: *resolver_known
+  confidence: inferred
+
+- rule: class_resolver_is_assigned_property
+  reads: map
+  match:
+    node_type: drupal.class_resolver_call
+    where: [*on_property]
+    follow:
+    - *p1
+    - *p2
+    - *p3
+    - *p4
+    - *p5
+    - *p6
+    - *p7
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - *resolver_type
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: *resolver_known
+  confidence: inferred
+
+- rule: class_resolver_call_in_function
+  reads: file
+  in: [source]
+  match: &resolver_function_match
+    file: '**'
+    filetype: php_text
+    ending: *module_endings
+    text: *resolver_text
+  values: *function_value
+  id: &resolver_function_id {template: 'f|{function}|{class}'}
+  line: {capture: class}
+  emits: [{node: {type: drupal.class_resolver_call}}]
+  confidence: inferred
+
+- rule: class_resolver_class_in_function
+  reads: file
+  in: [source]
+  match: *resolver_function_match
+  values: *function_value
+  id: *resolver_function_id
+  line: {capture: class}
+  emits:
+  - edge: {kind: resolves_class, from: this_node, to: {template: '{class}', resolve: [full_if_prefixed: "\\", bound_first_segment], separator: '\', types: [drupal.resolved_class]}}
+  confidence: inferred
+
+- rule: class_resolver_service_in_method
+  reads: map
+  match:
+    node_type: drupal.class_resolver_call
+    where: [{id_matches: '^drupal\.class_resolver_call::m\|(?<caller>[^|]+)\|'}]
+    follow:
+    - &resolved_service_1 {edge: resolves_class}
+    - &resolved_service_2 {id_matches: '^drupal\.resolved_class::(?<class>.+)$'}
+    - &resolved_service_3 {node: 'drupal.service::{class}'}
+  emits: [{edge: {kind: uses_service, from: {template: '{caller}', types: [php.method]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: class_resolver_service_on_object
+  reads: map
+  match:
+    node_type: drupal.class_resolver_call
+    where: [{id_matches: '^drupal\.class_resolver_call::t\|(?<caller>[^|]+)\|'}]
+    follow:
+    - edge: class_resolver_known
+    - *resolved_service_1
+    - *resolved_service_2
+    - *resolved_service_3
+  emits: [{edge: {kind: uses_service, from: {template: '{caller}', types: [php.method]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: class_resolver_service_in_function
+  reads: map
+  match:
+    node_type: drupal.class_resolver_call
+    where: [{id_matches: '^drupal\.class_resolver_call::f\|(?<caller>[^|]+)\|'}]
+    follow: [*resolved_service_1, *resolved_service_2, *resolved_service_3]
+  emits: [{edge: {kind: uses_service, from: {template: '{caller}', types: [php.function]}, to: matched_node}}]
+  confidence: inferred
+
+# The same for a class that names a service of Drupal core, which no mapped services file
+# declares: the table core_service_class (pack.yaml) lists the class as a service id.
+- rule: class_resolver_core_service_in_method
+  reads: map
+  match:
+    node_type: drupal.class_resolver_call
+    where: [{id_matches: '^drupal\.class_resolver_call::m\|(?<caller>[^|]+)\|'}]
+    follow:
+    - *resolved_service_1
+    - *resolved_service_2
+    - not: [{node: 'drupal.service::{class}'}, {edge: in_services_file}]
+    - in_table: {table: core_service_class, capture: class}
+    - node: 'php.method::{caller}'
+  emits: &core_resolved [{edge: {kind: uses_service, from: matched_node, to: {template: '{class}', types: [drupal.service], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: class_resolver_core_service_on_object
+  reads: map
+  match:
+    node_type: drupal.class_resolver_call
+    where: [{id_matches: '^drupal\.class_resolver_call::t\|(?<caller>[^|]+)\|'}]
+    follow:
+    - edge: class_resolver_known
+    - *resolved_service_1
+    - *resolved_service_2
+    - not: [{node: 'drupal.service::{class}'}, {edge: in_services_file}]
+    - in_table: {table: core_service_class, capture: class}
+    - node: 'php.method::{caller}'
+  emits: *core_resolved
+  confidence: inferred
+
+- rule: class_resolver_core_service_in_function
+  reads: map
+  match:
+    node_type: drupal.class_resolver_call
+    where: [{id_matches: '^drupal\.class_resolver_call::f\|(?<caller>[^|]+)\|'}]
+    follow:
+    - *resolved_service_1
+    - *resolved_service_2
+    - not: [{node: 'drupal.service::{class}'}, {edge: in_services_file}]
+    - in_table: {table: core_service_class, capture: class}
+    - node: 'php.function::{caller}'
+  emits: *core_resolved
+  confidence: inferred

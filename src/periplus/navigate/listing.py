@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Generic, Never, TypeVar
 
 from periplus.errors import Problem
-from periplus.report import _escape
+from periplus.report import _escape, error_line
 
 __all__ = [
     "NONE",
@@ -24,6 +24,7 @@ __all__ = [
     "payload",
     "place",
     "problem_lines",
+    "value_text",
 ]
 
 
@@ -62,19 +63,32 @@ def edge_attributes(edge: Mapping[str, Any]) -> dict[str, Any]:
     return dict(held) if isinstance(held, Mapping) else {}
 
 
+def value_text(value: Any, separators: tuple[str, str] = (", ", ": ")) -> str:
+    """A value as one line of JSON, its backslashes single, as the code writes them, unless the
+    line escapes another character with one, as a line break."""
+    line = json.dumps(value, sort_keys=True, separators=separators)
+    if "\\" in line.replace("\\\\", "").replace('\\"', ""):
+        return line
+    return line.replace("\\\\", "\\")
+
+
 def attribute_text(attributes: Mapping[str, Any]) -> str:
     """An edge's attributes as a row prints them after its kind: `` [name: value]`` each, by
-    name. A value that differs by place prints each value once, in the order of its places."""
+    name. A value that differs by place prints each value once, in the order of its places, and
+    a blank value, which says nothing, does not print."""
     shown = []
     for name, value in sorted(attributes.items()):
-        if isinstance(value, Mapping) and set(value) == {"differs"} and isinstance(
-            value["differs"], list
+        if (
+            isinstance(value, Mapping)
+            and set(value) == {"differs"}
+            and isinstance(value["differs"], list)
         ):
             items = [e.get("value") if isinstance(e, Mapping) else e for e in value["differs"]]
         else:
             items = [value]
-        texts = [i if isinstance(i, str) else json.dumps(i, sort_keys=True) for i in items]
-        shown.append(f" [{_escape(name)}: {_escape(', '.join(dict.fromkeys(texts)))}]")
+        texts = [i if isinstance(i, str) else value_text(i) for i in items]
+        said = ", ".join(dict.fromkeys(text for text in texts if text.strip()))
+        shown += [f" [{_escape(name)}: {_escape(said)}]"] if said else []
     return "".join(shown)
 
 
@@ -90,7 +104,7 @@ def marked_text(marks: Sequence[str], supporting: bool) -> str:
 
 def kind_warnings(kinds: Collection[str], held: set[str]) -> tuple[str, ...]:
     """One warning for each asked kind the map holds no edge of, in sorted order."""
-    return tuple(f"the map holds no edge of kind {kind!r}" for kind in sorted(set(kinds) - held))
+    return tuple(f"the map holds no edge of kind '{kind}'" for kind in sorted(set(kinds) - held))
 
 
 def cut(items: Sequence[Row], limit: int) -> Listing[Row]:
@@ -117,15 +131,16 @@ def footer(listing: Listing[Any]) -> str | None:
 
 
 def problem_lines(problems: Sequence[Problem]) -> list[str]:
-    """Each problem as ``code message``, then its ``lines`` detail one per line, indented, then
-    its tie ``candidates`` as ``id  type  file:line``, each escaped, and how many were left out.
+    """Each problem as ``error CODE: message``, then its ``lines`` detail one per line, indented,
+    then its tie ``candidates`` as ``id  type  file:line``, each escaped, and how many were
+    left out.
 
     The ``lines`` detail is escaped where it is built, so a separator inside it is a line break
     and never part of an id; it is printed as given.
     """
     lines = []
     for problem in problems:
-        lines.append(f"{int(problem.code)} {_escape(problem.message)}")
+        lines.append(error_line(problem))
         extra = problem.detail.get("lines")
         lines += [f"  {line}" for line in extra.split("\n")] if extra else []
         candidates = problem.detail.get("candidates", ())
@@ -134,5 +149,7 @@ def problem_lines(problems: Sequence[Problem]) -> list[str]:
             for c in candidates
         ]
         left = problem.detail.get("total", 0) - len(candidates)
-        lines += [f"  and {left} more"] if left > 0 else []
+        if left > 0:
+            listed = f": {_escape(find)} lists them" if (find := problem.detail.get("find")) else ""
+            lines.append(f"  and {left} more{listed}")
     return lines

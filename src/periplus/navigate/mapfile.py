@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import difflib
 import json
+import re
 import shlex
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, TypeGuard
 
@@ -24,6 +26,7 @@ from periplus.settings import find_project_root
 
 __all__ = [
     "STAND_INS",
+    "LeftOut",
     "MapIndex",
     "MapNotFound",
     "NodeNotFound",
@@ -94,6 +97,9 @@ class MapIndex:
         #: The kinds whose from end belongs to the container at the to end.
         self.grouping = frozenset(as_text(k) for k in document.get("grouping_kinds", ()))
         self._causes = causes(document)
+        #: The kinds whose from ends a change to the to end reaches, beside the to end a change to
+        #: the from end does.
+        self.both_ways = frozenset(as_text(k) for k in document.get("cause_both_kinds", ()))
         #: Whether the map has any cause list; one written before them walks by raw direction.
         self.declares_causes = any(
             f"cause_{cause}_kinds" in document for cause in ("from", "to", "none", "touch")
@@ -143,6 +149,10 @@ class MapIndex:
         in attribute-name order; empty for a map without the header."""
         held = self.nodes[id].get("attributes", {})
         return tuple(self.mark_texts[name] for name in sorted(held) if name in self.mark_texts)
+
+    def declaration_at_to(self, kind: str) -> bool:
+        """Whether an edge of ``kind`` runs from a form to the declaration that sets it off."""
+        return kind in self._concrete_from and self._causes.get(kind) == "to"
 
     def cause(self, kind: str) -> str | None:
         """Which end of an edge of ``kind`` sets off the other: ``from``, ``to``, ``none`` for
@@ -210,7 +220,7 @@ class MapIndex:
         hint = f"; close ids: {', '.join(close)}" if close else ""
         find = f"periplus find{map_flag(self.given)}"
         raise NodeNotFound(
-            f"no node has the id {id!r}{hint}; {find} searches the ids",
+            f"no node has the id '{id}'{hint}; {find} searches the ids",
             {"id": id},
         )
 
@@ -316,6 +326,80 @@ def _locate(start: Path, map_path: Path | None) -> Path:
             {"start": str(start)},
         )
     return root / PROJECT_MARKER / _DEFAULT_MAP
+
+
+#: The largest file ``LeftOut.naming`` reads.
+_MOST_BYTES = 1_000_000
+
+
+def inputs_path(map_path: Path) -> Path:
+    """The inputs record of the map at ``map_path``: beside it, named as the map with a last
+    ``.json`` replaced by ``.inputs.json``, or with ``.inputs.json`` added."""
+    return map_path.with_name(map_path.name.removesuffix(".json") + ".inputs.json")
+
+
+@dataclass(frozen=True, slots=True)
+class LeftOut:
+    """What the map run left out, from the inputs record beside the map, both empty when there is
+    no record of this very map: by the last word of a name it has no edge for, how many places in
+    each file; and the project files it did not read, with the folder they are in."""
+
+    names: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+    not_read: tuple[str, ...] = ()
+    root: Path = Path()
+
+    def written_name(self, node: Mapping[str, Any]) -> str:
+        """The name of ``node`` as the line that declares it, or its file's name, writes it: the
+        longest end of its id found there, else its last word."""
+        name = as_text(node["id"]).split("::", 1)[-1]
+        ends = [name[m.start() :] for m in re.finditer(r"(?<!\w)\w", name)] or [name]
+        for loc in node.get("locations", [])[:1]:
+            file = self.root / as_text(loc["file"])
+            try:
+                lines = file.read_text(encoding="utf-8", errors="replace").split("\n")
+            except OSError:
+                break
+            said = f"{lines[loc['line'] - 1] if loc['line'] <= len(lines) else ''}\n{file.name}"
+            return next((end for end in ends if end in said), ends[-1])
+        return ends[-1]
+
+    def naming(self, words: Collection[str]) -> tuple[str, ...]:
+        """The files not read that hold one of the words as a whole word, in order. A file that is
+        gone, larger than ``_MOST_BYTES`` or no text is passed over."""
+        if not words or not self.not_read:
+            return ()
+        sought = re.compile(
+            rf"(?<!\w)(?:{'|'.join(re.escape(w) for w in sorted(words))})(?!\w)".encode()
+        )
+        found = []
+        for path in self.not_read:
+            file = self.root / path
+            try:
+                held = b"" if file.stat().st_size > _MOST_BYTES else file.read_bytes()
+            except OSError:
+                continue
+            if b"\0" not in held[:8192] and sought.search(held):
+                found.append(path)
+        return tuple(found)
+
+
+def left_out(start: Path, map_path: Path | None) -> LeftOut:
+    """What the run that built the map left out."""
+    path = _locate(start, map_path)
+    try:
+        record = json.loads(inputs_path(path).read_text(encoding="utf-8"))
+        if record["map"] != short_digest(path.read_bytes()):
+            return LeftOut()
+        return LeftOut(
+            {
+                str(w): {str(f): int(n) for f, n in at.items()}
+                for w, at in record["skipped_names"].items()
+            },
+            tuple(str(file) for file in record["not_read"]),
+            path.parent / str(record["root"]),
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return LeftOut()
 
 
 def _read(start: Path, map_path: Path | None) -> tuple[Path, Any]:

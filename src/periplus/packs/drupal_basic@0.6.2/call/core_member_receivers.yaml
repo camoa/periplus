@@ -1,0 +1,168 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A Drupal call on a member of $this that a core base class or trait declares, whose object is
+# known by a list: $this->entityTypeManager->getStorage('node') or
+# $this->entityTypeManager()->getStorage('node') in a class whose parent is core's ControllerBase.
+# Core is outside the map, so its members are listed in pack.yaml, one table for each kind of
+# object: core_manager_members, core_container_members, core_config_members and
+# core_runner_members, each row a class or trait and the name of its property or method. The walk
+# climbs from the call's class through extends and used traits to a class listed with that name. The
+# ends are the ones call/typed_receivers.yaml and hook/hook_invoke_typed.yaml give a declared type.
+# Declared: the code writes extends or use, and the call; the list says what core declares there.
+#
+# Limits: a member of a contributed module's base class gives an edge once that module's rutter
+# lists it under add_table_rows. A member a constant or a variable names gives nothing here, but a
+# variable whose one value is a text (constant/local_text.yaml) counts as that text.
+
+rules:
+- rule: entity_call_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?\??->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition)\(\s*(?:[''"](?<name>[\w.-]+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - &local_name {try: [{id_matches: '(?s)^drupal\.typed_call::(?<in>[^$]+)::\$'}, {node: 'drupal.local_written::{in}::${given}'}, {edge: written_text}, {id_matches: '^drupal\.(?:local|constant)_text::(?<name>.+)$'}]}
+    - &named {not: [{id_matches: '(?s)^drupal\.typed_call::.*\${given}\b'}]}
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_manager_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - edge: typed_call_in
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}, {edge: {kind: manager_get, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: service_get_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?\??->get\(\s*(?:[''"](?<name>[\w.-]+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_container_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - edge: typed_call_in
+  emits: [{edge: {kind: uses_service, from: matched_node, to: {template: '{name}', types: [drupal.service], on_miss: unresolved}}}, {edge: {kind: container_get, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: config_get_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?\??->get\(\s*(?:[''"](?<name>[\w.-]+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_config_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - edge: typed_call_in
+  emits: [{edge: {kind: reads_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: config_edit_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?\??->getEditable\(\s*(?:[''"](?<name>[\w.-]+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_config_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - edge: typed_call_in
+  emits: [{edge: {kind: edits_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}, {edge: {kind: config_factory_call, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: hook_invoke_all_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?->(?:invokeAll|invokeAllWith)\(\s*(?:[''"](?<name>\w+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_runner_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - edge: typed_call_in
+  emits: [{edge: {kind: invokes_hook, from: matched_node, to: {template: '{name}', types: [drupal.hook]}}}]
+  confidence: declared
+
+- rule: hook_invoke_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?->(?:invoke|invokeAllDeprecated)\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*(?:[''"](?<name>\w+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_runner_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - edge: typed_call_in
+  emits: [{edge: {kind: invokes_hook, from: matched_node, to: {template: '{name}', types: [drupal.hook]}}}]
+  confidence: declared
+
+- rule: hook_alter_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?->alter\(\s*(?:[''"](?<name>\w+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_runner_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - edge: typed_call_in
+  emits: [{edge: {kind: invokes_hook, from: matched_node, to: {template: '{name}_alter', types: [drupal.hook]}}}]
+  confidence: declared
+
+- rule: hook_alter_second_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?->(?:alterDeprecated|alterForTheme)\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*(?:[''"](?<name>\w+)[''"]|\$(?<given>\w+))\s*[,)].*)$'}]
+    follow:
+    - *local_name
+    - *named
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_runner_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - edge: typed_call_in
+  emits: [{edge: {kind: invokes_hook, from: matched_node, to: {template: '{name}_alter', types: [drupal.hook]}}}]
+  confidence: declared

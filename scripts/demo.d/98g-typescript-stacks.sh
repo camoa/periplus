@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The bundled TypeScript stacks, typescript@0.3.0, react@0.2.0 and nextjs@0.2.2, read as text.
+# The bundled TypeScript stacks, typescript@0.3.1, react@0.2.1 and nextjs@0.2.3, read as text.
 # A small Next.js application holds a module with a relative import and an exported function, a
-# component that uses a hook and renders another component, a page, a layout, a route handler
+# component that calls an imported hook and renders another component, a page, a layout, a route handler
 # exporting GET, and a fetch('/api/items') call. The check names each node type and edge kind the
 # map must hold, and fails naming the ones missing.
 set -euo pipefail
@@ -70,9 +70,9 @@ TS
 cat >"$site/.periplus/settings.yml" <<'YML'
 periplus_version: 0
 packs:
-  - typescript@0.3.0
-  - react@0.2.0
-  - nextjs@0.2.2
+  - typescript@0.3.1
+  - react@0.2.1
+  - nextjs@0.2.3
 values:
   typescript_alias_root: .
 YML
@@ -94,7 +94,7 @@ kinds = {e["kind"] for e in document["edges"]}
 handles = {e["to"] for e in document["edges"] if e["kind"] == "handles_method"}
 missing = [t for t in ("typescript.module", "typescript.function", "react.component",
                        "nextjs.page", "nextjs.layout", "nextjs.route_handler") if t not in types]
-missing += [k for k in ("imports", "uses_hook", "renders_component", "calls_route")
+missing += [k for k in ("imports", "function_calls_function", "renders_component", "calls_route")
             if k not in kinds]
 if not any(target.endswith("GET") for target in handles):
     missing.append("handles_method for GET")
@@ -105,6 +105,8 @@ if not edge("renders_component", "components/List:List", "components/List:List:R
     missing.append("renders_component from List to its nested Row, written right after >")
 if not edge("renders_component", "components/List:List:Row", "components/Card:Card"):
     missing.append("renders_component from the nested Row to Card")
+if not edge("function_calls_function", "components/List:List", "components/useItems:useItems"):
+    missing.append("function_calls_function from List to the imported useItems")
 if not any(e["kind"] == "function_calls_route" and e["from"].endswith("lib/load:loadItems:inner") for e in document["edges"]):
     missing.append("function_calls_route from the nested function inner")
 if missing:

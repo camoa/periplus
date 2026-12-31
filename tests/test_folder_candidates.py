@@ -153,7 +153,7 @@ def test_init_prints_each_folder_it_placed_kept_or_could_not_place(tmp_path: Pat
     assert rendered.endswith(
         "  folder    code = app/code, written to the settings; the default ./lib/code does not "
         "exist\n"
-        "  folder    kept = ./lib/kept, the pack's default\n"
+        "  folder    kept = ./lib/kept, the rutter's default\n"
         "  unplaced  other: none of ./x, y exists; declare it under folders in "
         ".periplus/settings.yml\n"
     )
@@ -224,6 +224,6 @@ def test_init_prints_one_calm_line_for_an_absent_optional_folder(tmp_path: Path)
     rendered = render_text(initialise_project(tmp_path, packs=["thing@0.1.0"], placed=placed))
 
     assert rendered.endswith(
-        "  optional  code: none of ./lib/code, src/code exists; the pack needs none\n"
+        "  optional  code: none of ./lib/code, src/code exists; the rutter needs none\n"
     )
     assert _folders(tmp_path) == {}

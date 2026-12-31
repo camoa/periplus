@@ -1,0 +1,90 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The files a template names with asset('img/logo.svg'), and the Stimulus controllers it puts on an
+# element. A file below the public folder (symfony_public, ./public; a project of the older layout
+# sets it to ./web) is a symfony.asset node by its path below it. A name no such file has, as one a
+# build writes, ends unresolved.
+#
+# A file of assets/controllers named <name>_controller is a symfony.stimulus_controller, by the
+# name Stimulus gives it: materialize/tag_list_controller.js is materialize--tag-list. A template
+# names it in data-controller="a b", stimulus_controller('a') or a call after it.
+#
+# Limits: a path or a controller name built at run time makes nothing, nor do data-action and
+# data-<name>-target; a controller a package brings, as symfony--ux-..., ends unresolved.
+node_types:
+- name: symfony.asset
+  description: "a file of the public folder, by its path below it, as asset('img/logo.svg') names it"
+  id_namespace: symfony.asset
+- name: symfony.stimulus_controller
+  description: "a Stimulus controller, by the name a template gives data-controller"
+  id_namespace: symfony.stimulus_controller
+
+edge_kinds:
+- kind: symfony_uses_asset
+  cause: from
+  description: "the template names that public file in asset()"
+  from: symfony.template
+  to: symfony.asset
+- kind: symfony_uses_stimulus
+  cause: from
+  description: "the template puts that Stimulus controller on an element, with data-controller or stimulus_controller()"
+  from: symfony.template
+  to: symfony.stimulus_controller
+
+rules:
+- &asset
+  rule: asset_file
+  reads: file
+  in: [symfony_public_files]
+  match: {file: '**', filetype: static_asset}
+  id: {template: '{asset_path}'}
+  emits: [{node: {type: symfony.asset}}]
+  confidence: declared
+- {<<: *asset, rule: asset_stylesheet, match: {file: '**', filetype: css_text}}
+- {<<: *asset, rule: asset_script, match: {file: '**', filetype: js_text}}
+- {<<: *asset, rule: asset_other, match: {file: '**', filetype: typescript_asset}}
+
+- rule: template_uses_asset
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '\basset\(\s*[''"]/?(?<path>[^''"?#]+)[''"]\s*[,)](?=(?:[^"''{}%]|%(?!\})|\{(?![{%#])|\}(?!\})|"(?:[^"}%\\]|\\.|\}(?!\})|%(?!\}))*"|''(?:[^''}%\\]|\\.|\}(?!\})|%(?!\}))*'')*[}%]\})'
+  id: {template: '{symfony_template}'}
+  line: {capture: path}
+  emits: [{edge: {kind: symfony_uses_asset, from: this_node, to: {template: '{path}', types: [symfony.asset], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: stimulus_controller
+  reads: file
+  in: [symfony_controller_files]
+  match: {file: '**', filetype: js_text}
+  id: {template: '{stimulus_name}'}
+  emits: [{node: {type: symfony.stimulus_controller}}]
+  confidence: declared
+- rule: template_uses_stimulus
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '\bdata-controller=(?<q>["''])(?<names>[^"''{}]*)(?P=q)'
+    split: {group: names, on: '\s+', item: '(?<one>[\w@/-]+)'}
+  id: {template: '{symfony_template}'}
+  line: {capture: names}
+  emits: [{edge: {kind: symfony_uses_stimulus, from: this_node, to: {template: '{one}', types: [symfony.stimulus_controller], on_miss: unresolved}}}]
+  confidence: declared
+- rule: template_calls_stimulus
+  reads: file
+  in: [templates]
+  match:
+    file: '**'
+    filetype: drupal_template_text
+    text: '\bstimulus_controller\(\s*[''"](?<one>[\w@/-]+)[''"](?=(?:[^"''{}%]|%(?!\})|\{(?![{%#])|\}(?!\})|"(?:[^"}%\\]|\\.|\}(?!\})|%(?!\}))*"|''(?:[^''}%\\]|\\.|\}(?!\})|%(?!\}))*'')*[}%]\})'
+  values:
+    name: {from: {capture: one}, normalize: [{replace: '/', with: '--'}, {replace: '^@', with: ''}, {replace: '_', with: '-'}]}
+  id: {template: '{symfony_template}'}
+  line: {capture: one}
+  emits: [{edge: {kind: symfony_uses_stimulus, from: this_node, to: {template: '{name}', types: [symfony.stimulus_controller], on_miss: unresolved}}}]
+  confidence: declared

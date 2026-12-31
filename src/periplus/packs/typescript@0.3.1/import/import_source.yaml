@@ -1,0 +1,493 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What an import that is no path from the file, from 'lexical/nodes' or '@scope/name', names. The
+# project's own files say it, in this order:
+# - an alias under compilerOptions.paths of a tsconfig*.json or jsconfig.json in a folder above the
+#   module: the import ends at the project file it gives, by the exact name first, then by the
+#   longest pattern. An alias with several targets ends at the one that is a mapped module.
+# - baseUrl, or a "*" pattern: the import ends at the module of that path, when it is one.
+# - a name package.json lists under dependencies, devDependencies, peerDependencies or
+#   optionalDependencies, in a folder above the module: that npm package.
+# - a module of Node itself, listed in pack.yaml from Node's own builtinModules: a boundary.
+# - an alias a bundler's config, vite.config or webpack.config, in a folder above the module gives a path to, written
+#   path.resolve(__dirname, 'a/b') or new URL('./a/b', import.meta.url), counts as one of a
+#   tsconfig.json there.
+# Anything else ends unresolved, as a typescript.imported_name of the name as written. An alias a
+# bundler's config gives any other way, or a pattern, is not read, nor one in a file that extends
+# names outside the folders above the module: such an import ends unresolved. The alias @/ is import_alias.yaml's, by the
+# value typescript_alias_root.
+
+node_types:
+- name: typescript.imported_name
+  description: "A name an import writes that no config file of the project explains: no alias, no file from baseUrl, no package of package.json and no module of Node"
+  id_namespace: typescript.imported_name
+- name: typescript.import_site
+  description: "internal: an import of a name that is no relative path, <module>|<the name as written>"
+  id_namespace: typescript.import_site
+  internal: true
+- name: typescript.on_disk
+  description: "internal: a TypeScript file or an asset of the project, by the name an import gives it"
+  id_namespace: typescript.on_disk
+  internal: true
+- name: typescript.config_hub
+  description: "internal: the one node the aliases and the config files of the project meet at"
+  id_namespace: typescript.config_hub
+  internal: true
+- name: typescript.alias
+  description: "internal: an import alias a config file writes, <its folder>|<the pattern>"
+  id_namespace: typescript.alias
+  internal: true
+- name: typescript.alias_target
+  description: "internal: the path an alias gives, from the project folder"
+  id_namespace: typescript.alias_target
+  internal: true
+- name: typescript.base_dir
+  description: "internal: a folder imports are looked up from, <the config file's folder>|/<the folder>"
+  id_namespace: typescript.base_dir
+  internal: true
+- name: typescript.config_alone
+  description: "internal: the folder of a tsconfig.json or jsconfig.json that extends no other"
+  id_namespace: typescript.config_alone
+  internal: true
+- name: typescript.dependency
+  description: "internal: a package a package.json lists, <its folder>|<name>"
+  id_namespace: typescript.dependency
+  internal: true
+- name: typescript.dependency_name
+  description: "internal: the name of a package some package.json lists"
+  id_namespace: typescript.dependency_name
+  internal: true
+
+edge_kinds:
+- kind: imports_name
+  cause: from
+  description: "the module imports that name, which no config file of the project explains"
+  from: typescript.module
+  to: typescript.imported_name
+- {kind: typescript_import_written_in, cause: none, description: "internal step: the module writes that import", from: typescript.import_site, to: typescript.module}
+- {kind: typescript_config_in, cause: none, description: "internal step: a config file of the project writes it", from: [typescript.alias, typescript.base_dir, typescript.config_alone], to: typescript.config_hub}
+- {kind: typescript_alias_gives, cause: none, description: "internal step: the alias gives that path", from: typescript.alias, to: typescript.alias_target}
+- {kind: typescript_site_is, cause: none, description: "internal step: the import is of that file of the project", from: typescript.import_site, to: typescript.on_disk}
+- {kind: typescript_site_left_out, cause: none, description: "internal step: that module's import is of a file of the project the map leaves out", from: typescript.import_site, to: typescript.module}
+- {kind: typescript_site_outside, cause: none, description: "internal step: the import is of no file of the project; the module writes it", from: typescript.import_site, to: typescript.module}
+- {kind: typescript_dependency_named, cause: none, description: "internal step: the package.json lists that package", from: typescript.dependency, to: typescript.dependency_name}
+
+rules:
+- rule: module_on_disk
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript}
+  id: {template: '{module}'}
+  emits: [{node: {type: typescript.on_disk}}]
+  confidence: declared
+- rule: import_site
+  reads: file
+  in: [typescript_source]
+  match: &import_site
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: (?:\bfrom\s+|\bimport\s+|\bimport\(\s*|(?<![\w$]|(?<!\.\.)\.)require\(\s*)['"](?<spec>(?!@/)[^'"./][^'"]*)['"]
+  id: {template: '{module}|{spec}'}
+  line: {capture: spec}
+  emits: [{node: {type: typescript.import_site}}]
+  confidence: declared
+- rule: import_site_in
+  reads: file
+  in: [typescript_source]
+  match: *import_site
+  id: {template: '{module}|{spec}'}
+  line: {capture: spec}
+  emits: [{edge: {kind: typescript_import_written_in, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+
+# One row of paths: "@icons/*": ["./resources/icons/*"]. A commented row is passed over whole, and
+# leaves the guard empty, as a row outside paths does.
+- rule: alias
+  reads: file
+  in: [typescript_config]
+  match: &alias
+    file: '[tj]sconfig*'
+    filetype: typescript_asset
+    text: '//[^\n]*|"(?<key>[^"\n]+)"\s*:\s*\[(?<targets>[^\]]*)\]'
+  values: &alias_values
+    in_paths: {from: {enclosing: ts_paths, capture: ts_at}, normalize: [{replace: '(?s).+', with: 'x'}]}
+    alias: {template: '{in_paths}|{ts_config_dir}|{key}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^x\|[^|]*\|\*?$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{alias}'}
+  emits: [{node: {type: typescript.alias}}]
+  confidence: declared
+- rule: alias_in
+  reads: file
+  in: [typescript_config]
+  match: *alias
+  values: *alias_values
+  id: {template: '{alias}'}
+  emits: [{edge: {kind: typescript_config_in, from: this_node, to: {template: 'all', types: [typescript.config_hub]}}}]
+  confidence: declared
+- rule: alias_gives
+  reads: file
+  in: [typescript_config]
+  match:
+    file: '[tj]sconfig*'
+    filetype: typescript_asset
+    text: '//[^\n]*|"(?<key>[^"\n]+)"\s*:\s*\[(?<targets>[^\]]*)\]'
+    split: {group: targets, on: ','}
+  values:
+    <<: *alias_values
+    base: {from: {enclosing: ts_base, capture: ts_base}, join: '/'}
+    target: &target_path
+      template: '{ts_config_dir}{base}/{targets}'
+      normalize:
+      - {replace: '[\s"]+', with: ''}
+      - {replace: '^.*/$', with: ''}
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '^(?:\./|/)+', with: ''}
+      - {replace: '/(?:\.?/)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '\.[mc]?[jt]sx?$', with: ''}
+      - {replace: '/index$', with: ''}
+  id: {template: '{alias}'}
+  emits: [{edge: {kind: typescript_alias_gives, from: this_node, to: {template: '{target}', types: [typescript.alias_target]}}}]
+  confidence: declared
+
+# One row of a bundler config's alias, '@icons': path.resolve(__dirname, 'resources/icons') or
+# {find: '@icons', replacement: fileURLToPath(new URL('./resources/icons', import.meta.url))}: the
+# name itself, and a path below it.
+- &bundler_alias
+  rule: bundler_alias
+  reads: file
+  in: [typescript_config]
+  match: &bundler_row
+    file: '*.config'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![\w$]|(?<!\.\.)\.)(?:find\s*:\s*)?[''"]?(?<key>(?!@[''"])[\w@~#][\w@~#./-]*)[''"]?\s*(?:,\s*replacement\s*)?:\s*(?:(?:path\.)?(?:resolve|join)\(\s*__dirname\s*,|(?:fileURLToPath\(\s*)?new\s+URL\()\s*[''"](?<targets>[^''"\n]+)[''"]\s*(?:\)|,\s*import\.meta\.url\s*\))'
+  values: &bundler_values
+    in_alias: {from: {enclosing: bundler_alias, capture: alias_at}, join: '|', normalize: [{replace: '(?s).+', with: 'x'}]}
+    alias: {template: '{in_alias}|{ts_config_dir}|{key}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^x\|', with: ''}]}
+    target:
+      template: '{ts_config_dir}{targets}'
+      normalize:
+      - {replace: '/(?:\.?/)+', with: '/'}
+      - {replace: '^(?:\./|/)+', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '/$', with: ''}
+      - {replace: '\.[mc]?[jt]sx?$', with: ''}
+      - {replace: '/index$', with: ''}
+  id: {template: '{alias}'}
+  emits: [{node: {type: typescript.alias}}]
+  confidence: declared
+- &bundler_alias_below {<<: *bundler_alias, rule: bundler_alias_below, id: {template: '{alias}/*'}}
+- &bundler_alias_gives
+  <<: *bundler_alias
+  rule: bundler_alias_gives
+  emits:
+  - {edge: {kind: typescript_config_in, from: this_node, to: {template: 'all', types: [typescript.config_hub]}}}
+  - {edge: {kind: typescript_alias_gives, from: this_node, to: {template: '{target}', types: [typescript.alias_target]}}}
+- &bundler_alias_below_gives
+  <<: *bundler_alias_below
+  rule: bundler_alias_below_gives
+  emits:
+  - {edge: {kind: typescript_config_in, from: this_node, to: {template: 'all', types: [typescript.config_hub]}}}
+  - {edge: {kind: typescript_alias_gives, from: this_node, to: {template: '{target}/*', types: [typescript.alias_target]}}}
+- {<<: *bundler_alias, rule: bundler_alias_js, match: &bundler_row_js {<<: *bundler_row, filetype: js_text}}
+- {<<: *bundler_alias_below, rule: bundler_alias_below_js, match: *bundler_row_js}
+- {<<: *bundler_alias_gives, rule: bundler_alias_gives_js, match: *bundler_row_js}
+- {<<: *bundler_alias_below_gives, rule: bundler_alias_below_gives_js, match: *bundler_row_js}
+
+# baseUrl, and each "*": ["./types/*"] of paths.
+- rule: base_url
+  reads: file
+  in: [typescript_config]
+  match: &base_url {file: '[tj]sconfig*', filetype: typescript_asset, text: '//[^\n]*|"baseUrl"\s*:\s*"(?<targets>[^"\n]*)"'}
+  values: &base_url_values
+    base_dir:
+      template: '/{ts_config_dir}{targets}/'
+      normalize:
+      - {replace: '/(?:\.?/)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+    config_base: {template: '{ts_config_dir}|{base_dir}'}
+  id: {template: '{config_base}'}
+  emits: [{node: {type: typescript.base_dir}}]
+  confidence: declared
+- rule: base_url_in
+  reads: file
+  in: [typescript_config]
+  match: *base_url
+  values: *base_url_values
+  id: {template: '{config_base}'}
+  emits: [{edge: {kind: typescript_config_in, from: this_node, to: {template: 'all', types: [typescript.config_hub]}}}]
+  confidence: declared
+- rule: base_pattern
+  reads: file
+  in: [typescript_config]
+  match: &base_pattern {file: '[tj]sconfig*', filetype: typescript_asset, text: '"\*"\s*:\s*\[(?<targets>[^\]]*)\]', split: {group: targets, on: ','}}
+  values: &base_pattern_values
+    base: {from: {enclosing: ts_base, capture: ts_base}, join: '/'}
+    base_dir:
+      template: '/{ts_config_dir}{base}/{targets}'
+      normalize:
+      - {replace: '[\s"]+', with: ''}
+      - {replace: '\*$', with: ''}
+      - {replace: '/(?:\.?/)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+    config_base: {template: '{ts_config_dir}|{base_dir}'}
+  id: {template: '{config_base}'}
+  emits: [{node: {type: typescript.base_dir}}]
+  confidence: declared
+- rule: base_pattern_in
+  reads: file
+  in: [typescript_config]
+  match: *base_pattern
+  values: *base_pattern_values
+  id: {template: '{config_base}'}
+  emits: [{edge: {kind: typescript_config_in, from: this_node, to: {template: 'all', types: [typescript.config_hub]}}}]
+  confidence: declared
+
+# The nearest tsconfig.json or jsconfig.json decides for a module: one that extends no other hides
+# the aliases of the folders above it.
+- rule: config_alone
+  reads: file
+  in: [typescript_config]
+  match: &config_alone {file: '[tj]sconfig', filetype: typescript_asset, text: '\A(?!(?s:.*)"extends"\s*:)'}
+  id: {template: '{ts_config_dir}|'}
+  emits: [{node: {type: typescript.config_alone}}]
+  confidence: declared
+- rule: config_alone_in
+  reads: file
+  in: [typescript_config]
+  match: *config_alone
+  id: {template: '{ts_config_dir}|'}
+  emits: [{edge: {kind: typescript_config_in, from: this_node, to: {template: 'all', types: [typescript.config_hub]}}}]
+  confidence: declared
+
+- rule: dependency
+  reads: file
+  in: [typescript_config]
+  match: &dependency {file: package, filetype: typescript_asset, text: '"(?<dep>(?:@[^/"\s]+/)?[^/"\s:]+)"\s*:\s*"'}
+  values: &dependency_values
+    in_deps: {from: {enclosing: npm_dependencies, capture: ts_deps}, normalize: [{replace: '(?s).+', with: 'x'}]}
+    dependency: {template: '{in_deps}|{ts_config_dir}|{dep}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{dependency}'}
+  emits: [{node: {type: typescript.dependency}}]
+  confidence: declared
+- rule: dependency_named
+  reads: file
+  in: [typescript_config]
+  match: *dependency
+  values: *dependency_values
+  id: {template: '{dependency}'}
+  emits: [{edge: {kind: typescript_dependency_named, from: this_node, to: {template: '{dep}', types: [typescript.dependency_name]}}}]
+  confidence: declared
+
+# The package name itself, which pack.yaml's boundary group npm_packages lists. One given as a folder
+# of the project, workspace: or file:, is not outside and makes none.
+- rule: dependency_outside
+  reads: file
+  in: [typescript_config]
+  match: {file: package, filetype: typescript_asset, text: '"(?<dep>(?:@[^/"\s]+/)?[^/"\s:]+)"\s*:\s*"(?!workspace:|file:|link:|portal:)'}
+  values:
+    in_deps: {from: {enclosing: npm_dependencies, capture: ts_deps}, normalize: [{replace: '(?s).+', with: 'x'}]}
+    outside: {template: '{in_deps}|{dep}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{outside}'}
+  emits: [{node: {type: typescript.dependency_name}}]
+  confidence: declared
+
+# An alias of the exact name, "lexical": ["./core/index.ts"]. With more than one target, the one
+# that is a file of the project.
+- rule: imports_exact_alias
+  reads: map
+  match:
+    node_type: typescript.import_site
+    where: [{id_matches: '^typescript\.import_site::(?<module>[^|]+)\|(?<spec>.+)$'}]
+    follow:
+    - &exact1 {node: 'typescript.config_hub::all'}
+    - &exact2 {incoming_edge: typescript_config_in}
+    - &exact3 {id_matches: '^typescript\.alias::(?<cfg>[^|]*)\|{spec}$'}
+    - &exact4 {node: 'typescript.module::{module}'}
+    - &exact5 {id_matches: '^typescript\.module::{cfg}'}
+    - &exact6 {not: [{node: 'typescript.config_hub::all'}, {incoming_edge: typescript_config_in}, {id_matches: '^typescript\.config_alone::(?<deep>{cfg}[^|]+)\|$'}, {node: 'typescript.module::{module}'}, {id_matches: '^typescript\.module::{deep}'}]}
+    - &exact7 {node: 'typescript.alias::{cfg}|{spec}'}
+    - &exact8 {edge: typescript_alias_gives}
+    - &exact9 {id_matches: '^typescript\.alias_target::(?<path>.+)$'}
+    - &exact10 {not: [{not: [{node: 'typescript.on_disk::{path}'}]}, {node: 'typescript.alias::{cfg}|{spec}'}, {edge: typescript_alias_gives}, {id_matches: '^typescript\.alias_target::(?!{path}$)'}]}
+    - {node: 'typescript.import_site::{module}|{spec}'}
+    - {edge: typescript_import_written_in}
+    - {place: edge}
+  emits:
+  - edge: {kind: imports, from: matched_node, to: {template: '{path}', types: [typescript.module]}}
+  - edge: {kind: typescript_site_is, from: this_node, to: {template: '{path}', types: [typescript.on_disk]}}
+  confidence: declared
+# An alias with a pattern, "@icons/*": ["./resources/icons/*"].
+- rule: imports_pattern_alias
+  reads: map
+  match:
+    node_type: typescript.import_site
+    where: [{id_matches: '^typescript\.import_site::(?<module>[^|]+)\|(?<spec>.+)$'}]
+    follow:
+    - &pattern1 {node: 'typescript.config_hub::all'}
+    - &pattern2 {incoming_edge: typescript_config_in}
+    - &pattern3 {id_matches: '^typescript\.alias::(?<cfg>[^|]*)\|(?<pre>[^*]+)\*(?<suf>.*)$'}
+    - &pattern4 {node: 'typescript.module::{module}'}
+    - &pattern5 {id_matches: '^typescript\.module::{cfg}'}
+    - &pattern6 {not: [{node: 'typescript.config_hub::all'}, {incoming_edge: typescript_config_in}, {id_matches: '^typescript\.config_alone::(?<deep>{cfg}[^|]+)\|$'}, {node: 'typescript.module::{module}'}, {id_matches: '^typescript\.module::{deep}'}]}
+    - &pattern7 {node: 'typescript.import_site::{module}|{spec}'}
+    - &pattern8 {id_matches: '^typescript\.import_site::[^|]+\|{pre}(?<rest>.*?){suf}(?:\.[mc]?[jt]sx?)?(?:/index)?$'}
+    - &pattern9 {not: [{node: 'typescript.alias::{cfg}|{spec}'}]}
+    - &pattern10 {not: [{node: 'typescript.config_hub::all'}, {incoming_edge: typescript_config_in}, {id_matches: '^typescript\.alias::{cfg}\|(?<longer>{pre}[^*]+)\*'}, {node: 'typescript.import_site::{module}|{spec}'}, {id_matches: '^typescript\.import_site::[^|]+\|{longer}'}]}
+    - &pattern11 {node: 'typescript.alias::{cfg}|{pre}*{suf}'}
+    - &pattern12 {edge: typescript_alias_gives}
+    - &pattern13 {id_matches: '^typescript\.alias_target::(?<to>[^*]*)\*(?<tosuf>.*)$'}
+    - &pattern14 {not: [{not: [{node: 'typescript.on_disk::{to}{rest}{tosuf}'}]}, {node: 'typescript.alias::{cfg}|{pre}*{suf}'}, {edge: typescript_alias_gives}, {id_matches: '^typescript\.alias_target::(?!{to}\*)'}]}
+    - {node: 'typescript.import_site::{module}|{spec}'}
+    - {edge: typescript_import_written_in}
+    - {place: edge}
+  emits:
+  - edge: {kind: imports, from: matched_node, to: {template: '{to}{rest}{tosuf}', types: [typescript.module]}}
+  - edge: {kind: typescript_site_is, from: this_node, to: {template: '{to}{rest}{tosuf}', types: [typescript.on_disk]}}
+  confidence: declared
+# A file an alias gives and the map leaves out, as an excluded folder's: a name taken from it is a
+# typescript.left_out_name, a name of the project and not an outside one.
+- rule: exact_alias_left_out
+  reads: map
+  match:
+    node_type: typescript.import_site
+    where: [{id_matches: '^typescript\.import_site::(?<module>[^|]+)\|(?<spec>.+)$'}]
+    follow:
+    - *exact1
+    - *exact2
+    - *exact3
+    - *exact4
+    - *exact5
+    - *exact6
+    - *exact7
+    - *exact8
+    - *exact9
+    - *exact10
+    - {not: [{node: 'typescript.on_disk::{path}'}]}
+    - {node: 'typescript.import_site::{module}|{spec}'}
+    - {edge: typescript_import_written_in}
+  emits: [{edge: {kind: typescript_site_left_out, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: pattern_alias_left_out
+  reads: map
+  match:
+    node_type: typescript.import_site
+    where: [{id_matches: '^typescript\.import_site::(?<module>[^|]+)\|(?<spec>.+)$'}]
+    follow:
+    - *pattern1
+    - *pattern2
+    - *pattern3
+    - *pattern4
+    - *pattern5
+    - *pattern6
+    - *pattern7
+    - *pattern8
+    - *pattern9
+    - *pattern10
+    - *pattern11
+    - *pattern12
+    - *pattern13
+    - *pattern14
+    - {not: [{node: 'typescript.on_disk::{to}{rest}{tosuf}'}]}
+    - {node: 'typescript.import_site::{module}|{spec}'}
+    - {edge: typescript_import_written_in}
+  emits: [{edge: {kind: typescript_site_left_out, from: this_node, to: matched_node}}]
+  confidence: declared
+# A path from baseUrl, or from the target of a "*" pattern, that is a file of the project.
+- rule: imports_from_base
+  reads: map
+  match:
+    node_type: typescript.import_site
+    where: [{id_matches: '^typescript\.import_site::(?<module>[^|]+)\|(?<spec>.+)$'}]
+    follow:
+    - &base1 {node: 'typescript.import_site::{module}|{spec}'}
+    - &base2 {id_matches: '^typescript\.import_site::[^|]+\|(?<rest>.*?)(?:\.[mc]?[jt]sx?)?(?:/index)?$'}
+    - &base3 {node: 'typescript.config_hub::all'}
+    - &base4 {incoming_edge: typescript_config_in}
+    - &base5 {id_matches: '^typescript\.base_dir::(?<cfg>[^|]*)\|/(?<base>.*)$'}
+    - &base6 {node: 'typescript.module::{module}'}
+    - &base7 {id_matches: '^typescript\.module::{cfg}'}
+    - &base8 {not: [{node: 'typescript.config_hub::all'}, {incoming_edge: typescript_config_in}, {id_matches: '^typescript\.config_alone::(?<deep>{cfg}[^|]+)\|$'}, {node: 'typescript.module::{module}'}, {id_matches: '^typescript\.module::{deep}'}]}
+    - &base9 {node: 'typescript.on_disk::{base}{rest}'}
+    - {node: 'typescript.import_site::{module}|{spec}'}
+    - {edge: typescript_import_written_in}
+    - {place: edge}
+    unless:
+    - [*exact1, *exact2, *exact3, *exact4, *exact5, *exact6, *exact7, *exact8, *exact9, *exact10]
+    - [*pattern1, *pattern2, *pattern3, *pattern4, *pattern5, *pattern6, *pattern7, *pattern8, *pattern9, *pattern10, *pattern11, *pattern12, *pattern13, *pattern14]
+  emits:
+  - edge: {kind: imports, from: matched_node, to: {template: '{base}{rest}', types: [typescript.module]}}
+  - edge: {kind: typescript_site_is, from: this_node, to: {template: '{base}{rest}', types: [typescript.on_disk]}}
+  confidence: declared
+# A package a package.json above the module lists.
+- rule: import_package
+  reads: map
+  match:
+    node_type: typescript.import_site
+    where: [{id_matches: '^typescript\.import_site::(?<module>[^|]+)\|(?<spec>.+)$'}]
+    follow:
+    - &package1 {node: 'typescript.import_site::{module}|{spec}'}
+    - &package2 {id_matches: '^typescript\.import_site::[^|]+\|(?<package>@[^/]+/[^/]+|[^@/][^/]*)(?:/.*)?$'}
+    - &package3 {node: 'typescript.dependency_name::{package}'}
+    - &package4 {incoming_edge: typescript_dependency_named}
+    - &package5 {id_matches: '^typescript\.dependency::(?<at>[^|]*)\|'}
+    - &package6 {node: 'typescript.module::{module}'}
+    - &package7 {id_matches: '^typescript\.module::{at}'}
+    - {node: 'typescript.import_site::{module}|{spec}'}
+    - {edge: typescript_import_written_in}
+    - {place: edge}
+    unless:
+    - [*exact1, *exact2, *exact3, *exact4, *exact5, *exact6, *exact7, *exact8, *exact9, *exact10]
+    - [*pattern1, *pattern2, *pattern3, *pattern4, *pattern5, *pattern6, *pattern7, *pattern8, *pattern9, *pattern10, *pattern11, *pattern12, *pattern13, *pattern14]
+    - [*base1, *base2, *base3, *base4, *base5, *base6, *base7, *base8, *base9]
+  emits:
+  - edge: {kind: uses_package, from: matched_node, to: {template: '{package}', types: [typescript.package], on_miss: unresolved}}
+  - edge: {kind: typescript_site_outside, from: this_node, to: matched_node}
+  confidence: declared
+# A module of Node itself, node:fs or fs, unless package.json lists a package of that name.
+- rule: import_node_module
+  reads: map
+  match:
+    node_type: typescript.import_site
+    where: [{id_matches: '^typescript\.import_site::(?<module>[^|]+)\|(?<spec>.+)$'}]
+    follow:
+    - &node1 {node: 'typescript.import_site::{module}|{spec}'}
+    - &node2 {id_matches: '^typescript\.import_site::[^|]+\|(?:node:)?(?<module_name>[^/:]+)(?:/.*)?$'}
+    - &node3 {in_table: {table: node_modules, capture: module_name}}
+    - {node: 'typescript.import_site::{module}|{spec}'}
+    - {edge: typescript_import_written_in}
+    - {place: edge}
+    unless:
+    - [*exact1, *exact2, *exact3, *exact4, *exact5, *exact6, *exact7, *exact8, *exact9, *exact10]
+    - [*pattern1, *pattern2, *pattern3, *pattern4, *pattern5, *pattern6, *pattern7, *pattern8, *pattern9, *pattern10, *pattern11, *pattern12, *pattern13, *pattern14]
+    - [*base1, *base2, *base3, *base4, *base5, *base6, *base7, *base8, *base9]
+    - [*package1, *package2, *package3, *package4, *package5, *package6, *package7]
+  emits:
+  - edge: {kind: uses_package, from: matched_node, to: {template: 'node:{module_name}', types: [typescript.package], on_miss: unresolved}}
+  - edge: {kind: typescript_site_outside, from: this_node, to: matched_node}
+  confidence: declared
+# Nothing the project writes says what the name is.
+- rule: import_unresolved
+  reads: map
+  match:
+    node_type: typescript.import_site
+    where: [{id_matches: '^typescript\.import_site::(?<module>[^|]+)\|(?<spec>.+)$'}]
+    follow:
+    - {edge: typescript_import_written_in}
+    - {place: edge}
+    unless:
+    - [*exact1, *exact2, *exact3, *exact4, *exact5, *exact6, *exact7, *exact8, *exact9, *exact10]
+    - [*pattern1, *pattern2, *pattern3, *pattern4, *pattern5, *pattern6, *pattern7, *pattern8, *pattern9, *pattern10, *pattern11, *pattern12, *pattern13, *pattern14]
+    - [*base1, *base2, *base3, *base4, *base5, *base6, *base7, *base8, *base9]
+    - [*package1, *package2, *package3, *package4, *package5, *package6, *package7]
+    - [*node1, *node2, *node3]
+  emits:
+  - edge: {kind: imports_name, from: matched_node, to: {template: '{spec}', types: [typescript.imported_name], on_miss: unresolved}}
+  - edge: {kind: typescript_site_outside, from: this_node, to: matched_node}
+  confidence: declared

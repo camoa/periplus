@@ -57,6 +57,9 @@ function mymodule_other(): array {
 """
 
 
+TEMPLATE = f"drupal.template::{MODULE}/templates/"
+
+
 def _plant(root: Path) -> None:
     module = root / MODULE
     (module / "src" / "Controller").mkdir(parents=True)
@@ -64,7 +67,7 @@ def _plant(root: Path) -> None:
     (module / "config" / "install").mkdir(parents=True)
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n"
     )
     (module / "mymodule.info.yml").write_text(
         "name: My module\ntype: module\ncore_version_requirement: ^10\n"
@@ -134,8 +137,8 @@ def test_a_theme_hook_links_to_its_template_key_or_to_its_default_name(tmp_path:
     _plant(tmp_path)
     document = _map(tmp_path)
     assert _edges(document, "theme_hook_template") == {
-        ("drupal.theme_hook::my_card", "drupal.template::my-card-alt", "declared"),
-        ("drupal.theme_hook::plain_box", "drupal.template::plain-box", "inferred"),
+        ("drupal.theme_hook::my_card", f"{TEMPLATE}my-card-alt.html.twig", "declared"),
+        ("drupal.theme_hook::plain_box", f"{TEMPLATE}plain-box.html.twig", "inferred"),
     }
 
 
@@ -145,7 +148,7 @@ def test_an_entity_template_suggestion_links_to_its_bundle_and_a_view_mode_or_id
     _plant(tmp_path)
     document = _map(tmp_path)
     assert _edges(document, "suggests_bundle") == {
-        ("drupal.template::node--article--teaser", "drupal.bundle::node.article", "inferred"),
+        (f"{TEMPLATE}node--article--teaser.html.twig", "drupal.bundle::node.article", "inferred"),
     }
     nodes = {str(n["id"]): n["state"] for n in document["nodes"]}
     assert nodes["drupal.bundle::node.article"] == "mapped"
@@ -220,10 +223,10 @@ def test_a_name_no_hook_declares_and_a_template_no_file_holds_end_referenced(
     assert nodes["drupal.theme_hook::undeclared_box"] == "referenced"
     assert (
         "drupal.theme_hook::with_file",
-        "drupal.template::with-file",
+        "drupal.template::with-file.html.twig",
         "inferred",
     ) in _edges(document, "theme_hook_template")
-    assert nodes["drupal.template::with-file"] == "referenced"
+    assert nodes["drupal.template::with-file.html.twig"] == "unresolved"
 
 
 def test_an_entry_opening_with_file_maps_and_a_variable_default_named_path_does_not(

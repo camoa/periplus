@@ -12,7 +12,7 @@ A span is a region of a text file that holds other matches, such as a Laravel ro
 type declares its spans beside its sections, each with a `name`, an `open` pattern and a
 `balance` pair of an opening and a closing token:
 
-```yaml laravel_basic@0.1.1/pack.yaml
+```yaml laravel_basic@0.1.2/pack.yaml
 spans:
 - name: group
   open: 'Route::(?<chain>(?:(?:prefix\(\s*[''"](?<prefix>[^''"]*)[''"]\s*\)|name\(\s*[''"](?<name>[^''"]*)[''"]\s*\)|(?:withoutM|m)iddleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\))(?:\s|//[^\n]*)*->\s*)+)group(?=\s*\()'
@@ -85,11 +85,76 @@ that section. Tokens never overlap: the search goes on after each token counted.
 and a closing token start together, the opening counts. So a pair whose closing token matches
 only where the opening token matches never closes, and that span runs to the end of the file.
 
+## Comments
+
+A match that starts outside a comment can still run through one. Mark each comment section
+`blank: true`, and a rule that does not list it in `reads_sections` reads spaces in its place:
+
+```yaml php_basic@0.5.2/pack.yaml
+      - name: block_comment
+        open: '/\*'
+        close: '\*/'
+        blank: true
+```
+
+Offsets and line breaks stay, so no line number moves. A pattern written to step over a comment,
+as `(?:\s|//[^\n]*)*`, still works, since the comment is now spaces. Do not mark a string blank: a
+rule often reads the text of one after a match that starts before it.
+
+A tree rule needs no key. A `where` pattern, an id part and a declared name read their node's text
+with each comment of the grammar's `identity.comment` type as spaces. A comment that ends the node,
+as one after a decorator on its line, is left out with the space before it.
+
+## Code inside a section
+
+A section may hold code again, as a template literal does between `${` and `}`. Give the section
+`code`, with an `open` pattern and a `balance` pair of two different tokens. A text rule then
+reads those parts as it reads the code around the section, and a section written inside one, a
+string or another template literal, is a section again. This map holds `yes` and `also`, and not
+`no`:
+
+<!-- example code-in-section: .periplus/packs/page@0.1.0/pack.yaml -->
+```yaml
+$schema: https://periplus.dev/schema/0/pack-manifest.schema.json
+pack: page
+version: 0.1.0
+depends: []
+folders: {pages: ./pages}
+files:
+  types:
+    page:
+      endings: [page]
+      reader: text
+      sections:
+      - {name: quote, open: "'", close: "'"}
+      - {name: template, open: '`', close: '(?:[^`\\]|\\.)*`', code: {open: '(?<!\\)\$\{', balance: ['{', '}']}}
+```
+
+<!-- example code-in-section: .periplus/packs/page@0.1.0/rules/calls.yaml -->
+```yaml
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+node_types:
+- {name: page.call, id_namespace: page.call, description: "a function a page calls"}
+rules:
+- rule: call
+  reads: file
+  in: [pages]
+  match: {file: '*', filetype: page, text: '\bcall (?<name>\w+)'}
+  id: {template: '{name}'}
+  emits: [{node: {type: page.call}}]
+  confidence: declared
+```
+
+<!-- example code-in-section: pages/home.page -->
+```text
+`<p>call no ${call yes} ${'call no'} ${`${call also}`}</p>`
+```
+
 ## A value from the enclosing spans
 
 A text rule's value may read a capture of every span that holds the match:
 
-```yaml laravel_basic@0.1.1/rules/routes.yaml
+```yaml laravel_basic@0.1.2/rules/routes.yaml
   values:
     method: {from: {capture: verb}, case: upper}
     prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
@@ -113,7 +178,7 @@ tell the two cases apart: with no prefix the leading space goes and the URI stay
 `/outside`; with one the space becomes a slash, `admin/stats`, and a URI of `/` alone leaves
 `admin/v1`. A name prefix works the same way, `join` left empty:
 
-```yaml laravel_basic@0.1.1/rules/routes.yaml
+```yaml laravel_basic@0.1.2/rules/routes.yaml
     name_prefix: {from: {enclosing: group, capture: name}}
     full_name: {template: '{name_prefix}{name}'}
 ```
@@ -143,12 +208,17 @@ On `item` at line 11 and `five` at line 12, the node `blocks.item::five` sits at
 values and anything a template makes sit there too; an attribute or edge end from a capture keeps
 that capture's own line. A capture that took no part leaves the match's line.
 
+An edge sits at the line that writes the name of its end. With no `line`, an edge end whose
+template names captures, or values made of captures, sits at the line of the last one:
+`{template: '{box}|{thing}'}` puts the edge where `thing` is written, though the match starts
+lines above. A template that names none keeps the match's line, and `{line}` is always that line.
+
 ## A path value relative to a folder
 
 A path value searches its `pattern` in the file's path from the project folder. With
 `relative_to`, it searches the path below a named folder:
 
-```yaml laravel_basic@0.1.1/pack.yaml
+```yaml laravel_basic@0.1.2/pack.yaml
 view:
   pattern: '^(?<name>.+)\.blade\.php$'
   template: '{name}'
@@ -223,7 +293,7 @@ A data rule can turn each key under a list into the path of another file. A path
 file's type gives the folder the file sits in, with a slash after it, and the edge's `to` joins it
 with each key:
 
-```yaml drupal_js_basic@0.3.0/pack.yaml
+```yaml drupal_js_basic@0.3.1/pack.yaml
     yml:
       endings: [yml]
       reader: data
@@ -275,13 +345,14 @@ the lines `probe nothing ;` and `probe both one ;`, at 27 and 28, give these row
 `probe_first` from `laravel.route::both` to `laravel.route::one`:
 
 ```
-routes/web.php:27 probe_nothing edge probe_second: no value for capture b
-routes/web.php:28 probe_two edge probe_second: no value for capture c
+routes/web.php:27 probe_nothing no probe_second edge: the capture b matched empty text
+routes/web.php:28 probe_two no probe_second edge: the capture c matched empty text
 ```
 
 An end lacks a value when its capture matched empty text, its template names an empty value and
-no absent one, or no resolution step holds, which reads `no resolution step holds for capture b`. A tree rule's row
-names the end, as `no value for enclosing_class`, an attribute's argument that is not a text
+no absent one, or no resolution step holds, which reads `nothing here declares or
+imports NAME in a way the rule reads, so the map has no edge`. A tree rule's row
+says where the end was read, as `the code is in no class, function or method the map holds`, an attribute's argument that is not a text
 literal, or the written name a reference rule's step cannot resolve.
 
 An end whose source is absent states no edge, and leaves no row: a capture that took no part,
@@ -292,15 +363,15 @@ key a file leaves out is silent by design: the file does not state that relation
 names an absent value makes nothing and leaves no row, on a data rule as on a text rule.
 
 An id capture that matched empty text is a row. A text rule whose id capture, or a capture its id
-template names, matched empty text makes no node and lists `id: no value for capture key` or
-`id: no value for key`. A data rule whose id names the entry's key lists `id: no value for key`
-for an empty key, as `'': {name: y}`. An empty value, such as an enclosing span the match is not
+template names, matched empty text makes no node and lists `no id: capture key matched empty text` or
+`no id: key matched empty text`. A data rule whose id names the entry's key lists
+`no id: the entry's own key is empty` for an empty key, as `'': {name: y}`. An empty value, such as an enclosing span the match is not
 inside, still makes nothing and lists no row: rules use it as a filter. For the line `item,,second` and the
 pattern `'(?m)^item,(?<key>[^,\n]*),(?<label>[^,\n]*)$'`:
 
 ```
-src/list.row:2 by_capture id: no value for capture key
-src/list.row:2 by_template id: no value for key
+src/list.row:2 by_capture no id: capture key matched empty text
+src/list.row:2 by_template no id: key matched empty text
 ```
 
 A tree rule's empty call or attribute argument lists `argument 0 is empty`.

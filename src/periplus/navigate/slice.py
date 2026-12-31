@@ -409,7 +409,7 @@ def _under(nodes: Mapping[str, Any], prefixes: Collection[str]) -> set[str]:
             if (loc := first_location(node)) and loc["file"].startswith(prefix)
         }
         if not under:
-            raise NodeNotFound(f"no node's first location starts with {prefix!r}", {})
+            raise NodeNotFound(f"no node's first location starts with '{prefix}'", {})
         starts |= under
     return starts
 
@@ -422,9 +422,12 @@ _OUTSIDE_NAME = 4
 _PLACES = ("id", "attribute", "description")
 
 
+#: The states of a node that has a name a walk can start from.
+_FOUND = ("mapped", "referenced")
+
+
 def _place(rank: int) -> str:
     return _PLACES[max(rank - 4, 0)]
-
 
 
 @dataclass(slots=True)
@@ -518,7 +521,7 @@ def _pick_by_words(
     notes: list[str] = []
     lone = found and queries[0] == whole and len(queries) > 1
     if lone and not search(whole, wanted, narrowed):
-        notes.append(f"no node matches {whole!r} as a whole; started from its words")
+        notes.append(f"no node matches '{whole}' as a whole; started from its words")
     return scores, unpicked, notes
 
 
@@ -685,13 +688,13 @@ def _piece(
     s = _Slicing(index, described, support)
     picked, warnings, hidden = s.picked, s.warnings, s.hidden
     rest = _pick_given(s, given, searching)
-    words = list(dict.fromkeys(_WORD.findall(" ".join(rest).casefold())))
-    words = [word for word in words if len(word) >= MIN_WORD]
+    spelled = {word.casefold(): word for word in _WORD.findall(" ".join(rest))}
+    words = [word for word in spelled if len(word) >= MIN_WORD]
     whole = " ".join(rest).casefold().strip()
     queries = list(dict.fromkeys(([whole] if whole and whole not in words else []) + words))
     notes: list[str] = []
     unpicked = 0
-    search = _Search(index, described)
+    search = _Search(index, described, {**spelled, whole: " ".join(rest).strip()})
     owned, weights = _owned_words(index, search, words)
     standing = _Standing(index)
     scores: dict[str, float] = {}
@@ -1278,9 +1281,13 @@ def _row(index: MapIndex, node_id: str, described: Mapping[str, str]) -> find.Fi
 
 
 class _Search:
-    """``find.search`` over one map, each text, type set and prefix list searched once a run."""
+    """``find.search`` over one map, each text, type set and prefix list searched once a run.
+    ``spelled`` gives each case folded text as it was typed, which ``find`` splits at capitals."""
 
-    def __init__(self, index: MapIndex, described: Mapping[str, str]) -> None:
+    def __init__(
+        self, index: MapIndex, described: Mapping[str, str], spelled: Mapping[str, str]
+    ) -> None:
+        self._spelled = spelled
         self._index = index
         self._described = described
         self._found: dict[tuple[str, frozenset[str] | None, tuple[str, ...]], list[find.Match]] = {}
@@ -1290,7 +1297,9 @@ class _Search:
     ) -> list[find.Match]:
         key = (text, None if wanted is None else frozenset(wanted), tuple(prefixes))
         if key not in self._found:
-            self._found[key] = find.search(self._index, text, wanted, prefixes, self._described)
+            self._found[key] = find.search(
+                self._index, self._spelled.get(text, text), wanted, prefixes, self._described
+            )
         return self._found[key]
 
 
@@ -1397,11 +1406,13 @@ def _starts(
     come first, and at most ``TYPE_STARTS`` of a type, counted over all the starts, are taken
     before the rest of that score; inside a type, a mapped node comes first, then the node more
     other files depend on, then the one whose id the words cover most, then ``find``'s rank,
-    then the id. Unless ``support``, a node in supporting code is taken only when every match is.
+    then the id. A name the map did not find, unresolved or known only at run time, is taken only
+    when every match is one, and so, unless ``support``, is a node in supporting code.
     """
     wanted, prefixes = narrowing
     scores, owned, rarest = weighed
     said, nearest = _matched(queries, wanted, prefixes, search)
+    nearest = {n: m for n, m in nearest.items() if index.nodes[n]["state"] in _FOUND} or nearest
     if not support:
         nearest = {n: m for n, m in nearest.items() if index.supporting(n) is None} or nearest
 
@@ -1665,13 +1676,14 @@ def _start_lines(report: SliceReport, shorts: Mapping[str, str]) -> list[str]:
             f" members: {_escape(report.listing)}"
         )
     if report.unpicked:
-        words = ", ".join(_escape(w) for w in report.words)
+        words = " ".join(_escape(shlex.quote(w)) for w in report.words)
+        some = " --any" if len(report.words) > 1 else ""
         on = _escape(map_flag(report.map_path))
         lines.append(
             f"+{report.unpicked} more"
             f" {'node matches' if report.unpicked == 1 else 'nodes match'}"
-            f" the words: periplus find WORD --limit 0{on} for"
-            f" each of: {words}; start from any with periplus slice --from ID{on}"
+            f" the words: periplus find {words}{some} --limit 0{on};"
+            f" start from any with periplus slice --from ID{on}"
         )
     return lines
 

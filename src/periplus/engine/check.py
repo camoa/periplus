@@ -32,7 +32,7 @@ from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.manifest import MANIFEST_FILENAME, LoadedPack
 from periplus.validate import SchemaError, _check_directory, pack_files
 
-__all__ = ["blind_withholds", "check_packs", "checked", "reachable"]
+__all__ = ["blind_withholds", "check_packs", "checked", "dead_globs", "reachable"]
 
 
 def checked(
@@ -91,6 +91,21 @@ def blind_withholds(rule_set: RuleSet) -> list[Problem]:
             detail = {"pack": rule.pack, "rule": rule.name, "kind": kind}
             problems.append(Problem(ExitCode.RULE_NOT_EXECUTABLE, message, detail))
     return problems
+
+
+def dead_globs(rule_set: RuleSet) -> list[Problem]:
+    """A problem for each file rule whose file pattern holds a ``/``: a name is matched without its
+    folder, so the pattern selects no file. ``map`` runs without the rule; ``validate`` names it."""
+    return [
+        Problem(
+            ExitCode.RULE_NOT_EXECUTABLE,
+            f"{rule.pack}/{rule.name}: the file pattern '{rule.glob}' holds a /, and names are "
+            "matched without their folder, so it selects no file: name the folder with in",
+            {"pack": rule.pack, "rule": rule.name, "file": rule.glob},
+        )
+        for rule in rule_set.rules
+        if rule.supported and not rule.matches_type and "/" in rule.glob
+    ]
 
 
 def _omitted_values(
@@ -187,9 +202,7 @@ def check_packs(packs: Sequence[LoadedPack], rule_set: RuleSet) -> list[Problem]
         for name in documents
     }
     edge_attributes = {
-        name: {
-            a for _, document in documents[name] for a in _declared(document, "edge_attributes")
-        }
+        name: {a for _, document in documents[name] for a in _declared(document, "edge_attributes")}
         for name in documents
     }
     rule_files = {
@@ -204,12 +217,13 @@ def check_packs(packs: Sequence[LoadedPack], rule_set: RuleSet) -> list[Problem]
         visible = reach[name]
         types = set().union(*(declared_types[p] for p in visible))
         known_kinds = set().union(*(kinds[p] for p in visible))
+        orders = set().union(*(edge_attributes[p] for p in visible))
         files_of: dict[str, list[str]] = {}
         twins = node_rules(rule for _, document in documents[name] for rule in _rules(document))
         for file, document in documents[name]:
             for rule in _rules(document):
                 files_of.setdefault(str(rule.get("rule")), []).append(file)
-            problems.extend(_undeclared(name, file, document, types, known_kinds))
+            problems.extend(_undeclared(name, file, document, types, known_kinds, orders))
             problems.extend(
                 Problem(
                     ExitCode.PACK_RULES_UNREADABLE,
@@ -225,7 +239,7 @@ def check_packs(packs: Sequence[LoadedPack], rule_set: RuleSet) -> list[Problem]
                 Problem(
                     ExitCode.PACK_RULES_UNREADABLE,
                     f"{name}/{file}: the edge attribute {entry.get('name')} lists {on} in on, "
-                    f"which neither {name} nor a pack it depends on declares",
+                    f"which neither {name} nor a rutter it depends on declares",
                     {"pack": name, "file": file, "attribute": entry.get("name"), "kind": on},
                 )
                 for entry in _entries(document, "edge_attributes")
@@ -236,7 +250,7 @@ def check_packs(packs: Sequence[LoadedPack], rule_set: RuleSet) -> list[Problem]
                 Problem(
                     ExitCode.PACK_RULES_UNREADABLE,
                     f"{name}/{file}: the attribute {entry.get('name')} lists {on} in on, which "
-                    f"neither {name} nor a pack it depends on declares",
+                    f"neither {name} nor a rutter it depends on declares",
                     {"pack": name, "file": file, "attribute": entry.get("name"), "type": on},
                 )
                 for entry in _entries(document, "attributes")
@@ -246,7 +260,7 @@ def check_packs(packs: Sequence[LoadedPack], rule_set: RuleSet) -> list[Problem]
             problems.extend(
                 Problem(
                     ExitCode.PACK_RULES_UNREADABLE,
-                    f"{name}/{file}: units lists {unit}, which neither {name} nor a pack it "
+                    f"{name}/{file}: units lists {unit}, which neither {name} nor a rutter it "
                     "depends on declares",
                     {"pack": name, "file": file, "type": unit},
                 )
@@ -268,7 +282,7 @@ def check_packs(packs: Sequence[LoadedPack], rule_set: RuleSet) -> list[Problem]
         problems.extend(
             _edge_attribute_writes(
                 name,
-                set().union(*(edge_attributes[p] for p in visible)),
+                orders,
                 set().union(*edge_attributes.values()),
                 rule_set,
                 rule_files,
@@ -371,7 +385,7 @@ def _spreads_along(
             Problem(
                 ExitCode.PACK_RULES_UNREADABLE,
                 f"{pack}/{file}: the attribute {attribute} spreads along the edge kind {kind}, "
-                f"which neither {pack} nor a pack it depends on declares",
+                f"which neither {pack} nor a rutter it depends on declares",
                 {"pack": pack, "file": file, "attribute": attribute, "kind": kind},
             )
             for step in along
@@ -399,7 +413,7 @@ def _edge_attribute_fault(
     if name in _RESERVED:
         return ", and the name is reserved for the engine"
     if name not in visible and (matches_type or name in declared):
-        return f", which neither {pack} nor a pack it depends on declares"
+        return f", which neither {pack} nor a rutter it depends on declares"
     if name in visible and kind not in rule_set.edge_attributes[name].on:
         on = ", ".join(rule_set.edge_attributes[name].on)
         return f" on {kind}, which the declaration of {name} does not list in on: {on}"
@@ -453,7 +467,7 @@ def _attribute_write_problem(
         return Problem(
             ExitCode.PACK_RULES_UNREADABLE,
             f"{where}: the rule {rule.name} writes the attribute {name}, which "
-            f"neither {pack} nor a pack it depends on declares",
+            f"neither {pack} nor a rutter it depends on declares",
             {"pack": pack, "rule": rule.name, "attribute": name},
         )
     on = rule_set.attributes[name].on if name in visible else ()
@@ -530,7 +544,7 @@ def _undeclared_folders(
         Problem(
             ExitCode.FOLDER_UNRESOLVED,
             f"{name}/{MANIFEST_FILENAME}: {where} names the folder {folder}, which neither "
-            f"{name} nor a pack it depends on declares",
+            f"{name} nor a rutter it depends on declares",
             {"pack": name, "folder": folder},
         )
         for where, folder in dict.fromkeys(named)
@@ -592,8 +606,20 @@ def _steps(chain: object) -> list[Mapping[str, Any]]:
     listed = chain if isinstance(chain, list) else []
     steps = [step for step in listed if isinstance(step, Mapping)]
     return [
-        s for step in steps for s in (step, *_steps(step.get("try")), *_steps(step.get("not")))
+        s
+        for step in steps
+        for s in (
+            step,
+            *_steps(step.get("try")),
+            *_steps(step.get("not")),
+            *(s for chain in _first_ancestor(step).get("until", []) for s in _steps(chain)),
+        )
     ]
+
+
+def _first_ancestor(step: Mapping[str, Any]) -> Mapping[str, Any]:
+    value = step.get("first_ancestor")
+    return value if isinstance(value, Mapping) else {}
 
 
 def _emits(rule: Mapping[str, Any], key: str) -> list[Any]:
@@ -616,9 +642,13 @@ def _named_types(document: Mapping[str, Any]) -> list[tuple[str, str]]:
         entries = document.get(section)
         for entry in entries if isinstance(entries, list) else []:
             if isinstance(entry, Mapping):
+                own = entry.get("own_name")
                 label = f"{section[:-1]} {entry.get('name', entry.get('kind'))}"
                 ends = (
-                    (entry.get("parent"),)
+                    (
+                        entry.get("parent"),
+                        *(own.get(k) for k in ("of", "type") if isinstance(own, Mapping)),
+                    )
                     if section == "node_types"
                     else (
                         entry.get("from"),
@@ -635,6 +665,7 @@ def _rule_undeclared(
     rule: Mapping[str, Any],
     types: set[str],
     kinds: set[str],
+    edge_attributes: set[str],
 ) -> list[Problem]:
     """The types and edge kinds one rule emits, matches or follows that no reachable pack
     declares."""
@@ -648,13 +679,19 @@ def _rule_undeclared(
         for side in ("from", "to")
         if isinstance(edge, Mapping) and _has(edge.get(side), "declared")
     ]
+    used += [
+        edge[side]["on_miss_type"]
+        for edge in _emits(rule, "edge")
+        for side in ("from", "to")
+        if isinstance(edge, Mapping) and _has(edge.get(side), "on_miss_type")
+    ]
     intos = [into for edge in _emits(rule, "edge") for into in _intos(edge)]
     used += [into["into"]["type"] for into in intos]
     problems.extend(
         Problem(
             ExitCode.UNDECLARED_TYPE,
             f"{pack}/{file}: the rule {rule_name} emits the type {name}, which neither "
-            f"{pack} nor a pack it depends on declares",
+            f"{pack} nor a rutter it depends on declares",
             {"pack": pack, "file": file, "rule": str(rule_name), "type": name},
         )
         for name in used
@@ -664,7 +701,7 @@ def _rule_undeclared(
         Problem(
             ExitCode.UNDECLARED_EDGE_KIND,
             f"{pack}/{file}: the rule {rule_name} emits the edge kind {edge['kind']}, which "
-            f"neither {pack} nor a pack it depends on declares",
+            f"neither {pack} nor a rutter it depends on declares",
             {"pack": pack, "file": file, "rule": str(rule_name), "kind": str(edge["kind"])},
         )
         for edge in [*_emits(rule, "edge"), *intos]
@@ -676,7 +713,7 @@ def _rule_undeclared(
         Problem(
             ExitCode.UNDECLARED_TYPE,
             f"{pack}/{file}: the rule {rule_name} matches the type {name}, which neither "
-            f"{pack} nor a pack it depends on declares",
+            f"{pack} nor a rutter it depends on declares",
             {"pack": pack, "file": file, "rule": str(rule_name), "type": name},
         )
         for name in _strings(match.get("node_type"))
@@ -689,13 +726,25 @@ def _rule_undeclared(
         Problem(
             ExitCode.UNDECLARED_EDGE_KIND,
             f"{pack}/{file}: the rule {rule_name} follows the edge kind {kind}, which "
-            f"neither {pack} nor a pack it depends on declares",
+            f"neither {pack} nor a rutter it depends on declares",
             {"pack": pack, "file": file, "rule": str(rule_name), "kind": kind},
         )
         for step in steps
         for key in ("edge", "incoming_edge", "ancestors")
         for kind in _strings(step.get(key))
+        + (_strings(_first_ancestor(step).get("kinds")) if key == "ancestors" else [])
         if kind not in kinds
+    )
+    problems.extend(
+        Problem(
+            ExitCode.PACK_RULES_UNREADABLE,
+            f"{pack}/{file}: the rule {rule_name} orders first_ancestor by the edge attribute "
+            f"{order}, which neither {pack} nor a rutter it depends on declares",
+            {"pack": pack, "file": file, "rule": str(rule_name), "attribute": order},
+        )
+        for step in steps
+        for order in _strings(_first_ancestor(step).get("order"))
+        if order not in edge_attributes
     )
     return problems
 
@@ -706,13 +755,14 @@ def _undeclared(
     document: Mapping[str, Any],
     types: set[str],
     kinds: set[str],
+    edge_attributes: set[str],
 ) -> list[Problem]:
     """The types and edge kinds this file names that no reachable pack declares."""
     named = _named_types(document)
     problems = [
         Problem(
             ExitCode.UNDECLARED_TYPE,
-            f"{pack}/{file}: {where} names the type {name}, which neither {pack} nor a pack it "
+            f"{pack}/{file}: {where} names the type {name}, which neither {pack} nor a rutter it "
             "depends on declares",
             {"pack": pack, "file": file, "type": name},
         )
@@ -720,7 +770,7 @@ def _undeclared(
         if name not in types
     ]
     for rule in _rules(document):
-        problems.extend(_rule_undeclared(pack, file, rule, types, kinds))
+        problems.extend(_rule_undeclared(pack, file, rule, types, kinds, edge_attributes))
     return problems
 
 
@@ -869,7 +919,7 @@ def _table_row_problems(
             problems.append(
                 Problem(
                     ExitCode.UNDECLARED_TYPE,
-                    f"{said} names a type neither {pack} nor a pack it depends on declares",
+                    f"{said} names a type neither {pack} nor a rutter it depends on declares",
                     {**detail, "table": table, "key": key},
                 )
             )
@@ -985,7 +1035,7 @@ def _into_reasons(
     """The reasons the end's boundary into that type by that kind is illegal, each starting with
     ``said``; none when it is legal."""
     if not _boundary_type(rule_set.types, into):
-        return [f"{said}, which no pack declares boundary: true"]
+        return [f"{said}, which no rutter declares boundary: true"]
     if not set(kind.to_types) & set(type_chain(rule_set.types, into)):
         return [f"{said}, and the edge {kind.name} allows {', '.join(kind.to_types)} there"]
     named = [end["type"]] if end.get("type") else _strings(end.get("types"))
@@ -1067,7 +1117,7 @@ def _folder_conflicts(packs: Sequence[LoadedPack]) -> list[Problem]:
     return [
         Problem(
             ExitCode.FOLDER_UNRESOLVED,
-            f"folder {name} has different values in the loaded packs: "
+            f"folder {name} has different values in the loaded rutters: "
             + "; ".join(
                 f"{', '.join(value)} in "
                 + ", ".join(f"{p}/{MANIFEST_FILENAME}" for p in sorted(owners))
@@ -1091,7 +1141,7 @@ def _extends_ambiguous(packs: Sequence[LoadedPack]) -> list[Problem]:
                     ExitCode.PACK_RULES_UNREADABLE,
                     f"{pack.name.pack}/{MANIFEST_FILENAME}: files.extends names "
                     f"{', '.join(sorted(extended(files)))} beside add_extensions, which does not "
-                    "say which pack's extension list grows",
+                    "say which rutter's extension list grows",
                     {"pack": pack.name.pack},
                 )
             )
@@ -1136,7 +1186,7 @@ def _type_conflicts(packs: Sequence[LoadedPack]) -> list[Problem]:
                 Problem(
                     ExitCode.PACK_RULES_UNREADABLE,
                     f"{kind.pack}/{MANIFEST_FILENAME}: the file type "
-                    f"{', '.join(sorted(kind.names))} is read as a tree, and the pack pins no "
+                    f"{', '.join(sorted(kind.names))} is read as a tree, and the rutter pins no "
                     "grammar",
                     {"pack": kind.pack},
                 )

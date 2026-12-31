@@ -1,0 +1,139 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# from m import * binds the names m gives: those its __all__ lists, else those it defines, assigns
+# or imports at its top that do not start with an underscore. For a module of the project both are
+# written in its file; for a module outside it, the names are the rows of the table star_names, which
+# a rutter adds. Each word written after the statement is tried: one m gives is bound as from m
+# import name binds it, unless the file imports or defines that name itself; any other makes nothing,
+# and its use stays unresolved under the module. __all__ is read when it is one list or tuple of
+# strings, = or +=; a name m has from a star import of its own is not followed.
+rules:
+- rule: module_has_all
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^__all__\s*(?::[^=\n]*)?\+?='}
+  id: {template: '{module}'}
+  emits: [{node: {type: py.all}}]
+  confidence: declared
+- rule: module_all_name
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, reads_sections: [string, comment], text: '(?m)^__all__\s*(?::[^=\n]*)?\+?=\s*[\[(](?<names>[^\])]*)', split: {group: names, on: '[\s,]+|(?:#[^\n]*)', item: '\s*(?:(?:#[^\n]*|,)\s*)*[''"](?<listed>\w+)[''"]'}}
+  id: {template: '{module}|{listed}'}
+  emits: [{node: {type: py.all_name}}]
+  confidence: declared
+- rule: star_abs_binding
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<src>[A-Za-z_][\w.]*)[ \t]+import[ \t]*\*(?<rest>(?s:.*))', split: {group: rest, on: '\W+'}}
+  values:
+    text: {from: {enclosing: whole_file, capture: text}}
+    word: {template: '{rest}#{text}', normalize: [{replace: '^(\w+)#(?s:(?:.*\n)?(?:(?:async[ \t]+)?(?:def|class)[ \t]+\1\b|\1[ \t]*(?::[^=\n]*)?=(?!=)|[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\((?:[^)]*[\s,(])?|(?:[^\n(]*[\s,])?)\1(?!\w)(?![ \t]+as\b)|[ \t]*import[ \t]+(?:[^\n]*[\s,])?\1(?!\w)(?![ \t]+as\b)).*)$', with: ''}, {replace: '^\d.*$', with: ''}, {replace: '(?s)#.*$', with: ''}]}
+    from: {template: '{src}', normalize: [{replace: '\.{2,}', with: '.'}, {replace: '\.$', with: ''}]}
+  id: {template: '{module}:{word}'}
+  emits: [{node: {type: py.binding}}]
+  confidence: declared
+- rule: star_abs_binds
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<src>[A-Za-z_][\w.]*)[ \t]+import[ \t]*\*(?<rest>(?s:.*))', split: {group: rest, on: '\W+'}}
+  values:
+    text: {from: {enclosing: whole_file, capture: text}}
+    word: {template: '{rest}#{text}', normalize: [{replace: '^(\w+)#(?s:(?:.*\n)?(?:(?:async[ \t]+)?(?:def|class)[ \t]+\1\b|\1[ \t]*(?::[^=\n]*)?=(?!=)|[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\((?:[^)]*[\s,(])?|(?:[^\n(]*[\s,])?)\1(?!\w)(?![ \t]+as\b)|[ \t]*import[ \t]+(?:[^\n]*[\s,])?\1(?!\w)(?![ \t]+as\b)).*)$', with: ''}, {replace: '^\d.*$', with: ''}, {replace: '(?s)#.*$', with: ''}]}
+    from: {template: '{src}', normalize: [{replace: '\.{2,}', with: '.'}, {replace: '\.$', with: ''}]}
+  id: {template: '{module}:{word}'}
+  emits: [{edge: {kind: py_binds, from: this_node, to: {template: '{from}.{word}', types: [py.external, py.class, py.module, py.function, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: declared
+- rule: star_abs_use
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<src>[A-Za-z_][\w.]*)[ \t]+import[ \t]*\*(?<rest>(?s:.*))', split: {group: rest, on: '\W+'}}
+  values:
+    text: {from: {enclosing: whole_file, capture: text}}
+    word: {template: '{rest}#{text}', normalize: [{replace: '^(\w+)#(?s:(?:.*\n)?(?:(?:async[ \t]+)?(?:def|class)[ \t]+\1\b|\1[ \t]*(?::[^=\n]*)?=(?!=)|[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\((?:[^)]*[\s,(])?|(?:[^\n(]*[\s,])?)\1(?!\w)(?![ \t]+as\b)|[ \t]*import[ \t]+(?:[^\n]*[\s,])?\1(?!\w)(?![ \t]+as\b)).*)$', with: ''}, {replace: '^\d.*$', with: ''}, {replace: '(?s)#.*$', with: ''}]}
+    from: {template: '{src}', normalize: [{replace: '\.{2,}', with: '.'}, {replace: '\.$', with: ''}]}
+  id: {template: '{module}|{from}|{word}'}
+  emits: [{node: {type: py.star_use}}]
+  confidence: declared
+- rule: star_here_binding
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import[ \t]*\*(?<rest>(?s:.*))', split: {group: rest, on: '\W+'}}
+  values:
+    text: {from: {enclosing: whole_file, capture: text}}
+    word: {template: '{rest}#{text}', normalize: [{replace: '^(\w+)#(?s:(?:.*\n)?(?:(?:async[ \t]+)?(?:def|class)[ \t]+\1\b|\1[ \t]*(?::[^=\n]*)?=(?!=)|[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\((?:[^)]*[\s,(])?|(?:[^\n(]*[\s,])?)\1(?!\w)(?![ \t]+as\b)|[ \t]*import[ \t]+(?:[^\n]*[\s,])?\1(?!\w)(?![ \t]+as\b)).*)$', with: ''}, {replace: '^\d.*$', with: ''}, {replace: '(?s)#.*$', with: ''}]}
+    from: {template: '{package}{rel}', normalize: [{replace: '\.{2,}', with: '.'}, {replace: '\.$', with: ''}]}
+  id: {template: '{module}:{word}'}
+  emits: [{node: {type: py.binding}}]
+  confidence: declared
+- rule: star_here_binds
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import[ \t]*\*(?<rest>(?s:.*))', split: {group: rest, on: '\W+'}}
+  values:
+    text: {from: {enclosing: whole_file, capture: text}}
+    word: {template: '{rest}#{text}', normalize: [{replace: '^(\w+)#(?s:(?:.*\n)?(?:(?:async[ \t]+)?(?:def|class)[ \t]+\1\b|\1[ \t]*(?::[^=\n]*)?=(?!=)|[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\((?:[^)]*[\s,(])?|(?:[^\n(]*[\s,])?)\1(?!\w)(?![ \t]+as\b)|[ \t]*import[ \t]+(?:[^\n]*[\s,])?\1(?!\w)(?![ \t]+as\b)).*)$', with: ''}, {replace: '^\d.*$', with: ''}, {replace: '(?s)#.*$', with: ''}]}
+    from: {template: '{package}{rel}', normalize: [{replace: '\.{2,}', with: '.'}, {replace: '\.$', with: ''}]}
+  id: {template: '{module}:{word}'}
+  emits: [{edge: {kind: py_binds, from: this_node, to: {template: '{from}.{word}', types: [py.external, py.class, py.module, py.function, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: declared
+- rule: star_here_use
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import[ \t]*\*(?<rest>(?s:.*))', split: {group: rest, on: '\W+'}}
+  values:
+    text: {from: {enclosing: whole_file, capture: text}}
+    word: {template: '{rest}#{text}', normalize: [{replace: '^(\w+)#(?s:(?:.*\n)?(?:(?:async[ \t]+)?(?:def|class)[ \t]+\1\b|\1[ \t]*(?::[^=\n]*)?=(?!=)|[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\((?:[^)]*[\s,(])?|(?:[^\n(]*[\s,])?)\1(?!\w)(?![ \t]+as\b)|[ \t]*import[ \t]+(?:[^\n]*[\s,])?\1(?!\w)(?![ \t]+as\b)).*)$', with: ''}, {replace: '^\d.*$', with: ''}, {replace: '(?s)#.*$', with: ''}]}
+    from: {template: '{package}{rel}', normalize: [{replace: '\.{2,}', with: '.'}, {replace: '\.$', with: ''}]}
+  id: {template: '{module}|{from}|{word}'}
+  emits: [{node: {type: py.star_use}}]
+  confidence: declared
+- rule: star_parent_binding
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import[ \t]*\*(?<rest>(?s:.*))', split: {group: rest, on: '\W+'}}
+  values:
+    text: {from: {enclosing: whole_file, capture: text}}
+    word: {template: '{rest}#{text}', normalize: [{replace: '^(\w+)#(?s:(?:.*\n)?(?:(?:async[ \t]+)?(?:def|class)[ \t]+\1\b|\1[ \t]*(?::[^=\n]*)?=(?!=)|[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\((?:[^)]*[\s,(])?|(?:[^\n(]*[\s,])?)\1(?!\w)(?![ \t]+as\b)|[ \t]*import[ \t]+(?:[^\n]*[\s,])?\1(?!\w)(?![ \t]+as\b)).*)$', with: ''}, {replace: '^\d.*$', with: ''}, {replace: '(?s)#.*$', with: ''}]}
+    from: {template: '{package_up}{rel}', normalize: [{replace: '\.{2,}', with: '.'}, {replace: '\.$', with: ''}]}
+  id: {template: '{module}:{word}'}
+  emits: [{node: {type: py.binding}}]
+  confidence: declared
+- rule: star_parent_binds
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import[ \t]*\*(?<rest>(?s:.*))', split: {group: rest, on: '\W+'}}
+  values:
+    text: {from: {enclosing: whole_file, capture: text}}
+    word: {template: '{rest}#{text}', normalize: [{replace: '^(\w+)#(?s:(?:.*\n)?(?:(?:async[ \t]+)?(?:def|class)[ \t]+\1\b|\1[ \t]*(?::[^=\n]*)?=(?!=)|[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\((?:[^)]*[\s,(])?|(?:[^\n(]*[\s,])?)\1(?!\w)(?![ \t]+as\b)|[ \t]*import[ \t]+(?:[^\n]*[\s,])?\1(?!\w)(?![ \t]+as\b)).*)$', with: ''}, {replace: '^\d.*$', with: ''}, {replace: '(?s)#.*$', with: ''}]}
+    from: {template: '{package_up}{rel}', normalize: [{replace: '\.{2,}', with: '.'}, {replace: '\.$', with: ''}]}
+  id: {template: '{module}:{word}'}
+  emits: [{edge: {kind: py_binds, from: this_node, to: {template: '{from}.{word}', types: [py.external, py.class, py.module, py.function, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: declared
+- rule: star_parent_use
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^[ \t]*from[ \t]+(?<rel>\.\.(?!\.)(?:[A-Za-z_][\w.]*)?)[ \t]+import[ \t]*\*(?<rest>(?s:.*))', split: {group: rest, on: '\W+'}}
+  values:
+    text: {from: {enclosing: whole_file, capture: text}}
+    word: {template: '{rest}#{text}', normalize: [{replace: '^(\w+)#(?s:(?:.*\n)?(?:(?:async[ \t]+)?(?:def|class)[ \t]+\1\b|\1[ \t]*(?::[^=\n]*)?=(?!=)|[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(?:\((?:[^)]*[\s,(])?|(?:[^\n(]*[\s,])?)\1(?!\w)(?![ \t]+as\b)|[ \t]*import[ \t]+(?:[^\n]*[\s,])?\1(?!\w)(?![ \t]+as\b)).*)$', with: ''}, {replace: '^\d.*$', with: ''}, {replace: '(?s)#.*$', with: ''}]}
+    from: {template: '{package_up}{rel}', normalize: [{replace: '\.{2,}', with: '.'}, {replace: '\.$', with: ''}]}
+  id: {template: '{module}|{from}|{word}'}
+  emits: [{node: {type: py.star_use}}]
+  confidence: declared
+# A word m does not give is no binding.
+- rule: star_not_given
+  reads: map
+  match:
+    node_type: py.star_use
+    where: [{id_matches: '^py\.star_use::(?<mod>[^|]+)\|(?<name>(?<src>[^|]+)\|(?<word>\w+))$'}]
+    unless:
+    - [{node: 'py.all_name::{name}'}]
+    - [{id_matches: '\|[^_|][^|]*$'}, {not: [{node: 'py.all::{src}'}]}, {node: 'py::{src}.{word}'}, {edge: py_defined_in}]
+    - [{id_matches: '\|[^_|][^|]*$'}, {not: [{node: 'py.all::{src}'}]}, {node: 'py.class::{src}.{word}'}]
+    - [{id_matches: '\|[^_|][^|]*$'}, {not: [{node: 'py.all::{src}'}]}, {node: 'py.variable::{src}.{word}'}]
+    - [{id_matches: '\|[^_|][^|]*$'}, {not: [{node: 'py.all::{src}'}]}, {node: 'py.binding::{src}:{word}'}]
+    - [{node: 'py.binding::{mod}:{word}'}, {edge: py_binds}, {id_matches: '^py::(?<full>.+)$'}, {in_table: {table: star_names, capture: full}}]
+    follow: [{node: 'py.binding::{mod}:{word}'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared

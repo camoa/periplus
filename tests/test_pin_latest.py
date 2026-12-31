@@ -1,4 +1,4 @@
-"""A ``<name>@latest`` pin follows the highest version of the rutter on the pack search path."""
+"""A ``<name>@latest`` pin follows the highest version of the rutter on the rutter search path."""
 
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ def test_latest_with_no_version_installed_exits_5_saying_so(tmp_path: Path) -> N
     resolution = _resolved(_project(tmp_path, "nope@latest"))
     assert resolution.exit_code == ExitCode.PIN_UNMATCHED
     assert [p.message for p in resolution.problems] == [
-        "no version of 'nope' is installed on the pack search path"
+        "no version of 'nope' is installed on the rutter search path"
     ]
 
 
@@ -121,7 +121,7 @@ def test_a_name_with_no_valid_version_is_not_installed(tmp_path: Path, folder: s
     (root / ".periplus/packs" / folder).mkdir(parents=True)
     resolution = _resolved(root)
     assert [p.message for p in resolution.problems] == [
-        "no version of 'kit' is installed on the pack search path"
+        "no version of 'kit' is installed on the rutter search path"
     ]
 
 
@@ -166,7 +166,7 @@ def test_latest_beside_an_exact_pin_of_another_version_is_refused_naming_both(
     assert resolution.problems == ()
     order, problems = resolve_pack_order(resolution.packs, resolution.candidates)
     assert [p.code for p in problems] == [ExitCode.DEPENDS_DUPLICATED]
-    assert problems[0].message == "the pack name 'kit' is carried by more than one directory"
+    assert problems[0].message == "the rutter name 'kit' is carried by more than one directory"
 
 
 @pytest.mark.parametrize("pins", ["kit@latest, kit@latest", "kit@latest, kit@0.10.0"])
@@ -222,7 +222,7 @@ def test_status_shows_the_pin_as_written_and_the_version_it_resolves_to(
     monkeypatch.chdir(root)
     assert main(["status"]) == 0
     out = capsys.readouterr().out
-    matched = out.split("Matched packs:\n")[1].splitlines()[0].split()
+    matched = out.split("Matched rutters:\n")[1].splitlines()[0].split()
     assert matched[:3] == ["kit@latest", "->", "0.10.0"]
 
 

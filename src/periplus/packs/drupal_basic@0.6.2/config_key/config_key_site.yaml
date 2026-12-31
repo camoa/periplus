@@ -1,0 +1,101 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Every ->get(<key>), ->set(<key>, ...) and ->clear(<key>) on an object that may be configuration,
+# kept as an internal drupal.config_key_site <method or function>|<get, set or clear>|<object>|<key
+# as written>, at the key's line. config_key_object.yaml says which configuration object it runs on
+# and config_key_code.yaml gives the edge. A site no rule proves leaves nothing, and php_basic keeps
+# the call.
+#
+# The object is a variable, a property of $this, or a call to config(), get() or getEditable(). A
+# ->set(...) or ->clear(...) chain before the call returns the same object, so it is taken out of
+# the object's text: $config->set('a', 1)->set('b', 2) sets b on $config. A call on a variable
+# inside a closure or an arrow function is not kept: the closure may hold its own variable.
+#
+# The same rules keep the calls a cache backend takes, delete(), invalidate() and the four that end
+# in Multiple beside get() and set(), whose object cache_item/cache_backend.yaml reads.
+
+node_types:
+- name: drupal.config_key_site
+  id_namespace: drupal.config_key_site
+  internal: true
+  description: "internal: a get(), set() or clear() call with a key, or one a cache backend takes with a cache id, <method or function>|<name>|<object>|<key as written>"
+- name: drupal.config_key_constant
+  id_namespace: drupal.config_key_constant
+  internal: true
+  description: "internal: a class constant given as the key of a get(), set() or clear() call, <class>::<method>|<constant>"
+- name: drupal.config_key_name
+  id_namespace: drupal.config_key_name
+  internal: true
+  description: "internal: the key a class constant names in a get(), set() or clear() call"
+
+edge_kinds:
+- kind: key_by_constant
+  cause: none
+  description: "internal step: the class constant holds that text"
+  from: drupal.config_key_constant
+  to: drupal.config_key_name
+
+rules:
+# On a call of $this or of the Drupal class, or a property of $this, anywhere in the method.
+- &on_call
+  rule: config_key_site_on_call
+  reads: file
+  in: [source]
+  match: &call_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: [php, engine, module, install, theme, inc, profile, post_update.php, deploy.php]
+    where:
+    - &key_call {name_matches: {child: name, pattern: 'get|set|clear|delete|invalidate|(?:get|set|delete|invalidate)Multiple'}}
+    - name_matches: {child: object, pattern: '(?s)(?:\$this\b|\\?Drupal::).*'}
+    each: &first_argument
+      child: [arguments, argument]
+      of: [string, encapsed_string, binary_expression, variable_name, member_access_expression, nullsafe_member_access_expression, scoped_property_access_expression, subscript_expression, function_call_expression, member_call_expression, nullsafe_member_call_expression, scoped_call_expression, class_constant_access_expression, conditional_expression, parenthesized_expression, match_expression, cast_expression]
+      pattern: '(?s)(?<el>.+)'
+  id: &method_site
+    from: [enclosing_type, enclosing_method, name, object]
+    template: 'php.method::{enclosing_type}::{enclosing_method}|{name}|{object}|{el}'
+    normalize: &one_object
+    - {replace: '(?s)(?:\s*->\s*(?:set|clear)\s*\((?:''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[^()''"]|\((?:''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[^()''"]|\((?:''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[^()''"]|\([^()]*\))*\))*\))*\))+(?=\|)', with: ''}
+    - {replace: '\s*->\s*', with: '->'}
+    - {replace: '\s+', with: ' '}
+  emits: [{node: {type: drupal.config_key_site}}]
+  confidence: declared
+- <<: *on_call
+  rule: config_key_site_on_call_in_function
+  match: {<<: *call_match, holder: function_definition}
+  id: &function_site
+    from: [enclosing_type, name, object]
+    template: 'php.function::{enclosing_type}|{name}|{object}|{el}'
+    normalize: *one_object
+
+- <<: *on_call
+  rule: config_key_site_on_variable
+  match: &variable_match
+    <<: *call_match
+    where:
+    - *key_call
+    - name_matches: {child: object, pattern: '(?s)\$(?!this\b).*'}
+    - not_within: [anonymous_function, arrow_function]
+- <<: *on_call
+  rule: config_key_site_on_variable_in_function
+  match: {<<: *variable_match, holder: function_definition}
+  id: *function_site
+
+# A key a constant of another class names, Other::X, where a mapped file declares X as text.
+# config_key_code.yaml reads self::X and static::X from the class and its parents.
+- rule: config_key_by_constant
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: name, pattern: 'get|set|clear'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?<constant>(?!(?:self|static|parent)::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}
+    - name_matches: {child: object, pattern: '(?s)\$\w+|\$this->\w+|.*\b(?:config|get|getEditable)\(.*'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: key_by_constant, from: {template: '{enclosing_type}::{enclosing_method}|{constant}'}, to: {from: {argument: 0}, types: [drupal.config_key_name]}}}]
+  confidence: declared

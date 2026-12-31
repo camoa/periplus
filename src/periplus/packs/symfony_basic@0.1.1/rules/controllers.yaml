@@ -1,0 +1,737 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What a controller's code names by a text literal, read from the parse tree: the template it
+# renders, the route it links or redirects to, the controller it forwards to and the form type it
+# builds. Each edge starts at the method or function around the call. A name that is not one text
+# literal, as render($name) or 'blog/index.'.$format.'.twig', gives nothing and goes under skipped.
+# A template name that starts with @ names a bundle's template, unresolved here.
+#
+# Each call is first kept as an internal node named by its method, its object and the method called,
+# with what its argument names. A map rule then gives the edge when the code states the object, and
+# the class it states is listed in pack.yaml:
+# - $this->render(), renderView(), renderBlock(), renderBlockView() and stream(), redirectToRoute()
+#   and generateUrl(), forward() and createForm(), in a class that descends from a class of
+#   symfony_controller_bases, Symfony's AbstractController;
+# - render() on a value of a class of symfony_template_engines, generate() of symfony_url_generators,
+#   create(), createBuilder(), createNamed() and createNamedBuilder() of symfony_form_factories. The
+#   value is a parameter of the method, a property, or an untyped property assigned one parameter,
+#   and its class is the type the code declares.
+# On an object of another class, or of none the code states, the call gives no edge here, whatever
+# the object's name; php_basic keeps its call site. A call in a plain function is not read.
+
+node_types:
+- name: symfony.argument
+  description: "internal: what a call names in one argument, a text or the full name of a class, until the object the call is made on is read"
+  id_namespace: symfony.argument
+  internal: true
+- name: symfony.render_call
+  description: "internal: a call that may name template, <class>::<method>::<object>-><method called>, until its object is read"
+  id_namespace: symfony.render_call
+  internal: true
+- name: symfony.bundle_render_call
+  description: "internal: a call that may name bundle template, <class>::<method>::<object>-><method called>, until its object is read"
+  id_namespace: symfony.bundle_render_call
+  internal: true
+- name: symfony.link_call
+  description: "internal: a call that may name route, <class>::<method>::<object>-><method called>, until its object is read"
+  id_namespace: symfony.link_call
+  internal: true
+- name: symfony.forward_call
+  description: "internal: a call that may name controller method, <class>::<method>::<object>-><method called>, until its object is read"
+  id_namespace: symfony.forward_call
+  internal: true
+- name: symfony.form_call
+  description: "internal: a call that may name form type, <class>::<method>::<object>-><method called>, until its object is read"
+  id_namespace: symfony.form_call
+  internal: true
+- name: symfony.named_form_call
+  description: "internal: a call that may name form type, <class>::<method>::<object>-><method called>, until its object is read"
+  id_namespace: symfony.named_form_call
+  internal: true
+
+edge_kinds:
+- kind: symfony_render_call_names
+  cause: none
+  description: "internal step: the call names the template"
+  from: symfony.render_call
+  to: symfony.argument
+- kind: symfony_bundle_render_call_names
+  cause: none
+  description: "internal step: the call names the bundle template"
+  from: symfony.bundle_render_call
+  to: symfony.argument
+- kind: symfony_link_call_names
+  cause: none
+  description: "internal step: the call names the route"
+  from: symfony.link_call
+  to: symfony.argument
+- kind: symfony_forward_call_names
+  cause: none
+  description: "internal step: the call names the controller method"
+  from: symfony.forward_call
+  to: symfony.argument
+- kind: symfony_form_call_names
+  cause: none
+  description: "internal step: the call names the form type"
+  from: symfony.form_call
+  to: symfony.argument
+- kind: symfony_named_form_call_names
+  cause: none
+  description: "internal step: the call names the form type"
+  from: symfony.named_form_call
+  to: symfony.argument
+- kind: symfony_renders
+  cause: from
+  description: "the method or function renders that template, named in render(), renderView(), renderBlock(), stream() or a Template attribute"
+  from: [php.method, php.function]
+  to: symfony.template
+- kind: symfony_links_route
+  cause: touch
+  description: "the method or function links or redirects to that route by its name: redirectToRoute(), generateUrl() or a URL generator's generate()"
+  from: [php.method, php.function]
+  to: symfony.route
+- kind: symfony_forwards_to
+  cause: from
+  description: "the method or function forwards the request to that controller method, named Class::method in forward()"
+  from: [php.method, php.function]
+  to: php.method
+- kind: symfony_creates_form
+  cause: from
+  description: "the method or function builds a form of that form type class, named X::class in createForm() or a form factory's create()"
+  from: [php.method, php.function]
+  to: php.class_like
+
+rules:
+
+# #[Template('x.html.twig')] on a controller method: the method renders the template its return
+# value fills, by the argument's place or the name template. An attribute rule's end takes no
+# on_miss, so a template no file holds is a referenced node, not an unresolved one.
+- rule: template_attribute
+  reads: file
+  in: [source]
+  match:
+    attribute: Symfony\Bridge\Twig\Attribute\Template
+    filetype: php
+    where: [{applies_to: method_declaration}]
+  emits:
+  - edge: {kind: symfony_renders, from: enclosing_method, to: {from: {attribute_argument: '0'}}}
+  - edge: {kind: symfony_renders, from: enclosing_method, to: {from: {attribute_argument: template}}}
+  confidence: declared
+
+- rule: render_call
+  reads: file
+  in: [source]
+  match: &render
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$(?:this|(?:this->)?\w+)'}
+    - name_matches: {child: name, pattern: 'render|renderView|renderBlock|renderBlockView|stream'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?![''"]@).*'}
+  id: &render_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: symfony.render_call}}]
+  confidence: declared
+- rule: render_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>render|renderView|renderBlock|renderBlockView|stream)'
+    - name_matches: {child: object, pattern: '(?<on>\$(?:this|(?:this->)?\w+))'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?![''"]@).*'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: symfony_render_call_names, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 0}, types: [symfony.argument]}}}]
+  confidence: declared
+- rule: render_on_this
+  reads: map
+  match:
+    node_type: symfony.render_call
+    where: [{id_matches: '^symfony\.render_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?:\w+))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: symfony_controller_bases, capture: base}
+    - node: 'symfony.render_call::{call}'
+    - edge: symfony_render_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_renders, from: matched_node, to: {template: '{name}', types: [symfony.template], on_miss: unresolved}}}]
+  confidence: declared
+- rule: render_on_parameter
+  reads: map
+  match:
+    node_type: symfony.render_call
+    where: [{id_matches: '^symfony\.render_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:render))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_template_engines, capture: type}
+    - node: 'symfony.render_call::{call}'
+    - edge: symfony_render_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: symfony_renders, from: matched_node, to: {template: '{name}', types: [symfony.template], on_miss: unresolved}}}]
+  confidence: declared
+- rule: render_on_property
+  reads: map
+  match:
+    node_type: symfony.render_call
+    where: [{id_matches: '^symfony\.render_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:render))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_template_engines, capture: type}
+    - node: 'symfony.render_call::{call}'
+    - edge: symfony_render_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_renders, from: matched_node, to: {template: '{name}', types: [symfony.template], on_miss: unresolved}}}]
+  confidence: declared
+- rule: render_on_assigned_property
+  reads: map
+  match:
+    node_type: symfony.render_call
+    where: [{id_matches: '^symfony\.render_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:render))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_template_engines, capture: type}
+    - node: 'symfony.render_call::{call}'
+    - edge: symfony_render_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: symfony_renders, from: matched_node, to: {template: '{name}', types: [symfony.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: bundle_render_call
+  reads: file
+  in: [source]
+  match: &bundle_render
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$(?:this|(?:this->)?\w+)'}
+    - name_matches: {child: name, pattern: 'render|renderView|renderBlock|renderBlockView|stream'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"]@.*'}
+  id: &bundle_render_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: symfony.bundle_render_call}}]
+  confidence: declared
+- rule: bundle_render_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>render|renderView|renderBlock|renderBlockView|stream)'
+    - name_matches: {child: object, pattern: '(?<on>\$(?:this|(?:this->)?\w+))'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"]@.*'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: symfony_bundle_render_call_names, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 0}, types: [symfony.argument]}}}]
+  confidence: declared
+- rule: bundle_render_on_this
+  reads: map
+  match:
+    node_type: symfony.bundle_render_call
+    where: [{id_matches: '^symfony\.bundle_render_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?:\w+))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: symfony_controller_bases, capture: base}
+    - node: 'symfony.bundle_render_call::{call}'
+    - edge: symfony_bundle_render_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_renders, from: matched_node, to: {template: '{name}', types: [symfony.template], on_miss: unresolved}}}]
+  confidence: declared
+- rule: bundle_render_on_parameter
+  reads: map
+  match:
+    node_type: symfony.bundle_render_call
+    where: [{id_matches: '^symfony\.bundle_render_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:render))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_template_engines, capture: type}
+    - node: 'symfony.bundle_render_call::{call}'
+    - edge: symfony_bundle_render_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: symfony_renders, from: matched_node, to: {template: '{name}', types: [symfony.template], on_miss: unresolved}}}]
+  confidence: declared
+- rule: bundle_render_on_property
+  reads: map
+  match:
+    node_type: symfony.bundle_render_call
+    where: [{id_matches: '^symfony\.bundle_render_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:render))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_template_engines, capture: type}
+    - node: 'symfony.bundle_render_call::{call}'
+    - edge: symfony_bundle_render_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_renders, from: matched_node, to: {template: '{name}', types: [symfony.template], on_miss: unresolved}}}]
+  confidence: declared
+- rule: bundle_render_on_assigned_property
+  reads: map
+  match:
+    node_type: symfony.bundle_render_call
+    where: [{id_matches: '^symfony\.bundle_render_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:render))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_template_engines, capture: type}
+    - node: 'symfony.bundle_render_call::{call}'
+    - edge: symfony_bundle_render_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: symfony_renders, from: matched_node, to: {template: '{name}', types: [symfony.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: link_call
+  reads: file
+  in: [source]
+  match: &link
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$(?:this|(?:this->)?\w+)'}
+    - name_matches: {child: name, pattern: 'redirectToRoute|generateUrl|generate'}
+  id: &link_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: symfony.link_call}}]
+  confidence: declared
+- rule: link_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>redirectToRoute|generateUrl|generate)'
+    - name_matches: {child: object, pattern: '(?<on>\$(?:this|(?:this->)?\w+))'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: symfony_link_call_names, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 0}, types: [symfony.argument]}}}]
+  confidence: declared
+- rule: link_on_this
+  reads: map
+  match:
+    node_type: symfony.link_call
+    where: [{id_matches: '^symfony\.link_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?:redirectToRoute|generateUrl))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: symfony_controller_bases, capture: base}
+    - node: 'symfony.link_call::{call}'
+    - edge: symfony_link_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_links_route, from: matched_node, to: {template: '{name}', types: [symfony.route], on_miss: unresolved}}}]
+  confidence: declared
+- rule: link_on_parameter
+  reads: map
+  match:
+    node_type: symfony.link_call
+    where: [{id_matches: '^symfony\.link_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:generate))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_url_generators, capture: type}
+    - node: 'symfony.link_call::{call}'
+    - edge: symfony_link_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: symfony_links_route, from: matched_node, to: {template: '{name}', types: [symfony.route], on_miss: unresolved}}}]
+  confidence: declared
+- rule: link_on_property
+  reads: map
+  match:
+    node_type: symfony.link_call
+    where: [{id_matches: '^symfony\.link_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:generate))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_url_generators, capture: type}
+    - node: 'symfony.link_call::{call}'
+    - edge: symfony_link_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_links_route, from: matched_node, to: {template: '{name}', types: [symfony.route], on_miss: unresolved}}}]
+  confidence: declared
+- rule: link_on_assigned_property
+  reads: map
+  match:
+    node_type: symfony.link_call
+    where: [{id_matches: '^symfony\.link_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:generate))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_url_generators, capture: type}
+    - node: 'symfony.link_call::{call}'
+    - edge: symfony_link_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: symfony_links_route, from: matched_node, to: {template: '{name}', types: [symfony.route], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: forward_call
+  reads: file
+  in: [source]
+  match: &forward
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$(?:this|(?:this->)?\w+)'}
+    - name_matches: {child: name, pattern: 'forward'}
+  id: &forward_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: symfony.forward_call}}]
+  confidence: declared
+- rule: forward_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>forward)'
+    - name_matches: {child: object, pattern: '(?<on>\$(?:this|(?:this->)?\w+))'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: symfony_forward_call_names, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 0}, types: [symfony.argument]}}}]
+  confidence: declared
+- rule: forward_on_this
+  reads: map
+  match:
+    node_type: symfony.forward_call
+    where: [{id_matches: '^symfony\.forward_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?:forward))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: symfony_controller_bases, capture: base}
+    - node: 'symfony.forward_call::{call}'
+    - edge: symfony_forward_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_forwards_to, from: matched_node, to: {template: '{name}', types: [php.method], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: form_call
+  reads: file
+  in: [source]
+  match: &form
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$(?:this|(?:this->)?\w+)'}
+    - name_matches: {child: name, pattern: 'createForm|create|createBuilder'}
+  id: &form_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: symfony.form_call}}]
+  confidence: declared
+- rule: form_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>createForm|create|createBuilder)'
+    - name_matches: {child: object, pattern: '(?<on>\$(?:this|(?:this->)?\w+))'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: symfony_form_call_names, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 0, qualified: true}, types: [symfony.argument]}}}]
+  confidence: declared
+- rule: form_on_this
+  reads: map
+  match:
+    node_type: symfony.form_call
+    where: [{id_matches: '^symfony\.form_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?:createForm))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: symfony_controller_bases, capture: base}
+    - node: 'symfony.form_call::{call}'
+    - edge: symfony_form_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_creates_form, from: matched_node, to: {template: '{name}', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+- rule: form_on_parameter
+  reads: map
+  match:
+    node_type: symfony.form_call
+    where: [{id_matches: '^symfony\.form_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:create|createBuilder))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_form_factories, capture: type}
+    - node: 'symfony.form_call::{call}'
+    - edge: symfony_form_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: symfony_creates_form, from: matched_node, to: {template: '{name}', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+- rule: form_on_property
+  reads: map
+  match:
+    node_type: symfony.form_call
+    where: [{id_matches: '^symfony\.form_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:create|createBuilder))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_form_factories, capture: type}
+    - node: 'symfony.form_call::{call}'
+    - edge: symfony_form_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_creates_form, from: matched_node, to: {template: '{name}', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+- rule: form_on_assigned_property
+  reads: map
+  match:
+    node_type: symfony.form_call
+    where: [{id_matches: '^symfony\.form_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:create|createBuilder))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_form_factories, capture: type}
+    - node: 'symfony.form_call::{call}'
+    - edge: symfony_form_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: symfony_creates_form, from: matched_node, to: {template: '{name}', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: named_form_call
+  reads: file
+  in: [source]
+  match: &named_form
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$(?:this|(?:this->)?\w+)'}
+    - name_matches: {child: name, pattern: 'createNamed|createNamedBuilder'}
+  id: &named_form_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: symfony.named_form_call}}]
+  confidence: declared
+- rule: named_form_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>createNamed|createNamedBuilder)'
+    - name_matches: {child: object, pattern: '(?<on>\$(?:this|(?:this->)?\w+))'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: symfony_named_form_call_names, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 1, qualified: true}, types: [symfony.argument]}}}]
+  confidence: declared
+- rule: named_form_on_parameter
+  reads: map
+  match:
+    node_type: symfony.named_form_call
+    where: [{id_matches: '^symfony\.named_form_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:createNamed|createNamedBuilder))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_form_factories, capture: type}
+    - node: 'symfony.named_form_call::{call}'
+    - edge: symfony_named_form_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: symfony_creates_form, from: matched_node, to: {template: '{name}', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+- rule: named_form_on_property
+  reads: map
+  match:
+    node_type: symfony.named_form_call
+    where: [{id_matches: '^symfony\.named_form_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:createNamed|createNamedBuilder))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_form_factories, capture: type}
+    - node: 'symfony.named_form_call::{call}'
+    - edge: symfony_named_form_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_creates_form, from: matched_node, to: {template: '{name}', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+- rule: named_form_on_assigned_property
+  reads: map
+  match:
+    node_type: symfony.named_form_call
+    where: [{id_matches: '^symfony\.named_form_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:createNamed|createNamedBuilder))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_form_factories, capture: type}
+    - node: 'symfony.named_form_call::{call}'
+    - edge: symfony_named_form_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: symfony_creates_form, from: matched_node, to: {template: '{name}', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared

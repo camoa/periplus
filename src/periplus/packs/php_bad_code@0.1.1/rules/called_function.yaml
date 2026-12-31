@@ -1,0 +1,134 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Whether a call written strftime() reaches PHP's own function. The rules of rules/deprecated and
+# rules/bad_practice go by the name as written, so the rules here take the pattern back at a call
+# PHP runs elsewhere: the file's namespace declares a function of that name in the mapped code, a
+# use function line binds the name to another function, or the project declares a global function of
+# that name, as a stand-in for one PHP removed.
+
+node_types:
+- name: php_bad_code.function_call
+  description: "internal: a call to a function named as a marked one, <path>#<name>"
+  id_namespace: php_bad_code.function_call
+  internal: true
+- name: php_bad_code.function_name
+  description: "internal: the full name of the function such a call reaches"
+  id_namespace: php_bad_code.function_name
+  internal: true
+- name: php_bad_code.own_function
+  description: "internal: a function the project declares under the name of a marked one"
+  id_namespace: php_bad_code.own_function
+  internal: true
+
+edge_kinds:
+- kind: php_bad_code_reaches
+  cause: none
+  description: "internal step: the call reaches the function of that full name"
+  from: php_bad_code.function_call
+  to: php_bad_code.function_name
+
+rules:
+- rule: own_function
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: php_bad_code.own_function}}]
+  confidence: declared
+- rule: own_function_name
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: php_bad_code.function_name}}]
+  confidence: declared
+# The function table of the calls below: use function A\b; use function A\b as c, A\d; and
+# use function A\{b, c as d};
+- rule: use_function
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '(?mi)^\s*use\s+function\s+(?<used>[\w\\][^;{}()]*);', split: {group: used, on: '\s*,\s*'}}
+  values:
+    path: {template: '{used}', normalize: [{replace: '^\\', with: ''}, {replace: '(?is)\s+as\s.*$|\s+$', with: ''}]}
+    short: {template: '{used}', normalize: [{replace: '\s+$', with: ''}, {replace: '(?is)^.*[\\\s]', with: ''}]}
+  emits: [{binding: {name: '{short}', target: '{path}'}}]
+  confidence: declared
+# use A\{function b, const C, D}: each member writes its own kind. A constant binds under const
+# <name>, which rules/deprecated/constant.yaml reads, and a class under class <name>, read by none.
+- rule: use_mixed_group
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '(?mi)^\s*use\s+\\?(?<prefix>[A-Za-z_][\w\\]*\\)\{(?<used>[^{}]*)\}\s*;', split: {group: used, on: '\s*,\s*'}}
+  values:
+    member: {template: '{used}', normalize: [{replace: '(?i)^\s*(?:function\s+|const\s+)?', with: ''}, {replace: '(?is)\s+as\s.*$|\s+$', with: ''}]}
+    bound: {template: '{used}', normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '(?i)^function\s+', with: 'function|'}, {replace: '(?i)^const\s+', with: 'const|'}, {replace: '^(?!(?:function|const)\|)', with: 'class|'}, {replace: '(?s)(?<=\|).*[\\\s]', with: ''}, {replace: '^function\|', with: ''}, {replace: '\|', with: ' '}]}
+  emits: [{binding: {name: '{bound}', target: '{prefix}{member}'}}]
+  confidence: declared
+- rule: use_function_group
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '[{,]\s*(?<path>(?:[A-Za-z_]\w*\\)*(?<short>[A-Za-z_]\w*))(?:\s+as\s+(?<alias>[A-Za-z_]\w*))?(?=\s*[,}])(?=[^;{}()]*\}\s*;)'
+  values:
+    prefix: {from: {enclosing: bad_code_function_group, capture: prefix}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    bound: {template: '§{prefix}§{short}§{alias}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§[^§]*§(?=.)', with: ''}, {replace: '^§[^§]*§', with: ''}, {replace: '§$', with: ''}]}
+    target: {template: '{prefix}{path}'}
+  emits: [{binding: {name: '{bound}', target: '{target}'}}]
+  confidence: declared
+# The names are those of the tables dep_function and removed_function, with extract, assert and unserialize.
+- rule: function_call_reaches
+  reads: file
+  in: [source]
+  match: &marked_call {file: '**', filetype: php_text, text: '(?<![\w$>:\\])(?<!function )(?<!function &)(?<!new )(?<name>\\?(?<fn>assert|assert_options|create_function|curl_close|curl_share_close|date_sunrise|date_sunset|doubleval|each|enchant_broker_free|enchant_broker_free_dict|enchant_broker_get_dict_path|enchant_broker_set_dict_path|enchant_dict_add_to_personal|enchant_dict_is_in_session|ereg|ereg_replace|eregi|eregi_replace|extract|finfo_close|gmstrftime|iconv_get_encoding|iconv_set_encoding|imagedestroy|intlcal_set|intlgregcal_create_instance|is_double|is_integer|is_long|lcg_value|ldap_connect|ldap_connect_wallet|libxml_disable_entity_loader|mb_ereg|mb_ereg_match|mb_ereg_replace|mb_ereg_replace_callback|mb_ereg_search|mb_ereg_search_getpos|mb_ereg_search_getregs|mb_ereg_search_init|mb_ereg_search_pos|mb_ereg_search_regs|mb_ereg_search_setpos|mb_eregi|mb_eregi_replace|mb_regex_encoding|mb_regex_set_options|mb_split|metaphone|mhash|mhash_count|mhash_get_block_size|mhash_get_hash_name|mhash_keygen_s2k|mysql|mysql_affected_rows|mysql_client_encoding|mysql_close|mysql_connect|mysql_create_db|mysql_createdb|mysql_data_seek|mysql_db_name|mysql_db_query|mysql_dbname|mysql_drop_db|mysql_dropdb|mysql_errno|mysql_error|mysql_escape_string|mysql_fetch_array|mysql_fetch_assoc|mysql_fetch_field|mysql_fetch_lengths|mysql_fetch_object|mysql_fetch_row|mysql_field_flags|mysql_field_len|mysql_field_name|mysql_field_seek|mysql_field_table|mysql_field_type|mysql_fieldflags|mysql_fieldlen|mysql_fieldname|mysql_fieldtable|mysql_fieldtype|mysql_free_result|mysql_freeresult|mysql_get_client_info|mysql_get_host_info|mysql_get_proto_info|mysql_get_server_info|mysql_info|mysql_insert_id|mysql_list_dbs|mysql_list_fields|mysql_list_processes|mysql_list_tables|mysql_listdbs|mysql_listfields|mysql_listtables|mysql_num_fields|mysql_num_rows|mysql_numfields|mysql_numrows|mysql_pconnect|mysql_ping|mysql_query|mysql_real_escape_string|mysql_result|mysql_select_db|mysql_selectdb|mysql_set_charset|mysql_stat|mysql_table_name|mysql_tablename|mysql_thread_id|mysql_unbuffered_query|mysqli_execute|mysqli_get_charset|mysqli_kill|mysqli_ping|mysqli_refresh|mysqli_stmt_init|odbc_result_all|openssl_free_key|openssl_pkey_free|openssl_x509_free|pg_clientencoding|pg_cmdtuples|pg_errormessage|pg_fieldisnull|pg_fieldname|pg_fieldnum|pg_fieldprtlen|pg_fieldsize|pg_fieldtype|pg_freeresult|pg_getlastoid|pg_loclose|pg_locreate|pg_loexport|pg_loimport|pg_loopen|pg_loread|pg_loreadall|pg_lounlink|pg_lowrite|pg_numfields|pg_numrows|pg_result|pg_setclientencoding|shmop_close|socket_set_timeout|spl_classes|spl_object_hash|split|spliti|sql_regcase|strcoll|strftime|strptime|unserialize|utf8_decode|utf8_encode|xml_parser_free|xml_set_object|zip_close|zip_entry_close|zip_entry_compressedsize|zip_entry_compressionmethod|zip_entry_filesize|zip_entry_name|zip_entry_open|zip_entry_read|zip_open|zip_read)\b)\s*\('}
+  values: {php_ns: {from: {enclosing: bad_code_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}}
+  id: &call_id {template: '{php_bad_code_file}:{line}#{fn}'}
+  line: {capture: fn}
+  emits: [{edge: {kind: php_bad_code_reaches, from: this_node, to: {from: {capture: name}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: php_ns}, as_written], separator: '\', types: [php_bad_code.function_name], fallback: [{full_if_prefixed: '\'}, bound_first_segment, as_written], on_miss: unresolved, on_miss_name: fallback}}}]
+  confidence: declared
+- rule: function_call
+  reads: file
+  in: [source]
+  match: *marked_call
+  id: *call_id
+  line: {capture: fn}
+  emits: [{node: {type: php_bad_code.function_call}}]
+  confidence: declared
+
+- rule: marked_function_not_reached
+  reads: map
+  match:
+    node_type: php_bad_code.function_call
+    where: [&called {id_matches: '^php_bad_code\.function_call::.+#(?<fn>\w+)$'}]
+    unless: &reaches_phps_own [[{edge: php_bad_code_reaches}, {id_matches: '^php_bad_code\.function_name::\\?(?<full>\w+)$'}, {not: [{node: 'php_bad_code.own_function::{full}'}]}]]
+    follow: [{node: 'php_bad_code.pattern::function {fn}()'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: extract_not_reached
+  reads: map
+  match:
+    node_type: php_bad_code.function_call
+    where: [*called]
+    unless: *reaches_phps_own
+    follow: [{node: 'php_bad_code.pattern::{fn}()'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: assert_not_reached
+  reads: map
+  match:
+    node_type: php_bad_code.function_call
+    where: [*called]
+    unless: *reaches_phps_own
+    follow: [{node: 'php_bad_code.pattern::{fn}() with a text argument'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: unserialize_not_reached
+  reads: map
+  match:
+    node_type: php_bad_code.function_call
+    where: [*called]
+    unless: *reaches_phps_own
+    follow: [{node: 'php_bad_code.pattern::{fn}() without allowed_classes'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared

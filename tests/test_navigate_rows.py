@@ -366,11 +366,13 @@ PINNED: dict[str, str] = {
 """,
     "path": """\
 {
+  "chain": "links",
   "chains": {
     "items": [
       [
         {
           "attributes": {},
+          "backward": false,
           "description": null,
           "from": "php.method::A::go",
           "from_marks": [],
@@ -387,6 +389,7 @@ PINNED: dict[str, str] = {
     "truncated": false
   },
   "from": "php.method::A::go",
+  "joining_kinds": [],
   "problems": [],
   "to": "php.method::B::run",
   "warnings": []

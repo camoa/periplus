@@ -256,7 +256,7 @@ def test_an_edge_attribute_another_rutter_declares_is_refused(tmp_path: Path) ->
         (
             ExitCode.PACK_RULES_UNREADABLE,
             "crate/rules/more.yaml: the rule parts writes the edge attribute count, which neither "
-            "crate nor a pack it depends on declares",
+            "crate nor a rutter it depends on declares",
         )
     ]
 

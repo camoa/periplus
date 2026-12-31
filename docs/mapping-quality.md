@@ -44,22 +44,22 @@ its state. The end of the list, shortened:
 ```text
 $ periplus find :: --limit 0 --no-edges
 ...
-php.call_site::Acme\\Billing\\Reminder::run::$this->$step  php.call_site  unknown_boundary  src/Billing/Reminder.php:15
+php.call_site::Acme\Billing\Reminder::run::$this->$step  php.call_site  unknown_boundary  src/Billing/Reminder.php:15
       | $this->$step();
 php.function::format_amount  php.function  unresolved  no location
-php.type::Acme\\Core\\Entity  php.class_like  referenced  no location
+php.type::Acme\Core\Entity  php.class_like  unresolved  no location
 ```
 
 | State | What it tells you | What to do |
 |---|---|---|
-| `mapped` | A rule found the thing in a file the project holds. | Nothing. |
-| `boundary` | The thing is outside the mapped code, and a rule says what it is. | Nothing. |
-| `referenced` | A file names the thing, but no rule read where it is defined. | A missing rule, or code outside the mapped folders. Read where the name is used. |
-| `unresolved` | A rule looked for the name in the mapped code and found nothing. | Read the call. A missing rule, a missing folder or a wrong name in the code. |
-| `unknown_boundary` | The thing leaves the mapped code and no rule says what it is, or it is a call whose target is built at run time. | For a `no rule` mark, write the rule. A run-time call is a limit, not a gap: read the code, then accept it under `accepted_unknowns` in the settings. |
+| `mapped` | A rule found the thing in a file of the project. | Nothing. |
+| `boundary` | The thing is outside the project's code, and something says what it is: a rutter lists it or the module it is in, or a dependency file of the project names its package. | Nothing. |
+| `unresolved` | The code writes the name and a rule looked for it. Nothing in the project declares it, and no rutter or dependency file lists it. | Read the line. A missing rule, rutter or list entry, a missing folder, or a wrong name in the code. |
+| `referenced` | A file names the thing, and no rule looked for where it is declared. | A missing rule. Read where the name is used. |
+| `unknown_boundary` | The code does not say which thing it is. It is chosen when the code runs, or a rule reached an end it cannot name. | For a `no rule says what it is` mark, look for a rule to write. A run-time call is a limit, not a gap: read the code, then accept it under `accepted_unknowns` in the settings. |
 
 The map's `counts.nodes_by_state` holds the count of each state. In the example it is
-`mapped 17, referenced 1, unknown_boundary 1, unresolved 1`.
+`mapped 17, unknown_boundary 1, unresolved 2`.
 
 ## Link confidence: how sure each link is
 
@@ -76,7 +76,7 @@ $ periplus show 'php.method::Acme\Billing\Reminder::send'
 ...
   calls:
     php.function::format_amount  php.function  unresolved  src/Billing/Reminder.php:10  x1  declared  php_basic:calls_function
-    php.method::Acme\\Billing\\Invoice::total  php.method  mapped  src/Billing/Reminder.php:8  x1  inferred  php_basic:calls_through_typed_parameter
+    php.method::Acme\Billing\Invoice::total  php.method  mapped  src/Billing/Reminder.php:8  x1  inferred  php_basic:calls_through_typed_parameter
 ```
 
 Read an `inferred` or `mentioned` link at its line before an answer rests on it.
@@ -85,9 +85,9 @@ The Drupal rutter makes some statements with different confidence:
 
 - A function gets `implements_hook` when the map knows its hook: from core's or a rutter's list,
   a custom `*.api.php` file, code that invokes the hook, a `Hook` attribute or an
-  `Implements hook_NAME().` docblock. A function only named like a hook gets `named_like_hook`,
-  `mentioned`, to an unresolved hook, and the mark `[hook by name only]`. It may be a helper, or a
-  hook of a contributed module that no pinned rutter lists.
+  `Implements hook_NAME().` docblock. A function only named like a hook is a plain function: the
+  map does not guess a hook from a name. It may be a helper, or a hook of a contributed module
+  that no pinned rutter lists; the rutter for that module adds its hooks.
 - A call on a service gives `calls_service`. It is `declared` when the code names the service in
   `create()`, in a services file's arguments or in `\Drupal::service('x')`. It is `inferred` when
   the map knows the service only from a declared type, or knows the container only by its name.
@@ -102,14 +102,18 @@ JSON. The parts that bear on quality:
 - **Problems.** Anything here stopped the run, and no map was written.
 - **Files no rule read.** The map knows nothing about these files. A whole family of one ending is
   a rule to write.
+- **Files outside every rutter's folders.** Project files in folders no rule looks in. Code there
+  needs a folder under `folders` in the settings, or another rutter.
 - **Matches skipped.** A rule matched at a file and line but could not build what it emits. Open
   the line: the shape there is one the rule does not cover.
 - **Rules that fired and made nothing.** A data rule reached values, and its own filters left
   out every one of them in the whole map. Check the filter against the files.
 - **Rules not executed.** The engine cannot run these rules, and the reason is given.
-- **Unknown boundaries.** The count, by rutter and by reason, `no rule` or `run-time`.
+- **Unknown boundaries.** The count, by rutter and by reason, `no rule says
+  what it is` or `chosen when the code runs`.
 
-In the example, Unknown boundaries shows `total 1` and `by reason: run-time 1`, and Matches skipped
+In the example, Unknown boundaries shows `total 1` and `by reason: chosen when the code
+runs 1`, and Matches skipped
 shows `none`. [Reading the map report](map-report-guide.md) explains every part.
 
 ## The gaps report: two halves
@@ -123,12 +127,12 @@ and plain classes follow. From the example:
 
 ```text
 Resolution gaps
-referenced  1
-first-party 0  outside 1
-reached from first-party 1
-unresolved  1
-first-party 0  outside 1
-reached from first-party 1
+referenced  0
+first-party 0  outside 0
+reached from first-party 0
+unresolved  2
+first-party 0  outside 2
+reached from first-party 2
 inferred  3
 first-party 3  outside 0
 ...
@@ -213,13 +217,12 @@ periplus diff
 old: ../map-before.json (20 things, 24 edges)
 new: .periplus/map.json (22 things, 28 edges)
 header: same
-things: 2 added, 0 removed, 1 changed
+things: 2 added, 0 removed, 0 changed, 1 moved
   added by type: php.call_site 1, php.method 1
-  changed by type: php.method 1
-edges: 4 added, 0 removed, 1 changed
+edges: 4 added, 0 removed, 0 changed, 1 moved
 ...
 edges added:
-  calls  php.method::Acme\\Billing\\Invoice::total -> php.method::Acme\\Billing\\Invoice::tax
+  calls  php.method::Acme\Billing\Invoice::total -> php.method::Acme\Billing\Invoice::tax
 ```
 
 Between two builds of one project, the diff is the change a pull request makes to the map.

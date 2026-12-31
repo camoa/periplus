@@ -1,0 +1,280 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What the code writes, at the line of a call x.m(), about x. The pack's grammar.flow says how
+# Python writes it.
+# - x still holds what the caller passed: py_calls_on_parameter, so the annotation types the call
+#   (uses/calls.yaml). After x = other() it does not, and the call keeps its call site alone.
+# - isinstance(x, Shop) holds there, around the call, on the left of an and before it, in an assert
+#   or in a branch before it that leaves: the call joins m of Shop, or of its nearest ancestor that
+#   declares it, and not of the annotation. isinstance with a tuple of classes types nothing.
+# The same holds for an attribute read on it, x.a, and for one assigned (uses/attribute_writes.yaml), but
+# under an isinstance an assignment joins nothing. A parameter its function binds again is typed in no nested one.
+node_types:
+- name: py.receiver_call
+  description: "internal: a call x.m() on a name, <x>.<m>, <the class an isinstance names>|<m> under a test, or <function>|<a parameter bound again>"
+  id_namespace: py.receiver_call
+  internal: true
+
+edge_kinds:
+- kind: py_calls_on_parameter
+  cause: none
+  description: "internal step: at that line the code calls a method on what its caller passed"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.receiver_call
+- kind: py_reads_on_parameter
+  cause: none
+  description: "internal step: at that line the code reads an attribute of what its caller passed"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.receiver_call
+- kind: py_reads_tested
+  cause: none
+  description: "internal step: at that line the code reads an attribute of what an isinstance says is that class"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.receiver_call
+- kind: py_writes_on_parameter
+  cause: none
+  description: "internal step: at that line the code writes an attribute of what its caller passed"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.receiver_call
+- kind: py_calls_tested
+  cause: none
+  description: "internal step: at that line the code calls a method on what an isinstance says is that class"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.receiver_call
+- kind: py_rebinds_parameter
+  cause: none
+  description: "internal step: the function gives that parameter of its own another value"
+  from: [py.module, py.class, py.function, py.method]
+  to: py.receiver_call
+
+rules:
+- rule: call_on_parameter
+  reads: file
+  in: [python_source]
+  match:
+    reference: attribute
+    name_child: attribute
+    filetype: python
+    where:
+    - &called {within: [{type: call, field: function, direct: true}]}
+    - {name_matches: {child: object, pattern: '(?<x>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: attribute, pattern: '(?<m>[A-Za-z_]\w*)'}}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [parameters, typed_parameter, default_parameter, typed_default_parameter]}}
+  emits: [{edge: {kind: py_calls_on_parameter, from: enclosing_declaration, to: {template: '{x}.{m}', types: [py.receiver_call]}}}]
+  confidence: declared
+- rule: call_tested
+  reads: file
+  in: [python_source]
+  match:
+    reference: attribute
+    name_child: attribute
+    filetype: python
+    where:
+    - *called
+    - {name_matches: {child: object, pattern: '(?<x>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: attribute, pattern: '(?<m>[A-Za-z_]\w*)'}}
+    - {tested: {child: object, as: class}}
+  emits: [{edge: {kind: py_calls_tested, from: enclosing_declaration, to: {template: '{class}|{m}', types: [py.receiver_call]}}}]
+  confidence: declared
+- rule: read_on_parameter
+  reads: file
+  in: [python_source]
+  match:
+    reference: attribute
+    name_child: attribute
+    filetype: python
+    where:
+    - {name_matches: {child: object, pattern: '(?<x>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: attribute, pattern: '(?<a>[A-Za-z_]\w*)'}}
+    - {not_within: [{type: call, field: function, direct: true}, {type: assignment, field: left, direct: true}, {type: augmented_assignment, field: left, direct: true}, pattern_list, tuple_pattern, list_pattern, list_splat_pattern, {type: for_statement, field: left, direct: true}, {type: for_in_clause, field: left, direct: true}, as_pattern_target, delete_statement, decorator]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [parameters, typed_parameter, default_parameter, typed_default_parameter]}}
+  emits: [{edge: {kind: py_reads_on_parameter, from: enclosing_declaration, to: {template: '{x}.{a}', types: [py.receiver_call]}}}]
+  confidence: declared
+- rule: read_tested
+  reads: file
+  in: [python_source]
+  match:
+    reference: attribute
+    name_child: attribute
+    filetype: python
+    where:
+    - {name_matches: {child: object, pattern: '(?<x>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: attribute, pattern: '(?<a>[A-Za-z_]\w*)'}}
+    - {not_within: [{type: call, field: function, direct: true}, {type: assignment, field: left, direct: true}, {type: augmented_assignment, field: left, direct: true}, pattern_list, tuple_pattern, list_pattern, list_splat_pattern, {type: for_statement, field: left, direct: true}, {type: for_in_clause, field: left, direct: true}, as_pattern_target, delete_statement, decorator]}
+    - {tested: {child: object, as: class}}
+  emits: [{edge: {kind: py_reads_tested, from: enclosing_declaration, to: {template: '{class}|{a}', types: [py.receiver_call]}}}]
+  confidence: declared
+- rule: write_on_parameter
+  reads: file
+  in: [python_source]
+  match:
+    reference: attribute
+    name_child: attribute
+    filetype: python
+    where:
+    - {name_matches: {child: object, pattern: '(?<x>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: attribute, pattern: '(?<a>[A-Za-z_]\w*)'}}
+    - {within: [{type: assignment, field: left, direct: true}, {type: augmented_assignment, field: left, direct: true}, pattern_list, tuple_pattern, list_pattern, {type: for_statement, field: left, direct: true}, {type: for_in_clause, field: left, direct: true}, as_pattern_target]}
+    - {not_within: [subscript, call, {type: attribute, field: object, direct: true}]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [parameters, typed_parameter, default_parameter, typed_default_parameter]}}
+  emits: [{edge: {kind: py_writes_on_parameter, from: enclosing_declaration, to: {template: '{x}.{a}', types: [py.receiver_call]}}}]
+  confidence: declared
+- rule: rebinds_parameter
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {name_matches: {child: left, pattern: '(?<x>[A-Za-z_]\w*)'}}
+    - {ever_bound_by: {child: left, types: [parameters, typed_parameter, default_parameter, typed_default_parameter]}}
+  emits: [{edge: {kind: py_rebinds_parameter, from: enclosing_declaration, to: {template: '={x}', types: [py.receiver_call]}}}]
+  confidence: declared
+- rule: rebinds_parameter_in_for
+  reads: file
+  in: [python_source]
+  match:
+    reference: for_statement
+    name_child: left
+    filetype: python
+    where:
+    - {name_matches: {child: left, pattern: '(?<x>[A-Za-z_]\w*)'}}
+    - {ever_bound_by: {child: left, types: [parameters, typed_parameter, default_parameter, typed_default_parameter]}}
+  emits: [{edge: {kind: py_rebinds_parameter, from: enclosing_declaration, to: {template: '={x}', types: [py.receiver_call]}}}]
+  confidence: declared
+- rule: calls_tested_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py::.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_calls_tested}
+    - {place: edge}
+    - {id_matches: '^py\.receiver_call::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<m>\w+)$'}
+    - {not: [{node: '{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {first_ancestor: {kinds: [py_inherits, py_base_unread], order: position, until: [[{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.variable::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.class::{d}.{m}'}], [{id_matches: '^(?!py\.class::)py[a-z_.]*::(?<o>.+)$'}, {not: [{in_table: {table: python_bases_without_methods, capture: o}}]}]]}}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_tested_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py::.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_calls_tested}
+    - {place: edge}
+    - {id_matches: '^py\.receiver_call::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<m>\w+)$'}
+    - {not: [{node: '{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {first_ancestor: {kinds: [py_inherits, py_base_unread], order: position, until: [[{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.variable::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.class::{d}.{m}'}], [{id_matches: '^(?!py\.class::)py[a-z_.]*::(?<o>.+)$'}, {not: [{in_table: {table: python_bases_without_methods, capture: o}}]}]]}}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: reads_attribute_tested_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py::.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_reads_tested}
+    - {place: edge}
+    - {id_matches: '^py\.receiver_call::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<m>\w+)$'}
+    - {not: [{node: '{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {first_ancestor: {kinds: [py_inherits, py_base_unread], order: position, until: [[{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.variable::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.class::{d}.{m}'}], [{id_matches: '^(?!py\.class::)py[a-z_.]*::(?<o>.+)$'}, {not: [{in_table: {table: python_bases_without_methods, capture: o}}]}]]}}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py.variable::{declarer}.{m}'}
+  emits: [{edge: {kind: py_reads_attribute, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: reads_attribute_tested_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py::.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_reads_tested}
+    - {place: edge}
+    - {id_matches: '^py\.receiver_call::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<m>\w+)$'}
+    - {not: [{node: '{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {first_ancestor: {kinds: [py_inherits, py_base_unread], order: position, until: [[{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.variable::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.class::{d}.{m}'}], [{id_matches: '^(?!py\.class::)py[a-z_.]*::(?<o>.+)$'}, {not: [{in_table: {table: python_bases_without_methods, capture: o}}]}]]}}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py.variable::{declarer}.{m}'}
+  emits: [{edge: {kind: py_reads_attribute, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_method_tested_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py::.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_reads_tested}
+    - {place: edge}
+    - {id_matches: '^py\.receiver_call::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<m>\w+)$'}
+    - {not: [{node: '{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {first_ancestor: {kinds: [py_inherits, py_base_unread], order: position, until: [[{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.variable::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.class::{d}.{m}'}], [{id_matches: '^(?!py\.class::)py[a-z_.]*::(?<o>.+)$'}, {not: [{in_table: {table: python_bases_without_methods, capture: o}}]}]]}}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: uses_method_tested_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>py::.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_reads_tested}
+    - {place: edge}
+    - {id_matches: '^py\.receiver_call::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|(?<m>\w+)$'}
+    - {not: [{node: '{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - {first_ancestor: {kinds: [py_inherits, py_base_unread], order: position, until: [[{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.variable::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.class::{d}.{m}'}], [{id_matches: '^(?!py\.class::)py[a-z_.]*::(?<o>.+)$'}, {not: [{in_table: {table: python_bases_without_methods, capture: o}}]}]]}}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+  emits: [{edge: {kind: py_uses, from: this_node, to: matched_node}}]
+  confidence: inferred

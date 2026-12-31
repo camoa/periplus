@@ -1,0 +1,55 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A use of $_GET, $_POST or $_REQUEST. Drupal wraps the request in a Symfony Request object;
+# reading the superglobal skips it and cannot be replaced in a test. Bad practice: a candidate for
+# a person to review; code that runs before the container exists has no Request to read.
+# Inferred: the name is written, and the fault is a convention.
+
+rules:
+- rule: superglobal_use
+  reads: file
+  in: [source]
+  match:
+    reference: variable_name
+    name_child: [name]
+    filetype: php
+    where: [{name_matches: '_(?:GET|POST|REQUEST)'}]
+  emits: [{edge: {kind: uses_bad_practice, from: enclosing_declaration, to: {template: 'request superglobal $_GET, $_POST or $_REQUEST', types: [drupal_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: superglobal_pattern
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '\$_(?:GET|POST|REQUEST)\b'}
+  id: {template: 'request superglobal $_GET, $_POST or $_REQUEST'}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred
+# $_COOKIE, and a value of the request in $_SERVER, by its key: a header, HTTP_*, or one a web
+# server gives with the request. $_SERVER['argv'], another key, a key in a variable and $_SERVER as
+# a whole are not marked: a script run from the command line has them with no request. Each has a
+# pattern of its own.
+- rule: cookie_superglobal_use
+  reads: file
+  in: [source]
+  match: {reference: variable_name, name_child: [name], filetype: php, where: [{name_matches: _COOKIE}]}
+  emits: [{edge: {kind: uses_bad_practice, from: enclosing_declaration, to: {template: 'request superglobal $_COOKIE', types: [drupal_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: cookie_superglobal_pattern
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '\$_COOKIE\b'}
+  id: {template: 'request superglobal $_COOKIE'}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred
+- rule: server_request_value_use
+  reads: file
+  in: [source]
+  match: {reference: subscript_expression, name_child: itself, filetype: php, where: [{name_matches: &request_key '\$_SERVER\s*\[\s*[''"](?:HTTP_\w+|HTTPS|PHP_AUTH_(?:USER|PW|DIGEST)|QUERY_STRING|REMOTE_(?:ADDR|HOST|PORT|USER)|REQUEST_(?:METHOD|SCHEME|TIME|TIME_FLOAT|URI)|SCRIPT_(?:URI|URL)|SERVER_(?:NAME|PORT)|CONTENT_(?:LENGTH|TYPE))[''"]\s*\]'}]}
+  emits: [{edge: {kind: uses_bad_practice, from: enclosing_declaration, to: {template: 'request value in $_SERVER', types: [drupal_bad_code.pattern]}}}]
+  confidence: inferred
+- rule: server_request_value_pattern
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: *request_key}
+  id: {template: 'request value in $_SERVER'}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: inferred

@@ -49,7 +49,7 @@ def _named(item: dict[str, Any], pack: str, rule: str) -> bool:
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if len(args) not in (2, 3):
-        print("usage: measure.py BEFORE_MAP AFTER_MAP [PACK/RULE]", file=sys.stderr)
+        print("usage: measure.py BEFORE_MAP AFTER_MAP [RUTTER/RULE]", file=sys.stderr)
         return 2
     try:
         before, after = _load(args[0]), _load(args[1])

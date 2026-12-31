@@ -1,10 +1,12 @@
 """The table step of an edge end: a written name's last segment looked up in a table the pack,
-or a pack it depends on, carries."""
+or a rutter it depends on, carries."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+
+from test_demo_a_support import undeclared
 
 from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
@@ -141,8 +143,8 @@ def test_a_name_not_in_the_table_makes_no_edge_and_a_skipped_row(tmp_path: Path)
     report = _run(tmp_path, MANIFEST.format(depends="", tables=TABLES))
     rows = {(line, rule, reason) for _, line, rule, reason in report.skipped}
     assert rows == {
-        (6, "shortcut", "no resolution step holds for scope"),
-        (8, "load", "no resolution step holds for scope"),
+        (6, "shortcut", undeclared("Svc")),
+        (8, "load", undeclared("Other")),
     }, rows
 
 
@@ -158,6 +160,6 @@ def test_a_step_naming_a_table_no_pack_declares_is_refused(tmp_path: Path) -> No
     report = _run(tmp_path, MANIFEST.format(depends="", tables=TABLES), rules=rules)
     assert [p.message for p in report.problems] == [
         "own/rules/own.yaml: the rule load cannot be executed: the resolution step "
-        "lookup_last_segment_in names missing, which no tables key of the pack or a pack it "
+        "lookup_last_segment_in names missing, which no tables key of the rutter or a rutter it "
         "depends on declares"
     ], report.problems

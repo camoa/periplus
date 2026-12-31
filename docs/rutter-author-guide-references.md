@@ -6,7 +6,7 @@ A tree rutter states one with a reference rule. `php_basic` has several for PHP 
 with [php.function, php.method] at each end; each block below is from the file its fence names, in
 src/periplus/packs.
 
-```yaml php_basic@0.5.1/edges/find_structure.yaml
+```yaml php_basic@0.5.2/edges/find_structure.yaml
 - rule: calls_function
   reads: file
   in: [source]
@@ -16,7 +16,7 @@ src/periplus/packs.
     filetype: php
     where: [{name_matches: {child: function, pattern: '[^\W\d]\w*'}}]
     skip_names: [isset, empty, unset, list, array, echo, print, exit, die, eval, include, require,
-      include_once, require_once, {table: php_builtin_functions}]
+      include_once, require_once]
   emits: [{edge: {kind: calls, from: enclosing_declaration, to: {types: [php.function], fallback: [bound_first_segment, as_written], on_miss: unresolved, on_miss_name: fallback, imports_table: function}}}]
   confidence: declared
 
@@ -27,7 +27,8 @@ src/periplus/packs.
     reference: scoped_call_expression
     name_child: [scope, name]
     filetype: php
-    skip_names: [self, static, parent]
+    skip_names: [self, static, parent, Self, Static, Parent, SELF, STATIC, PARENT]
+    where: [{name_matches: {child: name, pattern: '[^\W\d]\w*'}}]
   emits: [{edge: {kind: calls, from: enclosing_declaration, to: {types: [php.method], separator: "::", on_miss: unresolved}}}]
   confidence: declared
 ```
@@ -41,7 +42,8 @@ The from end is the nearest declaration around the call that a declaration rule 
 belong to this pack or to a pack it depends on, read the same file type, select this file, and emit
 a type the kind allows at its from end. A call inside a closure counts the function around the
 closure. A call with no such declaration around it, as at the top of a file or in a folder only the
-reference rule reads, makes nothing and goes under `skipped`: no enclosing declaration is mapped.
+reference rule reads, makes nothing and goes under `skipped`: the code is
+in no function, method or class the map holds.
 Where such a match is not the rule's business, `where: [{within: [<node type>, ...]}]` or
 `not_within`, as on a declaration rule
 ([The method around a match](rutter-author-guide-abilities.md#a-field-resolved-through-the-imports-and-the-method-around-a-match)),
@@ -50,6 +52,18 @@ in a class's attribute, which no method holds. An entry `{type: assignment_expre
 direct: true}` leaves out only a match that is the left side of an assignment, a write, and keeps
 the same expression on the right side.
 
+The edge sits at the line that writes the name of its end, not where the call starts. In
+
+```php
+$this->query
+    ->where('a')
+    ->first();
+```
+
+the edge to `first` sits at the third line. An end from an argument sits at the argument's line, one
+from `match.each` at the child's, and a template end where the last capture it names is written. A
+template with no capture keeps the call's line, and `{line}` in a template is always the call's.
+
 `name_child` names the field whose whole text is the written name, so a qualified name stays whole.
 The grammar's `resolve` steps then run on it with the file's imports and namespace, as on names
 after `extends`. `name_child` with two fields, `[scope, name]`, resolves the first and joins the
@@ -57,9 +71,9 @@ second by the end's `separator`. `Util::make()` after `use App\Lib\Util` gives `
 find_method's id for that method. The end's own `resolve` steps then run on the result, joined by
 its `separator`. So a step in both runs twice, and a `"::"` end needs none. A child that is not a
 written name, as `self`, `static`, `parent` or a variable, makes nothing and goes under `skipped` as
-not a written name, unless `skip_names` lists its text. A name the `resolve` steps hold for on no
-edge makes nothing, counts no fire and goes under `skipped`: no resolution step holds for its
-`name_child`.
+not a plain written name, unless `skip_names` lists its text. A name the `resolve` steps hold for on no
+edge makes nothing, counts no fire and goes under `skipped`: nothing here declares
+or imports the name in a way the rule reads.
 
 `skip_names` lists names that make nothing: no edge, no unresolved node, no row under `skipped`,
 and no fire. It compares the text of the first `name_child` field exactly as written, case and
@@ -68,16 +82,16 @@ all, before any `resolve` step runs, so `isset(` is skipped in every namespace w
 comparison comes before the check that the field is a written name, so `skip_names: [self,
 static, parent]` passes over `self::m()`, though the grammar parses `self` as a keyword.
 `php_basic` lists PHP's language constructs; the grammar parses only isset, empty, die and eval as
-calls, and the rest are listed in case a release does too. After them the list names the table
-`php_builtin_functions`, the functions PHP reports as internal, such as `strlen`, so a call to a
-builtin makes nothing.
+calls, and the rest are listed in case a release does too. A function the language itself gives,
+such as `strlen`, is not skipped: a skipped call leaves no trace, so the pack lists those
+functions in a boundary group and the call ends there.
 
 An item of `skip_names` may name a table in place of a name. The rule then skips that table's
 keys as well; the values are not read. The table follows the lookup step's rules: the rule's pack
 or a pack it depends on declares it under `tables`, the nearer pack's winning, and a table none of
 them declares refuses the rule. Rows another rutter adds under `add_table_rows` are skipped in a
-run that loads that rutter. Skip only a language's or a runtime's own names: a library's function
-lies outside the map and keeps its mark, as `js_basic`'s `library_globals` table does through
+run that loads that rutter. Skip only names that are no use at all: a function outside the map
+keeps its mark, a language's own in a boundary group, a library's as `js_basic`'s `library_globals` table does through
 `fallback` and `on_miss_name: fallback`.
 
 ```yaml
@@ -88,9 +102,9 @@ skip_names:
 
 `types` lists the to end's candidate types. The end lands on the first a rule maps under the
 resolved name. If none does, `on_miss: unresolved` gives an unresolved node searched for under that
-name: `\Drupal::service('x')` in a custom module is an unresolved method `Drupal::service`, because
-Drupal core is outside the project folders. An unresolved node's type is the first candidate, so its
-id ignores how many a rule lists, and its `unresolved_detail` holds `types_tried`, every candidate
+name: a call of a function `my_format()` that no file declares is an unresolved function `my_format`. An
+unresolved node asserts none of the types: it takes the nearest parent type they share, or the
+type `on_miss_type` names, and its `unresolved_detail` holds `types_tried`, every candidate
 in the order tried. An end of one type may be written `type` in place of a one-item `types`. Either
 way, its id is minted in that type's id namespace, not the kind's, so a type declared below the
 kind's type with a namespace of its own gets ids under that namespace.
@@ -118,6 +132,111 @@ searched for as `helper`. Use it when the fallback name is the likelier one outs
 global function from a library is. The key needs `on_miss` and `fallback` in the same end; without
 either, the rule is refused.
 
+### The type of an end no rule finds: on_miss_type
+
+An end may list several `types`, tried in order. When no rule maps the name under any of them, the
+code has not said which type it is, so the engine never picks one of the list. The end takes the
+nearest parent type the listed types share that has an id namespace, its own or an inherited one,
+and its id is minted in that namespace. Declare the parent `abstract: true` when no rule makes a node
+of it. In the rutter below, `crate a holds mug` ends at `crates.cup::mug`, since a rule found that
+cup, and `crate b holds sack` ends at the unresolved `crates.thing::sack`:
+
+```yaml crates@0.0.1/rules/crates.yaml
+node_types:
+- {name: crates.thing, id_namespace: crates.thing, abstract: true, description: a cup or a bag}
+- {name: crates.cup, id_namespace: crates.cup, parent: crates.thing, description: a cup}
+- {name: crates.bag, id_namespace: crates.bag, parent: crates.thing, description: a bag}
+- {name: crates.crate, id_namespace: crates.crate, description: a crate}
+edge_kinds:
+- {kind: holds, from: crates.crate, to: crates.thing, cause: none, description: the crate holds that thing}
+rules:
+- rule: cup
+  reads: file
+  in: [yard]
+  match: {file: '**', filetype: yard, text: 'cup (?<name>\w+)'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: crates.cup}}]
+  confidence: declared
+- rule: crate
+  reads: file
+  in: [yard]
+  match: {file: '**', filetype: yard, text: 'crate (?<crate>\w+)'}
+  id: {from: {capture: crate}}
+  emits: [{node: {type: crates.crate}}]
+  confidence: declared
+- rule: holds
+  reads: file
+  in: [yard]
+  match: {file: '**', filetype: yard, text: 'crate (?<crate>\w+) holds (?<name>\w+)'}
+  id: {from: {capture: crate}}
+  emits: [{edge: {kind: holds, from: this_node, to: {from: {capture: name}, types: [crates.cup, crates.bag], on_miss: unresolved}}}]
+  confidence: declared
+```
+
+`on_miss_type: <type>` in the end names the type in place of that parent, and also in place of the
+one type of an end with `type`, as `{template: '{pkg}.{name}', type: go.function, on_miss: unresolved,
+on_miss_type: go.name}`: the rule looks for a function, and a name it does not find may be a variable.
+The same holds with no `on_miss`, for a referenced end. A name a
+[boundary group](#where-the-framework-begins-boundary) lists under one of the listed types takes the
+listed id, since the listing states the type.
+
+Refused at load, exit 26, naming the rule:
+
+- Types that share no such parent, with no `on_miss_type`: "the to end of holds lists crates.cup and
+  crates.bag, which share no parent type with an id namespace, so an end no rule finds has no type:
+  name it with on_miss_type".
+- An `on_miss_type` the edge kind does not allow at that end, on no type chain with an allowed type:
+  "the to end of holds names on_miss_type crates.crate, and the kind allows crates.thing there".
+- An `on_miss_type` with no id namespace, or one in an end with neither `type` nor `types`, one whose
+  template writes a whole id, or one whose type comes from a table.
+
+### A missed name of the project's own: own_name
+
+A rule that reads a dotted name cannot tell a library's name from one of the project's own that no
+rule finds: `json.dumps` and `shop.models.Cart.objects.filter` both miss, and `on_miss_type` gives
+both the type of an outside name. `own_name` on that node type tells them apart by what the map
+holds:
+
+```yaml python_basic@0.1.3/types/node_types.yaml
+node_types:
+- name: py.external
+  parent: py.name
+  id_namespace: py
+  own_name: {of: py.module, separator: '.', type: py.unread}
+- name: py.unread
+  parent: py.name
+  id_namespace: py
+```
+
+An end of the type `py.external` that no rule finds takes the type `py.unread` when its name, cut
+at the first `separator`, starts as a mapped node of the type `of`, or of a type below it, does. In
+a project with the module `shop.models`, `shop.models.Cart.objects.filter` is a `py.unread` and
+`json.dumps` stays a `py.external`. The end keeps its id, its state, its edges and the rule that
+named it. An end a boundary entry lists keeps the type of that entry.
+
+A class takes over what its parent declares, so a missed `Child::many` may be a name of the project
+after all. The optional `along` lists the edge kinds a thing takes over names along:
+
+```yaml php_basic@0.5.2/types/node_types.yaml
+node_types:
+- name: php.method
+  own_name: {of: php.class_like, separator: '::', type: php.undeclared_method, along: [mixes_in, inherits, implements]}
+```
+
+When `Child` declares no `many` and a node these edges lead to does, the end moves to that node:
+code that writes `Child::many()` has its edge to `Base::many`. The kinds are tried in the order
+listed, each holder's own line to its end before the next kind, so a trait's member comes before a
+parent's here. When two holders one kind leads to both hold the name, the code does not say which,
+and the end keeps its name and its first type. Edges of file rules move before the map rules run.
+A kind no pack
+declares is refused at load, exit 19: "the own_name of php.method in php_basic lists the edge kind
+joins, which no rutter declares".
+
+Each edge kind that allows the first type at an end must allow the second there too, by its name
+or by a parent the two share: else the map is refused with exit 22. A `type` of another id
+namespace is refused at load, exit 19: "the own_name of py.external in python_basic names the type
+py.class, whose id namespace is py.class and not py, so an end could not keep its id".
+
 For more than two names, as the caller's folder, then the project root, then a table, write one
 map rule per name, each with an `unless` chain for every name before it. The third reads
 `unless: [[{node: 'kit.file::{dir}/{name}'}], [{node: 'kit.file::{name}'}]]` and follows
@@ -130,10 +249,7 @@ map rule per name, each with an `unless` chain for every name before it. The thi
   a call on a variable whose class a parameter type, a `new` or a return type names, are joined in
   the map by map rules, so a call in a parent to a method a child overrides lands on the parent's
   method; an `overrides` edge joins the child's method to it.
-- A function call where the file also imports a class of that short name. `php_basic`'s
-  function table holds every import, since an imports entry cannot bind only the `use function`
-  clauses, so `Foo()` after `use Lib\Str\Foo;` lands on a function `Lib\Str\Foo`, unresolved
-  when the map holds none.
+
 - A call in a class constant or a property default, which no function or method holds: skipped.
 - A call on a variable function or class, `$f()` or `$class::m()`. The name is not written.
 - A variable or parameter called by name, Go's `fn()`. The value is decided at run time, so
@@ -149,7 +265,7 @@ A written name that no file declares, such as the method of a `\Drupal::` shortc
 its end through a table the rutter carries. `tables` is a top-level key of `pack.yaml`: a map from
 a table's name to a map of written name to node name. The Drupal pack declares several; two of them:
 
-```yaml drupal_basic@0.6.1/pack.yaml
+```yaml drupal_basic@0.6.2/pack.yaml
 # Name tables that call/call.yaml looks a written name up in.
 tables:
   # Each static method of core's Drupal class, as of Drupal 11.4, that gets one fixed service from
@@ -164,13 +280,13 @@ tables:
 The resolution step `lookup_last_segment_in: <table>` splits the name at the end's `separator` and
 looks its last segment up in the table; with no separator, the whole name is the segment. When the
 segment is a key, the step gives that key's value alone. When it is not, the next step runs, and
-when none holds, the end goes under `skipped`: no resolution step holds for its `name_child`. A rule
+when none holds, the end goes under `skipped`: nothing here declares or imports the name. A rule
 may name its own pack's tables and those of the packs it depends on. Of two tables with one name,
 the nearer pack's wins whole, so a key that only the farther one holds is not found. A step naming
 a table that none of them declares refuses the map with exit 26, naming the `tables` key.
 `periplus validate` checks this too and gives the same message.
 
-```yaml drupal_basic@0.6.1/call/call.yaml
+```yaml drupal_basic@0.6.2/call/call.yaml
 # \Drupal::logger('my_module'), \Drupal::currentUser() and the other shortcuts, to the service the
 # table shortcut_services gives for the method's name. Inferred: the table, not the file, names the
 # service. The methods other rules read, and getContainer, are left to them; setContainer and
@@ -364,7 +480,7 @@ The project's classes extend and implement classes the map never reads, such as 
 `ancestry` and its `names`. The Drupal pack declares two groups, `core_classes` and
 `core_interfaces`:
 
-```yaml drupal_basic@0.6.1/pack.yaml
+```yaml drupal_basic@0.6.2/pack.yaml
 # The core and Symfony classes and interfaces that the custom code builds on and the map never
 # reads. Each one an inherits or implements edge reaches becomes a boundary node this pack draws,
 # with no location. A custom class that descends from a name with a type takes that type: those
@@ -483,6 +599,88 @@ group classifies nothing. `drupal_basic` lists Drupal core's services, hooks and
 ([Reading the Drupal rutters](rutter-author-guide-drupal.md#what-the-framework-defines-written-in-the-rutter)),
 and a contributed module's rutter lists that module's, adding rows to `drupal_basic`'s tables with
 `add_table_rows`.
+
+### A name inside a listed name, and names the project's own files list
+
+A framework's library has more names than a rutter can list. Two more keys of a group say what else
+is outside, each from what is written:
+
+- `members` lists types whose names stand inside a listed name: `{type: shop.tool, separator: ':'}`
+  makes `shop.tool::kitlib:cut` a boundary node when `kitlib` is listed. The rutter lists the outer
+  name, not each inner one.
+- `names_from` lists node types. The name of each node of them that a rule found is listed too. A
+  rule reads such nodes from a file in which the project itself names what it takes from outside, as
+  a dependency file. The type is internal in most rutters.
+
+<!-- example outside-parts: .periplus/packs/toolkit@0.1.0/pack.yaml -->
+```yaml
+pack: toolkit
+version: 0.1.0
+depends: [yaml_basic]
+folders:
+  app_config: ./config
+boundary:
+  required_kits:
+    type: shop.kit
+    ancestry: [uses_tool]
+    members:
+    - {type: shop.tool, separator: ':'}
+    names:
+      stdkit: ~
+    names_from: [shop.required_kit]
+```
+
+<!-- example outside-parts: .periplus/packs/toolkit@0.1.0/rules/tools.yaml -->
+```yaml
+node_types:
+- {name: shop.job, id_namespace: shop.job}
+- {name: shop.kit, id_namespace: shop.kit}
+- {name: shop.tool, id_namespace: shop.tool}
+- {name: shop.required_kit, id_namespace: shop.required_kit, internal: true}
+edge_kinds:
+- {kind: uses_tool, from: shop.job, to: shop.tool, cause: from}
+rules:
+- rule: required_kit
+  reads: file
+  in: [app_config]
+  match: {file: requires, filetype: yaml, each: 'kits.*'}
+  id: {from: key}
+  emits: [{node: {type: shop.required_kit}}]
+  confidence: declared
+- rule: job
+  reads: file
+  in: [app_config]
+  match: {file: jobs, filetype: yaml, each: 'jobs.*'}
+  id: {from: key}
+  emits: [{node: {type: shop.job}}]
+  confidence: declared
+- rule: job_uses
+  reads: file
+  in: [app_config]
+  match: {file: jobs, filetype: yaml, each: 'jobs.*'}
+  id: {from: key}
+  emits: [{edge: {kind: uses_tool, from: this_node, to: {from: [{each: 'tools.*'}], template: '{key}', on_miss: unresolved}}}]
+  confidence: declared
+```
+
+<!-- example outside-parts: config/requires.yml -->
+```yaml
+kits:
+  kitlib: '1.2'
+```
+
+<!-- example outside-parts: config/jobs.yml -->
+```yaml
+jobs:
+  trim:
+    tools: ['stdkit:saw', 'kitlib:cut', 'otherlib:bend']
+```
+
+`shop.tool::stdkit:saw` is a boundary node, since the rutter lists `stdkit`, and so is
+`shop.tool::kitlib:cut`, since the project's `requires.yml` names `kitlib`. Nothing names
+`otherlib`, so `shop.tool::otherlib:bend` is unresolved. `python_basic`, `go_basic` and `typescript`
+read the project's dependency files this way. `periplus map` refuses with exit 26 a type in
+`members` or `names_from` that no visible rutter declares with an `id_namespace`.
 
 ## Two declaration rules on one tree node
 
@@ -739,10 +937,9 @@ declared or written on an edge, which the engine reserves. `drupal_basic` declar
 under; `entry` on the entity handler edges, a form operation or a route provider's name;
 `applies_to` and `priority` on `tagged_as`, each read from its own tag, with `priority` also
 on `subscribed_by`, a listener's priority carried from its subscription by an `edge_attribute`
-step; `listens_to`, the event a core subscriber base keys to a method, held as data; `dispatcher`,
-on `subscribed_by` and `subscribed_by_function`, the dispatcher a listener tag or attribute names;
-and `receiver`, on the listener registration edges, written when a call runs on an object of no
-known type.
+step; `listens_to`, the event a core subscriber base keys to a method, held as data; and
+`dispatcher`, on `subscribed_by` and `subscribed_by_function`, the dispatcher a listener tag or
+attribute names.
 
 ## The grammar's node kinds
 
@@ -786,14 +983,14 @@ node from `program`. The rule
 needs a twin node rule with the same match and id, since a rule makes a node or an edge. Keep the
 twins in one file and share the match through a YAML anchor: `match: &m {...}`, then `match: *m`. When no
 rule made a node for the file, the edge is skipped and `skipped` says
-`no value for enclosing_file`. This is `drupal_js_basic` linking a script to its behavior:
+`the map holds no thing for the file`. This is `drupal_js_basic` linking a script to its behavior:
 
-```yaml drupal_js_basic@0.3.0/behavior/behavior.yaml
+```yaml drupal_js_basic@0.3.1/behavior/behavior.yaml
 - rule: behavior_from_assignment_in_file
   reads: file
   in: [js_source]
-  match: {declaration: assignment_expression, name_child: left, body_child: object, filetype: javascript, where: [{has_child: object}]}
-  id: {from: declared_name, pattern: '^Drupal\.behaviors\.(?<behavior>[A-Za-z_$][\w$]*)$', template: '{behavior}'}
+  match: {declaration: assignment_expression, name_child: left, body_child: object, filetype: javascript, where: [{has_child: object}, {name_matches: 'Drupal\.behaviors\.[A-Za-z_$][\w$]*'}]}
+  id: {from: [namespace, declared_name], template: '{namespace}:{declared_name}', normalize: [{replace: ':Drupal\.behaviors\.', with: ':'}]}
   emits: [{edge: {kind: script_declares_behavior, from: enclosing_file, to: this_node}}]
   confidence: declared
 ```
@@ -875,7 +1072,7 @@ rutter writes. The type resolves through the file's imports and namespace, as a 
 A `property_typed_as` edge runs from each property to its type node. The map rule
 `calls_through_typed_property` reads each call site:
 
-```yaml php_basic@0.5.1/edges/find_structure.yaml
+```yaml php_basic@0.5.2/edges/find_structure.yaml
 - rule: calls_through_typed_property
   reads: map
   match:
@@ -956,9 +1153,10 @@ site `$this-><member>-><method>()`, with an edge to and from its enclosing metho
 `enclosing_method`. A `{declared: <type>}` end reaches only a node whose id leaves out
 `enclosing_method`: the type twin in the parameter pair, and in the assignment pair the assignment
 node, not its twin. A function's parameter has no enclosing method;
-`variable_calls_in_function.yaml` gives it the id `<function>::$<name>`. The map rule reads each call site:
+`variable_calls_in_function.yaml` gives it the id `<function>::$<name>`. The map rule reads each call site. This is a shorter form of
+the rule in the rutter, which also handles a property with a declared type and a tested call:
 
-```yaml php_basic@0.5.1/edges/find_structure.yaml
+```yaml
 - rule: calls_through_assigned_property
   reads: map
   match:
@@ -998,7 +1196,7 @@ that class's assignment of it, to the assigned parameter of the assigning method
 Every step names a whole id with `node:` or follows an edge. The `try` step then finds the class
 that declares the method, as in the rule above. The `calls` edge runs from the method around the
 call to `<declarer>::<method>`, at the call site's line, inferred.
-`drupal_basic@0.6.1/service` holds the same walk for a property assigned `\Drupal::service('<id>')`, in single or double quotes: it follows
+`drupal_basic@0.6.2/service` holds the same walk for a property assigned `\Drupal::service('<id>')`, in single or double quotes: it follows
 `service_class` from that service to its class. Its `service_chain_calls.yaml` and
 `service_local_calls.yaml` take the same walk for a call on the service written in one expression
 and on a method's local variable assigned the service.
@@ -1012,7 +1210,7 @@ parent class through a property only a child assigns gives no edge: no rule walk
 to the child's assignment. A property typed by a union of two or more class names gives no edge
 either, and neither does a property set in `create()` from `$container->get('<id>')`. Such a call keeps its
 call site node, with no `calls` edge. In a Drupal class,
-`drupal_basic@0.6.1/call/service_through_create.yaml` gives that call a `calls_service` edge to
+`drupal_basic@0.6.2/call/service_through_create.yaml` gives that call a `calls_service` edge to
 the service `create()` names, at the call's line.
 
 ## Keys the schemas accept and the engine does not run
@@ -1064,7 +1262,7 @@ file.rules.*.emits.*.edge.to.where.*.not_in_table: capture fill pattern table
 file.rules.*.emits.*.node: state
 file.rules.*.id: on_miss
 file.rules.*.id.from: argument_class argument_key array_key_class each each_key incoming_edges
-    key literal value
+    literal value
 file.rules.*.id.from.*: annotation_key argument argument_class argument_key array_key_class
     attribute_argument capture each each_key incoming_edges key literal value
 file.rules.*.match: argument array_entry grammar method_call static_call subscript_assignment

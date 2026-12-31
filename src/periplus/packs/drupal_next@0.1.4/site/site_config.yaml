@@ -1,0 +1,22 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A next_site config file. Its addresses are not copied: an exported file may hold a secret in one.
+
+rules:
+- rule: next_site_from_config
+  reads: file
+  in:
+  - config
+  - module_config
+  match:
+    file: next.next_site.*
+    filetype: yaml
+  id:
+    from: file_stem
+    normalize:
+    - replace: ^next\.next_site\.
+      with: ''
+  emits:
+  - node:
+      type: drupal_next.site
+  confidence: declared

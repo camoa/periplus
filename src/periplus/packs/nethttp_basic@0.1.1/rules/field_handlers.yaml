@@ -1,0 +1,273 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A handler handed over as a struct field, mux.Handle("/", s.handler), where s is the receiver of
+# the method around the call, or a parameter or local go_basic types from what the code writes: a
+# written type, a composite literal, or the declared result of the function it is assigned from.
+# The struct, or one it embeds, declares the field, and the type declares no method of that name.
+# The server, or the route of the registration, gets the edge handlers.yaml gives any other name:
+# - to the type the field is declared with, when it is written as a name, as handler http.Handler,
+#   mapped or unresolved;
+# - to a go.func_value, <function>|s.handler, an unknown boundary, when the type is written
+#   out, as handler func(http.ResponseWriter, *http.Request). What the code assigns the field is
+#   not followed.
+# A method of the field's value, mux.HandleFunc("/", s.users.List), gives the edge to the method
+# the field's type, or a struct it embeds, declares, to the method its interface lists, or, where
+# neither is mapped, to the method under the type's name, unresolved.
+node_types:
+- name: nethttp.self
+  description: "internal: the receiver name of a method, <method>|<name>"
+  id_namespace: nethttp.self
+  internal: true
+- name: nethttp.named_value
+  description: "internal: a handler written as a name, x.m or x.f.m; no node has this type itself"
+  id_namespace: nethttp.named_value
+  internal: true
+
+edge_kinds:
+- kind: nethttp_names_field
+  cause: none
+  description: "internal step: the handler names that struct field"
+  from: nethttp.named_value
+  to: go.field
+
+rules:
+- rule: self
+  reads: file
+  in: [go_source]
+  match:
+    declaration: method_declaration
+    name_child: name
+    filetype: go
+    each: {child: receiver, of: [parameter_declaration], pattern: '(?s)(?<var>[A-Za-z_]\w*)\s+\*?\s*[A-Za-z_]\w*(?:\[[^\]]*\])?'}
+  id:
+    from: [pkg, receiver, declared_name]
+    template: '{pkg}.{receiver}.{declared_name}|{var}'
+    normalize:
+    - {replace: '\(\s*(?:\w+\s+)?\*?\s*', with: ''}
+    - {replace: '(?:\[[^\]]*\])?\s*\)', with: ''}
+  emits: [{node: {type: nethttp.self}}]
+  confidence: declared
+
+# The field x.f names, by what the code writes for x. A name the function gives two types names none.
+- rule: field_of_self
+  reads: map
+  match:
+    node_type: nethttp.named_value
+    where: [&dotted {id_matches: '^(?<ns>nethttp\.\w+_value)::(?<v>[^|]+\|[^|]+\|(?<x>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)?)$'}]
+    follow:
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - id_matches: '^go\.method::(?<m>(?<owner>.+)\.[A-Za-z_]\w*)$'
+    - node: 'nethttp.self::{m}|{x}'
+    - node: 'go.struct::{owner}'
+    - ancestors: [go_embeds]
+    - id_matches: '^go\.struct::(?<holder>.+)$'
+    - node: 'go.field::{holder}.{f}'
+    unless_matched:
+    - [{node: 'go.method::{owner}.{f}'}]
+    - [{node: '{ns}::{v}'}, {edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.(?:local::[^|]+\|{x}\|.+|short_local::[^|]+\|{x})$'}]
+  emits: [{edge: {kind: nethttp_names_field, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: field_of_local
+  reads: map
+  match:
+    node_type: nethttp.named_value
+    where: [*dotted]
+    follow:
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.local::[^|]+\|{x}\|(?<owner>.+)$'
+    - node: 'go.struct::{owner}'
+    - ancestors: [go_embeds]
+    - id_matches: '^go\.struct::(?<holder>.+)$'
+    - node: 'go.field::{holder}.{f}'
+    unless_matched:
+    - [{node: 'go.method::{owner}.{f}'}]
+    - [{node: '{ns}::{v}'}, {edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{x}\|(?!{owner}$).+$'}]
+    - [{node: '{ns}::{v}'}, {edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}]
+  emits: [{edge: {kind: nethttp_names_field, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: field_of_composite
+  reads: map
+  match:
+    node_type: nethttp.named_value
+    where: [*dotted]
+    follow:
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{x}$'
+    - edge: go_short_local_type
+    - id_matches: '^go\.value_type::(?<owner>.+)$'
+    - node: 'go.struct::{owner}'
+    - ancestors: [go_embeds]
+    - id_matches: '^go\.struct::(?<holder>.+)$'
+    - node: 'go.field::{holder}.{f}'
+    unless_matched:
+    - [{node: 'go.method::{owner}.{f}'}]
+    - [{node: '{ns}::{v}'}, {edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_type}, {id_matches: '^go\.value_type::(?!{owner}$).+$'}]
+    - [{node: '{ns}::{v}'}, {edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_call}]
+    - [{node: '{ns}::{v}'}, {edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{x}\|.+$'}]
+  emits: [{edge: {kind: nethttp_names_field, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: field_of_call
+  reads: map
+  match:
+    node_type: nethttp.named_value
+    where: [*dotted]
+    follow:
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - incoming_edge: go_local_in
+    - id_matches: '^go\.short_local::[^|]+\|{x}$'
+    - edge: go_short_local_call
+    - id_matches: '^go\.function::(?<called>.+)$'
+    - incoming_edge: go_result_of
+    - id_matches: '^go\.result::[^|]+\|(?<owner>.+)$'
+    - node: 'go.struct::{owner}'
+    - ancestors: [go_embeds]
+    - id_matches: '^go\.struct::(?<holder>.+)$'
+    - node: 'go.field::{holder}.{f}'
+    unless_matched:
+    - [{node: 'go.method::{owner}.{f}'}]
+    - [{node: '{ns}::{v}'}, {edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_call}, {id_matches: '^go\.\w+::(?!{called}$).+$'}]
+    - [{node: '{ns}::{v}'}, {edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.short_local::[^|]+\|{x}$'}, {edge: go_short_local_type}]
+    - [{node: '{ns}::{v}'}, {edge: nethttp_value_of}, {edge: nethttp_site_in}, {incoming_edge: go_local_in}, {id_matches: '^go\.local::[^|]+\|{x}\|.+$'}]
+  emits: [{edge: {kind: nethttp_names_field, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+
+# The edges of the server and of the route.
+- rule: server_field_type
+  reads: map
+  match:
+    node_type: nethttp.server
+    follow:
+    - incoming_edge: nethttp_value_of
+    - place: edge
+    - id_matches: '^(?<ns>nethttp\.(?:handler|converted)_value)::(?<v>[^|]+\|[^|]+:(?<line>\d+)\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*))$'
+    - edge: nethttp_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: server_field_value
+  reads: map
+  match:
+    node_type: nethttp.server
+    follow:
+    - incoming_edge: nethttp_value_of
+    - place: edge
+    - id_matches: '^(?<ns>nethttp\.(?:handler|converted)_value)::(?<v>[^|]+\|[^|]+:(?<line>\d+)\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?))$'
+    - edge: nethttp_names_field
+    - node: '{ns}::{v}'
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - id_matches: '^go\.(?:function|method)::(?<function>.+)$'
+    unless_matched:
+    - [{node: '{ns}::{v}'}, {edge: nethttp_names_field}, {edge: go_field_value_type}]
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+- rule: server_field_method
+  reads: map
+  match:
+    node_type: nethttp.server
+    follow:
+    - incoming_edge: nethttp_value_of
+    - place: edge
+    - id_matches: '^(?<ns>nethttp\.(?:handler|converted)_value)::(?<v>[^|]+\|[^|]+:(?<line>\d+)\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*)))$'
+    - edge: nethttp_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - try:
+      - node: 'go.struct::{type}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<type>.+)$'
+      - node: 'go.method::{type}.{method}'
+    unless_matched:
+    - [{node: 'go.interface_method::{type}.{method}'}]
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: {template: '{type}.{method}', types: [go.method, go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: server_field_interface_method
+  reads: map
+  match:
+    node_type: nethttp.server
+    follow:
+    - incoming_edge: nethttp_value_of
+    - place: edge
+    - id_matches: '^(?<ns>nethttp\.(?:handler|converted)_value)::(?<v>[^|]+\|[^|]+:(?<line>\d+)\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*)))$'
+    - edge: nethttp_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - node: 'go.interface_method::{type}.{method}'
+  emits: [{edge: {kind: nethttp_handler, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: route_field_type
+  reads: map
+  match:
+    node_type: nethttp.route
+    follow:
+    - edge: nethttp_registered_at
+    - place: edge
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^(?<ns>nethttp\.(?:handler|converted)_value)::(?<v>[^|]+\|[^|]+:(?<line>\d+)\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*))$'
+    - edge: nethttp_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+  emits: [{edge: {kind: nethttp_routes_to, from: this_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: route_field_value
+  reads: map
+  match:
+    node_type: nethttp.route
+    follow:
+    - edge: nethttp_registered_at
+    - place: edge
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^(?<ns>nethttp\.(?:handler|converted)_value)::(?<v>[^|]+\|[^|]+:(?<line>\d+)\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?))$'
+    - edge: nethttp_names_field
+    - node: '{ns}::{v}'
+    - edge: nethttp_value_of
+    - edge: nethttp_site_in
+    - id_matches: '^go\.(?:function|method)::(?<function>.+)$'
+    unless_matched:
+    - [{node: '{ns}::{v}'}, {edge: nethttp_names_field}, {edge: go_field_value_type}]
+  emits: [{edge: {kind: nethttp_routes_to, from: this_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+- rule: route_field_method
+  reads: map
+  match:
+    node_type: nethttp.route
+    follow:
+    - edge: nethttp_registered_at
+    - place: edge
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^(?<ns>nethttp\.(?:handler|converted)_value)::(?<v>[^|]+\|[^|]+:(?<line>\d+)\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*)))$'
+    - edge: nethttp_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - try:
+      - node: 'go.struct::{type}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<type>.+)$'
+      - node: 'go.method::{type}.{method}'
+    unless_matched:
+    - [{node: 'go.interface_method::{type}.{method}'}]
+  emits: [{edge: {kind: nethttp_routes_to, from: this_node, to: {template: '{type}.{method}', types: [go.method, go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: route_field_interface_method
+  reads: map
+  match:
+    node_type: nethttp.route
+    follow:
+    - edge: nethttp_registered_at
+    - place: edge
+    - incoming_edge: nethttp_value_of
+    - id_matches: '^(?<ns>nethttp\.(?:handler|converted)_value)::(?<v>[^|]+\|[^|]+:(?<line>\d+)\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*)))$'
+    - edge: nethttp_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - node: 'go.interface_method::{type}.{method}'
+  emits: [{edge: {kind: nethttp_routes_to, from: this_node, to: matched_node}}]
+  confidence: inferred

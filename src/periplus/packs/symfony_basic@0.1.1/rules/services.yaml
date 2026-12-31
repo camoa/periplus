@@ -1,0 +1,282 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The services and parameters config/services.yaml declares, and config/services_<env>.yaml beside
+# it. Each key under services is a service named by its id, but for _defaults and _instanceof; a
+# key that ends in a backslash with a resource, App\: {resource: '../src/'}, is a resource block,
+# which registers every class below that folder as a service named by its class: its resource and
+# exclude are attributes, and the services it makes get no node of their own, but for one another
+# service names, '@App\Mailer': a class of the project below the block's namespace, whose name no
+# exclude pattern ends with, is that service, registered by the block. A service's class is
+# its class key, or, with none, its id when the id holds a backslash, as Symfony takes it; that
+# second edge is inferred. A service's arguments, by place or by name, and its alias and decorates
+# keys, name other services, '@id' and '@?id' in arguments: an edge to each. A service no mapped
+# file declares ends unresolved; a framework service the pack's boundary table
+# lists, such as logger, is a boundary end. Each key under parameters is a parameter. A short
+# alias, shop.formatter: '@app.formatter', is an alias too. Each tag of a service that names an
+# event, {name: kernel.event_listener, event: kernel.request, method: onRequest}, is an edge to
+# that event, with the tag's name and method as attributes; a tag with no event key gives nothing.
+
+node_types:
+- name: symfony.service
+  description: "A service a services file declares, named by its id; a class id is the class's full name"
+  id_namespace: symfony.service
+- name: symfony.service_resource
+  description: "A resource block of a services file, App\\: {resource: ../src/}, which registers each class below a folder as a service"
+  id_namespace: symfony.service_resource
+- name: symfony.parameter
+  description: "A container parameter a services file's parameters block gives a value, by its name"
+  id_namespace: symfony.parameter
+- name: symfony.excluded_path
+  description: "internal: a pattern of a resource block's exclude, as written"
+  id_namespace: symfony.excluded_path
+  internal: true
+
+edge_kinds:
+- kind: symfony_service_class
+  cause: from
+  description: "the service is built from that class, its class key or, with none, its id"
+  from: symfony.service
+  to: php.class_like
+- kind: symfony_service_argument
+  cause: from
+  description: "the service is given that service as an argument, '@id' in its arguments"
+  from: symfony.service
+  to: symfony.service
+- kind: symfony_service_alias
+  cause: from
+  description: "the service is an alias of that service, through its alias key"
+  from: symfony.service
+  to: symfony.service
+- kind: symfony_service_listens
+  cause: to
+  description: "the service listens to that event through a tag of its own, kernel.event_listener or doctrine.event_listener, with the tag and the method as edge attributes"
+  from: symfony.service
+  to: symfony.event
+- kind: symfony_service_decorates
+  cause: from
+  description: "the service decorates that service, which it replaces and wraps, through its decorates key"
+  from: symfony.service
+  to: symfony.service
+- kind: symfony_registers
+  cause: from
+  description: "the resource block registers that class as a service, which another service names by the class"
+  from: symfony.service_resource
+  to: symfony.service
+- kind: symfony_resource_excludes
+  cause: none
+  description: "internal step: the resource block leaves out what that pattern fits"
+  from: symfony.service_resource
+  to: symfony.excluded_path
+
+edge_attributes:
+- {name: listener_tag, on: [symfony_service_listens], description: "the name of the tag that registers the listener, as kernel.event_listener"}
+- {name: listener_method, on: [symfony_service_listens], description: "the method the tag names, as written; Symfony takes on<Event> when none is written"}
+
+rules:
+- rule: service
+  reads: file
+  in: [symfony_config]
+  match: {file: services, filetype: yaml, each: 'services.*', where: [{id_matches: '^(?!_defaults$|_instanceof$)(?!.*\\$)'}]}
+  id: {from: key}
+  emits: [{node: {type: symfony.service}}]
+  confidence: declared
+
+- rule: service_edges
+  reads: file
+  in: [symfony_config]
+  match: {file: services, filetype: yaml, each: 'services.*', where: [{id_matches: '^(?!_defaults$|_instanceof$)(?!.*\\$)'}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_service_class, from: this_node, to: {from: {key: class}, pattern: '^\\?(?<c>.+)$', template: '{c}', type: php.class_like, on_miss: unresolved}}
+  - edge: {kind: symfony_service_argument, from: this_node, to: {from: {key: 'arguments.*'}, each: true, pattern: '^@\??(?=[^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_argument, from: this_node, to: {from: {key: 'arguments.*'}, each: true, pattern: '^@\??(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_alias, from: this_node, to: {from: {key: alias}, pattern: '^@?(?=[^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_alias, from: this_node, to: {from: {key: alias}, pattern: '^@?(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_decorates, from: this_node, to: {from: {key: decorates}, pattern: '^@?(?=[^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_decorates, from: this_node, to: {from: {key: decorates}, pattern: '^@?(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_alias, from: this_node, to: {from: text, pattern: '^@?(?=[^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_alias, from: this_node, to: {from: text, pattern: '^@?(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  confidence: declared
+
+# A tag that registers the service as a listener, { name: kernel.event_listener, event: x, method: y }:
+# an edge from the service to the event, with the tag's name and method.
+- rule: service_tag_listener
+  reads: file
+  in: [symfony_config]
+  match: {file: services, filetype: yaml, each: 'services.*', where: [{id_matches: '^(?!_defaults$|_instanceof$)(?!.*\\$)'}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_service_listens, from: this_node, to: {from: {key: 'tags.*.event'}, type: symfony.event}, attributes: {listener_tag: {from: {key: 'tags.*.name'}}, listener_method: {from: {key: 'tags.*.method'}}}}
+  confidence: declared
+
+- rule: service_class_from_id
+  reads: file
+  in: [symfony_config]
+  match: {file: services, filetype: yaml, each: 'services.*', where: [{id_matches: '^\\?[A-Za-z_][\w]*(?:\\[A-Za-z_]\w*)+$'}, {key: {name: class, equals: null}}, {key: {name: alias, equals: null}}]}
+  values:
+    cls: {template: '{key}', normalize: [{replace: '^\\', with: ''}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_service_class, from: this_node, to: {from: [], template: '{cls}', type: php.class_like, on_miss: unresolved}}
+  confidence: inferred
+
+- rule: service_resource
+  reads: file
+  in: [symfony_config]
+  match: {file: services, filetype: yaml, each: 'services.*', where: [{id_matches: '\\$'}, {key: {name: resource, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - node: {type: symfony.service_resource}
+  - attribute: {name: resource, from: {key: resource}}
+  - attribute: {name: exclude, from: {key: exclude}}
+  confidence: declared
+
+- rule: service_resource_excludes
+  reads: file
+  in: [symfony_config]
+  match: {file: services, filetype: yaml, each: 'services.*', where: [{id_matches: '\\$'}, {key: {name: resource, not_equals: null}}]}
+  id: {from: key}
+  emits: &excludes
+  - edge: {kind: symfony_resource_excludes, from: this_node, to: {from: {key: 'exclude.*'}, type: symfony.excluded_path}}
+  - edge: {kind: symfony_resource_excludes, from: this_node, to: {from: {key: exclude}, type: symfony.excluded_path}}
+  confidence: declared
+- rule: service_resource_excludes_env
+  reads: file
+  in: [symfony_config]
+  match: {file: 'services_*', filetype: yaml, each: 'services.*', where: [{id_matches: '\\$'}, {key: {name: resource, not_equals: null}}]}
+  id: {from: key}
+  emits: *excludes
+  confidence: declared
+- rule: service_of_resource
+  reads: map
+  match:
+    node_type: php.class
+    where: [{id_matches: '^php\.type::(?<cls>.+\\(?<short>\w+))$'}]
+    follow: &registered
+    - {node: 'symfony.service::{cls}'}
+    - {prefixes: {of: '{cls}', on: '\', as: ns, node: 'symfony.service_resource::{ns}\'}}
+    - {not: [{edge: symfony_resource_excludes}, {id_matches: '[/{,]{short}(?:\.php)?(?:,[^}]*\})?$'}]}
+    - {not: [{node: 'php.type::{cls}'}, {id_matches: '^php\.type::{ns}\\(?<below>\w+)\\'}, {node: 'symfony.service_resource::{ns}\'}, {edge: symfony_resource_excludes}, {id_matches: '[/{,]{below}(?:,[^}]*)?\}?/?$'}]}
+  id: {template: '{cls}'}
+  emits: [{node: {type: symfony.service}}]
+  confidence: inferred
+- rule: service_of_resource_class
+  reads: map
+  match:
+    node_type: php.class
+    where: [{id_matches: '^php\.type::(?<cls>.+\\(?<short>\w+))$'}]
+    follow: *registered
+  emits: [{edge: {kind: symfony_registers, from: matched_node, to: {template: '{cls}', types: [symfony.service]}}}]
+  confidence: inferred
+
+# The clients framework.http_client.scoped_clients names, and the pools and buses beside it: each
+# key is the id of a service the framework makes from it.
+- rule: service_scoped_client
+  reads: file
+  in: [symfony_config]
+  match: {file: '*', filetype: yaml, each: 'framework.http_client.scoped_clients.*'}
+  id: {from: key}
+  emits: [{node: {type: symfony.service}}]
+  confidence: declared
+- rule: service_cache_pool
+  reads: file
+  in: [symfony_config]
+  match: {file: '*', filetype: yaml, each: 'framework.cache.pools.*'}
+  id: {from: key}
+  emits: [{node: {type: symfony.service}}]
+  confidence: declared
+- rule: service_bus
+  reads: file
+  in: [symfony_config]
+  match: {file: '*', filetype: yaml, each: 'framework.messenger.buses.*'}
+  id: {from: key}
+  emits: [{node: {type: symfony.service}}]
+  confidence: declared
+- rule: packages_scoped_client
+  reads: file
+  in: [symfony_packages]
+  match: {file: framework, filetype: yaml, each: 'framework.http_client.scoped_clients.*'}
+  id: {from: key}
+  emits: [{node: {type: symfony.service}}]
+  confidence: declared
+- rule: packages_cache_pool
+  reads: file
+  in: [symfony_packages]
+  match: {file: cache, filetype: yaml, each: 'framework.cache.pools.*'}
+  id: {from: key}
+  emits: [{node: {type: symfony.service}}]
+  confidence: declared
+- rule: packages_bus
+  reads: file
+  in: [symfony_packages]
+  match: {file: messenger, filetype: yaml, each: 'framework.messenger.buses.*'}
+  id: {from: key}
+  emits: [{node: {type: symfony.service}}]
+  confidence: declared
+
+# parameters of any configuration file of the folder, config.yml and wallabag.yml as services.yaml.
+- rule: parameter
+  reads: file
+  in: [symfony_config]
+  match: {file: '*', filetype: yaml, each: 'parameters.*'}
+  id: {from: key}
+  emits: [{node: {type: symfony.parameter}}]
+  confidence: declared
+
+- rule: service_env
+  reads: file
+  in: [symfony_config]
+  match: {file: 'services_*', filetype: yaml, each: 'services.*', where: [{id_matches: '^(?!_defaults$|_instanceof$)(?!.*\\$)'}]}
+  id: {from: key}
+  emits: [{node: {type: symfony.service}}]
+  confidence: declared
+
+- rule: service_edges_env
+  reads: file
+  in: [symfony_config]
+  match: {file: 'services_*', filetype: yaml, each: 'services.*', where: [{id_matches: '^(?!_defaults$|_instanceof$)(?!.*\\$)'}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_service_class, from: this_node, to: {from: {key: class}, pattern: '^\\?(?<c>.+)$', template: '{c}', type: php.class_like, on_miss: unresolved}}
+  - edge: {kind: symfony_service_argument, from: this_node, to: {from: {key: 'arguments.*'}, each: true, pattern: '^@\??(?=[^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_argument, from: this_node, to: {from: {key: 'arguments.*'}, each: true, pattern: '^@\??(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_alias, from: this_node, to: {from: {key: alias}, pattern: '^@?(?=[^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_alias, from: this_node, to: {from: {key: alias}, pattern: '^@?(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_decorates, from: this_node, to: {from: {key: decorates}, pattern: '^@?(?=[^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_decorates, from: this_node, to: {from: {key: decorates}, pattern: '^@?(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_alias, from: this_node, to: {from: text, pattern: '^@?(?=[^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  - edge: {kind: symfony_service_alias, from: this_node, to: {from: text, pattern: '^@?(?![^@]*\\)(?<s>[^@=?][^@]*)$', template: '{s}', type: symfony.service, on_miss: unresolved}}
+  confidence: declared
+
+# A tag that registers the service as a listener, { name: kernel.event_listener, event: x, method: y }:
+# an edge from the service to the event, with the tag's name and method.
+- rule: service_tag_listener_env
+  reads: file
+  in: [symfony_config]
+  match: {file: 'services_*', filetype: yaml, each: 'services.*', where: [{id_matches: '^(?!_defaults$|_instanceof$)(?!.*\\$)'}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_service_listens, from: this_node, to: {from: {key: 'tags.*.event'}, type: symfony.event}, attributes: {listener_tag: {from: {key: 'tags.*.name'}}, listener_method: {from: {key: 'tags.*.method'}}}}
+  confidence: declared
+
+- rule: service_class_from_id_env
+  reads: file
+  in: [symfony_config]
+  match: {file: 'services_*', filetype: yaml, each: 'services.*', where: [{id_matches: '^\\?[A-Za-z_][\w]*(?:\\[A-Za-z_]\w*)+$'}, {key: {name: class, equals: null}}, {key: {name: alias, equals: null}}]}
+  values:
+    cls: {template: '{key}', normalize: [{replace: '^\\', with: ''}]}
+  id: {from: key}
+  emits:
+  - edge: {kind: symfony_service_class, from: this_node, to: {from: [], template: '{cls}', type: php.class_like, on_miss: unresolved}}
+  confidence: inferred
+
+- rule: service_resource_env
+  reads: file
+  in: [symfony_config]
+  match: {file: 'services_*', filetype: yaml, each: 'services.*', where: [{id_matches: '\\$'}, {key: {name: resource, not_equals: null}}]}
+  id: {from: key}
+  emits:
+  - node: {type: symfony.service_resource}
+  - attribute: {name: resource, from: {key: resource}}
+  - attribute: {name: exclude, from: {key: exclude}}
+  confidence: declared

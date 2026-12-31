@@ -1,0 +1,276 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# Links to the application's own pages, by a URL written whole as text:
+# - <a href="/items">, the browser's own link;
+# - <Link href="/items">, where Link is the name the file gives the default import of next/link;
+# - redirect('/items') and permanentRedirect('/items'), imported from next/navigation;
+# - router.push('/items'), replace and prefetch, where router is a const of the file given
+#   useRouter(), imported from next/navigation or next/router.
+# The import is what says whose Link, redirect or router it is: a component or a function of
+# another library with the same name gives nothing. A query and a fragment are dropped. The page is
+# the one of exactly that URL, else unresolved, as a file under public/ or a rewritten URL is. A
+# URL with a part in ${...} names no one page, so it gives nothing.
+
+node_types:
+- name: nextjs.imported_name
+  description: "internal: a name the file imports from next, <module>|<the name in the file>|<Link, redirect or useRouter>"
+  id_namespace: nextjs.imported_name
+  internal: true
+- name: nextjs.router_name
+  description: "internal: a const given what a hook returns, <module>|<const>|<hook>"
+  id_namespace: nextjs.router_name
+  internal: true
+- name: nextjs.link_call
+  description: "internal: a URL given to a component, a function or a router method, <module>|<name>|<how>|<URL>"
+  id_namespace: nextjs.link_call
+  internal: true
+
+edge_kinds:
+- kind: nextjs_link_call_in
+  cause: none
+  description: "internal step: the link is written in that module"
+  from: nextjs.link_call
+  to: typescript.module
+- kind: nextjs_router_in
+  cause: none
+  description: "internal step: the const is written in that module"
+  from: nextjs.router_name
+  to: typescript.module
+
+rules:
+- rule: import_link
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^import\s+(?<local>\w+)\s*(?:,\s*\{[^}]*\}\s*)?from\s*[''"]next/link[''"]'
+  id: {template: '{module}|{local}|Link'}
+  emits: [{node: {type: nextjs.imported_name}}]
+  confidence: declared
+- rule: import_redirect_renamed
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^import\s+(?:\w+\s*,\s*)?\{(?:[^}]*[\s,])?(?<name>redirect)\s+as\s+(?<local>\w+)(?=\s*[,}])[^}]*\}\s*from\s*[''"]next/navigation[''"]'
+  id: {template: '{module}|{local}|redirect'}
+  emits: [{node: {type: nextjs.imported_name}}]
+  confidence: declared
+- rule: import_redirect
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^import\s+(?:\w+\s*,\s*)?\{(?:[^}]*[\s,])?(?<name>redirect)(?=\s*[,}])[^}]*\}\s*from\s*[''"]next/navigation[''"]'
+  id: {template: '{module}|{name}|redirect'}
+  emits: [{node: {type: nextjs.imported_name}}]
+  confidence: declared
+- rule: import_permanent_redirect_renamed
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^import\s+(?:\w+\s*,\s*)?\{(?:[^}]*[\s,])?(?<name>permanentRedirect)\s+as\s+(?<local>\w+)(?=\s*[,}])[^}]*\}\s*from\s*[''"]next/navigation[''"]'
+  id: {template: '{module}|{local}|redirect'}
+  emits: [{node: {type: nextjs.imported_name}}]
+  confidence: declared
+- rule: import_permanent_redirect
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^import\s+(?:\w+\s*,\s*)?\{(?:[^}]*[\s,])?(?<name>permanentRedirect)(?=\s*[,}])[^}]*\}\s*from\s*[''"]next/navigation[''"]'
+  id: {template: '{module}|{name}|redirect'}
+  emits: [{node: {type: nextjs.imported_name}}]
+  confidence: declared
+- rule: import_use_router_renamed
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^import\s+(?:\w+\s*,\s*)?\{(?:[^}]*[\s,])?(?<name>useRouter)\s+as\s+(?<local>\w+)(?=\s*[,}])[^}]*\}\s*from\s*[''"]next/(?:navigation|router)[''"]'
+  id: {template: '{module}|{local}|{name}'}
+  emits: [{node: {type: nextjs.imported_name}}]
+  confidence: declared
+- rule: import_use_router
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^import\s+(?:\w+\s*,\s*)?\{(?:[^}]*[\s,])?(?<name>useRouter)(?=\s*[,}])[^}]*\}\s*from\s*[''"]next/(?:navigation|router)[''"]'
+  id: {template: '{module}|{name}|{name}'}
+  emits: [{node: {type: nextjs.imported_name}}]
+  confidence: declared
+- rule: router_name
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^[ \t]*const\s+(?<local>\w+)\s*=\s*(?<hook>\w+)\(\s*\)'
+  id: {template: '{module}|{local}|{hook}'}
+  emits: [{node: {type: nextjs.router_name}}]
+  confidence: declared
+- rule: router_name_in
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^[ \t]*const\s+(?<local>\w+)\s*=\s*(?<hook>\w+)\(\s*\)'
+  id: {template: '{module}|{local}|{hook}'}
+  emits: [{edge: {kind: nextjs_router_in, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: link_by_component
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '<(?<name>[A-Z]\w*)(?=\s)(?:[^<>{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?\shref=\{?\s*[`''"](?<url>/(?:[^/`''"\s$][^`''"\s$]*)?)[`''"]'
+  values:
+    target: {template: '{url}', normalize: [{replace: '[?#].*$', with: ''}, {replace: '(?<=.)/$', with: ''}]}
+  id: {template: '{module}|{name}|component|{target}'}
+  line: {capture: url}
+  emits: [{node: {type: nextjs.link_call}}]
+  confidence: declared
+- rule: link_by_component_in
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '<(?<name>[A-Z]\w*)(?=\s)(?:[^<>{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?\shref=\{?\s*[`''"](?<url>/(?:[^/`''"\s$][^`''"\s$]*)?)[`''"]'
+  values:
+    target: {template: '{url}', normalize: [{replace: '[?#].*$', with: ''}, {replace: '(?<=.)/$', with: ''}]}
+  id: {template: '{module}|{name}|component|{target}'}
+  line: {capture: url}
+  emits: [{edge: {kind: nextjs_link_call_in, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: link_by_redirect
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<name>\w+)\(\s*[`''"](?<url>/(?:[^/`''"\s$][^`''"\s$]*)?)[`''"]'
+  values:
+    target: {template: '{url}', normalize: [{replace: '[?#].*$', with: ''}, {replace: '(?<=.)/$', with: ''}]}
+  id: {template: '{module}|{name}|call|{target}'}
+  line: {capture: url}
+  emits: [{node: {type: nextjs.link_call}}]
+  confidence: declared
+- rule: link_by_redirect_in
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<name>\w+)\(\s*[`''"](?<url>/(?:[^/`''"\s$][^`''"\s$]*)?)[`''"]'
+  values:
+    target: {template: '{url}', normalize: [{replace: '[?#].*$', with: ''}, {replace: '(?<=.)/$', with: ''}]}
+  id: {template: '{module}|{name}|call|{target}'}
+  line: {capture: url}
+  emits: [{edge: {kind: nextjs_link_call_in, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: link_by_router
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<name>\w+)\.(?:push|replace|prefetch)\(\s*[`''"](?<url>/(?:[^/`''"\s$][^`''"\s$]*)?)[`''"]'
+  values:
+    target: {template: '{url}', normalize: [{replace: '[?#].*$', with: ''}, {replace: '(?<=.)/$', with: ''}]}
+  id: {template: '{module}|{name}|router|{target}'}
+  line: {capture: url}
+  emits: [{node: {type: nextjs.link_call}}]
+  confidence: declared
+- rule: link_by_router_in
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![.\w])(?<name>\w+)\.(?:push|replace|prefetch)\(\s*[`''"](?<url>/(?:[^/`''"\s$][^`''"\s$]*)?)[`''"]'
+  values:
+    target: {template: '{url}', normalize: [{replace: '[?#].*$', with: ''}, {replace: '(?<=.)/$', with: ''}]}
+  id: {template: '{module}|{name}|router|{target}'}
+  line: {capture: url}
+  emits: [{edge: {kind: nextjs_link_call_in, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: link_by_anchor
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '<(?<name>a)(?=\s)(?:[^<>{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?\shref=\{?\s*[`''"](?<url>/(?:[^/`''"\s$][^`''"\s$]*)?)[`''"]'
+  values:
+    target: {template: '{url}', normalize: [{replace: '[?#].*$', with: ''}, {replace: '(?<=.)/$', with: ''}]}
+  id: {template: '{module}'}
+  line: {capture: url}
+  emits: [{edge: {kind: links_to_page, from: this_node, to: {template: '{target}', types: [nextjs.page], on_miss: unresolved}}}]
+  confidence: declared
+- rule: component_links_to_page
+  reads: map
+  match:
+    node_type: nextjs.link_call
+    where: [{id_matches: '^nextjs\.link_call::(?<site>(?<module>[^|]+)\|(?<name>\w+)\|component\|(?<url>.+))$'}]
+    follow:
+    - {node: 'nextjs.imported_name::{module}|{name}|Link'}
+    - {node: 'nextjs.link_call::{site}'}
+    - {edge: nextjs_link_call_in}
+    - {place: edge}
+  emits: [{edge: {kind: links_to_page, from: matched_node, to: {template: '{url}', types: [nextjs.page], on_miss: unresolved}}}]
+  confidence: declared
+- rule: redirect_links_to_page
+  reads: map
+  match:
+    node_type: nextjs.link_call
+    where: [{id_matches: '^nextjs\.link_call::(?<site>(?<module>[^|]+)\|(?<name>\w+)\|call\|(?<url>.+))$'}]
+    follow:
+    - {node: 'nextjs.imported_name::{module}|{name}|redirect'}
+    - {node: 'nextjs.link_call::{site}'}
+    - {edge: nextjs_link_call_in}
+    - {place: edge}
+  emits: [{edge: {kind: links_to_page, from: matched_node, to: {template: '{url}', types: [nextjs.page], on_miss: unresolved}}}]
+  confidence: declared
+- rule: router_links_to_page
+  reads: map
+  match:
+    node_type: nextjs.link_call
+    where: [{id_matches: '^nextjs\.link_call::(?<site>(?<module>[^|]+)\|(?<name>\w+)\|router\|(?<url>.+))$'}]
+    follow:
+    - {edge: nextjs_link_call_in}
+    - {incoming_edge: nextjs_router_in}
+    - {id_matches: '^nextjs\.router_name::{module}\|{name}\|(?<hook>\w+)$'}
+    - {node: 'nextjs.imported_name::{module}|{hook}|useRouter'}
+    - {node: 'nextjs.link_call::{site}'}
+    - {edge: nextjs_link_call_in}
+    - {place: edge}
+  emits: [{edge: {kind: links_to_page, from: matched_node, to: {template: '{url}', types: [nextjs.page], on_miss: unresolved}}}]
+  confidence: declared

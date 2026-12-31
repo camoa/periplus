@@ -17,7 +17,7 @@ Fixture packs are written under `tmp_path`, never edits to the packs that ship, 
 `test_manifest.py` gives: a detector introduced into a bundled pack to suit a test is a change to
 the product, and other suites read those packs.
 
-`_bundled_pin` reads the shipped directory name off disk rather than spelling `drupal_basic@0.6.1`
+`_bundled_pin` reads the shipped directory name off disk rather than spelling `drupal_basic@0.6.2`
 here.
 The version in a directory name is package data, not the code under test, and a test that pins it
 by hand breaks on a version bump for a reason that has nothing to do with detection.
@@ -462,7 +462,7 @@ def test_a_manifest_that_cannot_be_read_is_skipped_and_the_rest_still_detect(
     must not turn creating a project into a traceback.
 
     Skipped and not reported: `manifest.py` raises `ManifestUnreadable` for exactly this file and
-    this function swallows it, because the command that reports on the pack search path is
+    this function swallows it, because the command that reports on the rutter search path is
     `periplus status`, not the one that creates a directory.
     """
     packs = _packs_dir(tmp_path)

@@ -15,12 +15,14 @@ from periplus.settings import find_project_root
 
 __all__ = [
     "MAX_SOURCE_BYTES",
+    "SAME_FILE",
     "SOURCE_WIDTH",
     "SourceLines",
     "description_line",
     "located",
     "place_key",
     "places",
+    "same_file_note",
     "source_line",
     "where",
 ]
@@ -29,6 +31,8 @@ __all__ = [
 SOURCE_WIDTH = 160
 #: The largest file a source line is read from, in bytes; a larger one shows none.
 MAX_SOURCE_BYTES = 5 * 1024 * 1024
+#: What a place without a file means.
+SAME_FILE = ":N is line N of the file of the row above"
 
 
 def where(edge: Mapping[str, Any] | None, node: Mapping[str, Any]) -> str | None:
@@ -58,6 +62,11 @@ def places(locations: Sequence[str | None]) -> list[str]:
         shown.append(f":{line}" if location and file == above else located(location))
         above = file if location else None
     return shown
+
+
+def same_file_note(shown: Sequence[str]) -> list[str]:
+    """What ``:line`` means, once for a report, when one of ``shown`` by ``places`` prints it."""
+    return [SAME_FILE] if any(at.startswith(":") for at in shown) else []
 
 
 def source_line(source: str | None) -> list[str]:

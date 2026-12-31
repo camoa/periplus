@@ -40,7 +40,7 @@ skipped. The replies below are cut to the lines that matter; how to read them is
 ```
 $ periplus depth invoice.view
 sets off:     6 hops, 140 things; 62% within 2, 88% within 3, 97% within 5; 1 hub stopped (php.method::Logger::log)
-set off by:   2 hops, 41 things; 0 hubs stopped
+set off by:   2 hops, 41 things
 ```
 
 Hops are how far the walk goes before it reaches nothing new. The shares say how much lies near:

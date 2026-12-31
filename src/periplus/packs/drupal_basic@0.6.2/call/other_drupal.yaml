@@ -1,0 +1,118 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A bare Drupal:: that is not core's class. The rules on \Drupal::entityTypeManager()->getStorage('x')
+# and its like read the object as text, and in a file with a namespace a Drupal no use statement
+# imports is a class of that namespace. Each such call, by the class the file's namespace and
+# imports give its Drupal, is an internal drupal.other_drupal, <class>::<method>,
+# <class> or <function>. The
+# withhold rules below take back, before the passes, what the text gave at that call's line, and a
+# map rule on a local variable or a chained object tests the node. \Drupal::, use Drupal; and a file
+# with no namespace make none.
+
+node_types:
+- name: drupal.other_drupal
+  description: "internal: a method or function that calls a class named Drupal which is not core's"
+  id_namespace: drupal.other_drupal
+  internal: true
+
+rules:
+- &other_drupal
+  rule: other_drupal
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: scope
+    filetype: php
+    where: [{name_matches: Drupal}]
+  id:
+    from: [enclosing_type, enclosing_method, {qualified: scope}]
+    template: '{enclosing_type}::{enclosing_method}|{scope}'
+    normalize: &not_core [{replace: '^.*\|\\?Drupal$', with: ''}, {replace: '\|.*$', with: ''}]
+  emits: [{node: {type: drupal.other_drupal}}]
+  confidence: declared
+- <<: *other_drupal
+  rule: other_drupal_in_function
+  match: {declaration: scoped_call_expression, name_child: scope, filetype: php, holder: function_definition, where: [{name_matches: Drupal}]}
+  id: {from: [enclosing_type, {qualified: scope}], template: '{enclosing_type}|{scope}', normalize: *not_core}
+# By the class alone, as a local variable's value is named: one file has one meaning for the name.
+- <<: *other_drupal
+  rule: other_drupal_in_class
+  id: {from: [enclosing_type, {qualified: scope}], template: '{enclosing_type}|{scope}', normalize: *not_core}
+# The call on what it returns, whose line another rule's edge has.
+- <<: *other_drupal
+  rule: other_drupal_chained
+  match: &chained
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: [{name_matches: {child: object, pattern: '(?s)Drupal::.*'}}]
+  id: {from: [enclosing_type, enclosing_method, {qualified: object}], template: '{enclosing_type}::{enclosing_method}|{object}', normalize: *not_core}
+- <<: *other_drupal
+  rule: other_drupal_chained_in_function
+  match: {<<: *chained, holder: function_definition}
+  id: {from: [enclosing_type, {qualified: object}], template: '{enclosing_type}|{object}', normalize: *not_core}
+
+# What the text gave the method or function at that line.
+- &of_other_drupal
+  rule: uses_service_of_other_drupal
+  reads: map
+  match:
+    node_type: drupal.other_drupal
+    where: [&owner {id_matches: '^drupal\.other_drupal::(?<owner>.+)$'}]
+    follow:
+    - &try_function {try: [{node: 'php.function::{owner}'}]}
+    - &try_method {try: [{node: 'php.method::{owner}'}]}
+    - edge: uses_service
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- <<: *of_other_drupal
+  rule: uses_entity_type_of_other_drupal
+  match: {node_type: drupal.other_drupal, where: [*owner], follow: [*try_function, *try_method, {edge: uses_entity_type}]}
+- <<: *of_other_drupal
+  rule: creates_entity_type_of_other_drupal
+  match: {node_type: drupal.other_drupal, where: [*owner], follow: [*try_function, *try_method, {edge: creates_entity_type}]}
+- <<: *of_other_drupal
+  rule: reads_config_object_of_other_drupal
+  match: {node_type: drupal.other_drupal, where: [*owner], follow: [*try_function, *try_method, {edge: reads_config_object}]}
+- <<: *of_other_drupal
+  rule: edits_config_object_of_other_drupal
+  match: {node_type: drupal.other_drupal, where: [*owner], follow: [*try_function, *try_method, {edge: edits_config_object}]}
+- <<: *of_other_drupal
+  rule: lists_config_prefix_of_other_drupal
+  match: {node_type: drupal.other_drupal, where: [*owner], follow: [*try_function, *try_method, {edge: lists_config_prefix}]}
+- <<: *of_other_drupal
+  rule: names_config_by_prefix_of_other_drupal
+  match: {node_type: drupal.other_drupal, where: [*owner], follow: [*try_function, *try_method, {edge: names_config_by_prefix}]}
+- <<: *of_other_drupal
+  rule: uses_queue_of_other_drupal
+  match: {node_type: drupal.other_drupal, where: [*owner], follow: [*try_function, *try_method, {edge: uses_queue}]}
+- <<: *of_other_drupal
+  rule: invokes_hook_of_other_drupal
+  match: {node_type: drupal.other_drupal, where: [*owner], follow: [*try_function, *try_method, {edge: invokes_hook}]}
+
+# The internal nodes other rules make at the call.
+- rule: role_call_of_other_drupal
+  reads: map
+  match:
+    node_type: drupal.role_call
+    where: [{id_matches: '^drupal\.role_call::(?<owner>[^|]+)\|Drupal::'}]
+    follow: [{node: 'drupal.other_drupal::{owner}'}]
+  emits: [{withhold: this_node}]
+  confidence: declared
+- rule: cache_tag_site_of_other_drupal
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::clear\|php\.(?:method|function)::(?<owner>[^|]+)\|cache_tags\.invalidator\|'}]
+    follow: [{node: 'drupal.other_drupal::{owner}'}]
+  emits: [{withhold: this_node}]
+  confidence: declared
+- rule: class_resolver_call_of_other_drupal
+  reads: map
+  match:
+    node_type: drupal.class_resolver_call
+    where: [{id_matches: '^drupal\.class_resolver_call::[mf]\|(?<owner>[^|]+)\|'}]
+    follow: [{node: 'drupal.other_drupal::{owner}'}]
+  emits: [{withhold: this_node}]
+  confidence: declared

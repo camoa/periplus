@@ -234,7 +234,9 @@ def test_the_map_is_not_read_for_descriptions_and_a_file_without_one_is_fine(
     assert main(["stamp", "--map", str(path)]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "periplus stale",
-        "no descriptions file",
+        "no descriptions file: .periplus/descriptions.yaml says what each thing does, and the "
+        "periplus-describe skill writes it",
         "periplus stamp",
-        "no descriptions file",
+        "no descriptions file: .periplus/descriptions.yaml says what each thing does, and the "
+        "periplus-describe skill writes it",
     ]

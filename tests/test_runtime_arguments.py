@@ -24,7 +24,7 @@ HEAD = (
     "namespace Drupal\\mymod\\Controller;\n"
     "use Drupal\\Core\\Url;\n"
     "use Drupal\\Core\\Link;\n"
-    "class LinkController {\n"
+    "class LinkController extends \\Drupal\\Core\\Controller\\ControllerBase {\n"
 )
 
 
@@ -32,7 +32,7 @@ def _plant(root: Path, body: str) -> None:
     (root / MODULE / "src/Controller").mkdir(parents=True)
     (root / ".periplus").mkdir()
     (root / ".periplus/settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n"
     )
     (root / MODULE / "mymod.info.yml").write_text("name: My module\ntype: module\n")
     (root / MODULE / "mymod.routing.yml").write_text(ROUTING)
@@ -129,7 +129,7 @@ def test_route_built_by_concatenation_is_marked_and_a_literal_keeps_its_edge_c3(
 
 
 NINE = (
-    "  public function page($v, $container, $storage) {\n"
+    "  public function page($v, \\Psr\\Container\\ContainerInterface $container) {\n"
     "    $r01 = Url::fromRoute($v);\n"
     "    $r02 = Link::createFromRoute(t('Go'), $v);\n"
     "    $r03 = $this->redirect($v);\n"
@@ -167,29 +167,15 @@ def test_each_of_the_nine_twin_rules_fires_on_a_variable_only_c3(tmp_path):
     source = HEAD + NINE
     expected = sorted(_line_of(source, f"$r{n:02d} =") for n in range(1, 10))
 
-    # $container is a parameter nothing types, so php_basic's untyped_parameter_call_runtime marks
-    # the site variable_calls.yaml gives each of its two calls, at all three lines of each.
-    untyped = "untyped_parameter_call_runtime"
-    twins = [n for n in _marked(document) if all(p["rule"] != untyped for p in n["provenance"])]
-    assert _marked_lines({"nodes": twins}) == expected
-    prefix = METHOD_ID.replace("php.method::", "php.call_site::") + "::"
-    assert {
-        n["id"]: _lines(n["locations"])
-        for n in _marked(document)
-        if any(p["rule"] == untyped for p in n["provenance"])
-    } == {
-        prefix + call: {_line_of(source, f"${name} = $container{arrow}get(") for name in names}
-        for call, arrow, names in (
-            ("$container->get", "->", ("r05", "l05", "c05")),
-            ("$container?->get", "?->", ("r06", "l06", "c06")),
-        )
-    }
+    # Each object is one the code states: written in full, typed, or a member the base declares.
+    assert _marked_lines(document) == expected
     in_edges = _edges(document, "call_site_in")
     # The nine marked sites, $this->redirect and $this->t, the sites php_basic's
-    # variable_calls.yaml gives $container->get and $container?->get, and the site its
-    # call_result_calls.yaml gives ()->getStorage on \Drupal::entityTypeManager()'s result.
-    assert len(in_edges) == 14
+    # variable_calls.yaml gives $container->get and $container?->get, and the two its
+    # call_result_calls.yaml gives: ()->getStorage on \Drupal::entityTypeManager()'s result, and
+    # $this->entityTypeManager?->getStorage.
+    assert len(in_edges) == 15
     assert {e["to"] for e in in_edges} == {METHOD_ID}
     marked_ids = {n["id"] for n in _marked(document)}
     leaving = [e for e in document["edges"] if e["from"] in marked_ids]
-    assert [(e["kind"], e["to"]) for e in leaving] == [("call_site_in", METHOD_ID)] * 11
+    assert [(e["kind"], e["to"]) for e in leaving] == [("call_site_in", METHOD_ID)] * 9

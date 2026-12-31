@@ -72,8 +72,8 @@ def test_a_folder_value_that_names_a_loop_of_links_is_a_plain_error(
 ) -> None:
     (project / "loop").symlink_to("loop")
     assert _both(capsys) == [
-        (20, "  20 folder loop cannot be read: its links lead in a loop"),
-        (20, "folder loop cannot be read: its links lead in a loop"),
+        (20, "  error 20: folder loop cannot be read: its links lead in a loop"),
+        (20, "error 20: folder loop cannot be read: its links lead in a loop"),
     ]
 
 
@@ -84,8 +84,8 @@ def test_a_file_no_one_may_read_is_a_plain_error(
     (project / "src/a.t").chmod(0)
     try:
         assert _both(capsys) == [
-            (20, "  20 src/a.t cannot be read: Permission denied"),
-            (20, "src/a.t cannot be read: Permission denied"),
+            (20, "  error 20: src/a.t cannot be read: Permission denied"),
+            (20, "error 20: src/a.t cannot be read: Permission denied"),
         ]
     finally:
         (project / "src/a.t").chmod(0o644)

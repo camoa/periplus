@@ -1,0 +1,38 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The global functions of a core library, $ and jQuery of core/jquery and once of core/once, are
+# outside the project where a library of the project lists that core library under dependencies:
+# the boundary group library_globals of pack.yaml takes the names from here. A script of a project
+# that lists it nowhere calls a name nothing gives, and the call ends unresolved.
+
+node_types:
+- name: drupal.library_global
+  description: "internal: a global function a core library gives, in a project whose libraries list that library"
+  id_namespace: drupal.library_global
+  internal: true
+
+rules:
+- rule: jquery_global
+  reads: map
+  match:
+    node_type: drupal.library
+    follow: [{edge: depends_on_library}, &jquery {id_matches: '^drupal\.library::core/jquery$'}]
+  id: {template: 'jQuery'}
+  emits: [{node: {type: drupal.library_global}}]
+  confidence: declared
+- rule: jquery_dollar_global
+  reads: map
+  match:
+    node_type: drupal.library
+    follow: [{edge: depends_on_library}, *jquery]
+  id: {template: '$'}
+  emits: [{node: {type: drupal.library_global}}]
+  confidence: declared
+- rule: once_global
+  reads: map
+  match:
+    node_type: drupal.library
+    follow: [{edge: depends_on_library}, {id_matches: '^drupal\.library::core/once$'}]
+  id: {template: 'once'}
+  emits: [{node: {type: drupal.library_global}}]
+  confidence: declared

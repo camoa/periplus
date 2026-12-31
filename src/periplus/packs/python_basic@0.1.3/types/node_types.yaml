@@ -1,0 +1,147 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The node types this pack declares. A module, a class, a function or method and a name outside
+# the map share the py namespace only where Python's own names cannot clash: a class has its own,
+# py.class, and so does a variable, so a module and a class or variable of one dotted name stay
+# two nodes.
+# A module's folder, so a package, is a unit: a split map keeps each package's nodes apart.
+units: [py.module]
+
+# Words that say the value beside a name may be a secret, as password in setPassword('x'): the map
+# writes … for the value.
+withheld_words: [key, secret, token, password, pass, pwd, credential, auth, private, salt, dsn]
+
+node_types:
+
+- name: py.name
+  description: "any Python module, class, function, method, variable, or name outside the map; abstract, so no node has this type itself"
+  abstract: true
+
+- name: py.module
+  description: "a Python module, one .py file, named by its dotted path; a package is its __init__.py"
+  parent: py.name
+  id_namespace: py
+
+- name: py.class
+  description: "a Python class, named by its module and its own name; a class nested in a class, function or method is named under what holds it"
+  parent: py.name
+  id_namespace: py.class
+
+- name: py.function
+  description: "a Python function at module level, or nested in a module-level function, async ones too"
+  parent: py.name
+  id_namespace: py
+
+- name: py.method
+  description: "a function defined in a class body, named by its class; a static, class or property method too, marked by the role attribute"
+  parent: py.name
+  id_namespace: py
+
+- name: py.variable
+  description: "a name a module or a class body assigns, as x = 1 or x: int = 1"
+  parent: py.name
+  id_namespace: py.variable
+
+- name: py.external
+  description: "a name the code uses that no mapped file defines; a boundary when it stands in a module a rutter lists or a package the project requires, not checked to be there; else unresolved"
+  parent: py.name
+  id_namespace: py
+  own_name: {of: py.module, separator: '.', type: py.unread}
+
+- name: py.unread
+  description: "a name under one of the project's own packages or modules that the code uses and no rule reads, as the manager method Shop.objects.filter"
+  parent: py.name
+  id_namespace: py
+
+- name: py.call_site
+  description: "a call as written in one module, as self.save or os.path.join, kept so a call no rule joins to its target still shows"
+  id_namespace: py.call_site
+
+# Internal: the steps the map rules in uses/ join.
+- name: py.ref
+  description: "internal: a name as written where a base, decorator, exception or annotation names it, joined by the map rules in uses/"
+  id_namespace: py.ref
+  internal: true
+
+- name: py.binding
+  description: "internal: a name an import statement binds in one module, <module>:<name>"
+  id_namespace: py.binding
+  internal: true
+
+- name: py.class_scope
+  description: "internal: a class as the scope its methods' self and cls calls are joined in, one per py.class"
+  id_namespace: py.class_scope
+  internal: true
+
+- name: py.classmethod
+  description: "internal: a method decorated @classmethod, under the method's own name, so its cls() joins its class"
+  id_namespace: py.classmethod
+  internal: true
+
+- name: py.staticmethod
+  description: "internal: a method decorated @staticmethod, under the method's own name; its first parameter is an ordinary one"
+  id_namespace: py.staticmethod
+  internal: true
+
+- name: py.property
+  description: "internal: a method decorated @property, under the method's own name"
+  id_namespace: py.property
+  internal: true
+
+- name: py.receiver
+  description: "internal: the first parameter of a method that is no staticmethod, <method>|<name>, which Python passes the instance or the class"
+  id_namespace: py.receiver
+  internal: true
+
+- name: py.self_attribute
+  description: "internal: an instance attribute a method assigns, self.x = ..., under the method's own name, <method>.<x>"
+  id_namespace: py.self_attribute
+  internal: true
+
+- name: py.attribute_value
+  description: "internal: a name an instance attribute is assigned, self.x = name, by that name"
+  id_namespace: py.attribute_value
+  internal: true
+
+- name: py.scope
+  description: "internal: the place of a class, function, method or class variable written inside a class or function"
+  id_namespace: py.scope
+  internal: true
+
+- name: py.local
+  description: "internal: a name a function or method binds itself, a parameter or an assigned local, <function>|<name>, which hides the module's name of that spelling there"
+  id_namespace: py.local
+  internal: true
+
+- name: py.type_parameter
+  description: "internal: a type parameter of a function or a class, py::<owner>|<name>, which hides the module's name of that spelling in the owner's annotations"
+  id_namespace: py.type_parameter
+  internal: true
+
+- name: py.all
+  description: "internal: a module that writes __all__"
+  id_namespace: py.all
+  internal: true
+
+- name: py.all_name
+  description: "internal: a name a module's __all__ lists, <module>|<name>"
+  id_namespace: py.all_name
+  internal: true
+
+- name: py.star_use
+  description: "internal: a word of a file after from m import *, <module>|<m>|<word>"
+  id_namespace: py.star_use
+  internal: true
+
+- name: py.scoped_import
+  description: "internal: a name an import inside a function binds, <function>|<name>"
+  id_namespace: py.scoped_import
+  internal: true
+
+- name: py.indented_import
+  description: "internal: a name an indented import binds, <module>|<name>, at the import's line"
+  id_namespace: py.indented_import
+  internal: true
+
+attributes:
+- {name: role, on: [py.method], description: "what a builtin decorator makes the method: staticmethod, classmethod or property"}

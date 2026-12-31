@@ -63,7 +63,7 @@ from periplus.manifest import MANIFEST_FILENAME, LoadedPack, resolve_pack_order
 from periplus.mapshared import _section
 from periplus.packs import PackCandidate, match_pins, resolve_pin
 from periplus.preflight import DependencyStatus
-from periplus.report import _escape, _json_problem
+from periplus.report import _escape, _json_problem, error_line
 from periplus.resolution import folder_overrides, resolve, settings_values
 from periplus.spec import _unknown_pack, contract_root
 from periplus.yamlread import load_file
@@ -202,7 +202,12 @@ def validate(
     checked, errors = _check_directory(pack, unreadable)
     problems.extend(unreadable)
     # Imported here: `periplus.engine.check` imports this module.
-    from periplus.engine.check import _folder_conflicts, _schema_problems, blind_withholds
+    from periplus.engine.check import (
+        _folder_conflicts,
+        _schema_problems,
+        blind_withholds,
+        dead_globs,
+    )
     from periplus.engine.check import checked as engine_checked
 
     in_project = any(
@@ -232,7 +237,7 @@ def validate(
         and not (p.code == ExitCode.SCHEMA_INVALID and p.detail.get("pack") == pack.name.pack)
     )
     if rule_set is not None and not errors and not unreadable:
-        problems.extend(blind_withholds(rule_set))
+        problems.extend([*blind_withholds(rule_set), *dead_globs(rule_set)])
         _, failed = _schema_problems(scope)
         sound = [p for p in scope if not reachable(p, scope) & failed]
         # Map refuses a folder conflict before it resolves any folder.
@@ -314,7 +319,7 @@ def _locate(
             problems.append(
                 Problem(
                     code=ExitCode.PACK_UNKNOWN,
-                    message=f"no copy of {name!r} on the pack search path is version {version!r}",
+                    message=f"no copy of {name!r} on the rutter search path is version {version!r}",
                     detail={"pack": name, "version": version, "available": versions},
                 )
             )
@@ -366,7 +371,7 @@ def _ambiguous(name: str, copies: Sequence[PackCandidate]) -> Problem:
     return Problem(
         code=ExitCode.PACK_UNKNOWN,
         message=(
-            f"{PACK_AMBIGUOUS}: {len(listed)} copies of {name!r} are on the pack search path "
+            f"{PACK_AMBIGUOUS}: {len(listed)} copies of {name!r} are on the rutter search path "
             f"({'; '.join(listed)}); name one as {name}@<version>"
         ),
         detail={"problem": PACK_AMBIGUOUS, "pack": name, "copies": "; ".join(listed)},
@@ -589,7 +594,7 @@ def _unreadable(display: str, cause: str, said: str, error: Exception) -> Proble
     """
     return Problem(
         code=ExitCode.UNREADABLE_MANIFEST,
-        message=f"a file in the pack {said}: {display}",
+        message=f"a file in the rutter {said}: {display}",
         detail={"path": display, "cause": cause, "detail": str(error)},
     )
 
@@ -685,11 +690,11 @@ def render_text(report: ValidationReport) -> str:
     they do in ``report``, ``init`` and ``spec``.
     """
     lines: list[str] = [f"periplus validate {_escape(report.pack)}"]
-    lines += _section("Pack", _pack_lines(report))
+    lines += _section("Rutter", _pack_lines(report))
     lines += _section("Checked", [_escape(name) for name in report.checked])
     lines += _section("Schema errors", _error_lines(report.errors, ""))
     refused = [
-        "periplus map refuses this pack for its schema errors, before it runs the rule checks "
+        "periplus map refuses this rutter for its schema errors, before it runs the rule checks "
         "on it; fix them and run validate again"
     ]
     lines += _section("Problems", _problem_lines(report.problems) + refused * bool(report.errors))
@@ -733,7 +738,7 @@ def _problem_lines(problems: Sequence[Problem]) -> list[str]:
     """One line per problem, its code first, with its named facts under it."""
     lines: list[str] = []
     for problem in problems:
-        lines.append(f"{int(problem.code)}  {_escape(problem.message)}")
+        lines.append(error_line(problem))
         lines += [
             f"    {_escape(key)}: {_escape(problem.detail[key])}" for key in sorted(problem.detail)
         ]

@@ -19,9 +19,9 @@ own rutter `myproject`, planted under [Where a rule belongs](#where-a-rule-belon
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.6.1
-  - js_basic@0.0.3
-  - drupal_js_basic@0.3.0
+  - drupal_basic@0.6.2
+  - js_basic@0.0.4
+  - drupal_js_basic@0.3.1
   - myproject@0.0.1
 ```
 
@@ -112,16 +112,19 @@ periplus map
 
 Map:
   path    /path/to/project/.periplus/map.json
-  nodes   13
-  edges   15
-  internal: 22 nodes and 13 edges left out
+  nodes   18
+  edges   20
+  internal: 37 nodes and 21 edges left out
 
 Boundaries:
-  total 1
+  total 2
   drupal.hook::preprocess_HOOK 1
+  js.function::fetch 1
 
 Unknown boundaries:
-  total 0
+  total 1
+  by rutter: drupal_js_basic 1
+  by reason: chosen when the code runs 1
 
 Type conflicts:
   total 0
@@ -132,6 +135,10 @@ Files:
   excluded  0
   unread    1
   unlisted  0
+  outside   0
+
+Files excluded, by the pattern that took them out:
+  none
 
 Files no rule read, by ending:
   md 1
@@ -142,21 +149,24 @@ Files no rule read:
 Folders that could not be listed:
   none
 
+Files outside every rutter's folders, by folder:
+  none
+
 Files that did not parse cleanly:
   none
 
-Packs:
-  drupal_basic 0.6.1
-  drupal_js_basic 0.3.0
-  js_basic 0.0.3
+Rutters:
+  drupal_basic 0.6.2
+  drupal_js_basic 0.3.1
+  js_basic 0.0.4
   myproject 0.0.1
-  php_basic 0.5.1
+  php_basic 0.5.2
   twig_basic 0.1.0
   yaml_basic 0.1.0
 
 Rules executed:
 ...
-  drupal_js_basic path_in_script_string fired 1
+  drupal_js_basic path_requested fired 1
 ...
 
 Rules that fired zero times:
@@ -185,7 +195,7 @@ Rules not executed:
   none
 
 Matches skipped:
-  web/modules/custom/greet/greet.module:17 calls_function_not_a_name function is not a written name
+  web/modules/custom/greet/greet.module:17 calls_function_not_a_name the function `$variables['greet_notify']` is not a plain written name, so the rule cannot say what it is and the map has no edge
 
 Attributes that differ between files:
   none
@@ -234,7 +244,7 @@ so a run with both shows only the 21s until they are fixed.
 
 ### `empty_packs`
 
-Text heading: Packs that selected no file, printed first and only when a row exists. Each row is
+Text heading: Rutters that selected no file, printed first and only when a row exists. Each row is
 a pinned rutter whose file rules selected no file. It names each folder those rules reach that
 names no other folder, with its value and how many folders it found, or `no such folder`. When a
 folder is missing, the row ends by saying where to declare it; when every folder was found, it
@@ -274,7 +284,7 @@ read, which shows the first 20 and says how many more the JSON report lists. Eac
 the rules' folders that no rule read. The map knows nothing about it. When it is not empty, look at
 the endings first: a whole family of files is a rule to write, and a single file may be one to
 exclude. Here the `greet` module's `README.md` is listed, since no rule reads Markdown. A file
-outside every rule's folder is not counted. No rule reads a file under `.periplus` or under a
+outside every rule's folder is counted under `outside` instead. No rule reads a file under `.periplus` or under a
 `.git` folder, even when a rule's folder is the whole project, so such a file is never mapped and never counted here.
 
 ### `unlisted`
@@ -283,6 +293,15 @@ Text headings: the `unlisted` count under Files, and Folders that could not be l
 a folder below the rules' folders that the walk for unread files could not list, most often for
 want of permission. Its files are neither read nor counted as unread. When it is not empty, fix
 the folder's permissions or exclude it.
+
+### `outside`
+
+Text headings: the `outside` count under Files, and Files outside every rutter's folders, by
+folder. Each row is a folder and how many project files it holds that no rule's folder covers:
+the topmost folder with no covered file in it, or `.` for files at the root. The map knows
+nothing about them. When a row is code you ask questions about, set the rutter's `folders` in the
+settings, or load the rutter that reads it. A file the settings or a rutter exclude, and one a
+`.gitignore` file of the project ignores, is not counted.
 
 ### `not_executed`
 
@@ -294,14 +313,29 @@ form the engine runs.
 ### `skipped`
 
 Text heading: Matches skipped. Each row is a file, a line, a rule and the reason. The rule matched
-there but could not build the node or edge it emits, so nothing was made for that match. When it
+there but could not build the node or edge it emits, so nothing was made for that match. A row
+that says the map has no edge for a name is left out when another rule made an edge to a thing of
+that name at that line. When it
 is not empty, open the file at the line. The shape there is one the rule does not cover. A value
 that the rule's own `where`, `pattern` or `listed_at` leaves out is not such a shape: the rule
 chose to make nothing there, so the value leaves no row.
 
+The reason quotes the source text the rule stopped at, on one line and cut at 60 characters. The
+most frequent ones:
+
+- `the code does not say the package of `c.JSON`, so the map has no edge`: the rule needs a fact the
+  code does not write there, here the type of `c`.
+- `the function `f().g` is not a plain written name, so the rule cannot say what it is and the map has no edge`:
+  the thing called or read is the result of other code, or stands for another, as `self`.
+- `nothing here declares or imports `load` in a way the rule reads, so the map has no edge`.
+- `this code is in no function, method or class the map holds, so an edge has nothing to start at`.
+- `it is written inside the code that starts at line 9, which has no name the map can use, so its
+  enclosing type is not known and it is left out`: a member of an anonymous class, for one.
+- `argument 0 is a class constant whose class gives it no written text in the project`.
+
 A map rule also has a row when it would start from, or follow a `node` step to, a node another map
-rule made with an id no file rule found. The reason names that node and the map rule that made
-it. Such a node is never read, so start the rule from a node a file rule finds.
+rule made with an id no file rule found. The reason names that node and the rule that worked
+it out. Such a node is never read, so start the rule from a node a file rule finds.
 
 ### `zero_fires`
 
@@ -326,7 +360,8 @@ Rules whose file pattern selected no file:
 
 A rule whose folders hold no file of its type and ending, or whose pattern fits no name there for
 another reason, is listed only under `zero_fires`: a project often lacks a kind of file a rule
-reads. Fix the pattern as the reason says.
+reads. Fix the pattern as the reason says. `periplus validate` names a pattern that holds a `/`
+before any map.
 
 ### `withheld_walks`
 
@@ -375,7 +410,7 @@ one in the end's `unresolved_detail`, else the first in its provenance:
 
 ```text
 Ids a mapped id matches without the marks at the ends of the name:
-  shop/badge_class: php.type::\\App\\Badge is unresolved; the map holds php.type::App\\Badge
+  shop/badge_class: php.type::\App\Badge is unresolved; the map holds php.type::App\Badge
 ```
 
 The rule most likely reads a value written with a mark its target's id does not carry, such as
@@ -421,15 +456,17 @@ two kinds:
 - `in_map: true`, in the text `in the map, not on the finished map`: the rule made the fact, and
   on the finished map it would not. An `unless` chain, a `not` step, a `try` fallback, or the
   nearest node of an `ancestors` or `prefixes` step read the map before another map rule made
-  what changes the answer.
+  what changes the answer. An edge to an end no file rule found or named, as an `on_miss` mark,
+  makes no row: the engine takes it back.
 - `in_map: false`, in the text `on the finished map, not in the map`: the rule would make the
   fact on the finished map, and no pass made it. The rule last ran before another map rule made
   what it reads, such as a node a rule of the last pass made.
 
 The reason says when the rule read the map, as the start of a pass, and which map rule made the
 fact that changes its answer, and in which pass. When taking out one fact gives back the rule's
-answer, it names that fact; when only all of that rule's facts of one kind at one node do, it
-names the kind, as `kit/claim made owned_by edges`. Otherwise it says that the result differs on
+answer, it names that fact. A fact a rule made at several places is taken out whole, at all of
+them. When only all of that rule's facts of one kind at one node do, it names the kind, as
+`kit/claim made owned_by edges`. Otherwise it says that the result differs on
 the finished map, and names the map rules that made what the rule reads. Only the first 16 rows
 of a rule get this search; the others name the map rules that make the edge kinds its steps walk.
 A difference the rule's own facts decide lists no row, such as a rule that refuses where its own
@@ -457,7 +494,7 @@ row is gone.
 
 ### `packs`
 
-Text heading: Packs. Each row is a rutter and its version: the ones pinned and the ones they
+Text heading: Rutters. Each row is a rutter and its version: the ones pinned and the ones they
 depend on, such as `php_basic` here. When a version is not the one you pinned, run `periplus
 status`.
 
@@ -473,8 +510,19 @@ file was read at all.
 
 ### `excluded`
 
-Text: the `excluded` count under Files. How many files the exclude patterns in the settings
-removed. When it is higher than you expect, check the patterns.
+Text: the `excluded` count under Files. How many files that a rule would have read an exclude
+pattern removed, of a rutter or of the settings. A folder whose every file a pattern excludes is
+not entered, so its files are not counted. `excluded_by` names the patterns.
+
+### `excluded_by`
+
+Text heading: Files excluded, by the pattern that took them out. Each row is a pattern, how many
+files it removed and who wrote it: `rutter NAME`, or the key in the settings. A file counts once,
+for the first pattern that takes it, those of the settings before those of the rutters. A file
+that no folder under `first_party.include` holds has no pattern, and is counted as
+`outside first_party.include`. When you want the files read, as the tests a rutter leaves out,
+give `re_include` in the settings a pattern that matches them. In JSON each row holds `pattern`
+(or null), `by` and `files`.
 
 ### `nodes`
 
@@ -507,9 +555,10 @@ project things and the marked ends that enter it.
 
 Text: the Unknown boundaries section. JSON: `{"total": N, "by_pack": {...}, "by_reason": {...}}`.
 `total` counts the nodes in state `unknown_boundary`: what the map could not make known.
-`by_pack` names the pack whose rule set the mark. `by_reason` is `no rule`, an end that leaves the
-mapped code with no rule identifying it yet, or `run-time`, a call whose target is built at run
-time. Each `no rule` node is a rule a rutter still lacks. `periplus find --state unknown_boundary` lists them;
+`by_pack` names the pack whose rule set the mark. `by_reason` is `no rule says what it is`,
+an end the rules reach and cannot name, as a method called on a value whose type the code does not
+write, or `chosen when the code runs`, a call whose target the code builds. A node of the first
+reason may be a rule a rutter still lacks. `periplus find --state unknown_boundary` lists them;
 the map's `counts.nodes_by_state` counts them, and each row a command prints names its state.
 
 ### `type_conflicts`
@@ -560,33 +609,38 @@ Incoming (2):
     php.function::greet_preprocess_page  php.function  mapped  web/modules/custom/greet/greet.module:11  x1  inferred  drupal_js_basic:setting_attached_in_array_in_function
       | 'greetBanner' => [
   reads_setting:
-    drupal.js_behavior::greetBanner  drupal.js_behavior  mapped  web/modules/custom/greet/js/banner.js:4  x1  declared  drupal_js_basic:setting_read_in_behavior
+    drupal.js_behavior::web/modules/custom/greet/js/banner.js:greetBanner  drupal.js_behavior  mapped  web/modules/custom/greet/js/banner.js:4  x1  declared  drupal_js_basic:setting_read_in_behavior
       | const banner = drupalSettings.greetBanner;
 ```
 
 The script reaches the behavior it declares, the path it fetches whole and the module whose
 folder holds it. The function `attach` written in the behavior's object is the behavior's, so it
-is no node of its own. `fetch` is a browser global, so its calls make no node. `--raw` follows
-every edge leaving the script, whatever its cause:
+is no node of its own. The path joined with `+` is known only when the script runs, so that call of
+`fetch` ends at an unknown boundary, and the start the code writes is a `js.url_prefix`. `--raw`
+follows every edge leaving the script, whatever its cause:
 
 <!-- nav-run -->
 ```
 $ periplus neighbors js.file::web/modules/custom/greet/js/banner.js --raw
 periplus neighbors js.file::web/modules/custom/greet/js/banner.js
-3 items
-  1  drupal.js_behavior::greetBanner  drupal.js_behavior  mapped  via script_declares_behavior from js.file::web/modules/custom/greet/js/banner.js  web/modules/custom/greet/js/banner.js:2
+5 items
+  1  drupal.js_behavior::web/modules/custom/greet/js/banner.js:greetBanner  drupal.js_behavior  mapped  via script_declares_behavior from js.file::web/modules/custom/greet/js/banner.js  web/modules/custom/greet/js/banner.js:2
       | Drupal.behaviors.greetBanner = {
   1  drupal.module::greet  drupal.module  mapped  via script_in_module from js.file::web/modules/custom/greet/js/banner.js  web/modules/custom/greet/js/banner.js:1
       | (function (Drupal, drupalSettings) {
   1  drupal.url_path::/greet/hello  drupal.url_path  referenced  via script_links_to_path from js.file::web/modules/custom/greet/js/banner.js  web/modules/custom/greet/js/banner.js:5
       | fetch('/greet/hello');
+  1  js.url_call::web/modules/custom/greet/js/banner.js|fetch  js.url_call  unknown_boundary  via script_requests_url from js.file::web/modules/custom/greet/js/banner.js  web/modules/custom/greet/js/banner.js:6
+      | fetch('/greet/user/' + banner.color);
+  1  js.url_prefix::/greet/user/  js.url_prefix  mapped  via script_requests_url_below from js.file::web/modules/custom/greet/js/banner.js  web/modules/custom/greet/js/banner.js:6
+      | fetch('/greet/user/' + banner.color);
 ```
 
 ## A shape the map lacks
 
 The map lacks a node or an edge the code holds. Before you write a rule for it, look for it in the
-Not mapped yet comment at the top of the `pack.yaml` of the rutter that maps that part of the stack,
-when it has one; not every rutter does.
+list of what the rutter that maps that part of the stack does not read: `periplus legend --missing`
+prints it for every rutter of the map, `periplus legend --missing go_basic` for one.
 A shape listed there is a rule not written yet: the rutter's authors saw it and left it out, so it needs a new rule, not a fix.
 
 Do not wait for the report to point at it. A rutter refuses a shape by not matching it, so a
@@ -596,17 +650,18 @@ yet only in two cases: a rule that matched nothing in the whole project, under `
 rule found and could not finish, under `skipped`. The three examples below show both rows, and a
 shape that leaves none.
 
-A path joined with `+` is a shape `drupal_js_basic` does not map yet. In the planted project its
-rule `path_in_script_string` fires once, on the whole path, and the joined path leaves no row. A
-second project, `joined-only`, beside the planted one, holds one script with only a joined path.
+A path joined with `+` is a shape the rule `path_requested` of `drupal_js_basic` does not take. In
+the planted project that rule fires once, on the whole path, and no row of its own tells of the
+joined one. A second project, `joined-only`, beside the planted one, holds one script with only a
+joined path.
 
 <!-- nav-file: joined-only/.periplus/settings.yml -->
 ```yaml
 periplus_version: 0
 packs:
-  - drupal_basic@0.6.1
-  - js_basic@0.0.3
-  - drupal_js_basic@0.3.0
+  - drupal_basic@0.6.2
+  - js_basic@0.0.4
+  - drupal_js_basic@0.3.1
 ```
 
 <!-- nav-file: joined-only/web/modules/custom/join/js/join.js -->
@@ -615,8 +670,8 @@ const id = 7;
 fetch('/join/user/' + id);
 ```
 
-Mapped there, the report lists `path_in_script_string` under `zero_fires`, in the text heading
-Rules that fired zero times.
+Mapped there, the report lists `path_requested` under `zero_fires`, in the text heading Rules that
+fired zero times. Another rule keeps the call itself, as the one row under Unknown boundaries.
 
 <details>
 <summary>The text report of joined-only</summary>
@@ -626,20 +681,23 @@ Rules that fired zero times.
 $ periplus map
 periplus map
 
-Packs that selected no file:
+Rutters that selected no file:
   drupal_basic: config = ./config/sync, no such folder; custom_module = ./web/modules/custom, 1 folder found; custom_theme = ./web/themes/custom, no such folder; if the code is elsewhere, declare the folder under folders in .periplus/settings.yml
 
 Map:
   path    /path/to/project/.periplus/map.json
-  nodes   1
-  edges   0
-  internal: 3 nodes and 2 edges left out
+  nodes   4
+  edges   3
+  internal: 8 nodes and 5 edges left out
 
 Boundaries:
-  total 0
+  total 1
+  js.function::fetch 1
 
 Unknown boundaries:
-  total 0
+  total 1
+  by rutter: drupal_js_basic 1
+  by reason: chosen when the code runs 1
 
 Type conflicts:
   total 0
@@ -650,6 +708,10 @@ Files:
   excluded  0
   unread    0
   unlisted  0
+  outside   0
+
+Files excluded, by the pattern that took them out:
+  none
 
 Files no rule read, by ending:
   none
@@ -660,25 +722,28 @@ Files no rule read:
 Folders that could not be listed:
   none
 
+Files outside every rutter's folders, by folder:
+  none
+
 Files that did not parse cleanly:
   none
 
-Packs:
-  drupal_basic 0.6.1
-  drupal_js_basic 0.3.0
-  js_basic 0.0.3
-  php_basic 0.5.1
+Rutters:
+  drupal_basic 0.6.2
+  drupal_js_basic 0.3.1
+  js_basic 0.0.4
+  php_basic 0.5.2
   twig_basic 0.1.0
   yaml_basic 0.1.0
 
 Rules executed:
 ...
-  drupal_js_basic path_in_script_string fired 0
+  drupal_js_basic path_requested fired 0
 ...
 
 Rules that fired zero times:
 ...
-  drupal_js_basic path_in_script_string
+  drupal_js_basic path_requested
 ...
 
 Rules whose file pattern selected no file:
@@ -729,16 +794,19 @@ periplus map
 
 Map:
   path    /path/to/project/.periplus/map.json
-  nodes   13
-  edges   15
-  internal: 22 nodes and 13 edges left out
+  nodes   18
+  edges   20
+  internal: 37 nodes and 21 edges left out
 
 Boundaries:
-  total 1
+  total 2
   drupal.hook::preprocess_HOOK 1
+  js.function::fetch 1
 
 Unknown boundaries:
-  total 0
+  total 1
+  by rutter: drupal_js_basic 1
+  by reason: chosen when the code runs 1
 
 Type conflicts:
   total 0
@@ -749,6 +817,10 @@ Files:
   excluded  0
   unread    1
   unlisted  0
+  outside   0
+
+Files excluded, by the pattern that took them out:
+  none
 
 Files no rule read, by ending:
   md 1
@@ -759,15 +831,18 @@ Files no rule read:
 Folders that could not be listed:
   none
 
+Files outside every rutter's folders, by folder:
+  none
+
 Files that did not parse cleanly:
   none
 
-Packs:
-  drupal_basic 0.6.1
-  drupal_js_basic 0.3.0
-  js_basic 0.0.3
+Rutters:
+  drupal_basic 0.6.2
+  drupal_js_basic 0.3.1
+  js_basic 0.0.4
   myproject 0.0.1
-  php_basic 0.5.1
+  php_basic 0.5.2
   twig_basic 0.1.0
   yaml_basic 0.1.0
 
@@ -800,7 +875,7 @@ Rules not executed:
   none
 
 Matches skipped:
-  web/modules/custom/greet/greet.module:17 calls_function_not_a_name function is not a written name
+  web/modules/custom/greet/greet.module:17 calls_function_not_a_name the function `$variables['greet_notify']` is not a plain written name, so the rule cannot say what it is and the map has no edge
 
 Attributes that differ between files:
   none
@@ -813,7 +888,8 @@ Problems:
 
 A setting key nested below a first-level key is the third. The rule `setting_attached_in_array`
 fires on the first-level key `greetBanner` of the planted `.module` file, and the nested key
-`color` appears nowhere: no node, no report row.
+`color` appears nowhere: no node, no report row. `periplus find color` meets the word only in the
+source line of another match.
 
 <!-- nav-run -->
 ```
@@ -833,16 +909,19 @@ Incoming (2):
     php.function::greet_preprocess_page  php.function  mapped  web/modules/custom/greet/greet.module:11  x1  inferred  drupal_js_basic:setting_attached_in_array_in_function
       | 'greetBanner' => [
   reads_setting:
-    drupal.js_behavior::greetBanner  drupal.js_behavior  mapped  web/modules/custom/greet/js/banner.js:4  x1  declared  drupal_js_basic:setting_read_in_behavior
+    drupal.js_behavior::web/modules/custom/greet/js/banner.js:greetBanner  drupal.js_behavior  mapped  web/modules/custom/greet/js/banner.js:4  x1  declared  drupal_js_basic:setting_read_in_behavior
       | const banner = drupalSettings.greetBanner;
 ```
 
 <!-- nav-run -->
 ```
 $ periplus find color
-periplus find: 0 things, 0 matching edges
+periplus find: 0 things, 3 matching edges
+edges by kind: js_calls 1, script_requests_url 1, script_requests_url_below 1
 
-no matches
+edges:
+  web/modules/custom/greet/js/banner.js:6  [source]  js_calls web/modules/custom/greet/js/banner.js:greetBanner -> js.function::fetch; script_requests_url web/modules/custom/greet/js/banner.js -> web/modules/custom/greet/js/banner.js|fetch; script_requests_url_below web/modules/custom/greet/js/banner.js -> /greet/user/
+      | fetch('/greet/user/' + banner.color);
 ```
 
 ## Where a rule belongs
@@ -855,7 +934,7 @@ rule in the project first, and move it once a second project needs it. The pins 
 search path the pins are found on: the project's packs, the user configuration directory, the bundled
 rutters, and any `pack_paths`.
 
-The bundled example is `path_in_script_string` in `drupal_js_basic`: a path written whole in a
+The bundled example is `path_requested` in `drupal_js_basic`: a path written whole in a
 script string, `fetch('/greet/hello')`, is plain JavaScript on any Drupal site, so the rule ships
 with the rutter.
 
@@ -998,6 +1077,10 @@ Files:
   excluded  0
   unread    0
   unlisted  0
+  outside   0
+
+Files excluded, by the pattern that took them out:
+  none
 
 Files no rule read, by ending:
   none
@@ -1008,10 +1091,13 @@ Files no rule read:
 Folders that could not be listed:
   none
 
+Files outside every rutter's folders, by folder:
+  none
+
 Files that did not parse cleanly:
   none
 
-Packs:
+Rutters:
   none
 
 Rules executed:
@@ -1045,6 +1131,6 @@ Attributes that differ between files:
   none
 
 Problems:
-  26 own/rules/own.yaml: the rule group cannot be executed: an id from a call's argument cannot be combined with match.body_child
+  error 26: own/rules/own.yaml: the rule group cannot be executed: an id from a call's argument cannot be combined with match.body_child
 (exit 26)
 ```

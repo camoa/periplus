@@ -1,0 +1,299 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# What it maps, and what it does not map yet.
+# This pack maps the Drupal side of a project's JavaScript and what joins it to
+# Drupal.
+#
+# Behaviors. Drupal.behaviors.name = {...} is a node named by its script and its name, and
+# Drupal.behaviors.other.attach(...) inside a behavior object is an edge to the other behavior.
+# - Any object assigned to Drupal.behaviors.name is a behavior, with or without an attach
+#   member: Drupal.behaviors.empty = {} gives a node.
+# - Drupal.behaviors['name'] = {...} and window.Drupal.behaviors.name = {...}: no node.
+# - An arrow function or a function expression gives the node, Drupal.behaviors.trapFocus =
+#   (element) => {...}; a value of any other kind, such as a variable, gives none.
+# - Two scripts that assign one behavior name are two behaviors, <script path>:<name>. Drupal
+#   keeps only the one loaded last on a page, so a call of attach() by that name from a third
+#   script is unresolved.
+# - Drupal.behaviors.other.detach(...): no edge.
+# - A behavior's functions are the behavior's: this pack adds Drupal.behaviors to js_basic's table
+#   excluded_objects, so attach and detach in Drupal.behaviors.name = {...}, and a function
+#   assigned to Drupal.behaviors.name, make no member function. A call js_basic reads inside them
+#   is a js_calls edge from the behavior (encloses_for, behavior/behavior.yaml), and a call to a
+#   member function of the script, a.b(), sits at the call's line. A function assigned to
+#   Drupal.behaviors.name.attach directly stays a member function, and a call in it starts there.
+# - Drupal.behaviors.other.attach(context), from a behavior, a function or a script, is also a
+#   js_calls edge to the other behavior, unresolved when no mapped script declares it
+#   (behavior/behavior.yaml); js_basic leaves the call to this pack, by excluded_objects.
+# - A call f() of a function another script declares at its top level joins it when a libraries
+#   file loads both: one library lists the two scripts, or the calling script's library depends on
+#   the other's (function/library_function.yaml). Without such a library the call is unresolved.
+# - once(), $() and jQuery(): this pack adds the three names to js_basic's table library_globals,
+#   so a call to one is one node for every script, js.function::once, js.function::$ or
+#   js.function::jQuery, unless its script declares a function of that name or a function around
+#   the call takes it as a parameter, (function ($) {...})(jQuery): that call is js_basic's
+#   js.held_function. The node is a boundary node where a library of the project lists core/once or
+#   core/jquery under dependencies, and else unresolved (function/library_global.yaml). A call to
+#   a member of Drupal, drupalSettings, jQuery or $ that no mapped script assigns, such as
+#   Drupal.t() or $.ajax(), is one unresolved member function, js.member_function::Drupal.t.
+#
+# Settings. $build['#attached']['drupalSettings']['key'] = ... in PHP is a setting node named by
+# that first key, and a read of drupalSettings.key in a script is a reads_setting edge to it
+# (setting/setting_in_js.yaml). A key that no mapped PHP file attaches is a referenced node.
+# - Only the first name after drupalSettings is the key. drupalSettings.a.b reads the key a.
+# - drupalSettings.key, drupalSettings?.key, drupalSettings['key'], window.drupalSettings.key and
+#   the first three keys of const { a, b } = drupalSettings are reads. A key after a nested
+#   pattern, { a: { b }, c }, and a fourth key: no edge.
+# - drupalSettings[k], a key held in a variable or an expression, is a drupal.runtime_js_setting
+#   named <script path>|drupalSettings[k], marked resolution runtime, with no edge: a reference
+#   end cannot name the script. Two such reads alike in one script share the node.
+# - The edge starts at the nearest mapped thing around the read: a behavior, a named function, a
+#   member function, a method of a named class (behavior/class_method.yaml), else the script. A
+#   read in a named function or in a named class's method written in a behavior's function is also
+#   the behavior's edge (behavior/function_in_behavior.yaml, behavior/class_in_behavior.yaml).
+# - A read through the second parameter of attach, attach(context, settings) { settings.key }: no
+#   edge.
+# - A write, drupalSettings.key = x or drupalSettings['key'] = x, is a writes_setting edge to
+#   the key and no read. drupalSettings.key += x, ||= x, ++ and -- are a read and a write.
+#   drupalSettings.a.b = x reads a. Each starts where a read would.
+# - delete drupalSettings.key is a writes_setting edge and no read.
+#   ({ x: drupalSettings.key } = obj) is a write and no read; and so is [drupalSettings.key] = arr. drupalSettings[k] = x is the run-time node a read by a variable gives.
+#
+# Paths in scripts (url/script_url.yaml, whose header lists every function and property). A path
+# written whole at a listed request or navigation, as fetch('/x'), $.ajax({url: '/x'}) or
+# location.href = '/x', or in Drupal.url('x'), is a script_links_to_path edge from the script's
+# js.file node to the drupal.url_path node a route serves. So is one a function's variable holds as
+# its one value and hands to such a call.
+# - A text with a / anywhere else, url += '/all' or const x = '/all' that no call takes, and a text
+#   joined with +, are no path. The text a listed request starts with, $.get('/count/' + id), is a
+#   js.url_prefix with a script_requests_url_below edge, and joins no route.
+# - A template literal keeps each ${...} as written, `/my/item/${id}`, so its path edge meets no
+#   route whose path holds a placeholder.
+# - A listed request whose first argument is not one written text nor an object is a js.url_call
+#   node marked resolution runtime, named <script path>|<callee>, with a script_requests_url edge
+#   from the script. Two such calls in one script to one callee are one node with two locations.
+#   $.getJSON(Drupal.url('x')) gives both the path edge and the runtime node. Drupal.url(x) builds a
+#   URL and requests nothing: it is no such node.
+# - $.ajax({url: x}) with a variable gives no node.
+# - Each edge starts at the script, not at the function that holds the call.
+#
+# The two text file types this pack reads are drupal_template_text, declared by drupal_basic, and
+# php_text, declared by php_basic, so every Drupal pack reads them the same way. This pack
+# declares them again to add a path value and the spans its rules read.
+#
+# Membership. Each script and each stylesheet in a module's or theme's folder has a
+# script_in_module, script_in_theme, stylesheet_in_module or stylesheet_in_theme edge to the
+# extension whose info file sits in the nearest folder above it (member/asset_member.yaml), so a
+# script two libraries list, or another extension's library lists, belongs to the folder that
+# holds it. A file more than seven folders below its extension's folder gets no edge. Each
+# function a script declares outside any block, and each behavior, has a js_function_in_module,
+# js_function_in_theme, behavior_in_module or behavior_in_theme edge to its script's extension
+# (member/script_member.yaml), and so does each function declared inside a block, such as the
+# (function ($) {...})(jQuery) wrapper or another function's body
+# (member/script_member_in_block.yaml).
+#
+# Selectors. A behavior that binds [data-x="y"] through once() inside its body has a mentioned
+# behavior_binds_template edge to each template that writes data-x="y"
+# (behavior/behavior_selector.yaml), and one that binds form.my-form-id a mentioned
+# behavior_binds_form edge to the form id my_form_id when a rule maps that form id
+# (behavior/behavior_form_selector.yaml).
+# - A selector in $() or jQuery(), in a jQuery .once(), in a template literal, or outside a
+#   behavior's body, and [data-x] with no value: no behavior_binds_template edge. A template that
+#   writes the attribute through attributes.setAttribute() or with a value holding {{ }}: no
+#   behavior_binds_template edge.
+# - Each id and data attribute a template writes as literal text is a drupal.script_hook, #total,
+#   [data-cart] or [data-cart=open], with a writes_script_hook edge from the template, one a script sets with
+#   .attr('data-cart', x), .attr('id', 'total') or setAttribute() too, with a
+#   script_writes_script_hook edge from the code around the call, and each
+#   quoted selector that names one, in $(), jQuery(), find(), closest(), matches(), on(), once(),
+#   querySelector(), querySelectorAll() or getElementById(), a selects_script_hook edge from the
+#   function, behavior or script around it (script_hook/script_hook.yaml). A hook no
+#   template or script writes ends unresolved. A selector the script builds, '#row-' + id or `#row-${id}`, ends at the
+#   drupal.script_hook_prefix #row- of its written start, and one with none, or a variable given to
+#   querySelector(), querySelectorAll(), matches() or getElementById(), at a
+#   drupal.runtime_script_hook unknown boundary by selects_runtime_script_hook from the script. A
+#   bare variable in $(), jQuery(), find(), closest(), once() or on() gives nothing, as it may hold
+#   an element. A class, a tag, an ARIA attribute and an id or a value with a Twig expression in it
+#   give no hook.
+#
+# Library files and settings in PHP. The libraries themselves, and who attaches one in PHP or in
+# Twig, are drupal_basic's (library/library_attachment.yaml).
+# - '#attached' => ['drupalSettings' => ['key' => ...]] is read as text: a setting
+#   node for each first-level key, from the class or the function. A key named by a variable, or
+#   below the first level, makes nothing.
+# - A script a library lists under js: is an edge from the library to the script's js.file node.
+#   The script's path is the libraries file's folder joined with the key. A key that is a URL
+#   (http:, https: or //) makes no edge and no node. A key that starts with /, such as
+#   /core/misc/drupal.js, is read from the Drupal root, the folder above the first modules, themes
+#   or profiles folder; a file outside the mapped folders gets a referenced node. In a project
+#   whose top folder is the Drupal root itself, such a key makes no edge.
+#   Chain: library -> script -> behavior. A script is linked to each behavior object it assigns,
+#   by a script_declares_behavior edge from its js.file node.
+# - A stylesheet a library lists under css:, in any group, is an edge from the library to a
+#   css.file node named by the same joined path, with the same URL filter. Each .css file in a
+#   module or theme is a css.file node named by its path, so a listed file that does not exist
+#   gets a referenced node. A key that starts with / is read from the Drupal root, as for a script.
+# - A second pack that claims libraries files, by a file type of its own for the ending yml, is
+#   refused (exit 19: the ending yml is claimed by different file types), because libraries
+#   files are read through this pack's type yml and drupal_basic's library rules. A pack that
+#   declares the type yml again in full, under the same name and with a path value of its own,
+#   merges with it and keeps the library edges. Two themes or modules that keep a script at one
+#   path meet at one js.file node.
+#
+# An edge that starts at what is around a match needs a behavior object in JavaScript, and a
+# class or a function in PHP. A behavior call outside a behavior object and outside any class
+# makes no edge and is listed under skipped: no value for enclosing_class. One in a method of a
+# named class written in a behavior's function is the behavior's edge, through an internal
+# drupal.js_class node (behavior/class_in_behavior.yaml), and sits at the call's line. A behavior
+# call in a class written in another class or in a non-behavior object, or one in a class outside
+# any behavior, makes no edge and no skipped row. A named class or a named function written in a
+# method of a non-behavior object, A.b = { m() { function f() {} } }, is held by an internal
+# drupal.js_object node (behavior/function_in_behavior.yaml) and gives no row. The class node is named by its script, its name and the text of its
+# body, so two classes of one name in one script are one node only when their bodies are the same
+# text, and then their edges are the same too. A behavior call in an unnamed class, class {...},
+# makes no edge and is listed under skipped. In PHP a drupalSettings key in a function, such
+# as a hook in a .module file, starts at the function, and one in a method at the class, not at the
+# method. A settings
+# attachment outside both makes no edge and is listed under skipped; its setting node is still made.
+pack: drupal_js_basic
+version: 0.3.1
+depends: [js_basic, drupal_basic]
+
+# js_basic's pin repeated, since this pack gives js_basic's type javascript, read as a tree, a path
+# value.
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: javascript
+  grammar_version: "0.25.0"
+
+# Detected when a custom module or theme holds a script.
+detect:
+  any_of:
+    - path: "{module_root}/*.js"
+    - path: "{theme_root}/*.js"
+
+# Scripts are read in custom modules and themes only; js_basic alone reads the whole project.
+# A project that keeps scripts elsewhere declares js_source under folders in its settings.
+folders:
+  js_source:
+  - "{custom_module}/**"
+  - "{custom_theme}/**"
+
+# The global functions Drupal core's libraries core/once and core/jquery define: js_basic's
+# call rules make a call to one that its script does not declare one unresolved node for every
+# script. And the global objects of Drupal core's scripts and of core/jquery, whose members every
+# script on a page reaches by one name: js_basic names a function assigned to one of their members,
+# Drupal.x = function () {}, by the dotted name alone, and a call to a member no script assigns,
+# Drupal.t(), is one unresolved member function.
+add_table_rows:
+  js_basic:
+    # A behavior's functions are the behavior's: js_basic makes no member function for them.
+    excluded_objects:
+      Drupal.behaviors: Drupal.behaviors
+    library_globals:
+      once: once
+      $: $
+      jQuery: jQuery
+    shared_objects:
+      Drupal: Drupal
+      drupalSettings: drupalSettings
+      jQuery: jQuery
+      $: $
+boundary:
+  library_globals:
+    type: js.function
+    ancestry: [js_calls]
+    members: [{type: js.member_function, separator: .}]
+    names: {}
+    names_from: [drupal.library_global]
+files:
+  types:
+    # yaml_basic's type yml, read as data, given the path value libraries_dir: the folder the file
+    # sits in with a slash after it, which a libraries file's js: keys are written from; empty for a
+    # file at the project folder, as in a module that is its own repository.
+    yml:
+      endings: [yml]
+      reader: data
+      format: yaml
+      path_values:
+        libraries_dir:
+          pattern: '^(?<dir>(?:.*/)?)[^/]+$'
+          template: '{dir}'
+        # The folder above the first modules, themes or profiles folder: the Drupal root, which a
+        # js: or css: key that starts with / is written from. A file with no folder above it has
+        # no value.
+        drupal_root:
+          pattern: '^(?<root>.*?)/(?:modules|themes|profiles)/'
+          template: '{root}'
+    # php_basic's type php_text, given more spans: the array after each quoted,
+    # constant or variable key and =>, to any depth. The array-form setting rules read the keys
+    # around a match from it.
+    php_text:
+      endings: [php, module, theme, inc, install, profile]
+      reader: text
+      spans:
+      # The array after 'drupalSettings' =>.
+      - name: settings_list
+        open: '[\[,(\s][''"](?<mark>drupalSettings)[''"]\s*=>\s*(?=\[)'
+        balance: ['[', ']']
+      - name: keyed_array
+        open: '[\[,]\s*(?<key>[''"][\w.-]+[''"]|[^\s\[\](),''"=>|]+(?:\[[^\[\]]*\])*)\s*=>\s*(?=\[)'
+        balance: ['[', ']']
+      # The same name for an array that is not the whole value after =>, such as one inside a
+      # ternary, a call's argument or a list, and for old array( ). Its key is the character before
+      # the bracket, or the word array, so a key inside it is below the first level.
+      - name: keyed_array
+        open: '(?<key>[^\s\w$\]])(?<!=>)\s*(?=\[)'
+        balance: ['[', ']']
+      - name: keyed_array
+        open: '\b(?<key>array)\s*(?=\()'
+        balance: ['(', ')']
+    # drupal_basic's type drupal_template_text, given one more span: an opening tag with a space
+    # after its name, up to the first >, which a Twig expression in the tag may hold. Read by
+    # script_hook/script_hook.yaml.
+    drupal_template_text:
+      endings: [twig]
+      reader: text
+      spans:
+      - name: html_tag
+        open: '(?<mark><)[A-Za-z][\w-]*(?=\s)'
+        balance: ['(?!x)x', '>']
+    # A stylesheet, read as text only to be named by its path from the project folder.
+    css_text:
+      endings: [css]
+      reader: text
+      path_values:
+        stylesheet:
+          pattern: '^(?<file>.+)$'
+          template: '{file}'
+        # The folder that holds the file, read by member/asset_member.yaml.
+        stylesheet_dir:
+          pattern: '^(?<dir>.+)/[^/]+$'
+          template: '{dir}'
+          root_name: drupal_extension
+    # js_basic's type, given the folder that holds the script, read by member/asset_member.yaml and
+    # member/script_member.yaml.
+    javascript:
+      endings: [js]
+      reader: tree
+      path_values:
+        script_dir:
+          pattern: '^(?<dir>.+)/[^/]+$'
+          template: '{dir}'
+          root_name: drupal_extension
+    # js_basic's text type, with the spans to find a path written whole in a string
+    # (behavior/behavior.yaml).
+    js_text:
+      endings: [js]
+      reader: text
+      spans:
+      # The body of Drupal.behaviors.name = {...}, = (context) => {...} or = function () {...};
+      # behavior is its name. Read by behavior/behavior_selector.yaml and
+      # behavior/behavior_form_selector.yaml.
+      - name: behavior_body
+        open: 'Drupal\.behaviors\.(?<behavior>[A-Za-z_$][\w$]*)\s*=(?!=)[^{;]*(?=\{)'
+        balance: ['{', '}']
+      # The arguments of a call to once(), whose second is the selector a behavior binds.
+      - name: once_call
+        open: '(?<![\w$.])(?<mark>once)\s*(?=\()'
+        balance: ['(', ')']

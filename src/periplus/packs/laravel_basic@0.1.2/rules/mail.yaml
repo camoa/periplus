@@ -1,0 +1,105 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A mailable sent through the Mail facade, Mail::to($x)->send(new X) and queue, later and sendNow,
+# read from the parse tree: an edge from the function or method to the class X. A mailable held in
+# a variable, ->queue($mail), gives no edge.
+
+edge_kinds:
+- kind: laravel_mail_sent_class
+  cause: none
+  description: "internal step: the call sends an object of that class"
+  from: laravel.mail_sent
+  to: php.class_like
+- kind: laravel_sends_mail
+  cause: from
+  description: "the function or method sends that mailable class, written Mail::to(...)->send(new X) or queue, later or sendNow"
+  from: [php.function, php.method]
+  to: php.class_like
+
+node_types:
+- name: laravel.mail_sent
+  description: "internal: a method that sends a new X so"
+  id_namespace: laravel.mail_sent
+  internal: true
+
+rules:
+
+# The method around the call.
+- rule: mail_sent_in_method
+  reads: file
+  in: [source]
+  match:
+    declaration: object_creation_expression
+    name_child: [name, qualified_name]
+    filetype: php
+    where:
+    - &mail_call {within: [{type: member_call_expression, field: arguments, with: {field: name, text: 'send|queue|later|sendNow'}}]}
+    - &mail_facade {within: [{type: member_call_expression, field: arguments, with: {field: object, text: '(?s)\\?(?:Illuminate\\Support\\Facades\\)?Mail::.*'}}]}
+  id: {from: [enclosing_type, enclosing_method], template: 'php.method::{enclosing_type}::{enclosing_method}'}
+  emits: [{node: {type: laravel.mail_sent}}]
+  confidence: declared
+
+- rule: mail_sent_class_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [name]
+    filetype: php
+    where:
+    - name_matches: {child: name, pattern: '\w+'}
+    - *mail_call
+    - *mail_facade
+    skip_names: [self, static, parent]
+  emits: [{edge: {kind: laravel_mail_sent_class, from: {template: 'php.method::{enclosing_type}::{enclosing_method}'}, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: mail_sent_qualified_class_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    where:
+    - name_matches: {child: qualified_name, pattern: '.+'}
+    - *mail_call
+    - *mail_facade
+  emits: [{edge: {kind: laravel_mail_sent_class, from: {template: 'php.method::{enclosing_type}::{enclosing_method}'}, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+# In a function outside any class: read as text, the first new X of each such call.
+- rule: mail_sent_in_function
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '(?<![\w$>:\\])(?<q>\\(?:Illuminate\\Support\\Facades\\)?)?(?<an>Mail)::[^;{}]*?->\s*(?:send|queue|later|sendNow)\([^;{}]*?\bnew\s+(?!(?:class|self|static|parent)\b)(?<class>\\?[A-Za-z_]\w*(?:\\\w+)*)'}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: {from: {enclosing: file_import, capture: imported}, join: '|'}
+    core: {template: '{an}/{q}|{ns}|{imports}', normalize: [{replace: '^(?:(\w+)/(?:\\[^|]*\|[\s\S]*|[^|\\][^|]*\|\|[\s\S]*|\|[^|]*\|(?:[\s\S]*\|)?\\?Illuminate\\Support\\Facades\\(?:\1|\{(?:[^|}]*[\s,])?\1\s*(?:,[^|}]*)?\})\s*(?:\|[\s\S]*)?)|(\w+)/\|\|(?![\s\S]*(?:\\|\sas\s+|[{,]\s*)\2\s*(?:[,}|]|$))[\s\S]*|(\w+)/\|[^|]*\|(?:[\s\S]*\|)?\\?\3\s*(?:\|[\s\S]*)?)$', with: x}, {replace: '^(?!x$)[\s\S]*$', with: ''}]}
+    in_class: {from: {enclosing: php_class, capture: cls}, join: '|'}
+    named: {from: {enclosing: php_function, capture: function}, join: '|', normalize: [{replace: '\|.*$', with: ''}]}
+    function: {template: '{core}{in_class}|{ns}\{named}', normalize: [{replace: '^x\|\\?', with: ''}, {replace: '^.*(?:\||\\$).*$', with: ''}]}
+  id: {template: '{class}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, prefix_with: ns], separator: '\'}
+  line: {capture: class}
+  emits: [{edge: {kind: laravel_sends_mail, from: {template: '{function}', types: [php.function]}, to: this_node}}]
+  confidence: declared
+
+# The edge, when the method calls Laravel's Mail, by the name the file's imports give it.
+# Laravel aliases Mail in the global namespace.
+- rule: mail_sent_by_facade
+  reads: map
+  match:
+    node_type: laravel.mail_sent
+    where: [{id_matches: '^laravel\.mail_sent::(?<owner>.+)$'}]
+    follow:
+    - node: '{owner}'
+    - edge: calls
+    - id_matches: '^php\.method::(?:Illuminate\\Support\\Facades\\)?Mail::\w+$'
+    - node: 'laravel.mail_sent::{owner}'
+    - edge: laravel_mail_sent_class
+    - place: edge
+    - id_matches: '^php\.type::(?<class>.+)$'
+    - node: '{owner}'
+  emits: [{edge: {kind: laravel_sends_mail, from: matched_node, to: {template: '{class}', types: [php.class], on_miss: unresolved}}}]
+  confidence: declared

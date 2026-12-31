@@ -1,0 +1,202 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The object ->addCacheTags() or ->setCacheTags() is called on. A site of cache_tag_use.yaml waits
+# as use_typed until the code states that its object takes cache tags, by one of:
+# - a parameter, a property of $this or an untyped property's one assigned parameter, declared
+#   with a type of the table core_cacheable_types (pack.yaml), as CacheableMetadata;
+# - $this, in a class that extends, implements or uses a type of that table;
+# - an expression that starts with a class it writes, (new CacheableMetadata())->addCacheTags(),
+#   AccessResult::allowed()->addCacheTags(), the class one of AccessResult and its three results,
+#   CacheableMetadata and BubbleableMetadata, as the file's imports name it;
+# - a local variable whose one value is new X, a static call on X, X::createFromObject($y), or a
+#   call of the class's own method declared to return X, for a type X of that table.
+# Then cache_tag_site.yaml gives the edge. On any other object the method's name alone does not
+# say that it takes cache tags: no edge, the tag cache_tag.yaml found at that line is taken back,
+# and php_basic keeps the call site. Limits: a type of the project that extends a listed one is not
+# read as one, except for $this.
+
+rules:
+- rule: cache_metadata_is_typed_parameter
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &cache_metadata_is_typed_parameter
+    - {id_matches: '^drupal\.cache_tag_site::use_typed\|php\.(?:method|function)::(?<holder>[^|]+)\|\$(?<var>(?!this\b)\w+)\|'}
+    - node: 'php.parameter::{holder}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^$]+\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: core_cacheable_types, capture: type}
+    - not: [{node: 'php.local_variable::{holder}::${var}'}]
+    - not: [{node: 'drupal.closure_parameter::{holder}::${var}'}]
+  emits: [{edge: {kind: cache_tag_receiver_known, from: this_node, to: this_node}}]
+  confidence: inferred
+
+- rule: cache_metadata_is_typed_property
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &cache_metadata_is_typed_property
+    - {id_matches: '^drupal\.cache_tag_site::use_typed\|php\.method::(?<class>[^:|]+)::[^|]+\|\$this->(?<member>\w+)\|'}
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^$]+\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: core_cacheable_types, capture: type}
+  emits: [{edge: {kind: cache_tag_receiver_known, from: this_node, to: this_node}}]
+  confidence: inferred
+
+- rule: cache_metadata_is_assigned_property
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &cache_metadata_is_assigned_property
+    - {id_matches: '^drupal\.cache_tag_site::use_typed\|php\.method::(?<class>[^:|]+)::[^|]+\|\$this->(?<member>\w+)\|'}
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^$]+\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: core_cacheable_types, capture: type}
+    - not: [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: cache_tag_receiver_known, from: this_node, to: this_node}}]
+  confidence: inferred
+
+- rule: cache_metadata_is_own_class
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &cache_metadata_is_own_class
+    - {id_matches: '^drupal\.cache_tag_site::use_typed\|php\.method::(?<class>[^:|]+)::[^|]+\|\$this\|'}
+    - node: 'php.type::{class}'
+    - ancestors: [inherits, implements]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<type>.+)$'
+    - in_table: {table: core_cacheable_types, capture: type}
+  emits: [{edge: {kind: cache_tag_receiver_known, from: this_node, to: this_node}}]
+  confidence: declared
+
+- rule: cache_metadata_is_written_class
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &cache_metadata_is_written_class
+    - {id_matches: '^drupal\.cache_tag_site::use_typed\|(?<holder>[^|]+)\|\\?(?:Drupal\\Core\\(?:Access|Cache|Render)\\)?(?<written>AccessResult(?:Allowed|Forbidden|Neutral)?|CacheableMetadata|BubbleableMetadata)::'}
+    - node: '{holder}'
+    - edge: calls
+    - id_matches: '^php\.method::Drupal\\Core\\(?:Access|Cache|Render)\\{written}::'
+  emits: [{edge: {kind: cache_tag_receiver_known, from: this_node, to: this_node}}]
+  confidence: declared
+
+- rule: cache_metadata_is_new_written_class
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &cache_metadata_is_new_written_class
+    - {id_matches: '^drupal\.cache_tag_site::use_typed\|(?<holder>[^|]+)\|\(\s*new\s+\\?(?:Drupal\\Core\\(?:Access|Cache|Render)\\)?(?<written>AccessResult(?:Allowed|Forbidden|Neutral)?|CacheableMetadata|BubbleableMetadata)[()]'}
+    - node: '{holder}'
+    - edge: instantiates
+    - id_matches: '^php\.type::Drupal\\Core\\(?:Access|Cache|Render)\\{written}$'
+  emits: [{edge: {kind: cache_tag_receiver_known, from: this_node, to: this_node}}]
+  confidence: declared
+
+- rule: cache_metadata_is_new_local
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &cache_metadata_is_new_local
+    - {id_matches: '^drupal\.cache_tag_site::use_typed\|php\.(?:method|function)::(?<holder>[^|]+)\|\$(?<var>(?!this\b)\w+)\|'}
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '(?s)^php\.local_value::(?<value>.+)$'
+    - edge: local_value_typed_as
+    - id_matches: '^php\.local_type::[^$]+\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: core_cacheable_types, capture: type}
+    - not: [{node: 'php.parameter::{holder}::${var}'}]
+    - not: [{node: 'drupal.closure_parameter::{holder}::${var}'}]
+    - not: [{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]
+  emits: [{edge: {kind: cache_tag_receiver_known, from: this_node, to: this_node}}]
+  confidence: declared
+
+- rule: cache_metadata_is_static_result
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &cache_metadata_is_static_result
+    - {id_matches: '^drupal\.cache_tag_site::use_typed\|php\.(?:method|function)::(?<holder>[^|]+)\|\$(?<var>(?!this\b)\w+)\|'}
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '(?s)^php\.local_value::(?<value>.+)$'
+    - edge: local_value_static_call
+    - id_matches: '^php\.local_static_class::[^$]+\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: core_cacheable_types, capture: type}
+    - not: [{node: 'php.parameter::{holder}::${var}'}]
+    - not: [{node: 'drupal.closure_parameter::{holder}::${var}'}]
+    - not: [{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]
+  emits: [{edge: {kind: cache_tag_receiver_known, from: this_node, to: this_node}}]
+  confidence: declared
+
+- rule: cache_metadata_is_own_result
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    follow: &cache_metadata_is_own_result
+    - {id_matches: '^drupal\.cache_tag_site::use_typed\|php\.method::(?<holder>(?<class>[^:|]+)::[^|]+)\|\$(?<var>(?!this\b)\w+)\|'}
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '(?s)^php\.local_value::(?<value>[^=]+=\$this->(?<inner>\w+)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))$'
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_method::{owner}::{inner}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.method::{owner}::{inner}'
+    - edge: returns_type
+    - id_matches: '^php\.return_type::[^:]+::\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: core_cacheable_types, capture: type}
+    - not: [{node: 'php.parameter::{holder}::${var}'}]
+    - not: [{node: 'drupal.closure_parameter::{holder}::${var}'}]
+    - not: [{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]
+  emits: [{edge: {kind: cache_tag_receiver_known, from: this_node, to: this_node}}]
+  confidence: declared
+
+# A quoted tag, or the quoted start of one, given to any other object is taken back at its line.
+- &unproven
+  rule: cache_tag_given_to_unstated_object
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use_typed\|[^|]+\|[^|]+\|[''"](?<tag>[^''"\s$\\{}]+)[''"]$'}]
+    follow: [{node: 'drupal.cache_tag::{tag}'}]
+    unless: &proofs
+    - *cache_metadata_is_typed_parameter
+    - *cache_metadata_is_typed_property
+    - *cache_metadata_is_assigned_property
+    - *cache_metadata_is_own_class
+    - *cache_metadata_is_written_class
+    - *cache_metadata_is_new_written_class
+    - *cache_metadata_is_new_local
+    - *cache_metadata_is_static_result
+    - *cache_metadata_is_own_result
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- <<: *unproven
+  rule: cache_tag_prefix_given_to_unstated_object
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '(?s)^drupal\.cache_tag_site::use_typed\|[^|]+\|[^|]+\|[''"](?<prefix>[^''"\s$\\{}]+)(?:[''"] ?\..+|\{?\$.*")$'}]
+    follow: [{node: 'drupal.cache_tag_prefix::{prefix}'}]
+    unless: *proofs

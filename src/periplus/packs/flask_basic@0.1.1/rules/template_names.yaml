@@ -1,0 +1,876 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The names the project adds to its Jinja environment, and the templates that use them. A name is a
+# flask.template_name, filter|markup, test|online or global|run_hook, from the code that writes it on
+# an object stated to hold an application or a blueprint (rules/object.yaml): @app.template_filter(),
+# whose name is the decorator's or else the function's, app.add_template_filter(f, name='x'),
+# app.jinja_env.filters['x'] = f, app.jinja_env.filters.update(x=f) or update({'x': f}), and
+# filters['x'] = f beside app.jinja_env.filters.update(filters) in one function; tests and globals
+# the same way; and, for filters, each name of a list of pairs a loop adds. flask_adds_template_name runs from that code to the name, and flask_name_is from the
+# name to the function or class of the map it is given; a name given what a call returns,
+# filters['x'] = make(app), has the first edge only.
+#
+# A template that filters through a name, {{ x|markup }}, tests it, x is online, or writes it as a
+# value, {{ run_hook('a') }}, has a flask_uses_template_name edge to it. A name no code of the map
+# adds, as an extension's, is unresolved when it is a filter or a test, unless it
+# is Jinja's own, as trim, and gives nothing when it is a global, and so does a global
+# the template sets itself by {% set %}, {% for %}, {% import %} or {% macro %}. A value the view
+# passes under the name of a global hides it: that is not read, nor what a context processor gives.
+node_types:
+
+- name: flask.template_name
+  description: "a filter, test or global the project adds to Jinja, named filter|<name>, test|<name> or global|<name>"
+  id_namespace: flask.template_name
+
+- name: flask.name_added
+  description: "internal: a name the code adds to Jinja, <object>|<kind>|<name>|<value as written, when a name>"
+  id_namespace: flask.name_added
+  internal: true
+
+- name: flask.name_used
+  description: "internal: a name a template writes where a filter, a test or a value stands, <kind>|<name>"
+  id_namespace: flask.name_used
+  internal: true
+
+- name: flask.name_set
+  description: "internal: a name a template sets itself, <template>|<name>"
+  id_namespace: flask.name_set
+  internal: true
+
+edge_kinds:
+
+- kind: flask_adds_template_name
+  cause: to
+  description: "the code adds that filter, test or global to the application's Jinja environment"
+  from: py.name
+  to: flask.template_name
+
+- kind: flask_name_is
+  cause: from
+  description: "the filter, test or global is that function or class"
+  from: flask.template_name
+  to: [py.function, py.class, py.method, py.variable]
+
+- kind: flask_uses_template_name
+  cause: from
+  description: "the template uses that filter, test or global, which the project adds to Jinja"
+  from: flask.template
+  to: flask.template_name
+
+- kind: flask_writes_name_added
+  cause: none
+  description: "internal step: the code adds that name to Jinja, as written"
+  from: py.name
+  to: flask.name_added
+
+- kind: flask_adds_name
+  cause: none
+  description: "internal step: the code adds that name to Jinja, under the name a template writes"
+  from: py.name
+  to: flask.name_used
+
+- kind: flask_writes_name_used
+  cause: none
+  description: "internal step: the template writes that name"
+  from: flask.template
+  to: flask.name_used
+
+rules:
+
+- rule: env_filter_set
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {name_matches: {child: left, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.jinja_env\.filters\[\s*[rR]?["''](?<name>\w+)["'']\s*\]'}}
+    - {name_matches: {child: right, pattern: '(?:(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)|(?s:.*))'}}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|filter|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: env_filter_in_dict
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {name_matches: {child: left, pattern: '(?<dict>[A-Za-z_]\w*)\[\s*[rR]?["''](?<name>\w+)["'']\s*\]'}}
+    - {name_matches: {child: right, pattern: '(?:(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)|(?s:.*))'}}
+    - {within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*\bjinja_env\.filters\.update\(\s*{dict}\s*\).*'}}]}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{dict}|filter|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{dict}', types: [flask.object_ref]}}}
+  confidence: declared
+
+# Names a list of pairs holds, policies = [('can_edit', can_edit)], that one function adds in a
+# loop: filters.update((name, make(p)) for name, p in policies) beside
+# app.jinja_env.filters.update(filters), or for name, f in policies: with
+# app.jinja_env.filters[name] = f, filters[name] = f or app.add_template_filter(f, name). The code
+# adds each name; what the loop makes of the value beside it is not read.
+- rule: filter_in_listed_pair
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {name_matches: {child: left, pattern: '(?<list>[A-Za-z_]\w*)'}}
+    - {within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*\bfor\s+(?<n>[A-Za-z_]\w*)\s*,\s*[A-Za-z_]\w*\s+in\s+{list}\s*(?:\)|:(?:(?!\bfor\b).)*?(?:\[\s*(?P=n)\s*\]\s*=|template_filter\([^)]*\b(?P=n)\s*,?\s*\))).*'}}]}
+    - {within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*(?:\bjinja_env\.filters\b|\.add_(?:app_)?template_filter\().*'}}]}
+    each: {child: right, through: [list], of: [tuple], pattern: '\(\s*[rR]?["''](?<name>\w+)["'']\s*,(?s:.*)'}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{list}|filter|{name}|', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{list}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: list_adds_to_filters
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*?)(?:\.jinja_env\.filters)?\.update'}}
+    - {name_matches: {child: arguments, pattern: '\(\s*\(\s*(?<n>[A-Za-z_]\w*)\s*,(?s:.*)\)\s*for\s+(?P=n)\s*,\s*[A-Za-z_]\w*\s+in\s+(?<list>[A-Za-z_]\w*)\s*\)'}}
+  emits: [{edge: {kind: flask_names_env_dict, from: enclosing_declaration, to: {template: '{owner}|{list}', types: [flask.env_dict]}}}]
+  confidence: declared
+
+- rule: loop_adds_to_filters
+  reads: file
+  in: [python_source]
+  match:
+    reference: for_statement
+    name_child: right
+    filetype: python
+    where:
+    - {name_matches: {child: left, pattern: '[A-Za-z_]\w*\s*,\s*[A-Za-z_]\w*'}}
+    - {name_matches: {child: right, pattern: '(?<list>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: body, pattern: '(?s)(?:.*[^\w.])?(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*?)(?:(?:\.jinja_env\.filters)?\[\s*[A-Za-z_]\w*\s*\]\s*=|\.add_(?:app_)?template_filter\().*'}}
+  emits:
+  - {edge: {kind: flask_names_env_dict, from: enclosing_declaration, to: {template: '{owner}|{list}', types: [flask.env_dict]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+# policies, whose names filters.update() adds, is the application's as filters is.
+- rule: env_list_on_object
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::(?<object>.+)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_names_env_dict}
+    - {id_matches: '^flask\.env_dict::{object}\|(?<dict>.+)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_names_env_dict}
+    - {id_matches: '^flask\.env_dict::{dict}\|(?<list>.+)$'}
+  emits: [{edge: {kind: flask_object, from: this_node, to: {template: '{list}', types: [flask.object_ref]}}}]
+  confidence: declared
+
+- rule: env_filter_update_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.jinja_env\.filters\.update'}}
+    each: {child: arguments, of: [keyword_argument], pattern: '(?<pair>\w+(?:\s*=\s*[A-Za-z_][\w.]*(?=\s*$))?)(?s:.*)'}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|filter|{pair}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: env_filter_update_dict
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.jinja_env\.filters\.update'}}
+    each: {child: arguments, through: [argument_list, dictionary], of: [pair], pattern: '[rR]?["''](?<pair>\w+["''](?:\s*:\s*[A-Za-z_][\w.]*(?=\s*$))?)(?s:.*)'}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|filter|{pair}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: add_template_filter
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_(?:app_)?template_filter'}}
+    - {name_matches: {child: arguments, pattern: '\(\s*(?:f\s*=\s*)?(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,\s*(?:name\s*=\s*)?[rR]?["''](?<name>\w+)["'']\s*,?\s*\)'}}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|filter|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: add_template_filter_unnamed
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_(?:app_)?template_filter'}}
+    - {name_matches: {child: arguments, pattern: '\(\s*(?:f\s*=\s*)?(?<value>(?:[A-Za-z_]\w*\.)*(?<name>[A-Za-z_]\w*))\s*,?\s*\)'}}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|filter|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: env_global_set
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {name_matches: {child: left, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.jinja_env\.globals\[\s*[rR]?["''](?<name>\w+)["'']\s*\]'}}
+    - {name_matches: {child: right, pattern: '(?:(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)|(?s:.*))'}}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|global|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: env_global_in_dict
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {name_matches: {child: left, pattern: '(?<dict>[A-Za-z_]\w*)\[\s*[rR]?["''](?<name>\w+)["'']\s*\]'}}
+    - {name_matches: {child: right, pattern: '(?:(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)|(?s:.*))'}}
+    - {within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*\bjinja_env\.globals\.update\(\s*{dict}\s*\).*'}}]}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{dict}|global|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{dict}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: env_global_update_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.jinja_env\.globals\.update'}}
+    each: {child: arguments, of: [keyword_argument], pattern: '(?<pair>\w+(?:\s*=\s*[A-Za-z_][\w.]*(?=\s*$))?)(?s:.*)'}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|global|{pair}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: env_global_update_dict
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.jinja_env\.globals\.update'}}
+    each: {child: arguments, through: [argument_list, dictionary], of: [pair], pattern: '[rR]?["''](?<pair>\w+["''](?:\s*:\s*[A-Za-z_][\w.]*(?=\s*$))?)(?s:.*)'}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|global|{pair}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: add_template_global
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_(?:app_)?template_global'}}
+    - {name_matches: {child: arguments, pattern: '\(\s*(?:f\s*=\s*)?(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,\s*(?:name\s*=\s*)?[rR]?["''](?<name>\w+)["'']\s*,?\s*\)'}}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|global|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: add_template_global_unnamed
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_(?:app_)?template_global'}}
+    - {name_matches: {child: arguments, pattern: '\(\s*(?:f\s*=\s*)?(?<value>(?:[A-Za-z_]\w*\.)*(?<name>[A-Za-z_]\w*))\s*,?\s*\)'}}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|global|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: env_test_set
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {name_matches: {child: left, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.jinja_env\.tests\[\s*[rR]?["''](?<name>\w+)["'']\s*\]'}}
+    - {name_matches: {child: right, pattern: '(?:(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)|(?s:.*))'}}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|test|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: env_test_in_dict
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {name_matches: {child: left, pattern: '(?<dict>[A-Za-z_]\w*)\[\s*[rR]?["''](?<name>\w+)["'']\s*\]'}}
+    - {name_matches: {child: right, pattern: '(?:(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)|(?s:.*))'}}
+    - {within: [{type: function_definition, field: body, with: {field: body, text: '(?s).*\bjinja_env\.tests\.update\(\s*{dict}\s*\).*'}}]}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{dict}|test|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{dict}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: env_test_update_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.jinja_env\.tests\.update'}}
+    each: {child: arguments, of: [keyword_argument], pattern: '(?<pair>\w+(?:\s*=\s*[A-Za-z_][\w.]*(?=\s*$))?)(?s:.*)'}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|test|{pair}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: env_test_update_dict
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.jinja_env\.tests\.update'}}
+    each: {child: arguments, through: [argument_list, dictionary], of: [pair], pattern: '[rR]?["''](?<pair>\w+["''](?:\s*:\s*[A-Za-z_][\w.]*(?=\s*$))?)(?s:.*)'}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|test|{pair}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: add_template_test
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_(?:app_)?template_test'}}
+    - {name_matches: {child: arguments, pattern: '\(\s*(?:f\s*=\s*)?(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,\s*(?:name\s*=\s*)?[rR]?["''](?<name>\w+)["'']\s*,?\s*\)'}}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|test|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: add_template_test_unnamed
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.add_(?:app_)?template_test'}}
+    - {name_matches: {child: arguments, pattern: '\(\s*(?:f\s*=\s*)?(?<value>(?:[A-Za-z_]\w*\.)*(?<name>[A-Za-z_]\w*))\s*,?\s*\)'}}
+  emits:
+  - {edge: {kind: flask_writes_name_added, from: enclosing_declaration, to: {template: '{owner}|test|{name}|{value}', types: [flask.name_added]}}}
+  - {edge: {kind: flask_names_object, from: enclosing_declaration, to: {template: '{owner}', types: [flask.object_ref]}}}
+  confidence: declared
+
+- rule: name_added
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_writes_name_added}
+    - {place: edge}
+    - {id_matches: '^flask\.name_added::(?<object>[^|]+)\|(?<kind>\w+)\|(?<name>\w+)["'']?\s*[|=:]?\s*(?<head>[A-Za-z_]\w*)?(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+  id: {template: '{kind}|{name}'}
+  emits: [{node: {type: flask.template_name}}]
+  confidence: declared
+
+- rule: name_added_by
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_writes_name_added}
+    - {place: edge}
+    - {id_matches: '^flask\.name_added::(?<object>[^|]+)\|(?<kind>\w+)\|(?<name>\w+)["'']?\s*[|=:]?\s*(?<head>[A-Za-z_]\w*)?(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+  emits: [{edge: {kind: flask_adds_template_name, from: this_node, to: {template: '{kind}|{name}', types: [flask.template_name]}}}, {edge: {kind: flask_adds_name, from: this_node, to: {template: '{kind}|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: name_of_function
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_names_hook}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_ref::(?<object>[^|]+)\|(?:app_)?template_(?<kind>filter|test|global)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+    - {node: 'py::{user}'}
+    - {id_matches: '^py::(?:.*\.)?(?<name>\w+)$'}
+    unless_matched:
+    - [{node: 'py::{user}'}, {edge: flask_names_hook_argument}, {id_matches: '^flask\.hook_argument::{object}\|(?:app_)?template_{kind}\|'}]
+  id: {template: '{kind}|{name}'}
+  emits: [{node: {type: flask.template_name}}]
+  confidence: declared
+
+- rule: name_of_function_by
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_names_hook}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_ref::(?<object>[^|]+)\|(?:app_)?template_(?<kind>filter|test|global)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+    - {node: 'py::{user}'}
+    - {id_matches: '^py::(?:.*\.)?(?<name>\w+)$'}
+    unless_matched:
+    - [{node: 'py::{user}'}, {edge: flask_names_hook_argument}, {id_matches: '^flask\.hook_argument::{object}\|(?:app_)?template_{kind}\|'}]
+  emits: [{edge: {kind: flask_adds_template_name, from: this_node, to: {template: '{kind}|{name}', types: [flask.template_name]}}}, {edge: {kind: flask_adds_name, from: this_node, to: {template: '{kind}|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: name_of_decorator
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_names_hook_argument}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_argument::(?<object>[^|]+)\|(?:app_)?template_(?<kind>filter|test|global)\|(?<name>\w+)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+  id: {template: '{kind}|{name}'}
+  emits: [{node: {type: flask.template_name}}]
+  confidence: declared
+
+- rule: name_of_decorator_by
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_names_hook_argument}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_argument::(?<object>[^|]+)\|(?:app_)?template_(?<kind>filter|test|global)\|(?<name>\w+)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+  emits: [{edge: {kind: flask_adds_template_name, from: this_node, to: {template: '{kind}|{name}', types: [flask.template_name]}}}, {edge: {kind: flask_adds_name, from: this_node, to: {template: '{kind}|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: name_is_function
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_names_hook}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_ref::(?<object>[^|]+)\|(?:app_)?template_(?<kind>filter|test|global)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+    - {node: 'py::{user}'}
+    - {id_matches: '^py::(?:.*\.)?(?<name>\w+)$'}
+    unless_matched:
+    - [{node: 'py::{user}'}, {edge: flask_names_hook_argument}, {id_matches: '^flask\.hook_argument::{object}\|(?:app_)?template_{kind}\|'}]
+  emits: [{edge: {kind: flask_name_is, from: {template: '{kind}|{name}', type: flask.template_name}, to: this_node}}]
+  confidence: declared
+
+- rule: name_is_decorated
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_names_hook_argument}
+    - {place: edge}
+    - {id_matches: '^flask\.hook_argument::(?<object>[^|]+)\|(?:app_)?template_(?<kind>filter|test|global)\|(?<name>\w+)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+  emits: [{edge: {kind: flask_name_is, from: {template: '{kind}|{name}', type: flask.template_name}, to: this_node}}]
+  confidence: declared
+
+- rule: name_is_nested
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_writes_name_added}
+    - {place: edge}
+    - {id_matches: '^flask\.name_added::(?<object>[^|]+)\|(?<kind>\w+)\|(?<name>\w+)["'']?\s*[|=:]?\s*(?<head>[A-Za-z_]\w*)?(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+    - {node: 'py::{user}.{head}{rest}'}
+  emits: [{edge: {kind: flask_name_is, from: {template: '{kind}|{name}', type: flask.template_name}, to: matched_node}}]
+  confidence: declared
+
+- rule: name_is_own
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_writes_name_added}
+    - {place: edge}
+    - {id_matches: '^flask\.name_added::(?<object>[^|]+)\|(?<kind>\w+)\|(?<name>\w+)["'']?\s*[|=:]?\s*(?<head>[A-Za-z_]\w*)?(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+    - {node: 'py::{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{user}'}
+    - {not: [{node: 'py.local::{user}|{head}'}]}
+    - {not: [{node: 'py::{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py::{user}.{head}'}]
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_name_is, from: {template: '{kind}|{name}', type: flask.template_name}, to: matched_node}}]
+  confidence: declared
+
+- rule: name_is_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_writes_name_added}
+    - {place: edge}
+    - {id_matches: '^flask\.name_added::(?<object>[^|]+)\|(?<kind>\w+)\|(?<name>\w+)["'']?\s*[|=:]?\s*(?<head>[A-Za-z_]\w*)?(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+    - {node: 'py::{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{user}'}
+    - {not: [{node: 'py.local::{user}|{head}'}]}
+    - {not: [{node: 'py::{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {node: 'py::{target}{rest}'}
+    unless_matched:
+    - [{node: 'py::{user}.{head}'}]
+  emits: [{edge: {kind: flask_name_is, from: {template: '{kind}|{name}', type: flask.template_name}, to: matched_node}}]
+  confidence: declared
+
+- rule: name_is_nested_class
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_writes_name_added}
+    - {place: edge}
+    - {id_matches: '^flask\.name_added::(?<object>[^|]+)\|(?<kind>\w+)\|(?<name>\w+)["'']?\s*[|=:]?\s*(?<head>[A-Za-z_]\w*)?(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+    - {node: 'py.class::{user}.{head}{rest}'}
+  emits: [{edge: {kind: flask_name_is, from: {template: '{kind}|{name}', type: flask.template_name}, to: matched_node}}]
+  confidence: declared
+
+- rule: name_is_own_class
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_writes_name_added}
+    - {place: edge}
+    - {id_matches: '^flask\.name_added::(?<object>[^|]+)\|(?<kind>\w+)\|(?<name>\w+)["'']?\s*[|=:]?\s*(?<head>[A-Za-z_]\w*)?(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+    - {node: 'py::{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{user}'}
+    - {not: [{node: 'py.local::{user}|{head}'}]}
+    - {not: [{node: 'py::{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.class::{user}.{head}'}]
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: flask_name_is, from: {template: '{kind}|{name}', type: flask.template_name}, to: matched_node}}]
+  confidence: declared
+
+- rule: name_is_imported_class
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py::(?<user>.+)$'}
+    - {edge: flask_writes_name_added}
+    - {place: edge}
+    - {id_matches: '^flask\.name_added::(?<object>[^|]+)\|(?<kind>\w+)\|(?<name>\w+)["'']?\s*[|=:]?\s*(?<head>[A-Za-z_]\w*)?(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py::{user}'}
+    - {edge: flask_object}
+    - {id_matches: '^flask\.object_ref::{object}$'}
+    - {node: 'py::{user}'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{user}'}
+    - {not: [{node: 'py.local::{user}|{head}'}]}
+    - {not: [{node: 'py::{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::(?<target>.+)$'}
+    - {node: 'py.class::{target}{rest}'}
+    unless_matched:
+    - [{node: 'py.class::{user}.{head}'}]
+  emits: [{edge: {kind: flask_name_is, from: {template: '{kind}|{name}', type: flask.template_name}, to: matched_node}}]
+  confidence: declared
+
+# What a template writes. Each rule reads the three text file types a template may have.
+- rule: uses_filter
+  reads: file
+  in: [flask_templates]
+  match: &uses_filter
+    file: '**'
+    filetype: wp_html
+    text: '\|\s*(?<name>[A-Za-z_]\w*)\b(?=(?:[^{}"'']|"[^"{}]*"|''[^''{}]*'')*[}%]\})'
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_writes_name_used, from: this_node, to: {template: 'filter|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: uses_filter_jinja
+  reads: file
+  in: [flask_templates]
+  match: 
+    <<: *uses_filter
+    filetype: flask_template
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_writes_name_used, from: this_node, to: {template: 'filter|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: uses_filter_text
+  reads: file
+  in: [flask_templates]
+  match: 
+    <<: *uses_filter
+    filetype: django_template
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_writes_name_used, from: this_node, to: {template: 'filter|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: uses_test
+  reads: file
+  in: [flask_templates]
+  match: &uses_test
+    file: '**'
+    filetype: wp_html
+    text: '\bis\s+(?:not\s+)?(?<name>[A-Za-z_]\w*)\b(?=(?:[^{}"'']|"[^"{}]*"|''[^''{}]*'')*[}%]\})'
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_writes_name_used, from: this_node, to: {template: 'test|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: uses_test_jinja
+  reads: file
+  in: [flask_templates]
+  match: 
+    <<: *uses_test
+    filetype: flask_template
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_writes_name_used, from: this_node, to: {template: 'test|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: uses_test_text
+  reads: file
+  in: [flask_templates]
+  match: 
+    <<: *uses_test
+    filetype: django_template
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_writes_name_used, from: this_node, to: {template: 'test|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: uses_global
+  reads: file
+  in: [flask_templates]
+  match: &uses_global
+    file: '**'
+    filetype: wp_html
+    text: '(?<![\w.|])(?<name>[A-Za-z_]\w*)\b(?!\s*=(?!=))(?=[^{}]*+(?:(?<=%)\}|\}\}))(?=[^{}"'']*(?:(?:"[^"{}]*"|''[^''{}]*'')[^{}"'']*)*[}%]\})'
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_writes_name_used, from: this_node, to: {template: 'global|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: uses_global_jinja
+  reads: file
+  in: [flask_templates]
+  match: 
+    <<: *uses_global
+    filetype: flask_template
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_writes_name_used, from: this_node, to: {template: 'global|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: uses_global_text
+  reads: file
+  in: [flask_templates]
+  match: 
+    <<: *uses_global
+    filetype: django_template
+  id: {template: '{flask_template_file}'}
+  emits: [{edge: {kind: flask_writes_name_used, from: this_node, to: {template: 'global|{name}', types: [flask.name_used]}}}]
+  confidence: declared
+
+- rule: sets_name
+  reads: file
+  in: [flask_templates]
+  match: &sets_name
+    file: '**'
+    filetype: wp_html
+    text: '\{%-?\s*(?:set|macro|for)\s+(?:[\w\s,]*?,\s*)?(?<name>[A-Za-z_]\w*)\b'
+  id: {template: '{flask_template_file}|{name}'}
+  emits: [{node: {type: flask.name_set}}]
+  confidence: declared
+
+- rule: sets_name_jinja
+  reads: file
+  in: [flask_templates]
+  match: 
+    <<: *sets_name
+    filetype: flask_template
+  id: {template: '{flask_template_file}|{name}'}
+  emits: [{node: {type: flask.name_set}}]
+  confidence: declared
+
+- rule: sets_name_text
+  reads: file
+  in: [flask_templates]
+  match: 
+    <<: *sets_name
+    filetype: django_template
+  id: {template: '{flask_template_file}|{name}'}
+  emits: [{node: {type: flask.name_set}}]
+  confidence: declared
+
+- rule: imports_name
+  reads: file
+  in: [flask_templates]
+  match: &imports_name
+    file: '**'
+    filetype: wp_html
+    text: '\{%-?\s*(?:import\b[^%]*?\bas|from\b[^%]*?\bimport\b(?:[^%]*?[\s,])?)\s+(?<name>[A-Za-z_]\w*)\s*(?=[,%-]|with|without)'
+  id: {template: '{flask_template_file}|{name}'}
+  emits: [{node: {type: flask.name_set}}]
+  confidence: declared
+
+- rule: imports_name_jinja
+  reads: file
+  in: [flask_templates]
+  match: 
+    <<: *imports_name
+    filetype: flask_template
+  id: {template: '{flask_template_file}|{name}'}
+  emits: [{node: {type: flask.name_set}}]
+  confidence: declared
+
+- rule: imports_name_text
+  reads: file
+  in: [flask_templates]
+  match: 
+    <<: *imports_name
+    filetype: django_template
+  id: {template: '{flask_template_file}|{name}'}
+  emits: [{node: {type: flask.name_set}}]
+  confidence: declared
+
+- rule: template_uses_name
+  reads: map
+  match:
+    node_type: flask.template
+    follow:
+    - {id_matches: '^flask\.template::(?<template>.+)$'}
+    - {edge: flask_writes_name_used}
+    - {place: edge}
+    - {id_matches: '^flask\.name_used::(?<kind>\w+)\|(?<name>.+)$'}
+    - {incoming_edge: flask_adds_name}
+    unless_matched:
+    - [{node: 'flask.name_used::{kind}|{name}'}, {id_matches: '^flask\.name_used::global\|'}, {node: 'flask.name_set::{template}|{name}'}]
+  emits: [{edge: {kind: flask_uses_template_name, from: this_node, to: {template: '{kind}|{name}', types: [flask.template_name]}}}]
+  confidence: declared
+
+# A filter or a test is always a name Jinja's environment holds: one that is not Jinja's own and
+# that no code of the map is seen to add, an extension's or one added by a loop, is unresolved.
+- rule: template_uses_undeclared_name
+  reads: map
+  match:
+    node_type: flask.template
+    follow:
+    - {edge: flask_writes_name_used}
+    - {place: edge}
+    - {id_matches: '^flask\.name_used::(?<used>(?:filter|test)\|.+)$'}
+    - {not: [{in_table: {table: flask_jinja_names, capture: used}}]}
+  emits: [{edge: {kind: flask_uses_template_name, from: this_node, to: {template: '{used}', types: [flask.template_name], on_miss: unresolved}}}]
+  confidence: declared

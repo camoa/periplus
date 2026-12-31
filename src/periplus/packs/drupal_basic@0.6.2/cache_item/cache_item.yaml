@@ -1,0 +1,282 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A cache item code writes, reads or deletes by its cache id, on an object cache_item/
+# cache_backend.yaml proves to be a cache backend: set() and setMultiple() write, get() and
+# getMultiple() read, and delete(), invalidate(), deleteMultiple() and invalidateMultiple() delete.
+# The calls are the ones config_key/config_key_site.yaml keeps, and the elements of a list written
+# in the four calls that end in Multiple, kept here as the same internal node: the keys of
+# setMultiple([...]), the elements of the others. By the cache id as written:
+#
+# - a quoted id, 'shop:rates', or a constant the class or one above it declares as text, self::X
+#   or static::X, ends at the drupal.cache_item of that id. A write makes the node; an id that no
+#   code of the map writes ends unresolved. A local variable whose one value is such a text or
+#   constant, as constant/local_text.yaml reads it, is that text;
+# - a quoted start with a concatenation or an interpolation, 'shop:rate:' . $code, ends at the
+#   drupal.cache_item_prefix of the start, in the same way;
+# - anything else, as $cid, a call or a constant of another class, ends at the
+#   drupal.runtime_cache_item <method or function>|<expression>, an unknown boundary.
+#
+# The edge attribute backend is the object the call runs on, as the code writes it, so it names the
+# bin where the code does: \Drupal::cache('data'), $container->get('cache.data'), or that call when
+# the object is the variable or property it is assigned to. \Drupal::cache() is the bin default. For
+# a typed parameter or property, $this->cache, the service definition or create() names the bin. One
+# id in two bins is one node.
+# deleteAll(), invalidateAll() and removeBin() name no id and give nothing, nor does a call on an
+# object the code does not state to be a cache backend.
+
+node_types:
+- name: drupal.cache_item
+  id_namespace: drupal.cache_item
+  description: "an item of a cache bin, named by the cache id the code writes, as shop:rates"
+- name: drupal.cache_item_prefix
+  id_namespace: drupal.cache_item_prefix
+  description: "the written start of a cache id the code builds at run time, as shop:rate: for 'shop:rate:' . $code"
+- name: drupal.runtime_cache_item
+  parent: drupal.cache_item
+  id_namespace: drupal.runtime_cache_item
+  description: "a cache item whose id is only known when the code runs, <method or function>|<expression>"
+
+edge_kinds:
+- kind: writes_cache_item
+  cause: both
+  from: [php.method, php.function]
+  to: [drupal.cache_item, drupal.cache_item_prefix]
+  description: "the method or function stores that cache item with set() or setMultiple() on a cache backend"
+- kind: reads_cache_item
+  cause: from
+  from: [php.method, php.function]
+  to: [drupal.cache_item, drupal.cache_item_prefix]
+  description: "the method or function reads that cache item with get() or getMultiple() on a cache backend, so what writes or deletes it changes what it does"
+- kind: deletes_cache_item
+  cause: both
+  from: [php.method, php.function]
+  to: [drupal.cache_item, drupal.cache_item_prefix]
+  description: "the method or function deletes or invalidates that cache item with delete(), invalidate() or their Multiple forms on a cache backend"
+
+edge_attributes:
+- {name: backend, on: [writes_cache_item, reads_cache_item, deletes_cache_item], description: "The cache backend the call runs on, as the code writes it, with the bin where the code names one: \\Drupal::cache('data')."}
+
+rules:
+# --- The elements of a list given to a Multiple call ----------------------------------------------
+- &list_site
+  rule: cache_item_site_in_list
+  reads: file
+  in: [source]
+  match: &list_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: name, pattern: '(?:get|set|delete|invalidate)Multiple'}
+    - {name_matches: {child: object, pattern: '(?s)(?:\$this\b|\\?Drupal::).*'}}
+    each: {child: [arguments, argument, array_creation_expression], of: [array_element_initializer], pattern: '(?s)(?<el>(?:[''"][^''"]*[''"]|(?!=>).)+?)(?:\s*=>.*)?'}
+  id:
+    from: [enclosing_type, enclosing_method, name, object]
+    template: 'php.method::{enclosing_type}::{enclosing_method}|{name}|{object}|{el}'
+    normalize: &one_line [{replace: '\s*->\s*', with: '->'}, {replace: '\s+', with: ' '}]
+  emits: [{node: {type: drupal.config_key_site}}]
+  confidence: declared
+- <<: *list_site
+  rule: cache_item_site_in_list_in_function
+  match: {<<: *list_match, holder: function_definition}
+  id: &function_id
+    from: [enclosing_type, name, object]
+    template: 'php.function::{enclosing_type}|{name}|{object}|{el}'
+    normalize: *one_line
+- <<: *list_site
+  rule: cache_item_site_in_list_on_variable
+  match: &variable_match
+    <<: *list_match
+    where:
+    - name_matches: {child: name, pattern: '(?:get|set|delete|invalidate)Multiple'}
+    - name_matches: {child: object, pattern: '(?s)\$(?!this\b).*'}
+    - not_within: [anonymous_function, arrow_function]
+- <<: *list_site
+  rule: cache_item_site_in_list_on_variable_in_function
+  match: {<<: *variable_match, holder: function_definition}
+  id: *function_id
+
+# --- Written --------------------------------------------------------------------------------------
+- &write
+  rule: cache_item_written
+  reads: map
+  match: &write_literal
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>[^|]+)\|set(?:Multiple)?\|[^|]+\|(?:''(?=[^''\\]+''$)|"(?=[^"\\$]+"$))(?<cid>[^''"]+)[''"]$'}]
+    follow: &on_backend
+    - &known {edge: cache_backend_known}
+    - &backend {id_matches: '^(?:drupal\.config_key_site::[^|]+\|\w+\||php\.[^=]+=)(?<backend>[^|]+)'}
+    - &owner {node: '{owner}'}
+  emits: [{edge: {kind: writes_cache_item, from: matched_node, to: {template: '{cid}', types: [drupal.cache_item], on_miss: unresolved}, attributes: &backend_attribute {backend: {template: '{backend}'}}}}]
+  confidence: declared
+- rule: cache_item
+  reads: map
+  match: *write_literal
+  id: {template: '{cid}'}
+  emits: [{node: {type: drupal.cache_item}}]
+  confidence: declared
+- <<: *write
+  rule: cache_item_prefix_written
+  match: &write_prefix
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>[^|]+)\|set(?:Multiple)?\|[^|]+\|(?:''(?=[^'']*'' ?\.)|"(?=[^"$]*(?:\$|" ?\.)))(?<prefix>[^''"$\\{]+)(?:[''"]|\{?\$).*$'}]
+    follow: *on_backend
+  emits: [{edge: {kind: writes_cache_item, from: matched_node, to: {template: '{prefix}', types: [drupal.cache_item_prefix], on_miss: unresolved}, attributes: *backend_attribute}}]
+- rule: cache_item_prefix
+  reads: map
+  match: *write_prefix
+  id: {template: '{prefix}'}
+  emits: [{node: {type: drupal.cache_item_prefix}}]
+  confidence: declared
+- <<: *write
+  rule: cache_item_written_by_own_constant
+  match: &write_constant
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.method::(?<class>[^:|]+)::[^|]+)\|set(?:Multiple)?\|[^|]+\|(?:self|static)::(?<constant>\w+))$'}]
+    follow: &own_constant_on_backend
+    - &class {node: 'php.type::{class}'}
+    - &from_node {id_matches: '^(?<from_node>.+)$'}
+    - &ancestors {ancestors: [inherits, implements]}
+    - &traits {ancestors: [mixes_in]}
+    - &declarer {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - &not_private {not: [{node: 'php.private_constant::{declarer}::{constant}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]}
+    - &constant {node: 'drupal.class_constant::{declarer}::{constant}'}
+    - &constant_text {edge: has_constant_text}
+    - {id_matches: '^drupal\.constant_text::(?<cid>.+)$'}
+    - {node: '{site}'}
+    - *known
+    - *backend
+    - *owner
+- rule: cache_item_of_own_constant
+  reads: map
+  match: *write_constant
+  id: {template: '{cid}'}
+  emits: [{node: {type: drupal.cache_item}}]
+  confidence: declared
+- <<: *write
+  rule: cache_item_written_by_local
+  match: &write_local
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|set(?:Multiple)?\|[^|]+\|(?<variable>\$\w+))$'}]
+    follow: &local_on_backend
+    - {node: 'drupal.local_written::{holder}::{variable}'}
+    - {edge: written_text}
+    - {id_matches: '^drupal\.(?:local|constant)_text::(?<cid>.+)$'}
+    - {node: '{site}'}
+    - *known
+    - *backend
+    - *owner
+- rule: cache_item_of_local
+  reads: map
+  match: *write_local
+  id: {template: '{cid}'}
+  emits: [{node: {type: drupal.cache_item}}]
+  confidence: declared
+- &write_runtime
+  <<: *write
+  rule: runtime_cache_item_written
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|set(?:Multiple)?\|[^|]+\|(?<expression>(?!''|"(?!\{?\$)|(?:self|static)::\w+$).+)$'}]
+    follow: *on_backend
+    unless: &local [[{node: 'drupal.local_written::{holder}::{expression}'}]]
+  emits: [{edge: {kind: writes_cache_item, from: matched_node, to: {template: '{holder}|{expression}', types: [drupal.runtime_cache_item], on_miss: unknown_boundary}, attributes: *backend_attribute}}]
+- <<: *write_runtime
+  rule: cache_item_written_by_unread_constant
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>(?<class>[^:|]+)::[^|]+))\|set(?:Multiple)?\|[^|]+\|(?<expression>(?:self|static)::(?<constant>\w+))$'}]
+    follow: *on_backend
+    unless: &constant_read [[*class, *from_node, *ancestors, *traits, *declarer, *not_private, *constant, *constant_text]]
+
+# --- Read -----------------------------------------------------------------------------------------
+- &read
+  rule: cache_item_read
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>[^|]+)\|get(?:Multiple)?\|[^|]+\|(?:''(?=[^''\\]+''$)|"(?=[^"\\$]+"$))(?<cid>[^''"]+)[''"]$'}]
+    follow: *on_backend
+  emits: [{edge: {kind: reads_cache_item, from: matched_node, to: {template: '{cid}', types: [drupal.cache_item], on_miss: unresolved}, attributes: *backend_attribute}}]
+  confidence: declared
+- <<: *read
+  rule: cache_item_prefix_read
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>[^|]+)\|get(?:Multiple)?\|[^|]+\|(?:''(?=[^'']*'' ?\.)|"(?=[^"$]*(?:\$|" ?\.)))(?<prefix>[^''"$\\{]+)(?:[''"]|\{?\$).*$'}]
+    follow: *on_backend
+  emits: [{edge: {kind: reads_cache_item, from: matched_node, to: {template: '{prefix}', types: [drupal.cache_item_prefix], on_miss: unresolved}, attributes: *backend_attribute}}]
+- <<: *read
+  rule: cache_item_read_by_own_constant
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.method::(?<class>[^:|]+)::[^|]+)\|get(?:Multiple)?\|[^|]+\|(?:self|static)::(?<constant>\w+))$'}]
+    follow: *own_constant_on_backend
+- <<: *read
+  rule: cache_item_read_by_local
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|get(?:Multiple)?\|[^|]+\|(?<variable>\$\w+))$'}]
+    follow: *local_on_backend
+- &read_runtime
+  <<: *read
+  rule: runtime_cache_item_read
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|get(?:Multiple)?\|[^|]+\|(?<expression>(?!''|"(?!\{?\$)|(?:self|static)::\w+$).+)$'}]
+    follow: *on_backend
+    unless: *local
+  emits: [{edge: {kind: reads_cache_item, from: matched_node, to: {template: '{holder}|{expression}', types: [drupal.runtime_cache_item], on_miss: unknown_boundary}, attributes: *backend_attribute}}]
+- <<: *read_runtime
+  rule: cache_item_read_by_unread_constant
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>(?<class>[^:|]+)::[^|]+))\|get(?:Multiple)?\|[^|]+\|(?<expression>(?:self|static)::(?<constant>\w+))$'}]
+    follow: *on_backend
+    unless: *constant_read
+
+# --- Deleted --------------------------------------------------------------------------------------
+- &delete
+  rule: cache_item_deleted
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>[^|]+)\|(?:delete|invalidate)(?:Multiple)?\|[^|]+\|(?:''(?=[^''\\]+''$)|"(?=[^"\\$]+"$))(?<cid>[^''"]+)[''"]$'}]
+    follow: *on_backend
+  emits: [{edge: {kind: deletes_cache_item, from: matched_node, to: {template: '{cid}', types: [drupal.cache_item], on_miss: unresolved}, attributes: *backend_attribute}}]
+  confidence: declared
+- <<: *delete
+  rule: cache_item_prefix_deleted
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>[^|]+)\|(?:delete|invalidate)(?:Multiple)?\|[^|]+\|(?:''(?=[^'']*'' ?\.)|"(?=[^"$]*(?:\$|" ?\.)))(?<prefix>[^''"$\\{]+)(?:[''"]|\{?\$).*$'}]
+    follow: *on_backend
+  emits: [{edge: {kind: deletes_cache_item, from: matched_node, to: {template: '{prefix}', types: [drupal.cache_item_prefix], on_miss: unresolved}, attributes: *backend_attribute}}]
+- <<: *delete
+  rule: cache_item_deleted_by_own_constant
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.method::(?<class>[^:|]+)::[^|]+)\|(?:delete|invalidate)(?:Multiple)?\|[^|]+\|(?:self|static)::(?<constant>\w+))$'}]
+    follow: *own_constant_on_backend
+- <<: *delete
+  rule: cache_item_deleted_by_local
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|(?:delete|invalidate)(?:Multiple)?\|[^|]+\|(?<variable>\$\w+))$'}]
+    follow: *local_on_backend
+- &delete_runtime
+  <<: *delete
+  rule: runtime_cache_item_deleted
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|(?:delete|invalidate)(?:Multiple)?\|[^|]+\|(?<expression>(?!''|"(?!\{?\$)|(?:self|static)::\w+$).+)$'}]
+    follow: *on_backend
+    unless: *local
+  emits: [{edge: {kind: deletes_cache_item, from: matched_node, to: {template: '{holder}|{expression}', types: [drupal.runtime_cache_item], on_miss: unknown_boundary}, attributes: *backend_attribute}}]
+- <<: *delete_runtime
+  rule: cache_item_deleted_by_unread_constant
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>(?<class>[^:|]+)::[^|]+))\|(?:delete|invalidate)(?:Multiple)?\|[^|]+\|(?<expression>(?:self|static)::(?<constant>\w+))$'}]
+    follow: *on_backend
+    unless: *constant_read

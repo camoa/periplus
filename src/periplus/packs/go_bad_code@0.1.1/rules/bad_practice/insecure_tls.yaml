@@ -1,0 +1,51 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# InsecureSkipVerify: true in a tls.Config or &tls.Config literal. crypto/tls says it should be
+# used only for testing or with VerifyConnection or VerifyPeerCertificate
+# (src/crypto/tls/common.go:727 in Go 1.27.5). A literal that sets one of the two is not marked; one set on
+# the variable later is not seen. The literal's type is read through the file's
+# imports, an aliased import too: a Config of another package is unproven and makes nothing.
+
+node_types:
+- {name: go_bad_code.tls_literal, id_namespace: go_bad_code.tls_literal, internal: true, description: "internal: a crypto/tls.Config literal with InsecureSkipVerify true, <file>:<line>, or unproven for a Config of another package."}
+
+edge_kinds:
+- kind: go_bad_code_tls_in
+  cause: none
+  description: "internal step: the literal is written in that function or method"
+  from: go_bad_code.tls_literal
+  to: [go.function, go.method]
+
+rules:
+- rule: tls_literal
+  reads: file
+  in: [go_source]
+  match: &literal
+    declaration: composite_literal
+    name_child: type
+    filetype: go
+    where: [{name_matches: '[A-Za-z_]\w*\.Config'}, {name_matches: {child: body, pattern: '(?s)(?!.*\b(?:VerifyConnection|VerifyPeerCertificate)\s*:).*'}}]
+    each: {child: body, of: [keyed_element], pattern: '(?<key>InsecureSkipVerify)\s*:\s*true'}
+  id: &literal_id
+    from: [go_file, {qualified: type}]
+    template: '{go_file}:{line}|{type}'
+    normalize: [{replace: '\|crypto/tls\.Config$', with: ''}, {replace: '^[^|]*\|.*$', with: unproven}]
+  emits: [{node: {type: go_bad_code.tls_literal}}]
+  confidence: declared
+- rule: tls_literal_in
+  reads: file
+  in: [go_source]
+  match: *literal
+  id: *literal_id
+  emits: [{edge: {kind: go_bad_code_tls_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: insecure_skip_verify
+  reads: map
+  match:
+    node_type: go_bad_code.tls_literal
+    where: [{id_matches: '^[^:]+::(?!unproven$).+$'}]
+    follow: [{edge: go_bad_code_tls_in}, {place: edge}]
+  emits:
+  - {edge: {kind: go_uses_bad_practice, from: matched_node, to: {template: 'tls.Config with InsecureSkipVerify true', types: [go_bad_code.pattern]}, attributes: {go_instead: {template: 'VerifyConnection or VerifyPeerCertificate'}, go_fact_source: {template: 'src/crypto/tls/common.go:727 in Go 1.27.5'}}}}
+  - {attribute: {name: go_bad_practice, template: 'yes', target: matched_node}}
+  confidence: declared

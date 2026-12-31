@@ -315,7 +315,7 @@ def test_an_edge_attribute_another_rutter_declares_is_refused_for_each_tree_rule
         (
             ExitCode.PACK_RULES_UNREADABLE,
             f"kit/rules/more.yaml: the rule {RULES[name]} writes the edge attribute {name}, "
-            "which neither kit nor a pack it depends on declares",
+            "which neither kit nor a rutter it depends on declares",
         )
         for name in ("inside", "called", "role", "weight")
     ]

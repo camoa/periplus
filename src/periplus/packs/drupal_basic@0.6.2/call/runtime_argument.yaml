@@ -1,0 +1,363 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call that a rule of call/call.yaml or route/route_call.yaml reads a text literal from, where
+# that argument holds a variable instead: the route, service id or entity type id is built at run
+# time. A call on an object is read here only when the object is written in full, as
+# \Drupal::entityTypeManager(); one on a variable or a member of $this is
+# call/typed_receivers.yaml's and call/runtime_object.yaml's, by its type. Each such call is kept
+# as a php.call_site node marked resolution runtime, with its edges to and from the method around
+# it, and no edge to a route, a service or an entity type. Each twin matches as the rule it twins,
+# and fires only when a variable stands in the argument that rule reads. The id of a call on an
+# object ends in (runtime), so it stays apart from the node php_basic gives the same callee; a
+# static call's id is the method around it and the callee as written.
+#
+# Limits:
+# - A call in a method only. One in a function is marked by call/runtime_argument_in_function.yaml,
+#   and one outside any function or in a method of an anonymous class by
+#   call/runtime_argument_outside_function.yaml.
+# - A constant, a class constant or a quoted literal in the argument gives no node, nor does a
+#   variable whose one value is a text (constant/local_text.yaml): call/local_argument.yaml gives
+#   its edge.
+# - A variable that sits after a comma inside a nested call in the argument, such as foo(1, $b),
+#   gives no node.
+# - Two such calls to one callee in one method share one node with two locations.
+# - A call in an *.api.php file, which documents hooks and never runs, is not read.
+
+rules:
+# Url::fromRoute('my.' . $name), as route_call_from_url.
+- rule: runtime_route_call_from_url
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: &php_endings [php, engine, module, install, theme, inc, profile, post_update.php, deploy.php]
+    where: &url_where
+    - name_matches: {child: scope, pattern: '(?:\\?Drupal\\Core\\)?Url'}
+    - name_matches: {child: name, pattern: fromRoute}
+    - name_matches: {child: arguments, pattern: &first_variable '(?s)\(\s*[^,$]*\$.*'}
+  id: &scoped_id
+    from: [enclosing_type, enclosing_method, scope, name]
+    template: "{enclosing_type}::{enclosing_method}::{scope}::{name}"
+  emits: &runtime_node
+  - node: {type: php.call_site}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+
+- rule: runtime_route_call_from_url_in
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *url_where
+  id: *scoped_id
+  emits: &runtime_edges
+  - edge: {kind: has_call_site, from: enclosing_method, to: this_node}
+  - edge: {kind: call_site_in, from: this_node, to: enclosing_method}
+  confidence: declared
+
+# Link::createFromRoute($text, $route), as route_call_from_link: the second argument.
+- rule: runtime_route_call_from_link
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: &link_where
+    - name_matches: {child: scope, pattern: '(?:\\?Drupal\\Core\\)?Link'}
+    - name_matches: {child: name, pattern: createFromRoute}
+    - name_matches: {child: arguments, pattern: '(?s)\((?:[^,()]|\([^()]*\))*,\s*[^,$]*\$.*'}
+  id: *scoped_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_route_call_from_link_in
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *link_where
+  id: *scoped_id
+  emits: *runtime_edges
+  confidence: declared
+
+# \Drupal::service($id), as service_call, and \Drupal::cache($bin), as drupal_cache_bin_call.
+- rule: runtime_service_call
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: &service_where
+    - name_matches: {child: scope, pattern: '\\?Drupal'}
+    - name_matches: {child: name, pattern: 'service|cache|queue'}
+    - name_matches: {child: arguments, pattern: *first_variable}
+  id: *scoped_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_service_call_in
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *service_where
+  id: *scoped_id
+  emits: *runtime_edges
+  confidence: declared
+
+# \Drupal::getContainer()->get($id).
+- rule: runtime_container_get_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: &container_where
+    - name_matches: {child: object, pattern: &container_object '\\?Drupal::(?:getContainer\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]queue[''"]\s*\))'}
+    - name_matches: {child: name, pattern: get}
+    - name_matches: {child: arguments, pattern: *first_variable}
+  id: &member_runtime_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_container_get_call_in
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *container_where
+  id: *member_runtime_id
+  emits: *runtime_edges
+  confidence: declared
+
+# \Drupal::getContainer()?->get($id). The id writes ?-> so it does not merge with a -> call to the
+# same callee.
+- rule: runtime_container_nullsafe_get_call
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: &container_nullsafe_where
+    - name_matches: {child: object, pattern: *container_object}
+    - name_matches: {child: name, pattern: get}
+    - name_matches: {child: arguments, pattern: *first_variable}
+  id: &nullsafe_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}?->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_container_nullsafe_get_call_in
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *container_nullsafe_where
+  id: *nullsafe_id
+  emits: *runtime_edges
+  confidence: declared
+
+# \Drupal::entityQuery($type), as entity_query_call.
+- rule: runtime_entity_query_call
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: &entity_query_where
+    - name_matches: {child: scope, pattern: '\\?Drupal'}
+    - name_matches: {child: name, pattern: 'entityQuery(?:Aggregate)?'}
+    - name_matches: {child: arguments, pattern: *first_variable}
+  id: *scoped_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_entity_query_call_in
+  reads: file
+  in: [source]
+  match:
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *entity_query_where
+  id: *scoped_id
+  emits: *runtime_edges
+  confidence: declared
+
+# \Drupal::entityTypeManager()->getStorage($type), or the manager by its service id.
+- rule: runtime_storage_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: &storage_where
+    - name_matches: {child: object, pattern: &manager_object '\\?Drupal::(?:entityTypeManager\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]entity_type\.manager[''"]\s*\))'}
+    - name_matches: {child: name, pattern: getStorage}
+    - name_matches: {child: arguments, pattern: *first_variable}
+  id: *member_runtime_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_storage_call_in
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *storage_where
+  id: *member_runtime_id
+  emits: *runtime_edges
+  confidence: declared
+
+# The same with ?->.
+- rule: runtime_storage_nullsafe_call
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: &storage_nullsafe_where
+    - name_matches: {child: object, pattern: *manager_object}
+    - name_matches: {child: name, pattern: getStorage}
+    - name_matches: {child: arguments, pattern: *first_variable}
+  id: *nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_storage_nullsafe_call_in
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *storage_nullsafe_where
+  id: *nullsafe_id
+  emits: *runtime_edges
+  confidence: declared
+
+# getViewBuilder($type), getListBuilder, getFormObject and getAccessControlHandler on it.
+- rule: runtime_entity_handler_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: &handler_where
+    - name_matches: {child: object, pattern: *manager_object}
+    - name_matches: {child: name, pattern: 'getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler'}
+    - name_matches: {child: arguments, pattern: *first_variable}
+  id: *member_runtime_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_entity_handler_call_in
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *handler_where
+  id: *member_runtime_id
+  emits: *runtime_edges
+  confidence: declared
+
+# The same with ?->.
+- rule: runtime_entity_handler_nullsafe_call
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *handler_where
+  id: *nullsafe_id
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_entity_handler_nullsafe_call_in
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *handler_where
+  id: *nullsafe_id
+  emits: *runtime_edges
+  confidence: declared
+
+# Before the passes: a site written on Drupal, Url or Link where the name is another class, such as
+# one of the project with no import of core's. The method or function around the site has no call
+# to core's class then, so the site is taken back; php_basic keeps the static call to the class the
+# name means. A site outside any method or function is kept, its id the text as written.
+- &other_class
+  rule: call_site_on_other_drupal
+  reads: map
+  match:
+    node_type: php.call_site
+    where: [&drupal_site {id_matches: '^php\.call_site::(?<owner>[^$(>]+?)::Drupal::(?<call>\w+)'}]
+    follow: [&in_method {node: 'php.method::{owner}'}]
+    unless: [[*in_method, &calls {edge: calls}, &drupal_call {id_matches: '^php\.method::Drupal::{call}$'}]]
+  emits: [{withhold: this_node}]
+  confidence: declared
+- <<: *other_class
+  rule: call_site_on_other_drupal_in_function
+  match: {node_type: php.call_site, where: [*drupal_site], follow: [&in_function {node: 'php.function::{owner}'}], unless: [[*in_function, *calls, *drupal_call]]}
+- <<: *other_class
+  rule: call_site_on_other_link
+  match: {node_type: php.call_site, where: [&link_site {id_matches: '^php\.call_site::(?<owner>[^$(>]+?)::(?<class>Url|Link)::(?<call>\w+)$'}], follow: [*in_method], unless: [[*in_method, *calls, &link_call {id_matches: '^php\.method::Drupal\\Core\\{class}::{call}$'}]]}
+- <<: *other_class
+  rule: call_site_on_other_link_in_function
+  match: {node_type: php.call_site, where: [*link_site], follow: [*in_function], unless: [[*in_function, *calls, *link_call]]}
+- <<: *other_class
+  rule: call_site_of_other_new_url
+  match: {node_type: php.call_site, where: [&new_site {id_matches: '^php\.call_site::(?<owner>.+)::new Url\(runtime\)$'}], follow: [*in_method], unless: [[*in_method, &creates {edge: instantiates}, &core_url {id_matches: '^php\.type::Drupal\\Core\\Url$'}]]}
+- <<: *other_class
+  rule: call_site_of_other_new_url_in_function
+  match: {node_type: php.call_site, where: [*new_site], follow: [*in_function], unless: [[*in_function, *creates, *core_url]]}

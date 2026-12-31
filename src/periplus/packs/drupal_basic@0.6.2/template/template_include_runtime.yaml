@@ -1,0 +1,47 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A template pulled in by a name built when the page renders, {% include content %},
+# {% include '@icons/' ~ file ~ '.svg' %} or include(tab.component): the edge ends at a
+# drupal.runtime_template node named by the template and the name as written, an unknown boundary.
+#
+# Limits: a list of names, {% include ['a.html.twig', name] %}, and a choice in parentheses make
+# nothing here; _self is the template itself.
+node_types:
+- name: drupal.runtime_template
+  description: "a template another one pulls in by a name built at run time, <template>|<the name as written>"
+  id_namespace: drupal.runtime_template
+
+rules:
+- rule: runtime_template_included
+  reads: file
+  in: [module_root, theme_root]
+  match: &include
+    file: '**'
+    filetype: drupal_template_text
+    text: '(?:\{%-?\s*(?:include|embed|extends|import|from)\s+|\b(?:include|source)\(\s*)(?![''\"][^''\"]*[''\"]\s*(?:with\b|only\b|ignore\b|as\b|import\b|[,)]|-?%\}))(?!_self\b)(?!\[|\()(?<expr>(?:[^''"%(){}\[\],]|%(?!\})|\{(?!%)|\}(?!\})|''[^'']*''|"[^"]*"|\([^()]*\)|\[[^\[\]]*\])+?)\s*(?=(?:with|only|ignore|as|import)\b|[,)]|-?%\})'
+  values: &written
+    written: {from: {capture: expr}, normalize: [{replace: '\s+', with: ' '}]}
+  id: {template: '{template_file}|{written}'}
+  line: {capture: expr}
+  emits: [{node: {type: drupal.runtime_template}}, {attribute: {name: resolution, template: runtime}}]
+  confidence: declared
+
+- rule: template_includes_runtime
+  reads: file
+  in: [module_root, theme_root]
+  match: {<<: *include, file: '*.html'}
+  values: *written
+  id: {template: '{template_file}'}
+  line: {capture: expr}
+  emits: [{edge: {kind: template_includes, from: this_node, to: {template: '{template_file}|{written}', types: [drupal.runtime_template]}}}]
+  confidence: declared
+
+- rule: component_includes_runtime
+  reads: file
+  in: [module_root, theme_root]
+  match: {<<: *include, file: '*'}
+  values: *written
+  id: {template: '{component_name}'}
+  line: {capture: expr}
+  emits: [{edge: {kind: component_includes_template, from: this_node, to: {template: '{template_file}|{written}', types: [drupal.runtime_template]}}}]
+  confidence: declared

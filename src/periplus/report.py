@@ -22,9 +22,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING
 
 from periplus.errors import Problem
-from periplus.grammars import Presence
 from periplus.packs import MatchedPack, PackCandidate, PackName, PackRoot
 from periplus.preflight import DependencyStatus
 from periplus.resolution import ResolutionReport
@@ -36,7 +36,10 @@ from periplus.settings import (
     SourceRef,
 )
 
-__all__ = ["RENDERERS", "amount", "render_json", "render_text"]
+if TYPE_CHECKING:  # grammars imports error_line from here
+    from periplus.grammars import Presence
+
+__all__ = ["RENDERERS", "amount", "error_line", "render_json", "render_text"]
 
 #: The settings keys, in the order the text form prints them. Written out rather than read off
 #: `ResolvedSettings.__dataclass_fields__`, because the order a person reads is a choice and the
@@ -107,20 +110,26 @@ def _escape(text: str) -> str:
     is read by a person, who is better served by the directory name their filesystem actually
     holds.
 
-    The backslash replacement comes first, so an escape sequence a real name contains cannot be
-    confused with one this function produced.
+    A text with nothing to escape comes back as it is, its backslashes single, so an id prints as
+    the code writes it. In a text that has something to escape each backslash is doubled first, so
+    an escape sequence a real name contains cannot be confused with one this function produced.
 
     It happens here and never in a producer. ``packs.py`` records why: escaping where the value is
     read would make the escaped form the value, and a second renderer would escape it again.
     """
-    for raw, escaped in (("\\", "\\\\"), ("\n", "\\n"), ("\r", "\\r"), ("\t", "\\t")):
-        text = text.replace(raw, escaped)
-    text = "".join(_escaped(character) for character in text)
+    named = {"\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    escaped = "".join(named.get(character) or _escaped(character) for character in text)
     try:
-        text.encode("utf-8")
+        escaped.encode("utf-8")
     except UnicodeEncodeError:
-        text = text.encode("utf-8", "backslashreplace").decode("utf-8")
-    return text
+        escaped = escaped.encode("utf-8", "backslashreplace").decode("utf-8")
+    return text if escaped == text.replace("\\", "\\\\") else escaped
+
+
+def error_line(problem: Problem) -> str:
+    """``error 31: no node has the id 'x'``: the one form in which every command prints a problem.
+    The number is the exit code ``docs/settings-and-exit-codes.md`` lists."""
+    return f"error {int(problem.code)}: {_escape(problem.message)}"
 
 
 def amount(count: int, noun: str) -> str:
@@ -168,9 +177,9 @@ def render_text(report: ResolutionReport) -> str:
         + _source_rows(report.settings_sources),
     )
     lines += _block("Effective settings", _settings_rows(report))
-    lines += _block("Pack roots", _root_rows(report.pack_roots))
+    lines += _block("Rutter roots", _root_rows(report.pack_roots))
     lines += _block("Candidates", _candidate_rows(report.candidates))
-    lines += _block("Matched packs", _match_rows(report, report.packs))
+    lines += _block("Matched rutters", _match_rows(report, report.packs))
     lines += _block("Grammars", _grammar_rows(report.grammars))
     lines += _block("Problems", _problem_rows(report.problems))
     return "\n".join(lines) + "\n"
@@ -302,9 +311,9 @@ def _problem_rows(problems: Sequence[Problem]) -> list[list[str]]:
         return [["none"]]
     rows: list[list[str]] = []
     for problem in problems:
-        rows.append([str(int(problem.code)), _escape(problem.message)])
+        rows.append([error_line(problem)])
         for key in sorted(problem.detail):
-            rows.append(["", f"  {_escape(key)}: {_escape(problem.detail[key])}"])
+            rows.append([f"  {_escape(key)}: {_escape(problem.detail[key])}"])
     return rows
 
 

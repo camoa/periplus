@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from periplus.engine.packload import _read_rule
+from periplus.engine.rules import _shown
 from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
 
@@ -51,14 +52,17 @@ rules:
 """
 
 
-def _map(root: Path, template: str) -> tuple[MapReport, dict[str, Any]]:
+def _map(
+    root: Path, template: str, member: str = "\\$this->(?<member>\\w+)"
+) -> tuple[MapReport, dict[str, Any]]:
     pack = root / ".periplus" / "packs" / "own@0.0.1"
     (pack / "rules").mkdir(parents=True)
     (pack / "pack.yaml").write_text(
         "pack: own\nversion: 0.0.1\ndepends: [php_basic]\nfolders:\n  source: ./src\n"
         "files:\n  extends: php_basic\n"
     )
-    (pack / "rules" / "calls.yaml").write_text(RULES.replace("{TEMPLATE}", template))
+    rules = RULES.replace("{TEMPLATE}", template).replace("\\$this->(?<member>\\w+)", member)
+    (pack / "rules" / "calls.yaml").write_text(rules)
     (root / ".periplus" / "settings.yml").write_text("periplus_version: 0\npacks: [own@0.0.1]\n")
     (root / "src").mkdir()
     (root / "src" / "Page.php").write_text(PAGE)
@@ -129,3 +133,41 @@ def test_a_template_naming_another_name_is_not_executed() -> None:
         },
     )
     assert not rule.supported and "template end" in rule.reason, rule
+
+
+OPTIONAL = "\\$this->(?<member>\\w+)|\\$(?<var>\\w+)"
+
+
+def test_a_group_that_took_no_part_fills_as_empty_beside_one_that_did(tmp_path: Path) -> None:
+    """An optional group that took no part fills as empty text, as in a text rule's template:
+    $this->mailer->send() leaves var empty, $other->send() leaves member empty."""
+    report, document = _map(tmp_path, "{enclosing_type}::{member}{var}::{method}", OPTIONAL)
+    assert _edges(document) == [
+        ("php.method::App\\Web\\Page::run", "own.member_call::App\\Web\\Page::mailer::send", [8]),
+        ("php.method::App\\Web\\Page::run", "own.member_call::App\\Web\\Page::other::send", [9]),
+    ], _edges(document)
+    assert [row for row in report.skipped if row[2] == "member_call"] == [], report.skipped
+
+
+def test_a_template_with_no_group_that_took_part_is_skipped_naming_the_template(
+    tmp_path: Path,
+) -> None:
+    """A template whose only group took no part makes no edge, and the skipped row names the
+    template and the name it has no value for, not a missing enclosing type."""
+    report, document = _map(tmp_path, "{var}", OPTIONAL)
+    assert _edges(document) == [
+        ("php.method::App\\Web\\Page::run", "own.member_call::other", [9])
+    ], _edges(document)
+    assert [row for row in report.skipped if row[2] == "member_call"] == [
+        (
+            "src/Page.php",
+            8,
+            "member_call",
+            "the code does not say the var of `$this->mailer`, so the map has no edge",
+        )
+    ], report.skipped
+
+
+def test_a_reason_quotes_the_source_on_one_line_and_cuts_it() -> None:
+    assert _shown("a\n   ->b()") == "`a ->b()`"
+    assert _shown("x" * 61) == f"`{'x' * 57}...`"

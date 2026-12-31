@@ -166,7 +166,7 @@ def test_a_type_off_the_classifications_chain_is_kept_and_reported(tmp_path: Pat
         assert rows == [("src/a.php", line, "boundary.framework", reason)], report.skipped
     assert len(report.skipped) == 2, report.skipped
     # The report text escapes a backslash.
-    assert "classification own.other from own.type::Fw\\\\Base" in render_text(report)
+    assert "classification own.other from own.type::Fw\\Base" in render_text(report)
 
 
 def test_two_runs_give_byte_equal_documents(tmp_path: Path) -> None:

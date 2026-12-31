@@ -3,6 +3,7 @@ first, and the edges whose description, kind meaning or code line holds them."""
 
 from __future__ import annotations
 
+import re
 import shlex
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -43,7 +44,8 @@ from periplus.navigate.source import (
     where,
 )
 from periplus.navigate.undescribed import _key as _container
-from periplus.report import _escape, _json_problem, amount
+from periplus.navigate.words import Word
+from periplus.report import _escape, _json_problem, amount, error_line
 
 __all__ = [
     "BUDGET",
@@ -77,8 +79,18 @@ _SUGGESTED = 5
 #: The groups of things in print order: main things, parts, things not mapped or with no
 #: location, and things in supporting code; ``Places.why_not_main`` names all but ``main``.
 _GROUPS = ("main", "part", "unplaced", "supporting")
+#: What the count line's words for each group mean.
+_MEANT = {
+    "main": "main is a thing to read by itself",
+    "part": "a part is a small thing inside another, as a parameter",
+    "unplaced": "not mapped is a name the code uses that no rule found declared here, or a "
+    "place whose name is made at run time",
+    "supporting": "supporting code is under the paths the rutters list as such, as tests",
+}
 #: Why an edge matched, in print order.
 _REASONS = ("description", "attribute", "source", "kind")
+#: What parts a name into the pieces ``_rank`` looks at.
+_MARK = re.compile(r"\W+")
 #: The rank of a word a thing does not hold, past every rank ``search`` gives.
 _MISSING = 7
 
@@ -194,26 +206,27 @@ def _terms(told: Mapping[str, Any], text: str) -> tuple[TermMatch, ...]:
     return tuple(found)
 
 
-def _rank(node_id: str, text: str) -> int | None:
-    """0 the id is the text, 1 the name is, 2 it starts with it, 3 holds it, 4 the id holds it."""
-    whole = node_id.casefold()
-    name = whole.rsplit("::", 1)[-1]
-    if whole == text:
+def _rank(node_id: str, word: Word) -> int | None:
+    """0 the id is the word, 1 the name or its last part is, 2 the name starts with it, 3 holds
+    it, 4 the id holds it. The name follows the id's last ``::``; its last part follows its last
+    mark, as ``helper`` in ``shop.tools.helper``."""
+    if not word.within(node_id):
+        return None
+    if node_id.casefold() == word.raw:
         return 0
-    if name == text:
+    name = node_id.rsplit("::", 1)[-1]
+    if word.same(name) or word.same(_MARK.split(name)[-1]):
         return 1
-    if name.startswith(text):
+    if word.starts(name):
         return 2
-    if text in name:
-        return 3
-    return 4 if text in whole else None
+    return 3 if word.within(name) else 4
 
 
-def _attribute(attributes: Mapping[str, Any], text: str) -> tuple[str, str] | None:
-    """The first attribute, by name, whose string value or string list item holds ``text``."""
+def _attribute(attributes: Mapping[str, Any], word: Word) -> tuple[str, str] | None:
+    """The first attribute, by name, whose string value or string list item holds ``word``."""
     for name, value in sorted(attributes.items()):
         for item in value if isinstance(value, list) else [value]:
-            if isinstance(item, str) and text in item.casefold():
+            if isinstance(item, str) and word.within(item):
                 return name, item
     return None
 
@@ -250,7 +263,7 @@ def _suggestions(index: MapIndex, type_name: str) -> list[str]:
 def _unknown(index: MapIndex, type_name: str) -> str:
     """The warning for a type the map does not hold, with the types it may have meant."""
     types = f"periplus types{map_flag(index.given)}"
-    warning = f"no type named {type_name!r} is in the map; {types} lists them"
+    warning = f"no type named '{type_name}' is in the map; {types} lists them"
     suggested = _suggestions(index, type_name)
     return f"{warning}; did you mean: {', '.join(suggested)}" if suggested else warning
 
@@ -294,7 +307,7 @@ def run(start: Path, options: FindOptions) -> FindReport:
     paths, marks, states = options.paths, options.marks, options.states
     any_word, parts, edges = options.any_word, options.parts, options.edges
     kinds, source = options.kinds, options.source
-    words = list(dict.fromkeys(text.casefold().split())) or [text.casefold()]
+    words = list({word.casefold(): word for word in text.split()}.values()) or [text]
     try:
         document = load_document(start, map_path)[1]
         _, told, problems = read_descriptions(start, map_path)
@@ -376,10 +389,10 @@ def _absent(index: MapIndex, marks: Collection[str], states: Collection[str]) ->
     held = sorted(set(index.mark_texts.values()))
     for mark in sorted(set(marks) - set(held)):
         known = f"the map's marks: {', '.join(held)}" if held else "the map holds no marks"
-        warnings.append(f"no node carries the mark {mark!r}; {known}")
+        warnings.append(f"no node carries the mark '{mark}'; {known}")
     present = sorted({as_text(node["state"]) for node in index.nodes.values()})
     for state in sorted(set(states) - set(present)):
-        said = f"no node is in the state {state!r}; the map's states: {', '.join(present)}"
+        said = f"no node is in the state '{state}'; the map's states: {', '.join(present)}"
         warnings.append(said)
     return warnings
 
@@ -454,12 +467,13 @@ def _things(
 ) -> FindReport:
     """The matching things in print order: by group, then for each word from the rarest, the
     one that matches fewest things, a name before a description alone, then ``search``'s rank,
-    then the id. A thing a matching term names joins them, after those the words found."""
+    then what fewest things hold, so a class before its members, then the id. A thing a matching
+    term names joins them, after those the words found."""
     wanted, prefixes, warnings = narrowing(index, types, paths)
     warnings.extend(_absent(index, marks, states))
     described = {i: entry["text"] for i, entry in (told.get("nodes") or {}).items()}
     found = {w: {m[1]: m for m in search(index, w, wanted, prefixes, described)} for w in words}
-    rarest = sorted(words, key=lambda w: (len(found[w]), w))
+    rarest = sorted(words, key=lambda w: (len(found[w]), w.casefold()))
     hits = [set(found[w]) for w in rarest]
     ids = set.union(*hits) if any_word else set.intersection(*hits)
     named = _named(terms)
@@ -481,7 +495,8 @@ def _things(
         )
         if _dropped(row.marks, row.state, group, marks, states, parts):
             continue
-        keyed.append(((_GROUPS.index(group), _tiers(ranks), ranks, node_id), row))
+        depth = len(places.outward(node_id))
+        keyed.append(((_GROUPS.index(group), _tiers(ranks), ranks, depth, node_id), row))
     rows = [row for _, row in sorted(keyed, key=lambda pair: pair[0])]
     containers = _containers(index, places, rows)
     by_type = dict(sorted(Counter(row.type for row in rows).items()))
@@ -527,10 +542,10 @@ def _edges(
     place, kind and ends. An attribute value is a string, a string list item, or a string a place
     of a ``differs`` value gives."""
     hold = any if any_word else all
+    sought = [Word(word) for word in words]
 
     def holds(text: str) -> bool:
-        folded = text.casefold()
-        return hold(w in folded for w in words)
+        return hold(word.within(text) for word in sought)
 
     entries = {(e["from"], e["kind"], e["to"]): e["text"] for e in told.get("edges") or []}
     kinds = {kind for kind, said in meanings.items() if isinstance(said, str) and holds(said)}
@@ -610,7 +625,7 @@ def narrowing(
     files = {_strip(as_text(loc["file"])) for n in index.nodes.values() for loc in n["locations"]}
     for prefix in prefixes:
         if not any(file.startswith(prefix) for file in files):
-            warnings.append(f"no file in the map starts with {prefix!r}")
+            warnings.append(f"no file in the map starts with '{prefix}'")
     return wanted, prefixes, warnings
 
 
@@ -627,7 +642,7 @@ def search(
     described: Mapping[str, str],
 ) -> list[Match]:
     """The nodes whose id, attributes or description hold ``text``, by rank and then id."""
-    needle = text.casefold()
+    word = Word(text)
     ranked: list[Match] = []
     for node_id, node in index.nodes.items():
         if wanted is not None and node["type"] not in wanted:
@@ -635,11 +650,11 @@ def search(
         held = [_strip(as_text(loc["file"])) for loc in node["locations"]]
         if prefixes and not any(file.startswith(p) for file in held for p in prefixes):
             continue
-        rank = _rank(as_text(node_id), needle)
-        attribute = None if rank is not None else _attribute(node.get("attributes", {}), needle)
+        rank = _rank(as_text(node_id), word)
+        attribute = None if rank is not None else _attribute(node.get("attributes", {}), word)
         if attribute is not None:
             rank = 5
-        elif rank is None and needle in described.get(node_id, "").casefold():
+        elif rank is None and word.within(described.get(node_id, "")):
             rank = 6
         if rank is not None:
             ranked.append((rank, node_id, node, attribute))
@@ -784,6 +799,8 @@ def _head(report: FindReport) -> list[str]:
     split = ", ".join(part for part in said if part)
     things = amount(len(rows), "thing") + (f" ({split})" if split else "")
     lines = [f"periplus find: {things}, {amount(len(report.edges), 'matching edge')}"]
+    if set(groups) - {"main"}:
+        lines += [f"what the counts say: {'; '.join(_MEANT[g] for g in _GROUPS if groups[g])}"]
     main = Counter(row.type for row in rows if row.group == "main")
     rest = Counter(row.type for row in rows if row.group != "main")
     lines += [f"main by type: {_counted(main, 'type')}"] if main else []
@@ -826,9 +843,10 @@ def _text(report: FindReport, fold: bool, fold_edges: bool, keep: int | None) ->
     listed = main if fold else list(rows)
     head = _head(report)
     if keep is not None and keep < len(listed):
-        noun = "main thing" if fold else "thing"
+        others = f" and none of the other {len(rest)}" if fold and rest else ""
+        said = f" ({keep} of {len(main)} main{others})" if fold else ""
         head.append(
-            f"showing {keep} of {amount(len(listed), noun)}; all: "
+            f"showing {keep} of {amount(len(rows), 'thing')}{said}; all: "
             f"{_escape(_command(report, '--limit', '0'))}"
         )
         listed = listed[:keep]
@@ -844,15 +862,18 @@ def _text(report: FindReport, fold: bool, fold_edges: bool, keep: int | None) ->
     body += [""] if body and report.edges else []
     body += _edge_section(report, fold_edges)
     notes = [f"warning: {_escape(w)}" for w in report.warnings]
-    notes += [f"{int(p.code)} {_escape(p.message)}" for p in report.problems]
+    notes += [error_line(p) for p in report.problems]
     return "\n".join([*head, "", *(body or ["no matches"]), *notes]) + "\n"
 
 
 def render_text(report: FindReport) -> str:
     """The report as lines a person reads, in at most ``limit`` characters when it can be: past
     them the things that are not main become counts (unless ``fold`` is off), then the edges,
-    then the listed rows are cut, keeping one. Every outside string goes through ``_escape``."""
+    then the listed rows are cut, keeping one. A map that was not read gives its problem alone.
+    Every outside string goes through ``_escape``."""
     rows = report.matches.items
+    if report.problems and not rows and not report.edges:
+        return "\n".join(["periplus find", *map(error_line, report.problems)]) + "\n"
     levels = [(False, False), (report.fold, False), (report.fold, True)]
     for fold, fold_edges in dict.fromkeys(levels):
         text = _text(report, fold, fold_edges, None)

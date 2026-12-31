@@ -35,9 +35,10 @@ def test_a_script_links_to_every_function_and_behavior_it_declares(tmp_path: Pat
     functions = [
         f"js.function::{MODULE}/js/all.js:{n}" for n in ("arrow", "declared", "expression")
     ]
+    behavior = f"drupal.js_behavior::{MODULE}/js/all.js:mymoduleAll"
     assert found == sorted(
         [("script_declares_function", f, "declared") for f in functions]
-        + [("script_declares_behavior", "drupal.js_behavior::mymoduleAll", "declared")]
+        + [("script_declares_behavior", behavior, "declared")]
         + [("script_in_module", "drupal.module::mymodule", "declared")]
     )
 
@@ -56,7 +57,7 @@ def test_a_declaration_edge_to_a_file_no_rule_mints_is_skipped_and_listed(tmp_pa
     pack = tmp_path / ".periplus" / "packs" / "probe@0.0.1"
     (pack / "rules").mkdir(parents=True)
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks: [php_basic@0.5.1, probe@0.0.1]\n"
+        "periplus_version: 0\npacks: [php_basic@0.5.2, probe@0.0.1]\n"
     )
     (pack / "pack.yaml").write_text(
         "pack: probe\nversion: 0.0.1\ndepends: [php_basic]\nfolders:\n  code: ./src\n"
@@ -81,6 +82,6 @@ def test_a_declaration_edge_to_a_file_no_rule_mints_is_skipped_and_listed(tmp_pa
     report, document = _spans_map(tmp_path)
     assert report.problems == (), report
     assert [r[2:] for r in report.skipped] == [
-        ("fn_edge", "edge in_file: no value for enclosing_file")
+        ("fn_edge", "no in_file edge: the map holds no thing for the file")
     ]
     assert not [e for e in document["edges"] if e["kind"] == "in_file"]

@@ -1,0 +1,362 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A plugin manager: a class whose constructor calls parent::__construct as a DefaultPluginManager
+# subclass does, with the discovery subfolder in quotes first, the plugin interface written
+# Name::class or as quoted text fourth, the attribute class written Name::class fifth and the annotation class sixth,
+# as text or Name::class; before core's attributes, the annotation class came fifth, as text or
+# Name::class, which the fifth-argument rule reads as it reads an attribute class. The constructor
+# manages the plugin type of each class it names, an edge that holds the subfolder in the edge
+# attribute subdirectory, and the map rule plugin_type_interface joins each such type to the
+# interface. Inferred: the argument's position, not a name, says what it is. A class outside the
+# mapped code ends at a referenced plugin type. A Name::class argument is read at its position in
+# the tree, as the full name the file's imports give it; the pattern over the call's arguments only
+# lets a rule fire where the text at that position is written Name::class, so a call with any other
+# argument there stays silent.
+#
+# The positions are DefaultPluginManager::__construct's own. A class whose direct parent is another
+# class, which may take its arguments in another order, keeps no plugin type from a position: the
+# withholding rule below takes it back. A namespace segment such as Attribute, or a name ending in
+# Interface, says nothing of an argument's role, so such a manager names no plugin type and no
+# plugin interface here; inherits_plugin_type gives it the parent's type where the map or a core
+# row holds that.
+#
+# The manager's other declarations: $this->alterInfo('x') writes plugin_alter_hook x_alter and
+# $this->setCacheBackend($cache, 'x') writes plugin_cache_key x on the manager class, the hook's
+# own link being the hook rules'; getFallbackPluginId() returning 'x' gives falls_back_to_plugin
+# from that method to the plugin x of the manager's plugin type.
+#
+# Limits: a manager that names its attribute class as text, an annotation class or interface in
+# double quotes holding an escape sequence, or that builds its discovery itself, such as from YAML
+# files, gives no edge. A hook name, cache key or fallback id that is not a quoted literal gives
+# nothing.
+
+node_types:
+- name: drupal.plugin_manager_value
+  description: "Internal: a value a plugin manager class declares, <class>::<alter|cache|fallback>::<value>, at its line"
+  id_namespace: drupal.plugin_manager_value
+  internal: true
+
+edge_kinds:
+- kind: plugin_type_interface
+  cause: none
+  description: "the plugin type's manager names that interface, which each plugin of the type implements, fourth to parent::__construct"
+  from: drupal.plugin_type
+  to: php.class_like
+- kind: names_plugin_interface
+  cause: none
+  description: "the plugin manager's constructor names that interface fourth to parent::__construct, the interface its plugins implement"
+  from: php.method
+  to: php.class_like
+- kind: falls_back_to_plugin
+  cause: from
+  description: "the plugin manager's getFallbackPluginId returns that plugin's id, the plugin it makes when a requested one is missing"
+  from: php.method
+  to: drupal.discovered_plugin
+
+attributes:
+- name: plugin_alter_hook
+  on: [php.class]
+  description: "the alter hook a plugin manager registers with $this->alterInfo('x'): x_alter"
+- name: plugin_cache_key
+  on: [php.class]
+  description: "the cache key a plugin manager stores its definitions under, with $this->setCacheBackend($cache, 'x')"
+
+rules:
+- rule: manager_of_plugin_type
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: scope, pattern: parent}
+    - name_matches: {child: name, pattern: __construct}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"](?<subdir>[^''"]*)[''"]\s*,[^,]*,[^,]*,[^,]*,\s*\\?[A-Za-z_][\w\\]*::class.*'}
+  emits:
+  - edge:
+      kind: manages_plugin_type
+      from: enclosing_declaration
+      to: {from: {argument: 4, qualified: true}, types: [drupal.plugin_type]}
+      attributes: {subdirectory: {template: '{subdir}'}}
+  confidence: inferred
+
+# The annotation class as text in single quotes, sixth after the attribute class or fifth before
+# core's attributes: a full class name.
+- rule: manager_of_annotation_plugin_type
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: [scope, name]
+    filetype: php
+    where:
+    - name_matches: {child: scope, pattern: parent}
+    - name_matches: {child: name, pattern: __construct}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"](?<subdir>[^''"]*)[''"]\s*,[^,]*,[^,]*,[^,]*,(?:[^,]*,)?\s*''\\?(?<annotation>[A-Za-z_][\w\\]*)''\s*(?:,.*)?\)'}
+  emits:
+  - edge:
+      kind: manages_plugin_type
+      from: enclosing_declaration
+      to: {template: '{annotation}', types: [drupal.plugin_type]}
+      attributes: {subdirectory: {template: '{subdir}'}}
+  confidence: inferred
+
+# The annotation class as text in single quotes, fifth or sixth, after a folder that is a class
+# constant of the manager, self::DIR. The folder is plugin_type_folder.yaml's.
+- rule: manager_of_annotation_plugin_type_constant_folder
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: [scope, name]
+    filetype: php
+    where:
+    - name_matches: {child: scope, pattern: parent}
+    - name_matches: {child: name, pattern: __construct}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?:self|static)::[A-Za-z_]\w*\s*,[^,]*,[^,]*,[^,]*,(?:[^,]*,)?\s*''\\?(?<annotation>[A-Za-z_][\w\\]*)''\s*(?:,.*)?\)'}
+  emits:
+  - edge:
+      kind: manages_plugin_type
+      from: enclosing_declaration
+      to: {template: '{annotation}', types: [drupal.plugin_type]}
+  confidence: inferred
+
+# The annotation class written Name::class sixth.
+- rule: manager_of_annotation_class_plugin_type
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: scope, pattern: parent}
+    - name_matches: {child: name, pattern: __construct}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"](?<subdir>[^''"]*)[''"]\s*,[^,]*,[^,]*,[^,]*,[^,]*,\s*\\?[A-Za-z_][\w\\]*::class.*'}
+  emits:
+  - edge:
+      kind: manages_plugin_type
+      from: enclosing_declaration
+      to: {from: {argument: 5, qualified: true}, types: [drupal.plugin_type]}
+      attributes: {subdirectory: {template: '{subdir}'}}
+  confidence: inferred
+
+- rule: manager_names_plugin_interface
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: scope, pattern: parent}
+    - name_matches: {child: name, pattern: __construct}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"][^''"]*[''"]\s*,[^,]*,[^,]*,\s*\\?[A-Za-z_][\w\\]*Interface::class.*'}
+  emits:
+  - edge:
+      kind: names_plugin_interface
+      from: enclosing_declaration
+      to: {from: {argument: 3, qualified: true}, types: [php.class_like]}
+  confidence: inferred
+
+# The interface as text in single quotes fourth, a full class name with a leading backslash or
+# without, read by its position.
+- rule: manager_names_quoted_plugin_interface
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: __construct
+    - name_matches: {child: scope, pattern: parent}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"][^''"]*[''"]\s*,[^,]*,[^,]*,\s*''\\?[A-Za-z_][\w\\]*Interface''\s*[,)].*'}
+  emits:
+  - edge:
+      kind: names_plugin_interface
+      from: enclosing_declaration
+      to: {from: {argument: 3}, resolve: [full_if_prefixed: "\\", as_written], types: [php.class_like]}
+  confidence: inferred
+
+# The interface and the annotation class, fifth or sixth, in double quotes, read by their position:
+# a class name with no escape sequence, such as \n, which would not be the class's name.
+- rule: manager_names_double_quoted_plugin_interface
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: __construct
+    - name_matches: {child: scope, pattern: parent}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"][^''"]*[''"]\s*,[^,]*,[^,]*,\s*"\\?[A-Za-z_]\w*(?:\\[A-DF-Zabcdghijklmopqswyz_]\w*)*Interface"\s*[,)].*'}
+  emits:
+  - edge:
+      kind: names_plugin_interface
+      from: enclosing_declaration
+      to: {from: {argument: 3}, resolve: [full_if_prefixed: "\\", as_written], types: [php.class_like]}
+  confidence: inferred
+- &double_quoted_annotation
+  rule: manager_of_double_quoted_annotation_plugin_type_5
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: __construct
+    - name_matches: {child: scope, pattern: parent}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"](?<subdir>[^''"]*)[''"]\s*,(?:[^,]*,){3}\s*"\\?[A-Za-z_]\w*(?:\\[A-DF-Zabcdghijklmopqswyz_]\w*)*"\s*[,)].*'}
+  emits:
+  - edge:
+      kind: manages_plugin_type
+      from: enclosing_declaration
+      to: {from: {argument: 4}, resolve: [full_if_prefixed: "\\", as_written], types: [drupal.plugin_type]}
+      attributes: {subdirectory: {template: '{subdir}'}}
+  confidence: inferred
+- <<: *double_quoted_annotation
+  rule: manager_of_double_quoted_annotation_plugin_type_6
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: __construct
+    - name_matches: {child: scope, pattern: parent}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"](?<subdir>[^''"]*)[''"]\s*,(?:[^,]*,){4}\s*"\\?[A-Za-z_]\w*(?:\\[A-DF-Zabcdghijklmopqswyz_]\w*)*"\s*[,)].*'}
+  emits:
+  - edge:
+      kind: manages_plugin_type
+      from: enclosing_declaration
+      to: {from: {argument: 5}, resolve: [full_if_prefixed: "\\", as_written], types: [drupal.plugin_type]}
+      attributes: {subdirectory: {template: '{subdir}'}}
+
+# The interface joined to each plugin type at the line of parent::__construct, through an internal
+# node there.
+- rule: manager_parent_construct
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '\bparent::__construct\(\s*[''"][^''"]*[''"]\s*,'
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+  id: {template: '{own_class}::construct::parent'}
+  emits: [{node: {type: drupal.plugin_manager_value}}]
+  confidence: declared
+
+- rule: plugin_type_interface
+  reads: map
+  match:
+    node_type: drupal.plugin_manager_value
+    where: [{id_matches: '^drupal\.plugin_manager_value::(?<class>[^:]+)::construct::parent$'}]
+    follow:
+    - node: 'php.method::{class}::__construct'
+    - edge: names_plugin_interface
+    - id_matches: '^php\.type::(?<interface>.+)$'
+    - node: 'php.method::{class}::__construct'
+    - edge: manages_plugin_type
+  emits: [{edge: {kind: plugin_type_interface, from: matched_node, to: {template: '{interface}', types: [php.class_like]}}}]
+  confidence: inferred
+
+# A direct parent other than DefaultPluginManager: a positional plugin type is taken back at the
+# line of parent::__construct.
+- rule: positional_plugin_type_under_other_parent
+  reads: map
+  match:
+    node_type: drupal.plugin_manager_value
+    where: [{id_matches: '^drupal\.plugin_manager_value::(?<class>[^:]+)::construct::parent$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - edge: inherits
+    - id_matches: &other_parent '^php\.type::(?!Drupal\\Core\\Plugin\\DefaultPluginManager$)'
+    - node: 'php.method::{class}::__construct'
+    - edge: manages_plugin_type
+  emits: [{withhold: matched_node}]
+  confidence: inferred
+
+# $this->alterInfo('pathauto_alias_types'), $this->setCacheBackend($cache_backend, 'key') and
+# getFallbackPluginId() { return 'broken'; } in a class under src that extends a plugin manager the
+# table core_plugin_managers (pack.yaml) lists.
+- rule: manager_alter_info
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '\$this->alterInfo\(\s*[''"](?<hook>\w+)[''"]\s*\)'
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+  id: {template: '{own_class}::alter::{hook}'}
+  line: {capture: hook}
+  emits: [{node: {type: drupal.plugin_manager_value}}]
+  confidence: declared
+
+- rule: manager_cache_key
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '\$this->setCacheBackend\(\s*\$\w+\s*,\s*[''"](?<key>[^''"$]+)[''"]'
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+  id: {template: '{own_class}::cache::{key}'}
+  line: {capture: key}
+  emits: [{node: {type: drupal.plugin_manager_value}}]
+  confidence: declared
+
+- rule: manager_fallback_plugin_id
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '\bfunction\s+getFallbackPluginId\s*\([^)]*\)[^{;]*\{\s*return\s+[''"](?<plugin>[^''"]+)[''"]\s*;'
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+  id: {template: '{own_class}::fallback::{plugin}'}
+  line: {capture: plugin}
+  emits: [{node: {type: drupal.plugin_manager_value}}]
+  confidence: declared
+
+- rule: manager_alter_hook_on_class
+  reads: map
+  match:
+    node_type: drupal.plugin_manager_value
+    where: [{id_matches: '^drupal\.plugin_manager_value::(?<class>[^:]+)::alter::(?<hook>\w+)$'}]
+    follow: &manager_class [{node: 'php.type::{class}'}, {ancestors: [inherits]}, {id_matches: '^php\.type::(?<base>.+)$'}, {in_table: {table: core_plugin_managers, capture: base}}, {node: 'php.type::{class}'}]
+  emits: [{attribute: {name: plugin_alter_hook, template: '{hook}_alter', target: matched_node}}]
+  confidence: declared
+
+- rule: manager_cache_key_on_class
+  reads: map
+  match:
+    node_type: drupal.plugin_manager_value
+    where: [{id_matches: '^drupal\.plugin_manager_value::(?<class>[^:]+)::cache::(?<key>.+)$'}]
+    follow: *manager_class
+  emits: [{attribute: {name: plugin_cache_key, template: '{key}', target: matched_node}}]
+  confidence: declared
+
+# The fallback plugin, of each plugin type the class's constructor manages, by the type's short name.
+- rule: manager_falls_back_to_plugin
+  reads: map
+  match:
+    node_type: drupal.plugin_manager_value
+    where: [{id_matches: '^drupal\.plugin_manager_value::(?<class>[^:]+)::fallback::(?<plugin>.+)$'}]
+    follow:
+    - node: 'php.method::{class}::__construct'
+    - edge: manages_plugin_type
+    - id_matches: '^drupal\.plugin_type::(?:.*\\)?(?<short>\w+)$'
+    - node: 'php.method::{class}::getFallbackPluginId'
+  emits: [{edge: {kind: falls_back_to_plugin, from: matched_node, to: {template: '{short}::{plugin}', types: [drupal.discovered_plugin], on_miss: unresolved}}}]
+  confidence: inferred

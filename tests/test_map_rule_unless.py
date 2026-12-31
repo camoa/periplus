@@ -162,7 +162,7 @@ def test_an_undeclared_kind_inside_unless_is_refused_at_load(tmp_path: Path) -> 
     report, _ = _map(tmp_path, "[[{edge: nowhere}]]", "class Engine\nvar a Engine\nuse a\n")
     messages = [p.message for p in report.problems]
     assert any(
-        "the rule joined follows the edge kind nowhere, which neither own nor a pack it "
+        "the rule joined follows the edge kind nowhere, which neither own nor a rutter it "
         "depends on declares" in m
         for m in messages
     ), messages

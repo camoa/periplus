@@ -1,0 +1,287 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# What each name an import binds is. import {Card} from './Card' and import {Card} from '~ui/Card',
+# through an alias of tsconfig.json, end at what the file declares, by its own exports
+# (binding/export.yaml). import {Route} from 'react-router' ends at a name of the package, written
+# <what the import names>:<the name there>, react-router:Route, with default for a default import,
+# @mui/material/Button:default. The rules that read a call, a tag or a type look the name up here.
+
+node_types:
+- name: typescript.outside_name
+  description: "A name from a package or an import no file of the project explains, <the import>:<the name there>; a boundary when package.json names the package, not checked to be there"
+  id_namespace: typescript.outside_name
+- name: typescript.left_out_name
+  description: "A name the code takes from a file of the project that the map does not hold, as one the settings exclude, <the import as written>:<the name there>"
+  id_namespace: typescript.left_out_name
+
+edge_kinds:
+- {kind: typescript_import_from, cause: none, description: "internal step: the name is bound by that import", from: typescript.import_name, to: typescript.import_site}
+- {kind: typescript_import_whole, cause: none, description: "internal step: the name is the whole of what that import names", from: typescript.import_name, to: typescript.import_site}
+- {kind: typescript_name_means, cause: none, description: "internal step: the imported name is that function, const or type", from: typescript.import_name, to: [typescript.callable, typescript.type]}
+
+edge_attributes:
+- {name: n, on: [typescript_import_from], description: "the name the import takes there; default for a default import"}
+
+rules:
+# import {A, B as C} from 'x'
+- rule: import_name_from
+  reads: file
+  in: [typescript_source]
+  match: &named {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^import\s+(?:type\s+)?(?:\w+\s*,\s*)?\{(?<names>[^}]*)\}\s*from\s*[''"](?<spec>(?!@/)[^''"./][^''"]*)[''"]', split: {group: names, on: ','}}
+  values: &named_values
+    source: {from: {capture: names}, normalize: [{replace: '^\s*(?:type\s+)?|\s+$', with: ''}, {replace: '\s+as\s+\w+$', with: ''}]}
+    given: {from: {capture: names}, normalize: [{replace: '^\s*(?:type\s+)?|\s+$', with: ''}, {replace: '^\w+\s+as\s+', with: ''}]}
+  id: {template: '{module}|{given}'}
+  emits: [{node: {type: typescript.import_name}}]
+  confidence: declared
+- rule: import_name_from_of
+  reads: file
+  in: [typescript_source]
+  match: *named
+  values: *named_values
+  id: {template: '{module}|{given}'}
+  emits: [{edge: {kind: typescript_import_from, from: this_node, to: {template: '{module}|{spec}', types: [typescript.import_site]}, attributes: {n: {template: '{source}'}}}}]
+  confidence: declared
+# import A from 'x'
+- rule: import_default_from
+  reads: file
+  in: [typescript_source]
+  match: &default {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^import\s+(?:type\s+)?(?!type\b)(?<given>[A-Za-z_$][\w$]*)\s*(?:,\s*(?:\{[^}]*\}|\*\s*as\s+\w+)\s*)?from\s*[''"](?<spec>(?!@/)[^''"./][^''"]*)[''"]'}
+  id: {template: '{module}|{given}'}
+  emits: [{node: {type: typescript.import_name}}]
+  confidence: declared
+- rule: import_default_from_of
+  reads: file
+  in: [typescript_source]
+  match: *default
+  id: {template: '{module}|{given}'}
+  emits: [{edge: {kind: typescript_import_from, from: this_node, to: {template: '{module}|{spec}', types: [typescript.import_site]}, attributes: {n: {template: default}}}}]
+  confidence: declared
+# import * as a from 'x'
+- rule: import_all_from
+  reads: file
+  in: [typescript_source]
+  match: &all {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^import\s+(?:type\s+)?(?:\w+\s*,\s*)?\*\s*as\s+(?<given>[\w$]+)\s+from\s*[''"](?<spec>(?!@/)[^''"./][^''"]*)[''"]'}
+  id: {template: '{module}|{given}'}
+  emits: [{node: {type: typescript.import_name}}]
+  confidence: declared
+- rule: import_all_from_of
+  reads: file
+  in: [typescript_source]
+  match: *all
+  id: {template: '{module}|{given}'}
+  emits: [{edge: {kind: typescript_import_whole, from: this_node, to: {template: '{module}|{spec}', types: [typescript.import_site]}}}]
+  confidence: declared
+# import {A} from '@/x', import A from '@/x', and import * as a from either path.
+- rule: import_name_at
+  reads: file
+  in: [typescript_source]
+  match: &named_at {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^import\s+(?:type\s+)?(?:\w+\s*,\s*)?\{(?<names>[^}]*)\}\s*from\s*[''"]@/(?<src>[^''"]+)[''"]', split: {group: names, on: ','}}
+  values: &named_at_values
+    path:
+      template: '{typescript_alias_root}/{src}'
+      normalize:
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '/\.$', with: ''}
+      - {replace: '\.[mc]?[jt]sx?$', with: ''}
+      - {replace: '/index$', with: ''}
+    source: {from: {capture: names}, normalize: [{replace: '^\s*(?:type\s+)?|\s+$', with: ''}, {replace: '\s+as\s+\w+$', with: ''}]}
+    given: {from: {capture: names}, normalize: [{replace: '^\s*(?:type\s+)?|\s+$', with: ''}, {replace: '^\w+\s+as\s+', with: ''}]}
+  id: {template: '{module}|{given}'}
+  emits: [{node: {type: typescript.import_name}}]
+  confidence: declared
+- rule: import_name_at_of
+  reads: file
+  in: [typescript_source]
+  match: *named_at
+  values: *named_at_values
+  id: {template: '{module}|{given}'}
+  emits: [{edge: {kind: typescript_import_takes, from: this_node, to: {template: '{path}|{source}', types: [typescript.export_name]}}}]
+  confidence: declared
+- rule: import_default_at
+  reads: file
+  in: [typescript_source]
+  match: &default_at {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^import\s+(?:type\s+)?(?!type\b)(?<given>[A-Za-z_$][\w$]*)\s*(?:,\s*(?:\{[^}]*\}|\*\s*as\s+\w+)\s*)?from\s*[''"]@/(?<src>[^''"]+)[''"]'}
+  values: &default_at_values
+    path:
+      template: '{typescript_alias_root}/{src}'
+      normalize:
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '/\.$', with: ''}
+      - {replace: '\.[mc]?[jt]sx?$', with: ''}
+      - {replace: '/index$', with: ''}
+  id: {template: '{module}|{given}'}
+  emits: [{node: {type: typescript.import_name}}]
+  confidence: declared
+- rule: import_default_at_of
+  reads: file
+  in: [typescript_source]
+  match: *default_at
+  values: *default_at_values
+  id: {template: '{module}|{given}'}
+  emits: [{edge: {kind: typescript_import_takes, from: this_node, to: {template: '{path}|default', types: [typescript.export_name]}}}]
+  confidence: declared
+- rule: import_all_at
+  reads: file
+  in: [typescript_source]
+  match: &all_at {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^import\s+(?:type\s+)?(?:\w+\s*,\s*)?\*\s*as\s+(?<given>[\w$]+)\s+from\s*[''"]@/(?<src>[^''"]+)[''"]'}
+  values: &all_at_values
+    path:
+      template: '{typescript_alias_root}/{src}'
+      normalize:
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '/\.$', with: ''}
+      - {replace: '\.[mc]?[jt]sx?$', with: ''}
+      - {replace: '/index$', with: ''}
+  id: {template: '{module}|{given}'}
+  emits: [{node: {type: typescript.import_name}}]
+  confidence: declared
+- rule: import_all_at_of
+  reads: file
+  in: [typescript_source]
+  match: *all_at
+  values: *all_at_values
+  id: {template: '{module}|{given}'}
+  emits: [{edge: {kind: typescript_import_takes, from: this_node, to: {template: '{path}|*', types: [typescript.export_name]}}}]
+  confidence: declared
+- rule: import_all_near
+  reads: file
+  in: [typescript_source]
+  match: &all_near {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^import\s+(?:type\s+)?(?:\w+\s*,\s*)?\*\s*as\s+(?<given>[\w$]+)\s+from\s*[''"](?<src>\.{1,2}(?:/[^''"]*)?)[''"]'}
+  values: &all_near_values
+    path:
+      template: '{dir}/{src}'
+      normalize:
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '/\.$', with: ''}
+      - {replace: '\.[mc]?[jt]sx?$', with: ''}
+      - {replace: '/index$', with: ''}
+  id: {template: '{module}|{given}'}
+  emits: [{node: {type: typescript.import_name}}]
+  confidence: declared
+- rule: import_all_near_of
+  reads: file
+  in: [typescript_source]
+  match: *all_near
+  values: *all_near_values
+  id: {template: '{module}|{given}'}
+  emits: [{edge: {kind: typescript_import_takes, from: this_node, to: {template: '{path}|*', types: [typescript.export_name]}}}]
+  confidence: declared
+# What the exports of the file say the name is, up to three modules on, as binding/export.yaml
+# follows them for a call.
+- rule: import_name_means_callable
+  reads: map
+  match:
+    node_type: typescript.import_name
+    follow:
+    - {edge: typescript_import_takes}
+    - {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - {node: 'typescript.callable::{m}:{n}'}
+    - {incoming_edge: declares_callable}
+    - {node: 'typescript.callable::{m}:{n}'}
+  emits: [{edge: {kind: typescript_name_means, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: alias_name_means_callable
+  reads: map
+  match:
+    node_type: typescript.import_name
+    follow:
+    - {edge: typescript_import_from}
+    - {edge_attribute: n}
+    - {edge: typescript_site_is}
+    - {id_matches: '^typescript\.on_disk::(?<m>.+)$'}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - {node: 'typescript.callable::{m}:{n}'}
+    - {incoming_edge: declares_callable}
+    - {node: 'typescript.callable::{m}:{n}'}
+  emits: [{edge: {kind: typescript_name_means, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: import_name_means_type
+  reads: map
+  match:
+    node_type: typescript.import_name
+    follow:
+    - {edge: typescript_import_takes}
+    - {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}
+    - {node: 'typescript.type::{m}:{n}'}
+    - {incoming_edge: declares_type}
+    - {node: 'typescript.type::{m}:{n}'}
+  emits: [{edge: {kind: typescript_name_means, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: alias_name_means_type
+  reads: map
+  match:
+    node_type: typescript.import_name
+    follow:
+    - {edge: typescript_import_from}
+    - {edge_attribute: n}
+    - {edge: typescript_site_is}
+    - {id_matches: '^typescript\.on_disk::(?<m>.+)$'}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {not: [{node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.type::{m}:{n}'}, {incoming_edge: declares_type}]}
+    - {node: 'typescript.type::{m}:{n}'}
+    - {incoming_edge: declares_type}
+    - {node: 'typescript.type::{m}:{n}'}
+  emits: [{edge: {kind: typescript_name_means, from: this_node, to: matched_node}}]
+  confidence: declared

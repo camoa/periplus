@@ -127,8 +127,8 @@ def test_an_id_starts_the_slice_and_each_thing_names_its_links(tmp_path: Path) -
     assert slicing.render_text(report).splitlines() == [
         "periplus slice",
         "start pay  t.method  (given as 'pay')",
-        "sets off:     2 hops, 4 things; 0 hubs stopped",
-        "set off by:   0 hops, 0 things; 0 hubs stopped",
+        "sets off:     2 hops, 4 things",
+        "set off by:   0 hops, 0 things",
         "paths under: src/",
         "",
         "piece 1 of 1: 5 things, starts: pay",
@@ -137,28 +137,28 @@ def test_an_id_starts_the_slice_and_each_thing_names_its_links(tmp_path: Path) -
         "  :5  pay  t.method",
         "      | public function pay() {",
         "      # Charges the card and mails a receipt",
-        "      calls -> (+1 outside the project: Bank::charge)",
-        "      holds -> 9",
-        "      instantiates -> Mailer",
+        "      calls -> (+1 outside the project: shop.Bank::charge)",
+        "      holds -> shop.Checkout::pay@9",
+        "      instantiates -> shop.Mailer",
         "      +3 more links: defines <- 1, has_site -> 1, site_in <- 1;"
         " see periplus show pay --limit 0",
-        "  :9  9  t.site",
+        "  :9  shop.Checkout::pay@9  t.site",
         "      | $m->send();",
         "      calls -> send",
         "",
         "Mailer.php",
-        "  :2  Mailer  t.class",
+        "  :2  shop.Mailer  t.class",
         "      | class Mailer {",
         "      defines -> send",
         "      instantiates <- pay",
         "  :3  send  t.method",
         "      | public function send() {}",
-        "      calls <- 9",
+        "      calls <- shop.Checkout::pay@9",
         "",
         "inventory: 5 nodes",
-        "  t.class 1: Mailer",
-        "  t.site 1: 9",
-        "  t.method 3: Bank::charge, pay, send",
+        "  t.class 1: shop.Mailer",
+        "  t.site 1: shop.Checkout::pay@9",
+        "  t.method 3: pay, send, shop.Bank::charge",
         f"warning: resolved 'pay' to {PAY}",
     ]
 
@@ -167,10 +167,10 @@ def test_words_are_searched_as_find_searches_and_say_where_they_matched(tmp_path
     text = slicing.render_text(_piece(tmp_path, "takes payment", depth=1))
 
     assert text.splitlines()[1] == (
-        "start Checkout  t.class  (words: 'takes payment' in attribute summary,"
+        "start shop.Checkout  t.class  (words: 'takes payment' in attribute summary,"
         " 'takes' in attribute summary, 'payment' in attribute summary)"
     )
-    assert "      +1 more link: defines -> 1; see periplus show Checkout --limit 0" in (
+    assert "      +1 more link: defines -> 1; see periplus show shop.Checkout --limit 0" in (
         text.splitlines()
     )
 
@@ -187,7 +187,7 @@ def test_a_text_that_fails_whole_falls_back_to_its_words_and_says_so(tmp_path: P
 def test_starts_type_and_path_narrow_the_word_matches(tmp_path: Path) -> None:
     assert [s.row.id for s in _piece(tmp_path / "a", "shop", starts=2).starts] == [MAILER, CHECKOUT]
     typed = _piece(tmp_path / "b", "shop", types=("t.method",))
-    assert [s.row.id for s in typed.starts] == [SEND, CARD, PAY, BANK]
+    assert [s.row.id for s in typed.starts] == [SEND, CARD, PAY]
     placed = _piece(tmp_path / "c", "shop", prefixes=(MA,))
     assert [s.row.id for s in placed.starts] == [MAILER, SEND]
 
@@ -225,10 +225,10 @@ def test_a_walk_past_the_depth_names_the_command_that_prints_it_all(tmp_path: Pa
     lines = slicing.render_text(_piece(tmp_path, "pay", depth=1)).splitlines()
 
     assert lines[2] == (
-        "sets off:     2 hops, 4 things; 0 hubs stopped; this slice holds hop 1: 3;"
+        "sets off:     2 hops, 4 things; this slice holds hop 1: 3;"
         " all: periplus neighbors pay --depth all --limit 0"
     )
-    assert "set off by:   0 hops, 0 things; 0 hubs stopped" in lines
+    assert "set off by:   0 hops, 0 things" in lines
 
 
 def test_json_carries_the_same_slice_and_fits_the_schema(tmp_path: Path) -> None:
@@ -261,7 +261,7 @@ def test_the_cli_prints_the_slice_and_writes_one_from_words(tmp_path: Path) -> N
     with contextlib.chdir(root), contextlib.redirect_stdout(printed):
         code = main(["slice", "takes", "payment", "--depth", "1"])
     assert code == 0
-    assert printed.getvalue().splitlines()[1].startswith("start Checkout  t.class  (words:")
+    assert printed.getvalue().splitlines()[1].startswith("start shop.Checkout  t.class  (words:")
 
     with contextlib.chdir(root), contextlib.redirect_stdout(io.StringIO()):
         code = main(["slice", "pay", "--type", "t.method", "--out", str(tmp_path / "s.json")])

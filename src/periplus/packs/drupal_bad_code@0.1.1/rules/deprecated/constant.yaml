@@ -1,0 +1,109 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A read of REQUIREMENT_INFO, REQUIREMENT_OK, REQUIREMENT_WARNING or REQUIREMENT_ERROR, the global
+# constants core 11.2.0 deprecates for the enum RequirementSeverity (core/includes/install.inc,
+# 11.5.x), written bare or with a leading backslash; the names are the table dep_constant's. The enum exists from 11.2.0, so a
+# module that also runs on an older core has to keep the constant there. Declared: the code writes
+# the name, and core's docblock states the deprecation.
+#
+# Not marked: a class constant, Foo::REQUIREMENT_OK, a name in a text or a comment, a name a use
+# const line binds, one the file's namespace declares in the mapped code, and one given as a
+# constant's value, const X = REQUIREMENT_OK.
+
+node_types:
+- name: drupal_bad_code.constant_read
+  description: "internal: a read of a constant named as a deprecated one, <path>:<line>#<name>#<namespace>"
+  id_namespace: drupal_bad_code.constant_read
+  internal: true
+- name: drupal_bad_code.constant_name
+  description: "internal: the constant an import binds such a name to, or const <name>"
+  id_namespace: drupal_bad_code.constant_name
+  internal: true
+
+edge_kinds:
+- kind: drupal_bad_code_reads
+  cause: none
+  description: "internal step: the read names that constant"
+  from: drupal_bad_code.constant_read
+  to: drupal_bad_code.constant_name
+
+rules:
+- &bare
+  rule: deprecated_constant
+  reads: file
+  in: [source]
+  match:
+    reference: name
+    name_child: itself
+    filetype: php
+    where:
+    - {name_matches: '(?<constant>\w+)'}
+    - &listed {in_table: {table: dep_constant, capture: constant}}
+    - not_within: [class_constant_access_expression, const_element, qualified_name, namespace_use_declaration]
+  emits: &edge [{edge: {kind: uses_deprecated, from: enclosing_declaration, to: {template: 'constant {constant}', types: [drupal_bad_code.pattern]}}}]
+  confidence: declared
+- <<: *bare
+  rule: deprecated_constant_with_backslash
+  match: {reference: qualified_name, name_child: itself, filetype: php, where: [{name_matches: '\\(?<constant>\w+)'}, *listed]}
+- rule: deprecated_constant_pattern
+  reads: file
+  in: [source]
+  match: &read {file: '**', filetype: php_text, text: '(?<![\w$>:\\])(?<!const )(?<name>\\?(?<constant>REQUIREMENT_(?:ERROR|INFO|OK|WARNING))\b)(?!\s*(?:\(|::|\\))'}
+  id: {template: 'constant {constant}'}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: declared
+
+# Whether a name written so is core's own: a use const line may bind it, or the file's namespace
+# declare it. The rules here take the pattern back at such a read. \REQUIREMENT_OK is always core's.
+- rule: use_constant
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '(?mi)^\s*use\s+const\s+(?<used>[\w\\][^;{}()]*);', split: {group: used, on: '\s*,\s*'}}
+  values:
+    path: {template: '{used}', normalize: [{replace: '^\\', with: ''}, {replace: '(?is)\s+as\s.*$|\s+$', with: ''}]}
+    short: {template: '{used}', normalize: [{replace: '\s+$', with: ''}, {replace: '(?is)^.*[\\\s]', with: ''}]}
+  emits: [{binding: {name: 'const {short}', target: '{path}'}}]
+  confidence: declared
+- rule: use_constant_group
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '(?mi)^\s*use\s+const\s+\\?(?<prefix>[A-Za-z_][\w\\]*\\)\{(?<used>[^{}]*)\}\s*;', split: {group: used, on: '\s*,\s*'}}
+  values:
+    path: {template: '{prefix}{used}', normalize: [{replace: '\s+', with: ' '}, {replace: '(?i) as .*$| $', with: ''}, {replace: ' ', with: ''}]}
+    short: {template: '{used}', normalize: [{replace: '\s+$', with: ''}, {replace: '(?is)^.*[\\\s]', with: ''}]}
+  emits: [{binding: {name: 'const {short}', target: '{path}'}}]
+  confidence: declared
+- rule: constant_read_reaches
+  reads: file
+  in: [source]
+  match: *read
+  values: &values {php_ns: {from: {enclosing: drupal_bad_code_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '^', with: '\'}]}}
+  id: &read_id {template: '{drupal_bad_code_file}:{line}#{name}#{php_ns}'}
+  line: {capture: constant}
+  emits: [{edge: {kind: drupal_bad_code_reads, from: this_node, to: {template: 'const {constant}', resolve: [bound_first_segment, as_written], separator: '\', types: [drupal_bad_code.constant_name], on_miss: unresolved}}}]
+  confidence: declared
+- rule: constant_read
+  reads: file
+  in: [source]
+  match: *read
+  values: *values
+  id: *read_id
+  line: {capture: constant}
+  emits: [{node: {type: drupal_bad_code.constant_read}}]
+  confidence: declared
+- rule: imported_constant_not_cores
+  reads: map
+  match:
+    node_type: drupal_bad_code.constant_read
+    where: [{id_matches: '#(?<constant>\w+)#[^#]*$'}]
+    follow: [{edge: drupal_bad_code_reads}, {id_matches: '^drupal_bad_code\.constant_name::(?!const )'}, {node: 'drupal_bad_code.pattern::constant {constant}'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: own_constant_not_cores
+  reads: map
+  match:
+    node_type: drupal_bad_code.constant_read
+    where: [{id_matches: '#(?<constant>\w+)#\\(?<ns>[^#]+)$'}]
+    follow: [{node: 'php.constant::{ns}\{constant}'}, {node: 'drupal_bad_code.pattern::constant {constant}'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared

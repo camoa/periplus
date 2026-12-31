@@ -1,0 +1,184 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An entity type a manager call names by a class constant, getStorage(Item::ENTITY_TYPE), where a mapped file declares the constant as text. The code must state
+# that the object is the entity type manager, as call/typed_receivers.yaml,
+# call/core_member_receivers.yaml and call/manager_from_container.yaml read it for a quoted name:
+# a declared parameter or property type, a member a core base class declares, or the service
+# entity_type.manager got from a container. Else the call gives no edge, and php_basic keeps its
+# call site. self::X and static::X are read by call/inherited_constant.yaml.
+
+node_types:
+- name: drupal.constant_named_call
+  description: "internal: a manager method called with a class constant, <class>::<method>::<object>-><method called>"
+  id_namespace: drupal.constant_named_call
+  internal: true
+- name: drupal.entity_type_name
+  description: "internal: the entity type a class constant names in a manager call"
+  id_namespace: drupal.entity_type_name
+  internal: true
+
+edge_kinds:
+- kind: names_entity_type_by_constant
+  cause: none
+  description: "internal step: the call's first argument is a class constant that holds that text"
+  from: drupal.constant_named_call
+  to: drupal.entity_type_name
+
+rules:
+- rule: constant_named_call
+  reads: file
+  in: [source]
+  match: &constant_named
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$this->\w+(?:\(\))?(?:->get\(\s*[''"]entity_type\.manager[''"]\s*\))?|\$(?!this\b)\w+(?:->get\(\s*[''"]entity_type\.manager[''"]\s*\))?'}
+    - name_matches: {child: name, pattern: 'getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?!(?:self|static|parent)::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*\s*[,)].*'}
+  id: &constant_named_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: drupal.constant_named_call}}]
+  confidence: declared
+- rule: constant_named_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)'
+    - name_matches: {child: object, pattern: '(?<on>\$this->\w+(?:\(\))?(?:->get\(\s*[''"]entity_type\.manager[''"]\s*\))?|\$(?!this\b)\w+(?:->get\(\s*[''"]entity_type\.manager[''"]\s*\))?)'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?!(?:self|static|parent)::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*\s*[,)].*'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: names_entity_type_by_constant, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 0}, types: [drupal.entity_type_name]}}}]
+  confidence: declared
+- rule: entity_constant_on_parameter
+  reads: map
+  match:
+    node_type: drupal.constant_named_call
+    where: [{id_matches: '^drupal\.constant_named_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: entity_type_manager_types, capture: type}
+    - node: 'drupal.constant_named_call::{call}'
+    - edge: names_entity_type_by_constant
+    - place: edge
+    - id_matches: '^drupal\.entity_type_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}]
+  confidence: declared
+- rule: entity_constant_on_property
+  reads: map
+  match:
+    node_type: drupal.constant_named_call
+    where: [{id_matches: '^drupal\.constant_named_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: entity_type_manager_types, capture: type}
+    - node: 'drupal.constant_named_call::{call}'
+    - edge: names_entity_type_by_constant
+    - place: edge
+    - id_matches: '^drupal\.entity_type_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}]
+  confidence: declared
+- rule: entity_constant_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.constant_named_call
+    where: [{id_matches: '^drupal\.constant_named_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: entity_type_manager_types, capture: type}
+    - node: 'drupal.constant_named_call::{call}'
+    - edge: names_entity_type_by_constant
+    - place: edge
+    - id_matches: '^drupal\.entity_type_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}]
+  confidence: declared
+- rule: entity_constant_on_core_member
+  reads: map
+  match:
+    node_type: drupal.constant_named_call
+    where: [{id_matches: '^drupal\.constant_named_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)(?:\(\))?->\w+)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_manager_members, capture: owner, value: listed}
+    - node: 'drupal.constant_named_call::{call}'
+    - id_matches: '^drupal\.constant_named_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?->'
+    - node: 'drupal.constant_named_call::{call}'
+    - edge: names_entity_type_by_constant
+    - place: edge
+    - id_matches: '^drupal\.entity_type_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}]
+  confidence: declared
+- rule: entity_constant_on_manager_from_container
+  reads: map
+  match:
+    node_type: drupal.constant_named_call
+    where: [{id_matches: '^drupal\.constant_named_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::(?<get>\$(?:this->)?\w+(?:\(\))?->get\([^)]*\))->\w+)$'}]
+    follow:
+    - node: 'drupal.typed_call::{class}::{meth}::{get}'
+    - edge: container_get
+    - node: 'drupal.constant_named_call::{call}'
+    - edge: names_entity_type_by_constant
+    - place: edge
+    - id_matches: '^drupal\.entity_type_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}]
+  confidence: declared
+- rule: entity_constant_on_local_manager
+  reads: map
+  match:
+    node_type: drupal.constant_named_call
+    where: [{id_matches: '^drupal\.constant_named_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->\w+)$'}]
+    follow:
+    - node: 'php.local_variable::{class}::{meth}::${var}'
+    - edge: local_assigned
+    - id_matches: '^php\.local_value::(?<value>[^=]+=(?:(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]entity_type\.manager[''"]\s*\))|\\?Drupal::(?:entityTypeManager\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]entity_type\.manager[''"]\s*\))))$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    - not:
+      - {id_matches: '^php\.local_value::[^=]+=\$'}
+      - {not: [{node: 'drupal.typed_call::{class}::{meth}::{get}'}, {edge: container_get}]}
+    - node: 'drupal.constant_named_call::{call}'
+    - edge: names_entity_type_by_constant
+    - place: edge
+    - id_matches: '^drupal\.entity_type_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.parameter::{class}::{meth}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{class}::{meth}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}]
+  confidence: declared

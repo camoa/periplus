@@ -109,7 +109,7 @@ def test_a_component_template_that_attaches_a_library_gives_a_component_edge_and
     (module / "templates").mkdir()
     (tmp_path / ".periplus").mkdir()
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n  - drupal_js_basic@0.3.0\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n  - drupal_js_basic@0.3.1\n"
     )
     (module / "mymodule.info.yml").write_text(
         "name: My module\ntype: module\ncore_version_requirement: ^10\n"
@@ -129,7 +129,10 @@ def test_a_component_template_that_attaches_a_library_gives_a_component_edge_and
     attaches = [e for e in document["edges"] if e["to"] == library and "attaches" in str(e["kind"])]
     assert sorted((str(e["kind"]), str(e["from"])) for e in attaches) == [
         ("component_attaches_library", "drupal.component::card"),
-        ("template_attaches_library", "drupal.template::mymodule-page"),
+        (
+            "template_attaches_library",
+            f"drupal.template::{MODULE}/templates/mymodule-page.html.twig",
+        ),
     ]
     template = next(e for e in attaches if e["kind"] == "template_attaches_library")
     assert [row["rule"] for row in template["provenance"]] == [  # type: ignore[attr-defined]

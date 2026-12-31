@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The bundled JavaScript packs, js_basic and drupal_js_basic, pinned beside drupal_basic@0.6.1.
+# The bundled JavaScript packs, js_basic and drupal_js_basic, pinned beside drupal_basic@0.6.2.
 # A module holds a libraries file, a script with two named functions and four behaviors, a
 # controller and a template. The functions are js.function nodes named by script path and name.
 # Each behavior is a node; the one whose attach calls the other's attach has an attaches_behavior
@@ -70,7 +70,7 @@ final class WidgetController {
 EOF
 printf "<div>{{ attach_library('mymodule/widget') }}</div>\n" \
     >"$module/templates/mymodule-widget.html.twig"
-printf 'periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n  - drupal_js_basic@0.3.0\n' \
+printf 'periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n  - drupal_js_basic@0.3.1\n' \
     >"$site/.periplus/settings.yml"
 
 (cd "$site" && "$PERIPLUS" map --output "$work/one.json" --format json >"$work/one-report.json")
@@ -86,9 +86,10 @@ script, php = f"{folder}/js/widget.js", f"{folder}/src/Controller/WidgetControll
 template = f"{folder}/templates/mymodule-widget.html.twig"
 controller = "php.type::Drupal\\mymodule\\Controller\\WidgetController"
 method = "php.method::Drupal\\mymodule\\Controller\\WidgetController::"
-widget, other = "drupal.js_behavior::mymoduleWidget", "drupal.js_behavior::mymoduleOther"
+behavior = "drupal.js_behavior::web/modules/custom/mymodule/js/widget.js:"
+widget, other = behavior + "mymoduleWidget", behavior + "mymoduleOther"
 setting = "drupal.js_setting::mymoduleColor"
-arrow, func = "drupal.js_behavior::mymoduleArrow", "drupal.js_behavior::mymoduleFunc"
+arrow, func = behavior + "mymoduleArrow", behavior + "mymoduleFunc"
 
 
 def load(name):
@@ -121,7 +122,7 @@ assert nodes == {
     "drupal.library::mymodule/widget": ("drupal.library", "mapped"),
     "drupal.library::mymodule/card": ("drupal.library", "referenced"),
     "drupal.module::mymodule": ("drupal.module", "mapped"),
-    "drupal.template::mymodule-widget": ("drupal.template", "mapped"),
+    f"drupal.template::{template}": ("drupal.template", "mapped"),
     controller: ("php.class", "mapped"),
     method + "page": ("php.method", "mapped"),
     method + "card": ("php.method", "mapped"),
@@ -156,7 +157,7 @@ assert edges == sorted([
      [(php, line(php, "'#attached' => ['library' => ['mymodule/card']],"))]),
     ("provides_setting", controller, setting,
      [(php, line(php, "$build['#attached']['drupalSettings']['mymoduleColor'] = 'red';"))]),
-    ("template_attaches_library", "drupal.template::mymodule-widget",
+    ("template_attaches_library", f"drupal.template::{template}",
      "drupal.library::mymodule/widget", [(template, 1)]),
     ("contains", controller, method + "page",
      [(php, line(php, "public function page(): array {"))]),
@@ -166,7 +167,7 @@ assert edges == sorted([
      [(php, line(php, "final class WidgetController {"))]),
     ("library_in_module", "drupal.library::mymodule/widget", "drupal.module::mymodule",
      [(f"{folder}/mymodule.libraries.yml", 1)]),
-    ("template_in_module", "drupal.template::mymodule-widget", "drupal.module::mymodule",
+    ("template_in_module", f"drupal.template::{template}", "drupal.module::mymodule",
      [(template, 1)]),
     ("script_in_module", f"js.file::{script}", "drupal.module::mymodule", [(script, 1)]),
     # A function declared inside the wrapper's block belongs to the module, as a top-level one does.

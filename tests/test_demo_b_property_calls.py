@@ -40,7 +40,7 @@ def _drupal_site(root: Path) -> None:
     plant(
         root,
         {
-            **settings("drupal_basic@0.6.1"),
+            **settings("drupal_basic@0.6.2"),
             f"{MODULE}/my_module.services.yml": SERVICES,
             f"{src}/Helper.php": _php(NS, _class("Helper", _method("run"))),
             f"{src}/Tool.php": _php(NS, _class("Tool", _method("go") + "\n" + _method("work"))),
@@ -185,6 +185,7 @@ def test_a_call_through_a_property_a_parent_assigns_ends_on_the_type_it_was_assi
         ("drupal_basic", "class_in_module", 8),
         ("php_basic", "calls_through_assigned_property", 2),
         ("php_basic", "calls_through_property_assigned_here", 2),
+        ("php_basic", "uses_property", 11),
     ]
     assert second == (2, ())
     # The marking rules' own last pass, after a pass that added nothing; it marks nothing here.
@@ -234,7 +235,7 @@ def test_a_property_typed_as_a_union_of_one_class_gives_a_call_and_of_two_gives_
     plant(
         tmp_path,
         {
-            **settings("php_basic@0.5.1"),
+            **settings("php_basic@0.5.2"),
             "src/Service/Helper.php": _php("App\\Service", _class("Helper", methods)),
             "src/Service/Other.php": _php(
                 "App\\Service", _class("Other", "    public function c() {}\n")

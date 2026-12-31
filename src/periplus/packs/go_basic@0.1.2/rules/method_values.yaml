@@ -1,0 +1,57 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A method used as a value and not called, OnDeleted(stream.NotifyDeleted) or return api.Close, and
+# a method named on its type, slices.Collect(author.name): a go_references edge from the function,
+# method or package-level variable around it to the method. The value before the dot has the type
+# field_uses.yaml reads for it; the method is the type's own, that of the nearest struct it embeds,
+# or the interface's.
+#
+# Limits: a method of a value whose type no rule reads gives nothing, nor does one named on a
+# pointer type, (*T).M, or on a type of another package.
+rules:
+- rule: names_method
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: '^go\.field_use::(?<site>[^|]+\|.+\.(?<method>\w+))$'}]
+    follow:
+    - edge: go_field_use_on
+    - id_matches: '^go\.receiver_scope::(?<declarer>(?<owner>.+))$'
+    - try:
+      - node: 'go.struct::{owner}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<declarer>.+)$'
+      - node: 'go.method::{declarer}.{method}'
+    - node: 'go.method::{declarer}.{method}'
+    - &site {node: 'go.field_use::{site}'}
+    - &in {edge: go_field_use_in}
+  emits: [{edge: {kind: go_references, from: matched_node, to: {template: '{declarer}.{method}', types: [go.method]}}}]
+  confidence: inferred
+- rule: names_interface_method
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: '^go\.field_use::(?<site>[^|]+\|.+\.(?<method>\w+))$'}]
+    follow:
+    - edge: go_field_use_on
+    - id_matches: '^go\.receiver_scope::(?<owner>.+)$'
+    - node: 'go.interface_method::{owner}.{method}'
+    - *site
+    - *in
+  emits: [{edge: {kind: go_references, from: matched_node, to: {template: '{owner}.{method}', types: [go.interface_method]}}}]
+  confidence: inferred
+- rule: names_method_of_type
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: '^go\.field_use::(?<site>[^|]+\|(?<type>\w+)\.(?<method>\w+))$'}]
+    follow:
+    - *in
+    - not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{type}$'}]
+    - edge: go_in_package
+    - id_matches: '^go\.package::(?<pkg>.+)$'
+    - node: 'go.method::{pkg}.{type}.{method}'
+    - *site
+    - *in
+  emits: [{edge: {kind: go_references, from: matched_node, to: {template: '{pkg}.{type}.{method}', types: [go.method]}}}]
+  confidence: inferred

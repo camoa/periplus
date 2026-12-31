@@ -156,8 +156,8 @@ start of the line, so a tab is one column. Two arrow functions in one array then
 
 `        $a = [fn() => 1, fn() => 2];` at line 6 of `Acme\Box::run()` maps
 `acme.closure::Acme\Box::run::closure@6:15` and `acme.closure::Acme\Box::run::closure@6:26`.
-Use it only where the line alone merges two things: the id changes when text before it on its
-line changes. No other template may name `column`, nor a declaration rule's id with a docblock
+Use it only where the line alone merges two things, and give the type a `place_in_id`
+([node types](declare-types-and-kinds.md)), so the ids keep when the code moves. No other template may name `column`, nor a declaration rule's id with a docblock
 source's `each`, and no source of a declaration rule's id, nor a group of its docblock, may be
 named `column`.
 
@@ -167,6 +167,11 @@ named `column`.
 declaration or reference rule fires once per child of an `of` type that the pattern fits whole, at
 the child's line, with the group and `{index}`, the child's number from 1 among all children. A
 field that repeats, such as a class's decorators, gives one fire per member.
+
+`through: [<node types>]` beside them reaches every `of` node at any depth, by way of nodes of the
+listed types only, as the names of a nested destructuring target: `each: {child: left, through:
+[pattern_list, tuple_pattern, list_pattern], of: [identifier], pattern: '(?<x>\w+)'}`. Use it in place
+of a rule per depth or per position. List each type to enter, the first one included.
 
 ## Docblocks and annotations
 

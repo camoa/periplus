@@ -1,0 +1,48 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# $build['#theme'] = 'my_card';, the assignment form of '#theme' => 'my_card' that
+# theme_hook_render.yaml reads: the method around it renders the theme hook, of the class
+# written around it, or outside a class the function around it, so a preprocess function that sets a hook is read too. Inferred, as
+# there. A value that is not a text literal gives nothing.
+
+rules:
+- rule: theme_hook_assigned_in_method
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: &assigned '\[\s*[''"]#theme[''"]\s*\]\s*=\s*[''"](?<hook>[A-Za-z][A-Za-z0-9_]*)[''"]'
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+    method: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{hook}'}
+  line: {capture: hook}
+  emits:
+  - edge:
+      kind: renders_theme_hook
+      from: {template: '{own_class}::{method}', types: [php.method]}
+      to: this_node
+  confidence: inferred
+
+- rule: theme_hook_assigned_in_function
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    ending: [module, install, inc, theme, profile]
+    text: *assigned
+  values:
+    fn_name: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    fn_class: {from: {enclosing: class_like_body, capture: class}, join: '|'}
+    function: {template: '{fn_class}§{fn_name}', normalize: [{replace: '^[^§]+§.*$', with: ''}, {replace: '^§', with: ''}]}
+  id: {template: '{hook}'}
+  line: {capture: hook}
+  emits:
+  - edge:
+      kind: renders_theme_hook
+      from: {template: '{function}', types: [php.function]}
+      to: this_node
+  confidence: inferred

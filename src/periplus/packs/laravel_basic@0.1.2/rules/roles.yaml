@@ -1,0 +1,47 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A service provider, a listener, a job, a policy, a form request and a mailable, each its own
+# node beside the php.class php_basic makes for the same class, with an implemented_by edge to
+# that class. A listener takes its role from a $listen array that names it, a policy from
+# Laravel's own name rule for a class that is a model (rules/policies.yaml). A provider, a job, a
+# form request or a mailable takes its role only from what is written: the base class it descends
+# from, a trait it uses, or a list that names it. A class in app/Http/Middleware, app/Events, app/Jobs or app/Observers takes no role by its
+# folder: Laravel does not find such classes there, and a helper put there is no middleware.
+
+node_types:
+- name: laravel.provider
+  description: "A service provider: a class that descends from ServiceProvider, or a class bootstrap/providers.php or the providers of config/app.php lists"
+  id_namespace: laravel.provider
+- name: laravel.listener
+  description: "A class a provider's $listen array names as the listener of an event"
+  id_namespace: laravel.listener
+- name: laravel.job
+  description: "A class that uses the Bus Dispatchable trait, taken as a queued job"
+  id_namespace: laravel.job
+- name: laravel.policy
+  description: "A class Policies\\XPolicy beside a model Models\\X, the policy Laravel's gate finds for that model"
+  id_namespace: laravel.policy
+- name: laravel.form_request
+  description: "A class that descends from FormRequest, taken as a form request"
+  id_namespace: laravel.form_request
+- name: laravel.mailable
+  description: "A class that descends from Mailable, taken as a mailable"
+  id_namespace: laravel.mailable
+
+rules:
+
+# A listener is a class a provider's $listen array names (rules/events.yaml).
+- rule: listener_listed
+  reads: map
+  match: &listener
+    node_type: php.class
+    where: [{id_matches: '^php\.type::(?<cls>.+)$'}]
+    follow: [{incoming_edge: laravel_listened_by}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.listener}}]
+  confidence: declared
+- rule: listener_listed_is_class
+  reads: map
+  match: *listener
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.listener]}, to: this_node}}]
+  confidence: declared

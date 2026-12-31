@@ -1,0 +1,467 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A queue, a configuration object or an entity type named by self::X or static::X, in a method,
+# where the class, a parent, an interface or a used trait declares X as text
+# (constant/constant_text.yaml): the nearest one that declares it gives the text. The code
+# must state the object, as queue_worker/queue_by_constant.yaml, config/config_by_constant.yaml and
+# call/entity_type_by_constant.yaml read it for X of a named class; self::X on any other object
+# gives nothing, and php_basic keeps its call site. The edge sits at the call's line.
+
+node_types:
+- name: drupal.inherited_constant_call
+  description: "internal: a call with self::X or static::X as its first argument, <class>::<method>::<object>-><method called>|(<arguments>)"
+  id_namespace: drupal.inherited_constant_call
+  internal: true
+
+edge_kinds:
+- kind: inherited_constant_call_in
+  cause: none
+  description: "internal step: the call is written in that method"
+  from: drupal.inherited_constant_call
+  to: php.method
+- kind: inherited_queue_constant
+  cause: none
+  description: "internal step: the object of the call has a written type that says what the constant names"
+  from: drupal.inherited_constant_call
+  to: php.method
+- kind: inherited_config_read_constant
+  cause: none
+  description: "internal step: the object of the call has a written type that says what the constant names"
+  from: drupal.inherited_constant_call
+  to: php.method
+- kind: inherited_config_edit_constant
+  cause: none
+  description: "internal step: the object of the call has a written type that says what the constant names"
+  from: drupal.inherited_constant_call
+  to: php.method
+- kind: inherited_entity_type_constant
+  cause: none
+  description: "internal step: the object of the call has a written type that says what the constant names"
+  from: drupal.inherited_constant_call
+  to: php.method
+
+rules:
+- rule: inherited_constant_call
+  reads: file
+  in: [source]
+  match: &site
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$this->\w+(?:\(\))?(?:->get\(\s*[''"](?:queue|entity_type\.manager)[''"]\s*\))?|\$(?!this\b)\w+(?:->get\(\s*[''"](?:queue|entity_type\.manager)[''"]\s*\))?'}
+    - name_matches: {child: name, pattern: 'get|getEditable|getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?:self|static)::(?!class\b)\w+\s*[,)].*'}
+    - within: [method_declaration]
+  id: &site_id
+    from: [enclosing_type, enclosing_method, object, name, arguments]
+    template: '{enclosing_type}::{enclosing_method}::{object}->{name}|{arguments}'
+  emits: [{node: {type: drupal.inherited_constant_call}}]
+  confidence: declared
+- rule: inherited_constant_call_in
+  reads: file
+  in: [source]
+  match: *site
+  id: *site_id
+  emits: [{edge: {kind: inherited_constant_call_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+- rule: inherited_queue_constant_on_parameter
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:(?:get)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: queue_factory_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: inherited_queue_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_queue_constant_on_property
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:(?:get)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: queue_factory_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+  emits: [{edge: {kind: inherited_queue_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_queue_constant_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:(?:get)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: queue_factory_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: inherited_queue_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_queue_constant_on_factory_from_container
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::(?<get>\$(?:this->)?\w+(?:\(\))?->get\([^)]*\))->get\|\(\s*(?:self|static)::[\s\S]*)$'}]
+    follow:
+    - node: 'drupal.typed_call::{class}::{meth}::{get}'
+    - edge: container_get
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+  emits: [{edge: {kind: inherited_queue_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: queue_by_inherited_constant
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<class>[^:]+)::(?<meth>[^:]+)::[^|]*\|\(\s*(?:self|static)::(?<constant>\w+)\s*[,)][\s\S]*$'}]
+    follow:
+    - edge: inherited_queue_constant
+    - place: edge
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits, implements]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_constant::{owner}::{constant}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'drupal.class_constant::{owner}::{constant}'
+    - edge: has_constant_text
+    - id_matches: '^drupal\.constant_text::(?<text>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: uses_queue, from: matched_node, to: {template: '{text}', types: [drupal.queue_worker_plugin]}}}]
+  confidence: declared
+- rule: inherited_config_read_constant_on_parameter
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:(?:get)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: inherited_config_read_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_config_read_constant_on_property
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:(?:get)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+  emits: [{edge: {kind: inherited_config_read_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_config_read_constant_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:(?:get)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: inherited_config_read_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: config_read_by_inherited_constant
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<class>[^:]+)::(?<meth>[^:]+)::[^|]*\|\(\s*(?:self|static)::(?<constant>\w+)\s*[,)][\s\S]*$'}]
+    follow:
+    - edge: inherited_config_read_constant
+    - place: edge
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits, implements]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_constant::{owner}::{constant}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'drupal.class_constant::{owner}::{constant}'
+    - edge: has_constant_text
+    - id_matches: '^drupal\.constant_text::(?<text>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: reads_config_object, from: matched_node, to: {template: '{text}', types: [drupal.config_object], on_miss: unresolved}}}]
+  confidence: declared
+- rule: inherited_config_edit_constant_on_parameter
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:(?:getEditable)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: inherited_config_edit_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_config_edit_constant_on_property
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:(?:getEditable)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+  emits: [{edge: {kind: inherited_config_edit_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_config_edit_constant_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:(?:getEditable)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: config_factory_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: inherited_config_edit_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: config_edit_by_inherited_constant
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<class>[^:]+)::(?<meth>[^:]+)::[^|]*\|\(\s*(?:self|static)::(?<constant>\w+)\s*[,)][\s\S]*$'}]
+    follow:
+    - edge: inherited_config_edit_constant
+    - place: edge
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits, implements]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_constant::{owner}::{constant}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'drupal.class_constant::{owner}::{constant}'
+    - edge: has_constant_text
+    - id_matches: '^drupal\.constant_text::(?<text>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: edits_config_object, from: matched_node, to: {template: '{text}', types: [drupal.config_object], on_miss: unresolved}}}]
+  confidence: declared
+- rule: inherited_entity_type_constant_on_parameter
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: entity_type_manager_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: inherited_entity_type_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_entity_type_constant_on_property
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: entity_type_manager_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+  emits: [{edge: {kind: inherited_entity_type_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_entity_type_constant_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)\|\(\s*(?:self|static)::\w+\s*[,)][\s\S]*))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: entity_type_manager_types, capture: type}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: inherited_entity_type_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_entity_type_constant_on_core_member
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+(?:\(\))?)->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)\|\(\s*(?:self|static)::[\s\S]*)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_manager_members, capture: owner, value: listed}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - id_matches: '^drupal\.inherited_constant_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?->'
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+  emits: [{edge: {kind: inherited_entity_type_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_entity_type_constant_on_manager_from_container
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::(?<get>\$(?:this->)?\w+(?:\(\))?->get\([^)]*\))->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)\|\(\s*(?:self|static)::[\s\S]*)$'}]
+    follow:
+    - node: 'drupal.typed_call::{class}::{meth}::{get}'
+    - edge: container_get
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+  emits: [{edge: {kind: inherited_entity_type_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: inherited_entity_type_constant_on_local_manager
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)\|\(\s*(?:self|static)::[\s\S]*)$'}]
+    follow:
+    - node: 'php.local_variable::{class}::{meth}::${var}'
+    - edge: local_assigned
+    - id_matches: '^php\.local_value::(?<value>[^=]+=(?:(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]entity_type\.manager[''"]\s*\))|\\?Drupal::(?:entityTypeManager\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]entity_type\.manager[''"]\s*\))))$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    - not:
+      - {id_matches: '^php\.local_value::[^=]+=\$'}
+      - {not: [{node: 'drupal.typed_call::{class}::{meth}::{get}'}, {edge: container_get}]}
+    - node: 'drupal.inherited_constant_call::{call}'
+    - edge: inherited_constant_call_in
+    - place: edge
+    unless: [[{node: 'php.parameter::{class}::{meth}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{class}::{meth}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: inherited_entity_type_constant, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: entity_type_by_inherited_constant
+  reads: map
+  match:
+    node_type: drupal.inherited_constant_call
+    where: [{id_matches: '^drupal\.inherited_constant_call::(?<class>[^:]+)::(?<meth>[^:]+)::[^|]*\|\(\s*(?:self|static)::(?<constant>\w+)\s*[,)][\s\S]*$'}]
+    follow:
+    - edge: inherited_entity_type_constant
+    - place: edge
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits, implements]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_constant::{owner}::{constant}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'drupal.class_constant::{owner}::{constant}'
+    - edge: has_constant_text
+    - id_matches: '^drupal\.constant_text::(?<text>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{text}', types: [drupal.entity_type]}}}]
+  confidence: declared

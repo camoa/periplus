@@ -1,0 +1,77 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A key of a '#cache' array core does not read, as 'max_age' for 'max-age': the render cache ignores
+# it, so the array is cached as if it were not written. The keys core reads are tags, contexts,
+# max-age, keys and bin, from Drupal\Core\Cache\CacheableMetadata::createFromRenderArray()
+# (core/lib/Drupal/Core/Cache/CacheableMetadata.php) and Drupal\Core\Render\Renderer and
+# RenderCache (core/lib/Drupal/Core/Render/), 10.6.x, 11.5.x and main. Read where the key is written
+# directly in a '#cache' => [...] array, in $x['#cache'] = [...], or as $x['#cache']['max_age']. A key
+# a variable names, and one deeper in the array, give nothing. Inferred: the key is written, and a
+# module of the project may read a key of its own there.
+
+rules:
+- &in_array
+  rule: unknown_cache_key
+  reads: file
+  in: [source]
+  match: &array_entry
+    declaration: array_element_initializer
+    name_child: [string]
+    filetype: php
+    where: [{name_matches: {child: string, pattern: '''#cache'''}}]
+    each: {child: [array_creation_expression], of: [array_element_initializer], pattern: &unknown '(?s)[''"](?<key>(?!(?:tags|contexts|max-age|keys|bin)[''"])[^''"]+)[''"]\s*=>.*'}
+  id: {from: declared_name, normalize: [{replace: '(?s)^.*$', with: 'unknown key in a #cache array'}]}
+  emits: [{edge: {kind: uses_bad_practice, from: enclosing_method, to: this_node}}]
+  confidence: inferred
+# holder makes the function the enclosing_class.
+- &in_function
+  <<: *in_array
+  rule: unknown_cache_key_in_function
+  match: {<<: *array_entry, holder: function_definition}
+  emits: [{edge: {kind: uses_bad_practice, from: enclosing_class, to: this_node}}]
+- &pattern
+  <<: *in_array
+  rule: unknown_cache_key_pattern
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+
+# The same with the key in double quotes, "#cache" =>, another kind of node on the tree.
+- <<: *in_array
+  rule: unknown_cache_key_under_quoted_key
+  match: &quoted_entry {<<: *array_entry, name_child: [encapsed_string], where: [{name_matches: {child: encapsed_string, pattern: '"#cache"'}}]}
+- <<: *in_function
+  rule: unknown_cache_key_under_quoted_key_in_function
+  match: {<<: *quoted_entry, holder: function_definition}
+- <<: *pattern
+  rule: unknown_cache_key_under_quoted_key_pattern
+  match: *quoted_entry
+
+- <<: *in_array
+  rule: unknown_cache_key_in_assigned_array
+  match: &assigned_array
+    declaration: assignment_expression
+    name_child: left
+    filetype: php
+    where:
+    - name_matches: '(?s).*\[\s*[''"]#cache[''"]\s*\]'
+    - name_matches: {child: right, pattern: '(?s)(?:\[|array\s*\().*'}
+    each: {child: right, of: [array_element_initializer], pattern: *unknown}
+- <<: *in_function
+  rule: unknown_cache_key_in_assigned_array_in_function
+  match: {<<: *assigned_array, holder: function_definition}
+- <<: *pattern
+  rule: unknown_cache_key_in_assigned_array_pattern
+  match: *assigned_array
+
+- <<: *in_array
+  rule: unknown_cache_key_assigned
+  match: &assigned_key
+    declaration: assignment_expression
+    name_child: left
+    filetype: php
+    where: [{name_matches: '(?s).*\[\s*[''"]#cache[''"]\s*\]\s*\[\s*[''"](?!(?:tags|contexts|max-age|keys|bin)[''"])[^''"]+[''"]\s*\].*'}]
+- <<: *in_function
+  rule: unknown_cache_key_assigned_in_function
+  match: {<<: *assigned_key, holder: function_definition}
+- <<: *pattern
+  rule: unknown_cache_key_assigned_pattern
+  match: *assigned_key

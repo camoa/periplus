@@ -1,0 +1,15 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A function, component or hook rendering a component.
+
+edge_kinds:
+- kind: renders_component
+  cause: from
+  description: "the function renders that component: a capitalised JSX tag in TypeScript, or a single-directory component named by #component in a PHP render array"
+  from: typescript.callable
+  to: [typescript.callable, typescript.type, typescript.outside_name, typescript.left_out_name, react.held_component]
+- kind: module_renders_component
+  cause: from
+  description: "the module's own code, or a class's, renders that component by a JSX tag"
+  from: [typescript.module, typescript.type]
+  to: [typescript.callable, typescript.type, typescript.outside_name, typescript.left_out_name, react.held_component]

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Iterable, Sequence
-from typing import TextIO
+from typing import Never, TextIO
 
 from periplus.errors import Problem
 from periplus.navigate.listing import first_location, place, problem_lines
@@ -70,29 +71,52 @@ def resolve(
         matches = sorted(i for i in index.nodes if folded and _short(as_text(i), folded))
         if matches:
             break
+    places = Places(index, Names(index))
     if prefer_main and len(matches) > 1:
-        parts = Places(index, Names(index)).part_types()
+        parts = places.part_types()
         main = [i for i in matches if as_text(index.nodes[i]["type"]) not in parts]
         matches = main if len(main) == 1 else matches
     if len(matches) == 1:
         return matches[0], (f"resolved '{text}' to {matches[0]}",)
     if matches:
-        raise NodeNotFound(
-            f"'{text}' matches {len(matches)} nodes; give one of these ids",
-            {
-                "id": text,
-                "candidates": tuple(_candidate(index, i) for i in matches[:_SHOWN]),
-                "total": len(matches),
-            },
-        )
+        matches.sort(key=lambda i: _likely(places, i, text))
+        _refuse(index, text, matches)
     if not close:
-        raise NodeNotFound(f"no node has the id {text!r}", {"id": text})
+        raise NodeNotFound(f"no node has the id '{text}'", {"id": text})
     try:
         index.node(text)
     except NodeNotFound as error:
-        hint = f"hint: run periplus find {_escape(text)}{_escape(map_flag(index.given))}"
+        hint = f"hint: run periplus find {_escape(shlex.quote(text) + map_flag(index.given))}"
         raise NodeNotFound(str(error), {**error.detail, "lines": hint}) from None
     return text, ()
+
+
+def _likely(places: Places, node_id: str, text: str) -> tuple[bool, int, int, str]:
+    """The place of a match in a tie's list: the node of that whole name first; then main things,
+    parts, things not mapped or with no location, and supporting code; in each what fewest things
+    hold, so a class before its members; then by id."""
+    group = places.why_not_main(node_id)
+    return (
+        as_text(node_id).split("::", 1)[-1].casefold() != text.casefold(),
+        (None, "part", "unplaced", "supporting").index(group),
+        len(places.outward(node_id)),
+        node_id,
+    )
+
+
+def _refuse(index: MapIndex, text: str, matches: Sequence[str]) -> Never:
+    """Raise the tie of ``matches``, the likeliest first: the first ones to pick from, and the
+    command that searches them all."""
+    raise NodeNotFound(
+        f"'{text}' matches {len(matches)} nodes; run the command again with one of these ids, "
+        "the likeliest first",
+        {
+            "id": text,
+            "candidates": tuple(_candidate(index, i) for i in matches[:_SHOWN]),
+            "total": len(matches),
+            "find": f"periplus find {shlex.quote(text)}{map_flag(index.given)}",
+        },
+    )
 
 
 def resolve_all(index: MapIndex, texts: Sequence[str]) -> tuple[list[str], list[str]]:
@@ -137,9 +161,8 @@ def id_output(
     """What ``--ids`` writes: one full id a line, a blank line between ``pieces``, nothing else;
     and for standard error, the count, the warnings and the problems.
 
-    An id is printed as it is, but one holding a character ``_escape`` changes other than a
-    backslash, such as a line break, which would split it: that one prints escaped, and ``resolve``
-    reads it back.
+    An id is printed as ``_escape`` gives it: as it is, or, when it holds a control character such
+    as a line break, which would split it, escaped, and ``resolve`` reads that back.
     """
     blocks: list[str] = []
     count = escaped = 0
@@ -147,10 +170,7 @@ def id_output(
         lines = []
         for node_id in piece:
             shown = _escape(node_id)
-            if shown == node_id.replace("\\", "\\\\"):
-                shown = node_id
-            else:
-                escaped += 1
+            escaped += shown != node_id
             lines.append(shown)
         count += len(lines)
         blocks.append("".join(f"{line}\n" for line in lines))

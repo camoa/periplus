@@ -1,0 +1,139 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# More calls that name an entity type by a text literal, as a uses_entity_type edge from the method
+# or function around the call, as call/call.yaml gives for getStorage. The entity type manager's
+# getDefinition('x'), hasDefinition('x') and getHandler('x', 'y'), on \Drupal::entityTypeManager()
+# or \Drupal::service('entity_type.manager'). A parameter or a property whose declared type is the
+# entity type manager is read by call/typed_receivers.yaml. And core's ConfigEntityUpdater, whose
+# update($sandbox, 'x', ...) runs a callback over every entity of the config entity type x, on the
+# object \Drupal::classResolver(ConfigEntityUpdater::class) returns; declared, since the call names
+# the class. A name in a variable is kept as a php.call_site marked resolution runtime, as
+# call/runtime_argument.yaml keeps getStorage($type): in a method here, in a function by
+# call/runtime_argument_in_function.yaml, and elsewhere by
+# call/runtime_argument_outside_function.yaml; the edge rules leave such a call alone, so it gives
+# no skipped row. Each call is read written with -> and with ?->. A call in an *.api.php file,
+# which documents hooks and never runs, is not read.
+
+rules:
+- rule: entity_definition_call
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    ending: &php_endings [php, engine, module, install, theme, inc, profile, post_update.php, deploy.php]
+    where:
+    - name_matches: {child: object, pattern: &manager_object '\\?Drupal::(?:entityTypeManager\(\)|(?:service|getContainer\(\)->get)\(\s*[''"](?:entity_type\.manager)[''"]\s*\))'}
+    - name_matches: {child: name, pattern: &definition_name 'getDefinition|hasDefinition|getHandler'}
+    - name_matches: {child: arguments, pattern: &first_not_variable '(?s)\(\s*[^,$\s][^,$]*(?:,.*)?\)'}
+  emits: &entity_type_edge
+  - edge:
+      kind: uses_entity_type
+      from: enclosing_declaration
+      to: {from: {argument: 0}, types: [drupal.entity_type]}
+  confidence: declared
+
+# \Drupal::entityTypeManager()?->getDefinition('node'), as entity_definition_call.
+- rule: entity_definition_nullsafe_call
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - name_matches: {child: object, pattern: *manager_object}
+    - name_matches: {child: name, pattern: *definition_name}
+    - name_matches: {child: arguments, pattern: *first_not_variable}
+  emits: *entity_type_edge
+  confidence: declared
+
+# \Drupal::classResolver(ConfigEntityUpdater::class)->update($sandbox, 'my_type', ...), the class
+# written by its short name or in full.
+- rule: config_entity_updater_call
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - name_matches: {child: object, pattern: '(?s)\\?Drupal::classResolver\(\s*\\?(?:Drupal\\Core\\Config\\Entity\\)?ConfigEntityUpdater::class\s*\)'}
+    - name_matches: {child: name, pattern: update}
+  emits:
+  - edge:
+      kind: uses_entity_type
+      from: enclosing_declaration
+      to: {from: {argument: 1}, types: [drupal.entity_type]}
+  confidence: declared
+
+# \Drupal::entityTypeManager()->getDefinition($type), or the manager by its service id: the name is
+# built at run time, as call/runtime_argument.yaml reads its twins. A manager in a variable or a
+# member of $this is call/typed_receivers.yaml's and call/runtime_object.yaml's.
+- rule: runtime_entity_definition_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: &definition_where
+    - name_matches: {child: object, pattern: '\\?Drupal::(?:entityTypeManager\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]entity_type\.manager[''"]\s*\))'}
+    - name_matches: {child: name, pattern: 'getDefinition|hasDefinition|getHandler'}
+    - name_matches: {child: arguments, pattern: &first_variable '(?s)\(\s*[^,$]*\$.*'}
+  id: &member_runtime_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}(runtime)"
+  emits: &runtime_node
+  - node: {type: php.call_site}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+
+- rule: runtime_entity_definition_call_in
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *definition_where
+  id: *member_runtime_id
+  emits: &runtime_edges
+  - edge: {kind: has_call_site, from: enclosing_method, to: this_node}
+  - edge: {kind: call_site_in, from: this_node, to: enclosing_method}
+  confidence: declared
+
+# ?->getDefinition($type), as the two rules above. The id writes ?-> so it does not merge with a ->
+# call to the same callee.
+- rule: runtime_entity_definition_nullsafe_call
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *definition_where
+  id: &nullsafe_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}?->{name}(runtime)"
+  emits: *runtime_node
+  confidence: declared
+
+- rule: runtime_entity_definition_nullsafe_call_in
+  reads: file
+  in: [source]
+  match:
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where: *definition_where
+  id: *nullsafe_id
+  emits: *runtime_edges
+  confidence: declared

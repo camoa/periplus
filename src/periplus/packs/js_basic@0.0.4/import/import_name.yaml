@@ -1,0 +1,411 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call of an imported name, import {pick} from './dom.js' and then pick(), or import * as dom
+# and dom.pick(), ends at the function the script it comes from declares, and not at a name of the
+# calling script. The path is followed as written, with .js, .mjs or /index.js after it when it
+# has no ending, and through what that script exports: export {load as pick}, export default load,
+# export {pick} from './load.js' and export * from './load.js', up to two scripts on.
+#
+# The end is unresolved when nothing mapped declares the function: under the path the import
+# writes for a script this rutter does not read, as a .ts file, js.function::src/dom.ts:pick, which
+# the rutter js_typescript_basic joins to the function there; under
+# the package for a name that is no path, js.function::lodash:pick; and under default for a default
+# export that has no name. A name of the calling script comes first: a function it declares, a
+# parameter of a function around the call, or a const, let or var of that name anywhere in it.
+# const {pick} = require('./dom') and const dom = require('./dom') are read as those imports
+# (import/require.yaml). An alias a tsconfig.json, jsconfig.json or bundler config writes is not followed:
+# such a call ends unresolved under the name the import writes.
+
+node_types:
+- name: js.import_name
+  description: "internal: a name a script imports, <script path>|<the name in the script>"
+  id_namespace: js.import_name
+  internal: true
+- name: js.import_all
+  description: "internal: a name a script gives to all another script exports, <script path>|<name>"
+  id_namespace: js.import_all
+  internal: true
+- name: js.export_name
+  description: "internal: a name a script exports, <script path>|<name>"
+  id_namespace: js.export_name
+  internal: true
+- name: js.local_export
+  description: "internal: the script's own name an export gives, <script path>|<name>"
+  id_namespace: js.local_export
+  internal: true
+- name: js.export_all
+  description: "internal: a script that exports all another script exports"
+  id_namespace: js.export_all
+  internal: true
+- name: js.import_path
+  description: "internal: the path or the package an import writes"
+  id_namespace: js.import_path
+  internal: true
+- name: js.file_elsewhere
+  description: "internal: a file a rutter that builds on this one reads, by its path without the ending; that rutter ends the calls into it"
+  id_namespace: js.file_elsewhere
+  internal: true
+- name: js.local_value
+  description: "internal: a const, let or var a script declares, <script path>|<name>"
+  id_namespace: js.local_value
+  internal: true
+
+edge_kinds:
+- {kind: js_import_takes, cause: none, description: "internal step: the import takes that name of that script", from: [js.import_name, js.export_name], to: js.export_name}
+- {kind: js_import_takes_all, cause: none, description: "internal step: the import takes all that script exports", from: [js.import_all, js.export_all], to: js.import_path}
+- {kind: js_exports_local, cause: none, description: "internal step: the export gives that name of the script itself", from: js.export_name, to: js.local_export}
+
+rules:
+- rule: import_name
+  reads: file
+  in: [js_source]
+  match: &import_name {file: '**', filetype: js_text, reads_sections: [string], text: '(?m)^[ \t]*import\s+(?:[\w$]+\s*,\s*)?\{(?<names>[^}]*)\}\s*from\s*[''"](?<src>\.{1,2}(?:/[^''"]*)?)[''"]', split: {group: names, on: ','}}
+  values: &import_name_values
+    path:
+      template: '{script_dir}{src}'
+      normalize:
+      - {replace: '^\./', with: ''}
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?:^|/)\.?$', with: ''}
+    source: {from: {capture: names}, normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '\s+as\s+[\w$]+$', with: ''}]}
+    given: {from: {capture: names}, normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '^[\w$]+\s+as\s+', with: ''}]}
+  id: {template: '{script}|{given}'}
+  emits: [{node: {type: js.import_name}}]
+  confidence: declared
+- rule: import_name_of
+  reads: file
+  in: [js_source]
+  match: *import_name
+  values: *import_name_values
+  id: {template: '{script}|{given}'}
+  emits: [{edge: {kind: js_import_takes, from: this_node, to: {template: '{path}|{source}', types: [js.export_name]}}}]
+  confidence: declared
+- rule: import_default
+  reads: file
+  in: [js_source]
+  match: &import_default {file: '**', filetype: js_text, reads_sections: [string], text: '(?m)^[ \t]*import\s+(?<given>[A-Za-z_$][\w$]*)\s*(?:,\s*(?:\{[^}]*\}|\*\s*as\s+[\w$]+)\s*)?from\s*[''"](?<src>\.{1,2}(?:/[^''"]*)?)[''"]'}
+  values: &import_default_values
+    path:
+      template: '{script_dir}{src}'
+      normalize:
+      - {replace: '^\./', with: ''}
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?:^|/)\.?$', with: ''}
+  id: {template: '{script}|{given}'}
+  emits: [{node: {type: js.import_name}}]
+  confidence: declared
+- rule: import_default_of
+  reads: file
+  in: [js_source]
+  match: *import_default
+  values: *import_default_values
+  id: {template: '{script}|{given}'}
+  emits: [{edge: {kind: js_import_takes, from: this_node, to: {template: '{path}|default', types: [js.export_name]}}}]
+  confidence: declared
+- rule: import_all
+  reads: file
+  in: [js_source]
+  match: &import_all {file: '**', filetype: js_text, reads_sections: [string], text: '(?m)^[ \t]*import\s+(?:[\w$]+\s*,\s*)?\*\s*as\s+(?<given>[\w$]+)\s*from\s*[''"](?<src>\.{1,2}(?:/[^''"]*)?)[''"]'}
+  values: &import_all_values
+    path:
+      template: '{script_dir}{src}'
+      normalize:
+      - {replace: '^\./', with: ''}
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?:^|/)\.?$', with: ''}
+  id: {template: '{script}|{given}'}
+  emits: [{node: {type: js.import_all}}]
+  confidence: declared
+- rule: import_all_of
+  reads: file
+  in: [js_source]
+  match: *import_all
+  values: *import_all_values
+  id: {template: '{script}|{given}'}
+  emits: [{edge: {kind: js_import_takes_all, from: this_node, to: {template: '{path}', types: [js.import_path]}}}]
+  confidence: declared
+- rule: export_from
+  reads: file
+  in: [js_source]
+  match: &export_from {file: '**', filetype: js_text, reads_sections: [string], text: '(?m)^[ \t]*export\s+\{(?<names>[^}]*)\}\s*from\s*[''"](?<src>\.{1,2}(?:/[^''"]*)?)[''"]', split: {group: names, on: ','}}
+  values: &export_from_values
+    path:
+      template: '{script_dir}{src}'
+      normalize:
+      - {replace: '^\./', with: ''}
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?:^|/)\.?$', with: ''}
+    source: {from: {capture: names}, normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '\s+as\s+[\w$]+$', with: ''}]}
+    given: {from: {capture: names}, normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '^[\w$]+\s+as\s+', with: ''}]}
+  id: {template: '{script}|{given}'}
+  emits: [{node: {type: js.export_name}}]
+  confidence: declared
+- rule: export_from_of
+  reads: file
+  in: [js_source]
+  match: *export_from
+  values: *export_from_values
+  id: {template: '{script}|{given}'}
+  emits: [{edge: {kind: js_import_takes, from: this_node, to: {template: '{path}|{source}', types: [js.export_name]}}}]
+  confidence: declared
+- rule: import_name_of_package
+  reads: file
+  in: [js_source]
+  match: &import_name_of_package {file: '**', filetype: js_text, reads_sections: [string], text: '(?m)^[ \t]*import\s+(?:[\w$]+\s*,\s*)?\{(?<names>[^}]*)\}\s*from\s*[''"](?<src>[^''"./][^''"]*)[''"]', split: {group: names, on: ','}}
+  values: &import_name_of_package_values
+    path: {template: '{src}'}
+    source: {from: {capture: names}, normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '\s+as\s+[\w$]+$', with: ''}]}
+    given: {from: {capture: names}, normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '^[\w$]+\s+as\s+', with: ''}]}
+  id: {template: '{script}|{given}'}
+  emits: [{node: {type: js.import_name}}]
+  confidence: declared
+- rule: import_name_of_package_of
+  reads: file
+  in: [js_source]
+  match: *import_name_of_package
+  values: *import_name_of_package_values
+  id: {template: '{script}|{given}'}
+  emits: [{edge: {kind: js_import_takes, from: this_node, to: {template: '{path}|{source}', types: [js.export_name]}}}]
+  confidence: declared
+- rule: import_default_of_package
+  reads: file
+  in: [js_source]
+  match: &import_default_of_package {file: '**', filetype: js_text, reads_sections: [string], text: '(?m)^[ \t]*import\s+(?<given>[A-Za-z_$][\w$]*)\s*(?:,\s*(?:\{[^}]*\}|\*\s*as\s+[\w$]+)\s*)?from\s*[''"](?<src>[^''"./][^''"]*)[''"]'}
+  values: &import_default_of_package_values
+    path: {template: '{src}'}
+  id: {template: '{script}|{given}'}
+  emits: [{node: {type: js.import_name}}]
+  confidence: declared
+- rule: import_default_of_package_of
+  reads: file
+  in: [js_source]
+  match: *import_default_of_package
+  values: *import_default_of_package_values
+  id: {template: '{script}|{given}'}
+  emits: [{edge: {kind: js_import_takes, from: this_node, to: {template: '{path}|default', types: [js.export_name]}}}]
+  confidence: declared
+- rule: import_all_of_package
+  reads: file
+  in: [js_source]
+  match: &import_all_of_package {file: '**', filetype: js_text, reads_sections: [string], text: '(?m)^[ \t]*import\s+(?:[\w$]+\s*,\s*)?\*\s*as\s+(?<given>[\w$]+)\s*from\s*[''"](?<src>[^''"./][^''"]*)[''"]'}
+  values: &import_all_of_package_values
+    path: {template: '{src}'}
+  id: {template: '{script}|{given}'}
+  emits: [{node: {type: js.import_all}}]
+  confidence: declared
+- rule: import_all_of_package_of
+  reads: file
+  in: [js_source]
+  match: *import_all_of_package
+  values: *import_all_of_package_values
+  id: {template: '{script}|{given}'}
+  emits: [{edge: {kind: js_import_takes_all, from: this_node, to: {template: '{path}', types: [js.import_path]}}}]
+  confidence: declared
+- rule: export_from_of_package
+  reads: file
+  in: [js_source]
+  match: &export_from_of_package {file: '**', filetype: js_text, reads_sections: [string], text: '(?m)^[ \t]*export\s+\{(?<names>[^}]*)\}\s*from\s*[''"](?<src>[^''"./][^''"]*)[''"]', split: {group: names, on: ','}}
+  values: &export_from_of_package_values
+    path: {template: '{src}'}
+    source: {from: {capture: names}, normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '\s+as\s+[\w$]+$', with: ''}]}
+    given: {from: {capture: names}, normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '^[\w$]+\s+as\s+', with: ''}]}
+  id: {template: '{script}|{given}'}
+  emits: [{node: {type: js.export_name}}]
+  confidence: declared
+- rule: export_from_of_package_of
+  reads: file
+  in: [js_source]
+  match: *export_from_of_package
+  values: *export_from_of_package_values
+  id: {template: '{script}|{given}'}
+  emits: [{edge: {kind: js_import_takes, from: this_node, to: {template: '{path}|{source}', types: [js.export_name]}}}]
+  confidence: declared
+- rule: export_all_from
+  reads: file
+  in: [js_source]
+  match: &export_all_from {file: '**', filetype: js_text, reads_sections: [string], text: '(?m)^[ \t]*export\s*\*\s*from\s*[''"](?<src>\.{1,2}(?:/[^''"]*)?)[''"]'}
+  values: &export_all_from_values
+    path:
+      template: '{script_dir}{src}'
+      normalize:
+      - {replace: '^\./', with: ''}
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?:^|/)\.?$', with: ''}
+  id: {template: '{script}'}
+  emits: [{node: {type: js.export_all}}]
+  confidence: declared
+- rule: export_all_from_of
+  reads: file
+  in: [js_source]
+  match: *export_all_from
+  values: *export_all_from_values
+  id: {template: '{script}'}
+  emits: [{edge: {kind: js_import_takes_all, from: this_node, to: {template: '{path}', types: [js.import_path]}}}]
+  confidence: declared
+- rule: export_local
+  reads: file
+  in: [js_source]
+  match: &export_local {file: '**', filetype: js_text, reads_sections: [string], text: '(?m)^[ \t]*export\s+\{(?<names>[^}]*)\}(?!\s*from\b)', split: {group: names, on: ','}}
+  values: &export_local_values
+    source: {from: {capture: names}, normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '\s+as\s+[\w$]+$', with: ''}]}
+    given: {from: {capture: names}, normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '^[\w$]+\s+as\s+', with: ''}]}
+  id: {template: '{script}|{given}'}
+  emits: [{node: {type: js.export_name}}]
+  confidence: declared
+- rule: export_local_of
+  reads: file
+  in: [js_source]
+  match: *export_local
+  values: *export_local_values
+  id: {template: '{script}|{given}'}
+  emits: [{edge: {kind: js_exports_local, from: this_node, to: {template: '{script}|{source}', types: [js.local_export]}}}]
+  confidence: declared
+- rule: export_default_local
+  reads: file
+  in: [js_source]
+  match: &export_default_local {file: '**', filetype: js_text, reads_sections: [string], text: '(?m)^[ \t]*export\s+default\s+(?:(?:async\s+)?function\s*\*?\s*(?<declared>[A-Za-z_$][\w$]*)|(?!(?:async|function|class|new|await|typeof|void|null|true|false|undefined)\b)(?<held>[A-Za-z_$][\w$]*)[ \t]*(?:;|$))'}
+  values: &export_default_local_values
+    name: {template: '{declared}{held}'}
+  id: {template: '{script}|default'}
+  emits: [{node: {type: js.export_name}}]
+  confidence: declared
+- rule: export_default_local_of
+  reads: file
+  in: [js_source]
+  match: *export_default_local
+  values: *export_default_local_values
+  id: {template: '{script}|default'}
+  emits: [{edge: {kind: js_exports_local, from: this_node, to: {template: '{script}|{name}', types: [js.local_export]}}}]
+  confidence: declared
+- rule: local_value
+  reads: file
+  in: [js_source]
+  match: {file: '**', filetype: js_text, text: '(?<![\w$]|(?<!\.\.)\.)(?:const|let|var)\s+(?<name>[A-Za-z_$][\w$]*)(?!\s*=\s*require\()(?![\w$])'}
+  id: {template: '{script}|{name}'}
+  emits: [{node: {type: js.local_value}}]
+  confidence: declared
+- rule: local_value_in_pattern
+  reads: file
+  in: [js_source]
+  match: {file: '**', filetype: js_text, text: '(?<![\w$]|(?<!\.\.)\.)(?:const|let|var)\s*[{\[](?<names>[^=;]*)[}\]]\s*=(?!\s*require\()', split: {group: names, on: ','}}
+  values:
+    name: {from: {capture: names}, normalize: [{replace: '[\s}\]]+$', with: ''}, {replace: '^(?s:.*)[^\w$]', with: ''}]}
+  id: {template: '{script}|{name}'}
+  emits: [{node: {type: js.local_value}}]
+  confidence: declared
+
+# From a call of the name to the script and the name it stands for.
+- rule: imported_call
+  reads: map
+  match:
+    node_type: js.call_name
+    where: [{id_matches: '^js\.call_name::(?<script>[^:]+):(?<callee>[^.]+)$'}]
+    follow:
+    - {node: 'js.import_name::{script}|{callee}'}
+    - {not: [{node: 'js.function::{script}:{callee}'}, {incoming_edge: script_declares_function}]}
+    - {not: [{node: 'js.local_value::{script}|{callee}'}]}
+    - {edge: js_import_takes}
+    - {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}
+    - &file00 {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - &file01 {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - &file02 {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.js'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - &file03 {try: [{not: [{node: 'js.file::{m}'}]}, {node: 'js.file::{m}/index.mjs'}, {id_matches: '^js\.file::(?<m>.+)$'}]}
+    - &from0 {try: [{node: 'js.export_name::{m}|{n}'}, {edge: js_import_takes}, {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - *file00
+    - *file01
+    - *file02
+    - *file03
+    - &local0 {try: [{node: 'js.export_name::{m}|{n}'}, {edge: js_exports_local}, {id_matches: '^js\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &again0 {try: [{not: [{node: 'js.function::{m}:{n}'}, {incoming_edge: script_declares_function}]}, {node: 'js.import_name::{m}|{n}'}, {edge: js_import_takes}, {id_matches: '^js\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - *file00
+    - *file01
+    - *file02
+    - *file03
+    - &all0 {try: [{not: [{node: 'js.function::{m}:{n}'}, {incoming_edge: script_declares_function}]}, {node: 'js.export_all::{m}'}, {edge: js_import_takes_all}, {id_matches: '^js\.import_path::(?<m>.+)$'}, *file00, *file01, *file02, *file03, {node: 'js.function::{m}:{n}'}, {incoming_edge: script_declares_function}]}
+    - *from0
+    - *file00
+    - *file01
+    - *file02
+    - *file03
+    - *local0
+    - *again0
+    - *file00
+    - *file01
+    - *file02
+    - *file03
+    - *all0
+    - {node: 'js.call_name::{script}:{callee}'}
+    - {incoming_edge: js_calls_name}
+    - {place: edge}
+    unless_matched:
+    - [{not: [{node: 'js.file::{m}'}]}, {node: 'js.export_name::{m}|{n}'}, {id_matches: '^js\.export_name::(?<bare>[^|]+?)(?:/index)?(?:\.[mc]?[jt]sx?)?\|'}, {node: 'js.file_elsewhere::{bare}'}]
+  emits: [{edge: {kind: js_calls, from: matched_node, to: {template: '{m}:{n}', types: [js.function], on_miss: unresolved}}}]
+  confidence: declared
+- rule: imported_all_call
+  reads: map
+  match:
+    node_type: js.call_name
+    where: [{id_matches: '^js\.call_name::(?<script>[^:]+):(?<callee>[^.]+)\.(?<member>(?<n>[^.]+))$'}]
+    follow:
+    - {node: 'js.import_all::{script}|{callee}'}
+    - {not: [{node: 'js.function::{script}:{callee}'}, {incoming_edge: script_declares_function}]}
+    - {not: [{node: 'js.local_value::{script}|{callee}'}]}
+    - {edge: js_import_takes_all}
+    - {id_matches: '^js\.import_path::(?<m>.+)$'}
+    - *file00
+    - *file01
+    - *file02
+    - *file03
+    - *from0
+    - *file00
+    - *file01
+    - *file02
+    - *file03
+    - *local0
+    - *again0
+    - *file00
+    - *file01
+    - *file02
+    - *file03
+    - *all0
+    - {node: 'js.member_call::{callee}.{member}'}
+    - {incoming_edge: calls_member}
+    - {place: edge}
+    - {id_matches: '^js\.[a-z_]+::{script}(?::.*)?$'}
+    unless_matched:
+    - [{not: [{node: 'js.file::{m}'}]}, {node: 'js.import_path::{m}'}, {id_matches: '^js\.import_path::(?<bare>.+?)(?:/index)?(?:\.[mc]?[jt]sx?)?$'}, {node: 'js.file_elsewhere::{bare}'}]
+  emits: [{edge: {kind: js_calls, from: matched_node, to: {template: '{m}:{n}', types: [js.function], on_miss: unresolved}}}]
+  confidence: declared
+# The call's edge to the bare name, or to the global of that name, goes.
+- rule: imported_call_taken_back
+  reads: map
+  match:
+    node_type: js.call_name
+    where: [{id_matches: '^js\.call_name::(?<script>[^:]+):(?<callee>[^.]+)$'}]
+    follow:
+    - {node: 'js.import_name::{script}|{callee}'}
+    - {not: [{node: 'js.function::{script}:{callee}'}, {incoming_edge: script_declares_function}]}
+    - {not: [{node: 'js.local_value::{script}|{callee}'}]}
+    - {node: 'js.function::{callee}'}
+  emits: [{withhold: matched_node}]
+  confidence: declared

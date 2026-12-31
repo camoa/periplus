@@ -36,7 +36,7 @@ SCHEMA_DIRECTORY = SRC / "periplus" / "contract" / "schema"
 
 #: The bundled pack the fixtures are cut from, and the name every copy is renamed to. The version
 #: half is kept as it ships, so the copy is the real pack with one word changed.
-SOURCE_PACK = "go_basic@0.1.1"
+SOURCE_PACK = "go_basic@0.1.2"
 FIXTURE_PACK = "gofixture"
 FIXTURE_DIRECTORY = f"{FIXTURE_PACK}@0.0.3"
 
@@ -47,7 +47,7 @@ BUNDLED_PACK_NAMES = tuple(
 
 #: A rutter small enough to read, for the one test that names a pack's files.
 CLEAN_RUTTER = "js_basic"
-CLEAN_RUTTER_DIRECTORY = "js_basic@0.0.3"
+CLEAN_RUTTER_DIRECTORY = "js_basic@0.0.4"
 
 
 def _yaml() -> YAML:

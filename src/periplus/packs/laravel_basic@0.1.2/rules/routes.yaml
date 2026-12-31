@@ -1,0 +1,415 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A route, read as text from a route file, named by its file, its verb and its URI as written:
+# web:GET /books/{slug}. Inside Route::prefix('admin')->group(...), the URI joins the prefixes of
+# every enclosing group as Laravel does, outermost first: web:GET admin/stats. A route's name
+# follows each enclosing ->name('admin.') the same way. A prefix the application adds outside the
+# file (BookStack's /api) is not in the name. Two rules per route form, because a rule that emits
+# an edge emits no node.
+
+node_types:
+- name: laravel.other_route_class
+  description: "internal: a route file whose Route is a class other than Laravel's facade"
+  id_namespace: laravel.other_route_class
+  internal: true
+
+rules:
+
+# The use statements of a route file or a bootstrap file, bound for bound_first_segment: use A\B\C
+# binds C to A\B\C, use A\B as D binds D to A\B. A grouped use, use A\{B, C as D}, binds
+# B to A\B and D to A\C.
+- rule: route_use
+  reads: file
+  in: [routes, laravel_bootstrap, laravel_providers, source]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?m)^use[ \t]+\\?(?<path>\w+(?:\\\w+)*)[ \t]*;'
+  values:
+    bound: {from: {capture: path}, normalize: [{replace: '^.*\\', with: ''}]}
+  emits: [{binding: {name: '{bound}', target: '{path}'}}]
+  confidence: declared
+
+- rule: route_use_alias
+  reads: file
+  in: [routes, laravel_bootstrap, laravel_providers, source]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?m)^use[ \t]+\\?(?<path>\w+(?:\\\w+)*)[ \t]+as[ \t]+(?<alias>\w+)[ \t]*;'
+  emits: [{binding: {name: '{alias}', target: '{path}'}}]
+  confidence: declared
+
+# use A\B, C\D as E; binds each class of the list.
+- rule: route_use_list
+  reads: file
+  in: [routes, laravel_bootstrap, laravel_providers, source]
+  match: {file: '*', filetype: php_text, text: '(?m)^use\s+(?!(?:function|const)\s)(?<used>[\w\\][^;{}(),]*,[^;{}()]*);', split: {group: used, on: '\s*,\s*'}}
+  values:
+    path: {template: '{used}', normalize: [{replace: '^\\', with: ''}, {replace: '(?is)\s+as\s.*$|\s+$', with: ''}]}
+    short: {template: '{used}', normalize: [{replace: '\s+$', with: ''}, {replace: '(?is)^.*[\\\s]', with: ''}]}
+  emits: [{binding: {name: '{short}', target: '{path}'}}]
+  confidence: declared
+
+- rule: route_use_group
+  reads: file
+  in: [routes, laravel_bootstrap, laravel_providers, source]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '[{,]\s*(?!(?:function|const)\s)\\?(?<path>(?:[A-Za-z_]\w*\\)*(?<short>[A-Za-z_]\w*))(?:\s+as\s+(?<alias>[A-Za-z_]\w*))?(?=\s*[,}])(?=[^;{}()]*\}\s*;)'
+  values:
+    prefix: {from: {enclosing: use_group, capture: prefix}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    bound: {template: '§{prefix}§{short}§{alias}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§[^§]*§(?=.)', with: ''}, {replace: '^§[^§]*§', with: ''}, {replace: '§$', with: ''}]}
+    target: {template: '{prefix}{path}'}
+  emits: [{binding: {name: '{bound}', target: '{target}'}}]
+  confidence: declared
+
+# Route::get('/uri', ...) and the other verbs, Route::view('/uri', 'view') and
+# Route::redirect('/uri', '/to'). Any handler: an array, a closure, a string.
+- rule: route_verb
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::(?:middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\)(?:\s|//[^\n]*)*->\s*)?(?<verb>get|post|put|patch|delete|options|any|view|redirect|permanentRedirect)\(\s*[''"](?<uri>[^''"]*)[''"]'
+  values:
+    method: {from: {capture: verb}, case: upper}
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{uri}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{uri}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+  id: {template: '{route_file}:{method} {path}'}
+  emits:
+  - node: {type: laravel.route}
+  - attribute: {name: uri, from: {capture: uri}}
+  confidence: declared
+
+# ->name('x') chained on a route, in the same statement: the route's name attribute. A text rule
+# cannot emit an attribute alone, so it emits the route node again, at the same line.
+- rule: route_name
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::(?:middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\)(?:\s|//[^\n]*)*->\s*)?(?<verb>get|post|put|patch|delete|options|any|view|redirect|permanentRedirect)\(\s*[''"](?<uri>[^''"]*)[''"][^;]*?\)\s*->name\(\s*[''"](?<name>[^''"]+)[''"]'
+  values:
+    method: {from: {capture: verb}, case: upper}
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{uri}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{uri}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+    # The names of the groups around it and its own, joined when each is a quoted text; when one is an
+    # expression, all of them as written, joined with a dot: self::P . 'show'.
+    parts: {from: {enclosing: group, capture: name}, join: '¦'}
+    all_parts: {template: '{parts}¦''{name}''', normalize: [{replace: '^¦', with: ''}]}
+    literal_name: {template: '{all_parts}', normalize: [{replace: '(?s)^(?!(?:''[^''¦]*''|"[^"$¦]*")\s*(?:¦(?:''[^''¦]*''|"[^"$¦]*")\s*)*$).*$', with: ''}, {replace: '[''"¦]|\s+(?=¦|$)', with: ''}]}
+    written_name: {template: '{all_parts}', normalize: [{replace: '^(?:''[^''¦]*''|"[^"$¦]*")\s*(?:¦(?:''[^''¦]*''|"[^"$¦]*")\s*)*$', with: ''}, {replace: '\s*¦', with: ' . '}]}
+    full_name: {template: '{literal_name}{written_name}'}
+  id: {template: '{route_file}:{method} {path}'}
+  emits: [{node: {type: laravel.route}}, {attribute: {name: name, from: {value: full_name}}}]
+  confidence: declared
+
+- rule: fallback_name
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::fallback\([^;]*?\)\s*->name\(\s*[''"](?<name>[^''"]+)[''"]'
+  id: {template: '{route_file}:FALLBACK'}
+  emits: [{node: {type: laravel.route}}, {attribute: {name: name, from: {capture: name}}}]
+  confidence: declared
+
+# Route::fallback(...): one per file.
+- rule: route_fallback
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::fallback\('
+  id: {template: '{route_file}:FALLBACK'}
+  emits: [{node: {type: laravel.route}}]
+  confidence: declared
+
+# The handler [Controller::class, 'method'] with a qualified class, EntityControllers\BookController:
+# the first segment resolves through the file's use bindings, split on a backslash, and the rest,
+# ::method included, follows it. The end is the method php_basic's find_method names
+# Class::method, unresolved when no class of that name with that method is mapped.
+- rule: route_handler_qualified
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::(?:middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\)(?:\s|//[^\n]*)*->\s*)?(?<verb>get|post|put|patch|delete|options|any)\(\s*[''"](?<uri>[^''"]*)[''"]\s*,\s*\[\s*(?<class>\\?\w+(?:\\\w+)+)::class\s*,\s*[''"](?<action>\w+)[''"]\s*,?\s*\]'
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    method: {from: {capture: verb}, case: upper}
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{uri}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{uri}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+  id: {template: '{route_file}:{method} {path}'}
+  emits:
+  - edge:
+      kind: route_handled_by
+      from: this_node
+      to: {template: '{class}::{action}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}, as_written], separator: '\', types: [php.method], on_miss: unresolved}
+  confidence: declared
+
+# The same with a bare class, MetaController, in a file with no namespace: split on a colon, the first segment is the class, and
+# ::method follows the bound name.
+- rule: route_handler_bare
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::(?:middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\)(?:\s|//[^\n]*)*->\s*)?(?<verb>get|post|put|patch|delete|options|any)\(\s*[''"](?<uri>[^''"]*)[''"]\s*,\s*\[\s*(?<class>\w+)::class\s*,\s*[''"](?<action>\w+)[''"]\s*,?\s*\]'
+  values:
+    method: {from: {capture: verb}, case: upper}
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{uri}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{uri}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+    in_ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    rid: {template: '{in_ns}|{route_file}:{method} {path}', normalize: [{replace: '^[^|]+\|[\s\S]*$', with: ''}, {replace: '^\|', with: ''}]}
+  id: {template: '{rid}'}
+  emits:
+  - edge:
+      kind: route_handled_by
+      from: this_node
+      to: {template: '{class}::{action}', resolve: [bound_first_segment, as_written], separator: ':', types: [php.method], on_miss: unresolved}
+  confidence: declared
+
+# An invokable controller, Route::get('/x', ShowProfile::class): Laravel calls its __invoke method.
+# The class is qualified, Api\ShowProfile, or bare, as for an array handler.
+- rule: route_handler_invokable_qualified
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::(?:middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\)(?:\s|//[^\n]*)*->\s*)?(?<verb>get|post|put|patch|delete|options|any)\(\s*[''"](?<uri>[^''"]*)[''"]\s*,\s*(?<class>\\?\w+(?:\\\w+)+)::class\s*\)'
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    method: {from: {capture: verb}, case: upper}
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{uri}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{uri}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+  id: {template: '{route_file}:{method} {path}'}
+  emits:
+  - edge:
+      kind: route_handled_by
+      from: this_node
+      to: {template: '{class}::__invoke', resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}, as_written], separator: '\', types: [php.method], on_miss: unresolved}
+  confidence: declared
+
+- rule: route_handler_invokable_bare
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::(?:middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\)(?:\s|//[^\n]*)*->\s*)?(?<verb>get|post|put|patch|delete|options|any)\(\s*[''"](?<uri>[^''"]*)[''"]\s*,\s*(?<class>\w+)::class\s*\)'
+  values:
+    method: {from: {capture: verb}, case: upper}
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{uri}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{uri}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+    in_ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    rid: {template: '{in_ns}|{route_file}:{method} {path}', normalize: [{replace: '^[^|]+\|[\s\S]*$', with: ''}, {replace: '^\|', with: ''}]}
+  id: {template: '{rid}'}
+  emits:
+  - edge:
+      kind: route_handled_by
+      from: this_node
+      to: {template: '{class}::__invoke', resolve: [bound_first_segment, as_written], separator: ':', types: [php.method], on_miss: unresolved}
+  confidence: declared
+
+# Route::fallback([Controller::class, 'method']), bare class.
+- rule: route_fallback_handler
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::fallback\(\s*\[\s*(?<class>\w+)::class\s*,\s*[''"](?<action>\w+)[''"]\s*,?\s*\]'
+  values:
+    in_ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    rid: {template: '{in_ns}|{route_file}:FALLBACK', normalize: [{replace: '^[^|]+\|[\s\S]*$', with: ''}, {replace: '^\|', with: ''}]}
+  id: {template: '{rid}'}
+  emits:
+  - edge:
+      kind: route_handled_by
+      from: this_node
+      to: {template: '{class}::{action}', resolve: [bound_first_segment, as_written], separator: ':', types: [php.method], on_miss: unresolved}
+  confidence: declared
+
+# Route::view('/uri', 'dotted.view'): the route renders that view.
+- rule: route_view
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::view\(\s*[''"](?<uri>[^''"]*)[''"]\s*,\s*[''"](?<view>[^''"]+)[''"]'
+  values:
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{uri}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{uri}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+  id: {template: '{route_file}:VIEW {path}'}
+  emits:
+  - edge:
+      kind: route_renders
+      from: this_node
+      to: {from: {capture: view}, types: [laravel.view], on_miss: unresolved}
+  confidence: declared
+
+# Route::resource('photos', PhotoController::class) registers seven routes; only the resource
+# itself is stated, as one node, with an edge to its controller class.
+- rule: route_resource
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::(?:middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\)(?:\s|//[^\n]*)*->\s*)?(?<verb>resource|apiResource)\(\s*[''"](?<uri>[^''"]*)[''"]'
+  values:
+    method: {from: {capture: verb}, case: upper}
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{uri}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{uri}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+  id: {template: '{route_file}:{method} {path}'}
+  emits: [{node: {type: laravel.route}}]
+  confidence: declared
+
+- rule: route_resource_controller
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::(?:middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\)(?:\s|//[^\n]*)*->\s*)?(?<verb>resource|apiResource)\(\s*[''"](?<uri>[^''"]*)[''"]\s*,\s*(?<class>\\?\w+(?:\\\w+)*)::class'
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    method: {from: {capture: verb}, case: upper}
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{uri}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{uri}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+  id: {template: '{route_file}:{method} {path}'}
+  emits:
+  - edge:
+      kind: resource_controller
+      from: this_node
+      to: {from: {capture: class}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}, as_written], separator: '\', types: [php.class], on_miss: unresolved}
+  confidence: declared
+
+# Route::match(['get', 'post'], '/x', ...): one node named by the verbs joined with |, as
+# web:GET|POST /x.
+- rule: route_match
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::(?:middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\)(?:\s|//[^\n]*)*->\s*)?match\(\s*\[(?<verbs>\s*[''"]\w+[''"](?:\s*,\s*[''"]\w+[''"])*\s*,?\s*)\]\s*,\s*[''"](?<uri>[^''"$]*)[''"]'
+  values:
+    method: {from: {capture: verbs}, normalize: [{replace: '[\s''"]', with: ''}, {replace: ',$', with: ''}, {replace: ',', with: '|'}], case: upper}
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{uri}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{uri}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+  id: {template: '{route_file}:{method} {path}'}
+  emits:
+  - node: {type: laravel.route}
+  - attribute: {name: uri, from: {capture: uri}}
+  confidence: declared
+
+# Route::match whose verbs or URI the code builds at run time, as a loop's
+# Route::match(['get', 'post'], "{$endpoint}{format?}", $controller): one node named by the verbs
+# in capitals and the URI as written, marked resolution runtime, as subsonic:GET|POST rest/{$endpoint}{format?}.
+# Its handler is not joined.
+- rule: route_match_runtime
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::(?:middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\)(?:\s|//[^\n]*)*->\s*)?match\(\s*(?!\[\s*[''"]\w+[''"](?:\s*,\s*[''"]\w+[''"])*\s*,?\s*\]\s*,\s*[''"][^''"$]*[''"])(?<verbs>\[[^\]]*\]|\$\w+)\s*,\s*(?<uri>"[^"]*"|''[^'']*''|\$\w+)'
+  values:
+    method: {from: {capture: verbs}, normalize: [{replace: '[\s''"\[\]]', with: ''}, {replace: ',$', with: ''}, {replace: ',', with: '|'}], case: upper}
+    written: {from: {capture: uri}, normalize: [{replace: '^[''"]|[''"]$', with: ''}]}
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{written}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{written}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+  id: {template: '{route_file}:{method} {path}'}
+  emits:
+  - node: {type: laravel.route}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+
+# A closure route whose arrow function returns a view and nothing else,
+# Route::get('/x', static fn () => view('x.y')): the route renders that view.
+- rule: route_arrow_view
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])\\?(?:Illuminate\\Support\\Facades\\)?Route::(?:middleware\((?:[^()''"]|''[^'']*''|"[^"]*")*\)(?:\s|//[^\n]*)*->\s*)?(?<verb>get|post|put|patch|delete|options|any)\(\s*[''"](?<uri>[^''"]*)[''"]\s*,\s*(?:static\s+)?fn\s*\(\s*\)\s*(?::\s*\\?\w+(?:\\\w+)*\s*)?=>\s*view\(\s*[''"](?<view>[^''"]+)[''"]\s*\)\s*\)'
+  values:
+    method: {from: {capture: verb}, case: upper}
+    prefix: {from: {enclosing: group, capture: prefix}, join: '/', normalize: [{replace: '(?:^|(?<=/))\s*[''"]|[''"]\s*(?=/|$)|\s+$', with: ''}, {replace: '/+', with: '/'}, {replace: '^/|/$', with: ''}]}
+    trimmed: {template: '{uri}', normalize: [{replace: '/+$', with: ''}]}
+    path: {template: '{prefix} {trimmed}¦{uri}', normalize: [{replace: '^ [^¦]*¦', with: ''}, {replace: '¦.*$', with: ''}, {replace: ' /*$', with: ''}, {replace: ' /*', with: '/'}]}
+  id: {template: '{route_file}:{method} {path}'}
+  emits:
+  - edge:
+      kind: route_renders
+      from: this_node
+      to: {from: {capture: view}, types: [laravel.view], on_miss: unresolved}
+  confidence: declared
+
+# A route file where Route is another class: one whose import binds the name elsewhere, or that
+# declares a namespace and does not import the facade. Laravel aliases Route in the global
+# namespace, so a file with neither reads the facade.
+- rule: route_name_imported_from_elsewhere
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?m)^use\s+(?!(?:function|const)\s|\\?(?:Illuminate\\Support\\Facades\\(?:\{|Route\s*;)|Route\s*;))(?:[^;]*?[\\{,\s])?(?<name>Route)\s*(?=[;,}])'
+  id: {template: '{route_file}'}
+  emits: [{node: {type: laravel.other_route_class}}]
+  confidence: declared
+
+- rule: route_name_of_the_namespace
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?m)^(?<name>namespace)\s+\w[\w\\]*\s*;(?![\s\S]*(?:^use\s+\\?(?:Illuminate\\Support\\Facades\\(?:Route\s*;|\{[^;]*\bRoute\b[^;]*;)|Route\s*;)|\\Route::))'
+  id: {template: '{route_file}'}
+  emits: [{node: {type: laravel.other_route_class}}]
+  confidence: declared
+
+# Before the passes: the routes and groups of such a file.
+- rule: route_of_another_class
+  reads: map
+  match:
+    node_type: laravel.route
+    where: [{id_matches: '^laravel\.route::(?<file>[^:]+):'}]
+    follow: [{node: 'laravel.other_route_class::{file}'}]
+  emits: [{withhold: this_node}]
+  confidence: declared
+
+- rule: route_group_of_another_class
+  reads: map
+  match:
+    node_type: laravel.route_group
+    where: [{id_matches: '^laravel\.route_group::(?<file>[^:]+):'}]
+    follow: [{node: 'laravel.other_route_class::{file}'}]
+  emits: [{withhold: this_node}]
+  confidence: declared

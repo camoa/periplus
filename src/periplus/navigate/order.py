@@ -13,7 +13,7 @@ from periplus.navigate.listing import problem_lines
 from periplus.navigate.mapfile import MapIndex, as_json, as_text, load_map, reading_fields
 from periplus.navigate.names import Names
 from periplus.navigate.nesting import Thing, json_thing, thing, thing_line
-from periplus.navigate.source import place_key, places
+from periplus.navigate.source import place_key, places, same_file_note
 from periplus.report import _escape, _json_problem
 
 __all__ = ["NO_CAUSES", "RENDERERS", "OrderReport", "listed", "render_json", "render_text", "run"]
@@ -203,6 +203,7 @@ def render_text(report: OrderReport) -> str:
             "each after what it calls or uses"
         )
         at = places([row.location for row, _ in report.things])
+        lines += same_file_note(at)
         lines += [
             thing_line(row, where) + (f"  [loop {loop}]" if loop is not None else "")
             for (row, loop), where in zip(report.things, at, strict=True)

@@ -124,7 +124,7 @@ When several writers share the work:
 
 Each takes `--map PATH`, so a file written by `periplus slice`, `extract`, `join`, `common` or
 `minus` works as the map. Options and output are in
-[Navigation](https://github.com/camoa/periplus/blob/v0.16.0/docs/navigation.md#undescribed).
+[Navigation](https://github.com/camoa/periplus/blob/v0.17.0/docs/navigation.md#undescribed).
 
 ## Tips
 
@@ -146,7 +146,7 @@ name to its `text`, its `words`, optional `old` names, the node `ids` it names, 
 `origin`. `fingerprint` is written by
 `periplus stamp`; do not write it by hand. Keep `nodes` sorted by id and `edges` by `from`,
 `kind`, `to`, so a new pass adds lines without moving old ones. The exact shape is in
-[the descriptions schema](https://github.com/camoa/periplus/blob/v0.16.0/src/periplus/contract/schema/descriptions.schema.json).
+[the descriptions schema](https://github.com/camoa/periplus/blob/v0.17.0/src/periplus/contract/schema/descriptions.schema.json).
 
 - When the map is written as a cover and sheets (a `.periplus/map/` folder is beside
   `.periplus/map.json`), write each new entry to `.periplus/descriptions/<folder>.yaml`, where `<folder>` is the folder of the entry's `file`:
@@ -154,7 +154,7 @@ name to its `text`, its `words`, optional `old` names, the node `ids` it names, 
   `.yaml` or a tilde, or starts with `@`. Every command reads both. Leave old entries where they
   are, and never put one id in two files.
 - Quote a `text` that holds `: ` or ` #`; unquoted, YAML misreads it.
-- Write ids with single backslashes, as `--ids` prints them. Text rows and raw JSON print each
+- Write ids with single backslashes, as every command's text prints them. Raw JSON holds each
   backslash twice.
 - Copy an edge entry's `from`, `kind` and `to` from the map, as `periplus show` on the node lists
   the link. Never guess them from the meaning.

@@ -1,0 +1,429 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A Drupal call whose name is built at run time, on an object the code states: a variable stands
+# where the call takes a route, a service id, an entity type, a configuration name or a hook. Each
+# such call is a php.call_site marked resolution runtime at the call's line, with has_call_site and
+# call_site_in edges to the method or function around it, and no edge to what it names. Its id is
+# <method or function>::<object><-> or ?->><method>(runtime), the one call/typed_receivers.yaml and
+# call/runtime_argument.yaml give, so a call several rules know is one node.
+#
+# The object is known by one of these, never by its own name:
+# - a member of $this a core class or trait declares, by the tables core_manager_members,
+#   core_container_members, core_config_members, core_runner_members and core_language_members;
+# - a service got from a container, $container->get('module_handler')->invokeAll($hook), where
+#   call/typed_receivers.yaml or call/core_member_receivers.yaml knows the container;
+# - a local variable whose one value is such a service, or \Drupal::entityTypeManager(),
+#   \Drupal::service('config.factory') and their like;
+# - a parameter or property declared as core's module handler, theme manager or language manager,
+#   or an untyped property assigned from one such parameter;
+# - $form_state->setRedirect($route), on a parameter declared as core's form state;
+# - $this->redirect($route) and $this->config($name), in a class that extends or uses a core class
+#   of the tables core_redirect_bases and core_config_bases and declares no method of that name.
+#
+# The entity type manager, container, config factory and queue factory of a declared type are
+# call/typed_receivers.yaml's, and an object written in full, \Drupal::moduleHandler(), is
+# call/runtime_argument.yaml's and its twins'. Of any other object nothing written says what it is:
+# php_basic keeps its call site, with no mark. Outside any method or function, and in a method of
+# an anonymous class, only an object written in full is read.
+
+edge_kinds:
+- kind: runtime_name_on
+  cause: none
+  description: "internal step: a variable stands in the name the typed call takes, and the code states that its object is the Drupal object that reads the name"
+  from: drupal.typed_call
+  to: [php.method, php.function]
+
+rules:
+- rule: own_runtime_call
+  reads: file
+  in: [source]
+  match: &own
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: [php, engine, module, install, theme, inc, profile, post_update.php, deploy.php]
+    where:
+    - name_matches: {child: object, pattern: '\$this'}
+    - name_matches: {child: name, pattern: 'redirect|config'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[^,$]*\$.*'}
+    - within: [method_declaration]
+  id: &own_id
+    from: [enclosing_type, enclosing_method, object, name, arguments]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}{arguments}"
+  emits: [{node: {type: drupal.typed_call}}]
+  confidence: declared
+
+- rule: own_runtime_call_in
+  reads: file
+  in: [source]
+  match: *own
+  id: *own_id
+  emits: [{edge: {kind: typed_call_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+
+# A member of $this a core class or trait declares.
+- rule: manager_runtime_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?\??->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)\(\s*[^,$]*\$.*)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_manager_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: container_runtime_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?\??->get\(\s*(?![''"][\w.]+[''"]\s*\))[^,$]*\$.*)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_container_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: config_runtime_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?\??->(?:get|getEditable|listAll)\(\s*(?![''"][\w.]+[''"]\s*\))[^,$]*\$.*)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_config_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: runner_runtime_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?\??->(?:(?:invokeAll|invokeAllWith|alter)\(\s*[^,$]*\$.*|(?:invoke|invokeAllDeprecated|alterDeprecated|alterForTheme)\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*|invokeDeprecated\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,(?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_runner_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: language_runtime_on_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->\w+(?:\(\))?\??->getLanguageConfigOverride\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_language_members, capture: owner, value: listed}
+    - node: 'drupal.typed_call::{call}'
+    - id_matches: '^drupal\.typed_call::[^:]+::[^:]+::\$this->{listed}(?:\(\))?\??->'
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# A service got from a container in one expression.
+- rule: manager_runtime_from_container
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<holder>[^$]+)::(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]entity_type\.manager[''"]\s*\))\??->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)\(\s*[^,$]*\$.*)$'}]
+    follow:
+    - node: 'drupal.typed_call::{holder}::{get}'
+    - edge: container_get
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: config_runtime_from_container
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<holder>[^$]+)::(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]config\.factory[''"]\s*\))\??->(?:get|getEditable|listAll)\(\s*(?![''"][\w.]+[''"]\s*\))[^,$]*\$.*)$'}]
+    follow:
+    - node: 'drupal.typed_call::{holder}::{get}'
+    - edge: container_get
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: runner_runtime_from_container
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<holder>[^$]+)::(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"](?:module_handler|theme\.manager)[''"]\s*\))\??->(?:(?:invokeAll|invokeAllWith|alter)\(\s*[^,$]*\$.*|(?:invoke|invokeAllDeprecated|alterDeprecated|alterForTheme)\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*|invokeDeprecated\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,(?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*))$'}]
+    follow:
+    - node: 'drupal.typed_call::{holder}::{get}'
+    - edge: container_get
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: language_runtime_from_container
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<holder>[^$]+)::(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]language_manager[''"]\s*\))\??->getLanguageConfigOverride\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*)$'}]
+    follow:
+    - node: 'drupal.typed_call::{holder}::{get}'
+    - edge: container_get
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# A local variable that holds one.
+- rule: manager_runtime_on_local
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<holder>[^$]+)::\$(?<var>(?!this\b)\w+)\??->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)\(\s*[^,$]*\$.*)$'}]
+    follow:
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '^php\.local_value::(?<value>[^=]+=(?:(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]entity_type\.manager[''"]\s*\))|\\?Drupal::(?:entityTypeManager\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]entity_type\.manager[''"]\s*\))))$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    - not:
+      - {id_matches: '^php\.local_value::[^=]+=\$'}
+      - {not: [{node: 'drupal.typed_call::{holder}::{get}'}, {edge: container_get}]}
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless: [[{node: 'php.parameter::{holder}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: config_runtime_on_local
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<holder>[^$]+)::\$(?<var>(?!this\b)\w+)\??->(?:get|getEditable|listAll)\(\s*(?![''"][\w.]+[''"]\s*\))[^,$]*\$.*)$'}]
+    follow:
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '^php\.local_value::(?<value>[^=]+=(?:(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]config\.factory[''"]\s*\))|\\?Drupal::(?:configFactory\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]config\.factory[''"]\s*\))))$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    - not:
+      - {id_matches: '^php\.local_value::[^=]+=\$'}
+      - {not: [{node: 'drupal.typed_call::{holder}::{get}'}, {edge: container_get}]}
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless: [[{node: 'php.parameter::{holder}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: runner_runtime_on_local
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<holder>[^$]+)::\$(?<var>(?!this\b)\w+)\??->(?:(?:invokeAll|invokeAllWith|alter)\(\s*[^,$]*\$.*|(?:invoke|invokeAllDeprecated|alterDeprecated|alterForTheme)\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*|invokeDeprecated\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,(?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*))$'}]
+    follow:
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '^php\.local_value::(?<value>[^=]+=(?:(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"](?:module_handler|theme\.manager)[''"]\s*\))|\\?Drupal::(?:(?:moduleHandler|theme)\(\)|(?:service|getContainer\(\)->get)\(\s*[''"](?:module_handler|theme\.manager)[''"]\s*\))))$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    - not:
+      - {id_matches: '^php\.local_value::[^=]+=\$'}
+      - {not: [{node: 'drupal.typed_call::{holder}::{get}'}, {edge: container_get}]}
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless: [[{node: 'php.parameter::{holder}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: language_runtime_on_local
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<holder>[^$]+)::\$(?<var>(?!this\b)\w+)\??->getLanguageConfigOverride\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*)$'}]
+    follow:
+    - node: 'php.local_variable::{holder}::${var}'
+    - edge: local_assigned
+    - id_matches: '^php\.local_value::(?<value>[^=]+=(?:(?<get>\$(?:this->)?\w+(?:\(\))?->get\(\s*[''"]language_manager[''"]\s*\))|\\?Drupal::(?:languageManager\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]language_manager[''"]\s*\))))$'
+    - {not: [{id_matches: '^[\w.]+::(?<bare>[^=$]+)::\$\w+=Drupal::'}, {node: 'drupal.other_drupal::{bare}'}]}
+    - not:
+      - {id_matches: '^php\.local_value::[^=]+=\$'}
+      - {not: [{node: 'drupal.typed_call::{holder}::{get}'}, {edge: container_get}]}
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless: [[{node: 'php.parameter::{holder}::${var}'}]]
+    unless_matched: [[{node: 'php.local_variable::{holder}::${var}'}, {edge: local_assigned}, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# A declared module handler, theme manager or language manager.
+- rule: object_runtime_on_typed_parameter
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<holder>[^$]+)::\$(?<var>(?!this\b)\w+)\??->(?:(?:(?:invokeAll|invokeAllWith|alter)\(\s*[^,$]*\$.*|(?:invoke|invokeAllDeprecated|alterDeprecated|alterForTheme)\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*|invokeDeprecated\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,(?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*)|getLanguageConfigOverride\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*))$'}]
+    follow:
+    - node: 'php.parameter::{holder}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: &object_type '^php\.(?:parameter|property)_type::[^:]+::\$\w+::\\?Drupal\\(?:Core\\(?:Extension\\ModuleHandler|Theme\\ThemeManager|Language\\LanguageManager)|language\\ConfigurableLanguageManager)(?:Interface)?$'
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless:
+    - [{node: 'php.local_variable::{holder}::${var}'}]
+    - [{node: 'drupal.closure_parameter::{holder}::${var}'}]
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: object_runtime_on_typed_property
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->(?<member>\w+)\??->(?:(?:(?:invokeAll|invokeAllWith|alter)\(\s*[^,$]*\$.*|(?:invoke|invokeAllDeprecated|alterDeprecated|alterForTheme)\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*|invokeDeprecated\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,(?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*)|getLanguageConfigOverride\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: *object_type
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: object_runtime_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->(?<member>\w+)\??->(?:(?:(?:invokeAll|invokeAllWith|alter)\(\s*[^,$]*\$.*|(?:invoke|invokeAllDeprecated|alterDeprecated|alterForTheme)\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*|invokeDeprecated\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,(?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*)|getLanguageConfigOverride\((?:[^,()''\"]|''(?:[^''\\]|\\.)*''|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*,\s*[^,$]*\$.*))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: *object_type
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# $form_state->setRedirect($route).
+- rule: set_redirect_runtime
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<holder>[^$]+)::\$(?<var>(?!this\b)\w+)\??->setRedirect\(\s*[^,$]*\$.*)$'}]
+    follow:
+    - node: 'php.parameter::{holder}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?Drupal\\Core\\Form\\(?:Sub)?FormState(?:Interface)?$'
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless:
+    - [{node: 'php.local_variable::{holder}::${var}'}]
+    - [{node: 'drupal.closure_parameter::{holder}::${var}'}]
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# $this->redirect($route) and $this->config($name).
+- rule: own_redirect_runtime
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->redirect\(\s*[^,$]*\$.*)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_redirect_bases, capture: owner}
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless: [[{node: 'php.type::{class}'}, {ancestors: [inherits]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<own>.+)$'}, {node: 'php.method::{own}::redirect'}]]
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: own_config_runtime
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<call>(?<class>[^:]+)::[^:]+::\$this->config\(\s*[^,$]*\$.*)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - in_table: {table: core_config_bases, capture: owner}
+    - node: 'drupal.typed_call::{call}'
+    - edge: typed_call_in
+    unless: [[{node: 'php.type::{class}'}, {ancestors: [inherits]}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::(?<own>.+)$'}, {node: 'php.method::{own}::config'}]]
+  emits: [{edge: {kind: runtime_name_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# The mark, and its edges, as the _in twins of call/typed_receivers.yaml.
+- rule: runtime_name_site
+  reads: map
+  match: &marked
+    node_type: drupal.typed_call
+    where: [{id_matches: '^drupal\.typed_call::(?<site>[^$]+::\$(?:this->)?\w+(?:\(\))?(?:->get\(\s*[''"][\w.]+[''"]\s*\))?\??->\w+)\('}]
+    follow: [{edge: runtime_name_on}]
+    unless:
+    - [{id_matches: '(?s)^drupal\.typed_call::(?<in>[^$]+)::\$(?:this->)?\w+(?:\(\))?(?:->get\(\s*[''"][\w.]+[''"]\s*\))?\??->(?!(?:invoke|invokeAllDeprecated|invokeDeprecated|alterDeprecated|alterForTheme|getLanguageConfigOverride)\()\w+\(\s*(?<given>\$\w+)\s*[,)]'}, &given_text {node: 'drupal.local_written::{in}::{given}'}]
+    - [{id_matches: '(?s)^drupal\.typed_call::(?<in>[^$]+)::\$(?:this->)?\w+(?:\(\))?(?:->get\(\s*[''"][\w.]+[''"]\s*\))?\??->(?:invoke|invokeAllDeprecated|alterDeprecated|alterForTheme)\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*(?<given>\$\w+)\s*[,)]'}, *given_text]
+    - [{id_matches: '(?s)^drupal\.typed_call::(?<in>[^$]+)::\$(?:this->)?\w+(?:\(\))?(?:->get\(\s*[''"][\w.]+[''"]\s*\))?\??->invokeDeprecated\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,(?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*(?<given>\$\w+)\s*[,)]'}, *given_text]
+  id: {template: '{site}(runtime)'}
+  emits:
+  - node: {type: php.call_site}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+
+- rule: runtime_name_site_in
+  reads: map
+  match: *marked
+  emits:
+  - edge: {kind: has_call_site, from: matched_node, to: {template: '{site}(runtime)', types: [php.call_site]}}
+  - edge: {kind: call_site_in, from: {template: '{site}(runtime)', types: [php.call_site]}, to: matched_node}
+  confidence: declared

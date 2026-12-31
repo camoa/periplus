@@ -1,0 +1,116 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Whether a call written t() reaches the global function, core's own. The rules of
+# rules/deprecated and rules/bad_practice go by the name as written, so the rules here take the
+# pattern back at a call PHP runs elsewhere: the file's namespace declares a function of that name
+# in the mapped code, a use function line binds the name to another function, or the project
+# declares a global function of that name.
+
+node_types:
+- name: drupal_bad_code.function_call
+  description: "internal: a call to a function named as a marked one, <path>#<name>"
+  id_namespace: drupal_bad_code.function_call
+  internal: true
+- name: drupal_bad_code.function_name
+  description: "internal: the full name of the function such a call reaches"
+  id_namespace: drupal_bad_code.function_name
+  internal: true
+- name: drupal_bad_code.own_function
+  description: "internal: a function the project declares under the name of a marked one"
+  id_namespace: drupal_bad_code.own_function
+  internal: true
+
+edge_kinds:
+- kind: drupal_bad_code_reaches
+  cause: none
+  description: "internal step: the call reaches the function of that full name"
+  from: drupal_bad_code.function_call
+  to: drupal_bad_code.function_name
+
+rules:
+- rule: own_function
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: drupal_bad_code.own_function}}]
+  confidence: declared
+- rule: own_function_name
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php}
+  id: {from: qualified_name}
+  emits: [{node: {type: drupal_bad_code.function_name}}]
+  confidence: declared
+# The function table of the calls below: use function A\b; use function A\b as c, A\d; and
+# use function A\{b, c as d};
+- rule: use_function
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '(?mi)^\s*use\s+function\s+(?<used>[\w\\][^;{}()]*);', split: {group: used, on: '\s*,\s*'}}
+  values:
+    path: {template: '{used}', normalize: [{replace: '^\\', with: ''}, {replace: '(?is)\s+as\s.*$|\s+$', with: ''}]}
+    short: {template: '{used}', normalize: [{replace: '\s+$', with: ''}, {replace: '(?is)^.*[\\\s]', with: ''}]}
+  emits: [{binding: {name: '{short}', target: '{path}'}}]
+  confidence: declared
+# use A\{function b, const C, D}: each member writes its own kind. A constant binds under const
+# <name> and a class under class <name>, read by none.
+- rule: use_mixed_group
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '(?mi)^\s*use\s+\\?(?<prefix>[A-Za-z_][\w\\]*\\)\{(?<used>[^{}]*)\}\s*;', split: {group: used, on: '\s*,\s*'}}
+  values:
+    member: {template: '{used}', normalize: [{replace: '(?i)^\s*(?:function\s+|const\s+)?', with: ''}, {replace: '(?is)\s+as\s.*$|\s+$', with: ''}]}
+    bound: {template: '{used}', normalize: [{replace: '^\s+|\s+$', with: ''}, {replace: '(?i)^function\s+', with: 'function|'}, {replace: '(?i)^const\s+', with: 'const|'}, {replace: '^(?!(?:function|const)\|)', with: 'class|'}, {replace: '(?s)(?<=\|).*[\\\s]', with: ''}, {replace: '^function\|', with: ''}, {replace: '\|', with: ' '}]}
+  emits: [{binding: {name: '{bound}', target: '{prefix}{member}'}}]
+  confidence: declared
+- rule: use_function_group
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '[{,]\s*(?<path>(?:[A-Za-z_]\w*\\)*(?<short>[A-Za-z_]\w*))(?:\s+as\s+(?<alias>[A-Za-z_]\w*))?(?=\s*[,}])(?=[^;{}()]*\}\s*;)'
+  values:
+    prefix: {from: {enclosing: drupal_bad_code_function_group, capture: prefix}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    bound: {template: '§{prefix}§{short}§{alias}', normalize: [{replace: '^§§.*$', with: ''}, {replace: '^§[^§]*§[^§]*§(?=.)', with: ''}, {replace: '^§[^§]*§', with: ''}, {replace: '§$', with: ''}]}
+    target: {template: '{prefix}{path}'}
+  emits: [{binding: {name: '{bound}', target: '{target}'}}]
+  confidence: declared
+# The names are those of the table dep_function, with t.
+- rule: function_call_reaches
+  reads: file
+  in: [source]
+  match: &marked_call {file: '**', filetype: php_text, text: '(?<![\w$>:\\])(?<!function )(?<!function &)(?<!new )(?<name>\\?(?<fn>_ckeditor5_get_langcode_mapping|_ckeditor5_theme_css|_comment_entity_uses_integer_id|_content_translation_install_field_storage_definitions|_contextual_id_to_links|_contextual_links_to_id|_db_get_target|_dblog_get_message_types|_drupal_flush_css_js|_drupal_rewrite_settings_dump|_drupal_rewrite_settings_dump_one|_drupal_rewrite_settings_global|_drupal_rewrite_settings_is_array_index|_drupal_rewrite_settings_is_simple|_editor_delete_file_usage|_editor_get_file_uuids_by_field|_editor_get_formatted_text_fields|_editor_parse_file_uuids|_editor_record_file_usage|_field_create_entity_from_ids|_field_multiple_value_form_sort_helper|_file_save_upload_from_form|_filter_autop|_filter_html_escape|_filter_html_image_secure_process|_filter_tips|_filter_url|_filter_url_escape_comments|_filter_url_parse_email_links|_filter_url_parse_full_links|_filter_url_parse_partial_links|_filter_url_trim|_locale_invalidate_js|_locale_parse_js_file|_locale_rebuild_js|_locale_refresh_configuration|_locale_refresh_translations|_locale_strip_quotes|_locale_translation_batch_status_operations|_locale_translation_default_update_options|_locale_translation_fetch_operations|_locale_translation_file_is_remote|_locale_translation_prepare_project_list|_locale_translation_source_compare|_media_get_add_url|_media_library_configure_form_display|_media_library_configure_view_display|_media_library_media_type_form_submit|_media_library_views_form_media_library_after_build|_menu_link_content_update_path_alias|_menu_ui_node_save|_options_values_in_use|_responsive_image_build_source_attributes|_responsive_image_image_style_url|_system_default_theme_features|_update_ckeditor5_html_filter|_update_fix_missing_schema|_update_manager_cache_directory|_update_manager_extract_directory|_update_manager_unique_identifier|_update_message_text|_update_no_data|_update_project_status_sort|_user_cancel|_user_cancel_session_regenerate|_user_mail_notify|_user_role_permissions_update|_views_field_get_entity_type_storage|_views_query_tag_alter_condition|_views_ui_wrap_views_form_helper_traits|automated_cron_settings_submit|block_content_add_body_field|block_theme_initialize|check_markup|ckeditor5_filter_format_edit_form_submit|comment_preview|contact_form_user_admin_settings_submit|contact_user_profile_form_submit|content_translation_enable_widget|content_translation_field_sync_widget|content_translation_language_configuration_element_process|content_translation_language_configuration_element_submit|content_translation_language_configuration_element_validate|content_translation_translate_access|datetime_type_field_views_data_helper|db_add_field|db_add_index|db_add_primary_key|db_add_unique_key|db_and|db_change_field|db_close|db_condition|db_create_table|db_delete|db_driver|db_drop_field|db_drop_index|db_drop_primary_key|db_drop_table|db_drop_unique_key|db_escape_field|db_escape_table|db_field_exists|db_field_names|db_field_set_default|db_field_set_no_default|db_find_tables|db_ignore_replica|db_index_exists|db_insert|db_installer_object|db_like|db_merge|db_next_id|db_or|db_query|db_query_range|db_query_temporary|db_rename_table|db_select|db_set_active|db_table_exists|db_transaction|db_truncate|db_update|db_xor|dblog_filters|drupal_attach_tabledrag|drupal_common_theme|drupal_detect_database_types|drupal_get_database_types|drupal_requirements_severity|drupal_rewrite_settings|drupal_static|drupal_static_reset|drupal_theme_rebuild|editor_filter_xss|editor_form_filter_admin_form_ajax|editor_form_filter_admin_format_editor_configure|editor_form_filter_admin_format_submit|editor_form_filter_admin_format_validate|editor_image_upload_settings_form|editor_load|field_form_field_config_edit_form_entity_builder|field_purge_batch|field_purge_field|field_purge_field_storage|field_ui_form_manage_field_form_submit|file_field_find_file_reference_column|file_get_content_headers|file_get_file_references|file_icon_class|file_icon_map|file_managed_file_save_upload|file_managed_file_submit|file_post_update_add_playsinline|file_progress_implementation|file_save_upload|file_system_settings_submit|file_validate|file_validate_extensions|file_validate_image_resolution|file_validate_is_image|file_validate_name_length|file_validate_size|filter_default_format|filter_fallback_format|filter_formats|filter_formats_reset|filter_get_formats_by_role|filter_get_roles_by_format|form_get_options|form_select_options|format_size|hide|image_filter_keyword|image_path_flush|image_style_options|language_configuration_element_submit|language_get_browser_drupal_langcode_mappings|language_get_default_langcode|language_negotiation_url_prefixes_update|language_process_language_select|locale_config_batch_build|locale_config_batch_finished|locale_config_batch_refresh_name|locale_config_batch_set_config_langcodes|locale_config_batch_update_components|locale_config_batch_update_config_translations|locale_config_batch_update_default_config_langcodes|locale_cron_fill_queue|locale_form_language_admin_add_form_alter_submit|locale_form_language_admin_edit_form_alter_submit|locale_get_plural|locale_is_translatable|locale_js_translate|locale_string_is_safe|locale_system_file_system_settings_submit|locale_system_remove|locale_system_set_config_langcodes|locale_system_update|locale_translatable_language_list|locale_translate_batch_build|locale_translate_batch_finished|locale_translate_batch_import|locale_translate_batch_import_save|locale_translate_batch_refresh|locale_translate_delete_translation_files|locale_translate_file_attach_properties|locale_translate_file_create|locale_translate_get_interface_translation_files|locale_translation_batch_fetch_build|locale_translation_batch_fetch_download|locale_translation_batch_fetch_finished|locale_translation_batch_fetch_import|locale_translation_batch_status_build|locale_translation_batch_status_check|locale_translation_batch_status_finished|locale_translation_batch_update_build|locale_translation_batch_version_check|locale_translation_build_projects|locale_translation_build_server_pattern|locale_translation_build_sources|locale_translation_check_projects|locale_translation_check_projects_batch|locale_translation_check_projects_local|locale_translation_clear_cache_projects|locale_translation_clear_status|locale_translation_default_translation_server|locale_translation_download_source|locale_translation_file_history_delete|locale_translation_flush_projects|locale_translation_get_file_history|locale_translation_get_projects|locale_translation_get_status|locale_translation_http_check|locale_translation_language_table|locale_translation_load_sources|locale_translation_project_list|locale_translation_source_build|locale_translation_source_check_file|locale_translation_status_delete_languages|locale_translation_status_delete_projects|locale_translation_status_save|locale_translation_update_file_history|locale_translation_use_remote_source|media_filter_format_edit_form_validate|menu_ui_form_node_form_submit|menu_ui_form_node_type_form_builder|menu_ui_form_node_type_form_validate|menu_ui_get_menu_link_defaults|menu_ui_node_builder|module_config_sort|module_load_include|module_set_weight|node_access_grants|node_access_needs_rebuild|node_access_rebuild|node_access_view_all_nodes|node_add_body_field|node_get_recent|node_get_type_label|node_is_page|node_mark|node_mass_update|node_reindex_node_search|node_revision_delete|node_revision_load|node_title_list|node_type_get_description|node_type_get_names|node_type_update_nodes|options_allowed_values|responsive_image_get_image_dimensions|responsive_image_get_mime_type|shortcut_current_displayed_set|shortcut_default_set|show|syslog_facility_list|syslog_logging_settings_submit|system_admin_compact_mode|system_check_directory|system_default_region|system_get_module_admin_tasks|system_retrieve_file|system_sort_themes|system_time_zones|taxonomy_build_node_index|taxonomy_delete_node_index|taxonomy_term_is_page|template_preprocess|template_preprocess_admin_block_content|template_preprocess_admin_page|template_preprocess_authorize_report|template_preprocess_block|template_preprocess_breadcrumb|template_preprocess_checkboxes|template_preprocess_comment|template_preprocess_container|template_preprocess_datetime_form|template_preprocess_datetime_wrapper|template_preprocess_details|template_preprocess_entity_add_list|template_preprocess_field|template_preprocess_field_multiple_value_form|template_preprocess_field_ui_table|template_preprocess_fieldset|template_preprocess_file_link|template_preprocess_file_managed_file|template_preprocess_file_upload_help|template_preprocess_file_widget_multiple|template_preprocess_filter_guidelines|template_preprocess_filter_tips|template_preprocess_form|template_preprocess_form_element|template_preprocess_form_element_label|template_preprocess_html|template_preprocess_image|template_preprocess_image_anchor|template_preprocess_image_formatter|template_preprocess_image_style|template_preprocess_image_style_preview|template_preprocess_image_widget|template_preprocess_input|template_preprocess_install_page|template_preprocess_item_list|template_preprocess_language_content_settings_table|template_preprocess_language_negotiation_configure_form|template_preprocess_layout|template_preprocess_link_formatter_link_separate|template_preprocess_links|template_preprocess_locale_translation_last_check|template_preprocess_locale_translation_update_info|template_preprocess_maintenance_page|template_preprocess_maintenance_task_list|template_preprocess_media|template_preprocess_media_library_item|template_preprocess_media_library_wrapper|template_preprocess_menu_local_action|template_preprocess_menu_local_task|template_preprocess_node|template_preprocess_node_add_list|template_preprocess_page|template_preprocess_pager|template_preprocess_radios|template_preprocess_region|template_preprocess_responsive_image|template_preprocess_responsive_image_formatter|template_preprocess_search_result|template_preprocess_select|template_preprocess_system_admin_index|template_preprocess_system_modules_details|template_preprocess_system_modules_uninstall|template_preprocess_system_security_advisories_fetch_error_message|template_preprocess_system_themes_page|template_preprocess_table|template_preprocess_tablesort_indicator|template_preprocess_taxonomy_term|template_preprocess_text_format_wrapper|template_preprocess_textarea|template_preprocess_time|template_preprocess_toolbar|template_preprocess_top_bar|template_preprocess_update_fetch_error_message|template_preprocess_update_last_check|template_preprocess_update_project_status|template_preprocess_update_report|template_preprocess_update_version|template_preprocess_user|template_preprocess_username|template_preprocess_vertical_tabs|template_preprocess_views_exposed_form|template_preprocess_views_mini_pager|template_preprocess_views_ui_build_group_filter_form|template_preprocess_views_ui_display_tab_bucket|template_preprocess_views_ui_display_tab_setting|template_preprocess_views_ui_rearrange_filter_form|template_preprocess_views_ui_style_plugin_table|template_preprocess_views_ui_view_preview_section|template_preprocess_views_ui_views_listing_table|template_preprocess_views_view|template_preprocess_views_view_field|template_preprocess_views_view_fields|template_preprocess_views_view_grid|template_preprocess_views_view_grid_responsive|template_preprocess_views_view_grouping|template_preprocess_views_view_list|template_preprocess_views_view_opml|template_preprocess_views_view_row_opml|template_preprocess_views_view_row_rss|template_preprocess_views_view_rss|template_preprocess_views_view_summary|template_preprocess_views_view_summary_unformatted|template_preprocess_views_view_table|template_preprocess_views_view_unformatted|text_summary|theme_get_registry|theme_get_setting|theme_render_and_autoescape|update_calculate_project_data|update_calculate_project_update_status|update_check_requirements|update_clear_update_disk_cache|update_create_fetch_task|update_delete_file_if_stale|update_do_one|update_fetch_data|update_fetch_data_finished|update_get_available|update_process_project_info|update_refresh|update_storage_clear|update_system_schema_requirements|user_cancel|user_cancel_methods|user_cancel_url|user_cookie_delete|user_cookie_save|user_form_process_password_confirm|user_is_blocked|user_load_by_mail|user_load_by_name|user_login_finalize|user_logout|user_mail_tokens|user_pass_rehash|user_pass_reset_url|user_picture_enabled|user_role_change_permissions|user_role_grant_permissions|user_role_names|user_role_permissions|user_role_revoke_permissions|user_roles|user_validate_name|views_add_contextual_links|views_disable_view|views_element_validate_tags|views_embed_view|views_enable_view|views_entity_field_label|views_field_default_views_data|views_get_current_view|views_get_view_result|views_invalidate_cache|views_set_current_view|views_ui_add_ajax_trigger|views_ui_add_ajax_wrapper|views_ui_add_limited_validation|views_ui_ajax_update_form|views_ui_build_form_url|views_ui_contextual_links_suppress|views_ui_contextual_links_suppress_pop|views_ui_contextual_links_suppress_push|views_ui_form_button_was_clicked|views_ui_nojs_submit|views_ui_standard_display_dropdown|views_ui_truncate|views_ui_view_preview_section_display_category_links|views_ui_view_preview_section_handler_links|views_ui_view_preview_section_rows_links|views_view_is_disabled|views_view_is_enabled|watchdog_exception|t)\b)\s*\('}
+  values: {php_ns: {from: {enclosing: drupal_bad_code_namespace, capture: ns}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}}
+  id: &call_id {template: '{drupal_bad_code_file}:{line}#{fn}'}
+  line: {capture: fn}
+  emits: [{edge: {kind: drupal_bad_code_reaches, from: this_node, to: {from: {capture: name}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: php_ns}, as_written], separator: '\', types: [drupal_bad_code.function_name], fallback: [{full_if_prefixed: '\'}, bound_first_segment, as_written], on_miss: unresolved, on_miss_name: fallback}}}]
+  confidence: declared
+- rule: function_call
+  reads: file
+  in: [source]
+  match: *marked_call
+  id: *call_id
+  line: {capture: fn}
+  emits: [{node: {type: drupal_bad_code.function_call}}]
+  confidence: declared
+
+- rule: marked_function_not_reached
+  reads: map
+  match:
+    node_type: drupal_bad_code.function_call
+    where: [&called {id_matches: '^drupal_bad_code\.function_call::.+#(?<fn>\w+)$'}]
+    unless: &reaches_cores_own [[{edge: drupal_bad_code_reaches}, {id_matches: '^drupal_bad_code\.function_name::\\?(?<full>\w+)$'}, {not: [{node: 'drupal_bad_code.own_function::{full}'}]}]]
+    follow: [{node: 'drupal_bad_code.pattern::function {fn}()'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: t_not_reached
+  reads: map
+  match:
+    node_type: drupal_bad_code.function_call
+    where: [*called]
+    unless: *reaches_cores_own
+    follow: [{node: 'drupal_bad_code.pattern::{fn}() with a variable or joined text'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared

@@ -1,0 +1,199 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The path a script requests or opens. script_links_to_path goes from the js.file to
+# the drupal.url_path node route_serves_path meets (drupal_basic url/url.yaml), so the call joins
+# the route that serves the path. The path is the whole text given to a place listed here, and only
+# to one of these:
+# - the first argument of a call that requests it: fetch(), $.ajax(), $.get(), $.getJSON(),
+#   $.getScript(), $.post(), $(...).load(), axios() and its methods, navigator.sendBeacon() and
+#   navigator.serviceWorker.register(); jQuery reads as $, and window., self. or globalThis. may
+#   stand before fetch;
+# - the first argument of new EventSource(), and the second of open() on a variable the same function
+#   gives a new XMLHttpRequest();
+# - the url key of the object given to $.ajax(), $.get(), $.post(), Drupal.ajax() or axios();
+# - a page the script opens: open(), location.assign(), location.replace(), and what is assigned to
+#   location or location.href;
+# - Drupal.url('my/path'), which builds the URL of /my/path and requests nothing;
+# - a variable that a function gives the path as its one value and hands to one of the calls above.
+# The text starts with one / and holds no space, quote or brace; a template literal keeps each
+# ${...} as written, so /my/item/${id} meets no route /my/item/{id}. Any other text that starts
+# with a / is no path: url += '/all' adds an end to a URL. A text joined by + to a value is the start of one, a
+# js.url_prefix by script_requests_url_below, and joins no route.
+# Not read: a ternary, a path in a property or in a variable of another function or of the file's
+# top level, and a call through any other name.
+
+node_types:
+# A request whose URL the script builds at run time: one node for each script and callee, marked
+# resolution runtime. No path is read from it.
+- name: js.url_call
+  description: "A request whose URL a script builds at run time, such as fetch(url), one node for each script and callee; no path is read from it"
+  id_namespace: js.url_call
+# The written start of such a URL, $.get('/message_count/' + id): js.url_prefix::/message_count/.
+- name: js.url_prefix
+  description: "The written start of a URL a script builds at run time, as /message_count/ for '/message_count/' + id"
+  id_namespace: js.url_prefix
+
+edge_kinds:
+- kind: script_requests_url_below
+  cause: from
+  description: "the script requests a URL it builds from that written start and a value known at run time"
+  from: js.file
+  to: js.url_prefix
+- kind: script_requests_url
+  cause: from
+  description: "the script makes that request, whose URL it builds at run time, through fetch, $.ajax, $.get, $.getJSON, $.getScript, $.post, $().load, axios, navigator.sendBeacon or navigator.serviceWorker.register"
+  from: js.file
+  to: js.url_call
+
+rules:
+# A text that holds a space, or a call with anything after the text, such as
+# Drupal.url('a/' + id), makes nothing. A text that starts with / gives /path all the same.
+- rule: drupal_url_in_script
+  reads: file
+  in: [js_source]
+  match:
+    file: '*'
+    filetype: js_text
+    text: '\bDrupal\.url\(\s*[''"]/?(?<js_relative_path>[^/\s''"`{}$][^\s''"`{}$]*)[''"]\s*\)'
+  id: {template: '{script}'}
+  emits: [{edge: {kind: script_links_to_path, from: this_node, to: {template: '/{js_relative_path}'}}}]
+  confidence: declared
+- rule: path_requested
+  reads: file
+  in: [js_source]
+  match:
+    file: '*'
+    filetype: js_text
+    text: '(?<![\w$.])(?:(?:(?:window|self|globalThis)\.)?fetch|(?:\$|jQuery)\.(?:ajax|get|getJSON|getScript|post)|(?:\$|jQuery)\([^()]*\)\.load|axios(?:\.(?:get|post|put|patch|delete|head|options|request))?|(?:window\.)?navigator\.(?:sendBeacon|serviceWorker\.register))\(\s*(?<q>["''`])(?<path>/[^/\s"''`{}$][^\s"''`]*)(?P=q)(?=\s*[,)])'
+  id: {template: '{script}'}
+  line: {capture: path}
+  emits: [{edge: {kind: script_links_to_path, from: this_node, to: {template: '{path}'}}}]
+  confidence: declared
+- rule: path_in_options
+  reads: file
+  in: [js_source]
+  match:
+    file: '*'
+    filetype: js_text
+    text: '(?<![\w$.])(?:(?:\$|jQuery)\.(?:ajax|get|post)|Drupal\.ajax|axios(?:\.request)?)\(\s*(?:[^{}(),]*,\s*)?\{(?:[^{}]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*?(?<![\w$.])["'']?url["'']?\s*:\s*(?<q>["''`])(?<path>/[^/\s"''`{}$][^\s"''`]*)(?P=q)(?=\s*[,}])'
+  id: {template: '{script}'}
+  line: {capture: path}
+  emits: [{edge: {kind: script_links_to_path, from: this_node, to: {template: '{path}'}}}]
+  confidence: declared
+- rule: path_opened
+  reads: file
+  in: [js_source]
+  match:
+    file: '*'
+    filetype: js_text
+    text: '(?<![\w$.])(?:(?:window\.)?open|(?:(?:window|document|self|top|parent)\.)?location\.(?:assign|replace))\(\s*(?<q>["''`])(?<path>/[^/\s"''`{}$][^\s"''`]*)(?P=q)(?=\s*[,)])'
+  id: {template: '{script}'}
+  line: {capture: path}
+  emits: [{edge: {kind: script_links_to_path, from: this_node, to: {template: '{path}'}}}]
+  confidence: declared
+- rule: path_of_event_source
+  reads: file
+  in: [js_source]
+  match:
+    file: '*'
+    filetype: js_text
+    text: '(?<![\w$.])new\s+(?:window\.)?EventSource\(\s*(?<q>["''`])(?<path>/[^/\s"''`{}$][^\s"''`]*)(?P=q)(?=\s*[,)])'
+  id: {template: '{script}'}
+  line: {capture: path}
+  emits: [{edge: {kind: script_links_to_path, from: this_node, to: {template: '{path}'}}}]
+  confidence: declared
+- rule: path_of_xml_http_request
+  reads: file
+  in: [js_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: javascript
+    where:
+    - name_matches: '(?<xhr>[A-Za-z_$][\w$]*)\.open'
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[^,()]+,\s*(["''`])/[^/\s"''`{}$][^\s"''`]*\1\s*[,)].*'}
+    - within:
+      - {type: function_declaration, field: body, with: {field: body, text: '(?s).*(?<![\w$.]){xhr}\s*=\s*new\s+(?:window\.)?XMLHttpRequest\b.*'}}
+      - {type: function_expression, field: body, with: {field: body, text: '(?s).*(?<![\w$.]){xhr}\s*=\s*new\s+(?:window\.)?XMLHttpRequest\b.*'}}
+      - {type: generator_function_declaration, field: body, with: {field: body, text: '(?s).*(?<![\w$.]){xhr}\s*=\s*new\s+(?:window\.)?XMLHttpRequest\b.*'}}
+      - {type: arrow_function, field: body, with: {field: body, text: '(?s).*(?<![\w$.]){xhr}\s*=\s*new\s+(?:window\.)?XMLHttpRequest\b.*'}}
+      - {type: method_definition, field: body, with: {field: body, text: '(?s).*(?<![\w$.]){xhr}\s*=\s*new\s+(?:window\.)?XMLHttpRequest\b.*'}}
+    each: {child: arguments, of: [string, template_string], pattern: '(?:["''`])(?<path>/[^/\s"''`{}$][^\s"''`]*)["''`]'}
+  id: {from: script, template: '{script}|{path}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{edge: {kind: script_links_to_path, from: enclosing_file, to: this_node}}]
+  confidence: declared
+- rule: path_location
+  reads: file
+  in: [js_source]
+  match:
+    file: '*'
+    filetype: js_text
+    text: '(?<![\w$.])(?:(?:window|document|self|top|parent)\.)?location(?:\.href)?\s*=\s*(?<q>["''`])(?<path>/[^/\s"''`{}$][^\s"''`]*)(?P=q)(?=\s*(?:;|\}|\)|,|$|\n\s*[^\s+.?\[(]))'
+  id: {template: '{script}'}
+  line: {capture: path}
+  emits: [{edge: {kind: script_links_to_path, from: this_node, to: {template: '{path}'}}}]
+  confidence: declared
+# const endpoint = '/my/path'; fetch(endpoint): the function around the declaration gives the
+# variable one value and hands it to a call above, and names no parameter alike.
+- rule: path_in_variable
+  reads: file
+  in: [js_source]
+  match:
+    declaration: variable_declarator
+    name_child: name
+    filetype: javascript
+    where:
+    - name_matches: '(?<v>[A-Za-z_$][\w$]*)'
+    - name_matches: {child: value, pattern: '(?<q>["''`])(?<path>/[^/\s"''`{}$][^\s"''`]*)(?P=q)'}
+    - within:
+      - {type: function_declaration, field: body, with: {field: body, text: '(?s)(?!.*(?<![\w$.]){v}\s*=(?![=>]).*(?<![\w$.]){v}\s*=(?![=>]))(?!.*[(,]\s*{v}\s*(?:,[^()]*)?\)\s*(?:=>|\{))(?!.*(?<![\w$.]){v}\s*=>).*(?:(?<![\w$.])(?:(?:(?:window|self|globalThis)\.)?fetch|(?:\$|jQuery)\.(?:ajax|get|getJSON|getScript|post)|(?:\$|jQuery)\([^()]*\)\.load|axios(?:\.(?:get|post|put|patch|delete|head|options|request))?|(?:window\.)?navigator\.(?:sendBeacon|serviceWorker\.register)|(?:window\.)?open|(?:(?:window|document|self|top|parent)\.)?location\.(?:assign|replace))\(\s*{v}\s*[,)]|(?<![\w$.])(?:(?:\$|jQuery)\.(?:ajax|get|post)|Drupal\.ajax|axios(?:\.request)?)\(\s*(?:[^{}(),]*,\s*)?\{[^{}]*?(?<![\w$.])url\s*:\s*{v}\s*[,}]|(?<![\w$.])(?:(?:window|document|self|top|parent)\.)?location(?:\.href)?\s*=\s*{v}\s*(?:;|\n|\})).*'}}
+      - {type: function_expression, field: body, with: {field: body, text: '(?s)(?!.*(?<![\w$.]){v}\s*=(?![=>]).*(?<![\w$.]){v}\s*=(?![=>]))(?!.*[(,]\s*{v}\s*(?:,[^()]*)?\)\s*(?:=>|\{))(?!.*(?<![\w$.]){v}\s*=>).*(?:(?<![\w$.])(?:(?:(?:window|self|globalThis)\.)?fetch|(?:\$|jQuery)\.(?:ajax|get|getJSON|getScript|post)|(?:\$|jQuery)\([^()]*\)\.load|axios(?:\.(?:get|post|put|patch|delete|head|options|request))?|(?:window\.)?navigator\.(?:sendBeacon|serviceWorker\.register)|(?:window\.)?open|(?:(?:window|document|self|top|parent)\.)?location\.(?:assign|replace))\(\s*{v}\s*[,)]|(?<![\w$.])(?:(?:\$|jQuery)\.(?:ajax|get|post)|Drupal\.ajax|axios(?:\.request)?)\(\s*(?:[^{}(),]*,\s*)?\{[^{}]*?(?<![\w$.])url\s*:\s*{v}\s*[,}]|(?<![\w$.])(?:(?:window|document|self|top|parent)\.)?location(?:\.href)?\s*=\s*{v}\s*(?:;|\n|\})).*'}}
+      - {type: generator_function_declaration, field: body, with: {field: body, text: '(?s)(?!.*(?<![\w$.]){v}\s*=(?![=>]).*(?<![\w$.]){v}\s*=(?![=>]))(?!.*[(,]\s*{v}\s*(?:,[^()]*)?\)\s*(?:=>|\{))(?!.*(?<![\w$.]){v}\s*=>).*(?:(?<![\w$.])(?:(?:(?:window|self|globalThis)\.)?fetch|(?:\$|jQuery)\.(?:ajax|get|getJSON|getScript|post)|(?:\$|jQuery)\([^()]*\)\.load|axios(?:\.(?:get|post|put|patch|delete|head|options|request))?|(?:window\.)?navigator\.(?:sendBeacon|serviceWorker\.register)|(?:window\.)?open|(?:(?:window|document|self|top|parent)\.)?location\.(?:assign|replace))\(\s*{v}\s*[,)]|(?<![\w$.])(?:(?:\$|jQuery)\.(?:ajax|get|post)|Drupal\.ajax|axios(?:\.request)?)\(\s*(?:[^{}(),]*,\s*)?\{[^{}]*?(?<![\w$.])url\s*:\s*{v}\s*[,}]|(?<![\w$.])(?:(?:window|document|self|top|parent)\.)?location(?:\.href)?\s*=\s*{v}\s*(?:;|\n|\})).*'}}
+      - {type: arrow_function, field: body, with: {field: body, text: '(?s)(?!.*(?<![\w$.]){v}\s*=(?![=>]).*(?<![\w$.]){v}\s*=(?![=>]))(?!.*[(,]\s*{v}\s*(?:,[^()]*)?\)\s*(?:=>|\{))(?!.*(?<![\w$.]){v}\s*=>).*(?:(?<![\w$.])(?:(?:(?:window|self|globalThis)\.)?fetch|(?:\$|jQuery)\.(?:ajax|get|getJSON|getScript|post)|(?:\$|jQuery)\([^()]*\)\.load|axios(?:\.(?:get|post|put|patch|delete|head|options|request))?|(?:window\.)?navigator\.(?:sendBeacon|serviceWorker\.register)|(?:window\.)?open|(?:(?:window|document|self|top|parent)\.)?location\.(?:assign|replace))\(\s*{v}\s*[,)]|(?<![\w$.])(?:(?:\$|jQuery)\.(?:ajax|get|post)|Drupal\.ajax|axios(?:\.request)?)\(\s*(?:[^{}(),]*,\s*)?\{[^{}]*?(?<![\w$.])url\s*:\s*{v}\s*[,}]|(?<![\w$.])(?:(?:window|document|self|top|parent)\.)?location(?:\.href)?\s*=\s*{v}\s*(?:;|\n|\})).*'}}
+      - {type: method_definition, field: body, with: {field: body, text: '(?s)(?!.*(?<![\w$.]){v}\s*=(?![=>]).*(?<![\w$.]){v}\s*=(?![=>]))(?!.*[(,]\s*{v}\s*(?:,[^()]*)?\)\s*(?:=>|\{))(?!.*(?<![\w$.]){v}\s*=>).*(?:(?<![\w$.])(?:(?:(?:window|self|globalThis)\.)?fetch|(?:\$|jQuery)\.(?:ajax|get|getJSON|getScript|post)|(?:\$|jQuery)\([^()]*\)\.load|axios(?:\.(?:get|post|put|patch|delete|head|options|request))?|(?:window\.)?navigator\.(?:sendBeacon|serviceWorker\.register)|(?:window\.)?open|(?:(?:window|document|self|top|parent)\.)?location\.(?:assign|replace))\(\s*{v}\s*[,)]|(?<![\w$.])(?:(?:\$|jQuery)\.(?:ajax|get|post)|Drupal\.ajax|axios(?:\.request)?)\(\s*(?:[^{}(),]*,\s*)?\{[^{}]*?(?<![\w$.])url\s*:\s*{v}\s*[,}]|(?<![\w$.])(?:(?:window|document|self|top|parent)\.)?location(?:\.href)?\s*=\s*{v}\s*(?:;|\n|\})).*'}}
+  id: {from: [script, value], template: '{script}|{value}', normalize: [{replace: '^[^|]*\|["''`]', with: ''}, {replace: '["''`]$', with: ''}]}
+  emits: [{edge: {kind: script_links_to_path, from: enclosing_file, to: this_node}}]
+  confidence: inferred
+# fetch(url), $.get(base + id), jQuery.ajax(settings): a request whose first argument is not one
+# written text, nor an object. The URL is built at run time.
+- rule: runtime_url_call
+  reads: file
+  in: [js_source]
+  match: &runtime
+    declaration: call_expression
+    name_child: function
+    filetype: javascript
+    where:
+    - name_matches: '(?s)(?:(?:window|self|globalThis)\.)?fetch|(?:\$|jQuery)\.(?:ajax|get|getJSON|getScript|post)|(?:\$|jQuery)\([^()]*\)\.load|axios(?:\.(?:get|post|put|patch|delete|head|options|request))?|(?:window\.)?navigator\.(?:sendBeacon|serviceWorker\.register)'
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?:[^\s"''`{)]|"[^"]*"\s*\+|''[^'']*''\s*\+|`[^`]*`\s*\+).*'}
+  id: &runtime_id {from: [script, declared_name], template: '{script}|{declared_name}'}
+  emits:
+  - node: {type: js.url_call}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+- rule: runtime_url_call_in_file
+  reads: file
+  in: [js_source]
+  match: *runtime
+  id: *runtime_id
+  emits: [{edge: {kind: script_requests_url, from: enclosing_file, to: this_node}}]
+  confidence: declared
+- rule: url_prefix
+  reads: file
+  in: [js_source]
+  match: &prefix
+    file: '*'
+    filetype: js_text
+    text: '(?<![\w$.])(?:(?:(?:window|self|globalThis)\.)?fetch|(?:\$|jQuery)\.(?:ajax|get|getJSON|getScript|post)|(?:\$|jQuery)\([^()]*\)\.load|axios(?:\.(?:get|post|put|patch|delete|head|options|request))?|(?:window\.)?navigator\.(?:sendBeacon|serviceWorker\.register))\(\s*(?<q>["''])(?<prefix>/[^/\s"''`{}$][^\s"''`]*)(?P=q)\s*\+'
+  id: {template: '{prefix}'}
+  line: {capture: prefix}
+  emits: [{node: {type: js.url_prefix}}]
+  confidence: declared
+- rule: url_prefix_requested
+  reads: file
+  in: [js_source]
+  match: *prefix
+  id: {template: '{prefix}'}
+  line: {capture: prefix}
+  emits: [{edge: {kind: script_requests_url_below, from: {template: '{script}', types: [js.file]}, to: this_node}}]
+  confidence: declared

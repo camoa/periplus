@@ -1,0 +1,217 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A Drupal call written in full whose name stands in a local variable with one written value:
+# $type = 'node'; \Drupal::entityTypeManager()->getStorage($type); is read as getStorage('node').
+# constant/local_text.yaml says which variables have one: one literal or class constant, assigned
+# once in the method or function. The ends are the ones the literal rules give:
+#
+# - uses_service: \Drupal::service($x), \Drupal::getContainer()->get($x), and the bin of
+#   \Drupal::cache($x), as cache.<bin>;
+# - uses_entity_type: \Drupal::entityQuery($x) and entityQueryAggregate($x), and getStorage and its
+#   like, getDefinition, hasDefinition and getHandler on the entity type manager;
+# - reads_config_object and edits_config_object: \Drupal::config($x), and get and getEditable on
+#   the config factory;
+# - invokes_hook: invokeAll, invoke, alter and their like on the module handler or theme manager;
+# - uses_queue: \Drupal::queue($x), and get($x) on the queue factory;
+# - lists_config_prefix: listAll($x) on the config factory or the config storage;
+# - links_to_route: Url::fromRoute($x), Link::createFromRoute($text, $x) and new Url($x).
+#
+# Each whole variable given to such a call is kept as an internal drupal.argument_site <method or
+# function>|<call>|<arguments>. constant/local_text.yaml takes back the call's php.call_site marked
+# resolution runtime where the text is known; two such calls to one callee on one line share that
+# mark, so both lose it. A call on an object in a variable or a member of $this is
+# call/typed_receivers.yaml's and the other receiver files', which read the same variables. The mark
+# of new Url( with its variable on the next line is kept beside the edge. Outside a method or
+# function, and in an anonymous class, a variable stays known only at run time.
+
+node_types:
+- name: drupal.argument_site
+  description: "internal: a variable given whole to a Drupal call written in full, <method or function>|<call>|<arguments>"
+  id_namespace: drupal.argument_site
+  internal: true
+
+rules:
+- &static
+  rule: static_call_given_variable
+  reads: file
+  in: [source]
+  match: &static_match
+    declaration: scoped_call_expression
+    name_child: scope
+    filetype: php
+    ending: &php_endings [php, engine, module, install, theme, inc, profile, post_update.php, deploy.php]
+    where:
+    - {name_matches: {child: scope, pattern: '\\?Drupal|(?:\\?Drupal\\Core\\)?(?:Url|Link)'}}
+    - {name_matches: {child: name, pattern: 'service|cache|queue|entityQuery(?:Aggregate)?|config|fromRoute|createFromRoute'}}
+    - &variable {name_matches: {child: arguments, pattern: '(?s)(?:\(|.*,)\s*\$(?!this\b)\w+\s*[,)].*'}}
+  id: {from: [enclosing_type, enclosing_method, declared_name, name, arguments], template: 'php.method::{enclosing_type}::{enclosing_method}|{declared_name}::{name}|{arguments}'}
+  emits: [{node: {type: drupal.argument_site}}]
+  confidence: declared
+- <<: *static
+  rule: static_call_given_variable_in_function
+  match: {<<: *static_match, holder: function_definition}
+  id: {from: [enclosing_type, declared_name, name, arguments], template: 'php.function::{enclosing_type}|{declared_name}::{name}|{arguments}'}
+- &member
+  <<: *static
+  rule: member_call_given_variable
+  match: &member_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: *php_endings
+    where:
+    - {name_matches: {child: object, pattern: '\\?Drupal::(?:(?:getContainer|entityTypeManager|configFactory|moduleHandler|theme)\(\)|(?:service|getContainer\(\)->get)\(\s*[''"](?:entity_type\.manager|config\.factory|config\.storage|queue|module_handler|theme\.manager)[''"]\s*\))'}}
+    - *variable
+  id: {from: [enclosing_type, enclosing_method, object, name, arguments], template: 'php.method::{enclosing_type}::{enclosing_method}|{object}->{name}(runtime)|{arguments}'}
+- &member_in_function
+  <<: *static
+  rule: member_call_given_variable_in_function
+  match: {<<: *member_match, holder: function_definition}
+  id: {from: [enclosing_type, object, name, arguments], template: 'php.function::{enclosing_type}|{object}->{name}(runtime)|{arguments}'}
+- <<: *member
+  rule: nullsafe_call_given_variable
+  match: &nullsafe_match {<<: *member_match, declaration: nullsafe_member_call_expression}
+  id: {from: [enclosing_type, enclosing_method, object, name, arguments], template: 'php.method::{enclosing_type}::{enclosing_method}|{object}?->{name}(runtime)|{arguments}'}
+- <<: *member_in_function
+  rule: nullsafe_call_given_variable_in_function
+  match: {<<: *nullsafe_match, holder: function_definition}
+  id: {from: [enclosing_type, object, name, arguments], template: 'php.function::{enclosing_type}|{object}?->{name}(runtime)|{arguments}'}
+- &new
+  <<: *static
+  rule: new_url_given_variable
+  match: &new_match
+    declaration: object_creation_expression
+    name_child: [name]
+    filetype: php
+    ending: *php_endings
+    where: [{name_matches: {child: name, pattern: Url}}]
+    each: {child: [arguments], of: [argument], pattern: '(?<given>\$(?!this$)\w+)'}
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: 'php.method::{enclosing_type}::{enclosing_method}|new {declared_name}(runtime)|{index}({given})'}
+- &new_in_function
+  <<: *new
+  rule: new_url_given_variable_in_function
+  match: {<<: *new_match, holder: function_definition}
+  id: {from: [enclosing_type, declared_name], template: 'php.function::{enclosing_type}|new {declared_name}(runtime)|{index}({given})'}
+- <<: *new
+  rule: new_full_url_given_variable
+  match: &new_full {<<: *new_match, name_child: [qualified_name], where: [{name_matches: {child: qualified_name, pattern: '\\?Drupal\\Core\\Url'}}]}
+- <<: *new_in_function
+  rule: new_full_url_given_variable_in_function
+  match: {<<: *new_full, holder: function_definition}
+
+# The edges, from the method or function, when its call is to core's class and not one of that name.
+- &service
+  rule: service_named_by_local
+  reads: map
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::(?:service|getContainer\(\)\??->get\(runtime\))\|\(\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: &drupal_call
+    - &written {node: 'drupal.local_written::{holder}::{name}'}
+    - &text {edge: written_text}
+    - &value {id_matches: '^drupal\.(?:local|constant)_text::(?<text>.+)$'}
+    - &owner {node: '{owner}'}
+    - {edge: calls}
+    - {id_matches: '^php\.method::Drupal::\w+$'}
+    - *owner
+  emits: [{edge: {kind: uses_service, from: matched_node, to: {template: '{text}', types: [drupal.service], on_miss: unresolved}}}]
+  confidence: declared
+- <<: *service
+  rule: cache_bin_named_by_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::cache\|\(\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: *drupal_call
+  emits: [{edge: {kind: uses_service, from: matched_node, to: {template: 'cache.{text}', types: [drupal.service], on_miss: unresolved}}}]
+  confidence: inferred
+- <<: *service
+  rule: entity_type_named_by_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::(?:entityQuery(?:Aggregate)?|(?:entityTypeManager\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]entity_type\.manager[''"]\s*\))\??->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getDefinition|hasDefinition|getHandler)\(runtime\))\|\(\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: *drupal_call
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{text}', types: [drupal.entity_type]}}}]
+- <<: *service
+  rule: config_read_named_by_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::(?:config|(?:configFactory\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]config\.factory[''"]\s*\))\??->get\(runtime\))\|\(\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: *drupal_call
+  emits: [{edge: {kind: reads_config_object, from: matched_node, to: {template: '{text}', types: [drupal.config_object], on_miss: unresolved}}}]
+- <<: *service
+  rule: config_edit_named_by_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::(?:configFactory\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]config\.factory[''"]\s*\))\??->getEditable\(runtime\)\|\(\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: *drupal_call
+  emits: [{edge: {kind: edits_config_object, from: matched_node, to: {template: '{text}', types: [drupal.config_object], on_miss: unresolved}}}]
+- <<: *service
+  rule: queue_named_by_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::(?:queue|(?:service|getContainer\(\)->get)\(\s*[''"]queue[''"]\s*\)\??->get\(runtime\))\|\(\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: *drupal_call
+  emits: [{edge: {kind: uses_queue, from: matched_node, to: {template: '{text}', types: [drupal.queue_worker_plugin]}}}]
+- <<: *service
+  rule: config_prefix_named_by_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::(?:configFactory\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]config\.(?:factory|storage)[''"]\s*\))\??->listAll\(runtime\)\|\(\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: *drupal_call
+  emits: [{edge: {kind: lists_config_prefix, from: matched_node, to: {template: '{text}', types: [drupal.config_prefix]}}}]
+- <<: *service
+  rule: hook_named_by_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::[^|]*->(?:invokeAll|invokeAllWith)\(runtime\)\|\(\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: *drupal_call
+  emits: &hook [{edge: {kind: invokes_hook, from: matched_node, to: {template: '{text}', types: [drupal.hook]}}}]
+- <<: *service
+  rule: hook_named_by_second_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::[^|]*->(?:invoke|invokeAllDeprecated)\(runtime\)\|\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: *drupal_call
+  emits: *hook
+- <<: *service
+  rule: hook_named_by_third_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::[^|]*->invokeDeprecated\(runtime\)\|\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,(?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: *drupal_call
+  emits: *hook
+- <<: *service
+  rule: alter_hook_named_by_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::[^|]*->alter\(runtime\)\|\(\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: *drupal_call
+  emits: &alter [{edge: {kind: invokes_hook, from: matched_node, to: {template: '{text}_alter', types: [drupal.hook]}}}]
+- <<: *service
+  rule: alter_hook_named_by_second_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\\?Drupal::[^|]*->(?:alterDeprecated|alterForTheme)\(runtime\)\|\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: *drupal_call
+  emits: *alter
+- <<: *service
+  rule: route_named_by_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|(?:\\?Drupal\\Core\\)?(?<called>Url::fromRoute)\|\(\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: [*written, *text, *value, *owner, {edge: calls}, {id_matches: '^php\.method::Drupal\\Core\\{called}$'}, *owner]
+  emits: &route [{edge: {kind: links_to_route, from: matched_node, to: {template: '{text}', types: [drupal.route]}}}]
+- <<: *service
+  rule: route_named_by_second_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|(?:\\?Drupal\\Core\\)?(?<called>Link::createFromRoute)\|\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*(?<name>\$\w+)\s*[,)]'}]
+    follow: [*written, *text, *value, *owner, {edge: calls}, {id_matches: '^php\.method::Drupal\\Core\\{called}$'}, *owner]
+  emits: *route
+- <<: *service
+  rule: route_of_new_url_named_by_local
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|new [^(]+\(runtime\)\|1\((?<name>\$\w+)\s*[,)]'}]
+    follow: [*written, *text, *value, *owner, {edge: instantiates}, {id_matches: '^php\.type::Drupal\\Core\\Url$'}, *owner]
+  emits: *route

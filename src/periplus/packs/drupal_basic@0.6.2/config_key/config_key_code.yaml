@@ -1,0 +1,213 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The edge of each drupal.config_key_site whose object config_key_object.yaml names, from the
+# method or function around the call, at the key's line: get() gives reads_config_key; set() and
+# clear() give writes_config_key when the object is editable, since a write on any other throws.
+# By the key as written:
+#
+# - a quoted key, 'limits.max', or a constant that holds it, ends at the drupal.config_key,
+#   unresolved when no schema of the map declares it and no configuration file of the project writes
+#   it. A local variable whose one value is such a
+#   text or constant, as constant/local_text.yaml reads it, is that text;
+# - a quoted start with a concatenation or an interpolation, 'limits.' . $type or "limits.$type",
+#   ends at the drupal.config_key_prefix <object>:limits.;
+# - anything else, as $key, ends at the drupal.runtime_config_key <method or
+#   function>|<object>:<expression>, an unknown boundary.
+#
+# A get(), set() or clear() on a parameter the code types Config or ImmutableConfig, and assigns
+# nowhere, writes the key and not the object: it ends at the drupal.runtime_config_key <method or
+# function>|$<parameter>:<key>, an unknown boundary. A set() or clear() on an ImmutableConfig,
+# which throws, gives nothing.
+
+node_types:
+- name: drupal.config_key_prefix
+  id_namespace: drupal.config_key_prefix
+  description: "the written start of a configuration key the code builds at run time, <object>:<start>, as shop.settings:limits. for get('limits.' . $type)"
+- name: drupal.runtime_config_key
+  parent: drupal.config_key
+  id_namespace: drupal.runtime_config_key
+  description: "a configuration key only known when the code runs, <method or function>|<object>:<expression>, the object $<parameter> when the code writes only its type"
+
+edge_kinds:
+- kind: reads_config_key
+  cause: from
+  from: [php.method, php.function]
+  to: [drupal.config_key, drupal.config_key_prefix]
+  description: "the method or function reads that configuration key with get('a.b'), so a change to the key's value or schema changes what it does"
+- kind: writes_config_key
+  cause: both
+  from: [php.method, php.function]
+  to: [drupal.config_key, drupal.config_key_prefix]
+  description: "the method or function sets or clears that configuration key with set('a.b', ...) or clear('a.b') on an editable configuration object"
+
+rules:
+- &read
+  rule: config_key_read
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>[^|]+)\|get\|[^|]+\|(?:''(?=[^''\\]+''$)|"(?=[^"\\$]+"$))(?<key>[^''"]+)[''"]$'}]
+    follow: &any_object
+    - &on {edge: key_site_on}
+    - &proved {edge: config_proved}
+    - &names {edge: names_config}
+    - &object {id_matches: '^drupal\.(?:config_expression::[^|]+\|.*\(\s*[''"]|(?:constant|local)_text::)(?<object>[\w.-]+)(?:[''"]\s*\))?$'}
+    - &owner {node: '{owner}'}
+  emits: [{edge: {kind: reads_config_key, from: matched_node, to: {template: '{object}:{key}', types: [drupal.config_key], on_miss: unresolved}}}]
+  confidence: declared
+- <<: *read
+  rule: config_key_prefix_read
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>[^|]+)\|get\|[^|]+\|(?:''(?=[^'']*'' ?\.)|"(?=[^"$]*(?:\$|" ?\.)))(?<prefix>[^''"$\\{]+)(?:[''"]|\{?\$).*$'}]
+    follow: *any_object
+  emits: [{edge: {kind: reads_config_key, from: matched_node, to: {template: '{object}:{prefix}', types: [drupal.config_key_prefix]}}}]
+- <<: *read
+  rule: config_key_runtime_read
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|get\|[^|]+\|(?<expression>(?!''|"(?!\{?\$)|\\?[A-Za-z_][\w\\]*::\w+$).+)$'}]
+    follow: *any_object
+    unless: &local [[{node: 'drupal.local_written::{holder}::{expression}'}]]
+  emits: [{edge: {kind: reads_config_key, from: matched_node, to: {template: '{holder}|{object}:{expression}', types: [drupal.runtime_config_key], on_miss: unknown_boundary}}}]
+- <<: *read
+  rule: config_key_read_by_constant
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.method::(?<holder>[^|]+))\|get\|[^|]+\|(?<constant>[\w\\]+::\w+))$'}]
+    follow:
+    - &constant {node: 'drupal.config_key_constant::{holder}|{constant}'}
+    - &by_constant {edge: key_by_constant}
+    - &constant_key {id_matches: '^drupal\.config_key_name::(?<key>.+)$'}
+    - &back {node: '{site}'}
+    - *on
+    - *proved
+    - *names
+    - *object
+    - *owner
+
+# $key, where the variable's one value is a text (constant/local_text.yaml).
+- <<: *read
+  rule: config_key_read_by_local
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|get\|[^|]+\|(?<variable>\$\w+))$'}]
+    follow: [&local_written {node: 'drupal.local_written::{holder}::{variable}'}, &written_text {edge: written_text}, &local_key {id_matches: '^drupal\.(?:local|constant)_text::(?<key>.+)$'}, *back, *on, *proved, *names, *object, *owner]
+
+# self::X and static::X: a constant the class, a parent, an interface or a trait of one declares as text.
+- <<: *read
+  rule: config_key_read_by_own_constant
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.method::(?<holder>(?<class>[^:|]+)::[^|]+))\|get\|[^|]+\|(?:self|static)::(?<constant>\w+))$'}]
+    follow:
+    - &class {node: 'php.type::{class}'}
+    - &from_node {id_matches: '^(?<from_node>.+)$'}
+    - &ancestors {ancestors: [inherits, implements]}
+    - &traits {ancestors: [mixes_in]}
+    - &declarer {id_matches: '^php\.type::(?<declarer>.+)$'}
+    - &not_private {not: [{node: 'php.private_constant::{declarer}::{constant}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{declarer}$'}]}]}
+    - &own_constant {node: 'drupal.class_constant::{declarer}::{constant}'}
+    - &own_text {edge: has_constant_text}
+    - &own_key {id_matches: '^drupal\.constant_text::(?<key>.+)$'}
+    - *back
+    - *on
+    - *proved
+    - *names
+    - *object
+    - *owner
+
+- &write
+  rule: config_key_write
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>[^|]+)\|(?:set|clear)\|[^|]+\|(?:''(?=[^''\\]+''$)|"(?=[^"\\$]+"$))(?<key>[^''"]+)[''"]$'}]
+    follow: &editable_object
+    - *on
+    - *proved
+    - &editable {edge: config_editable}
+    - *names
+    - *object
+    - *owner
+  emits: [{edge: {kind: writes_config_key, from: matched_node, to: {template: '{object}:{key}', types: [drupal.config_key], on_miss: unresolved}}}]
+  confidence: declared
+- <<: *write
+  rule: config_key_prefix_write
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>[^|]+)\|(?:set|clear)\|[^|]+\|(?:''(?=[^'']*'' ?\.)|"(?=[^"$]*(?:\$|" ?\.)))(?<prefix>[^''"$\\{]+)(?:[''"]|\{?\$).*$'}]
+    follow: *editable_object
+  emits: [{edge: {kind: writes_config_key, from: matched_node, to: {template: '{object}:{prefix}', types: [drupal.config_key_prefix]}}}]
+- <<: *write
+  rule: config_key_runtime_write
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|(?:set|clear)\|[^|]+\|(?<expression>(?!''|"(?!\{?\$)|\\?[A-Za-z_][\w\\]*::\w+$).+)$'}]
+    follow: *editable_object
+    unless: *local
+  emits: [{edge: {kind: writes_config_key, from: matched_node, to: {template: '{holder}|{object}:{expression}', types: [drupal.runtime_config_key], on_miss: unknown_boundary}}}]
+- <<: *write
+  rule: config_key_write_by_constant
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.method::(?<holder>[^|]+))\|(?:set|clear)\|[^|]+\|(?<constant>[\w\\]+::\w+))$'}]
+    follow: [*constant, *by_constant, *constant_key, *back, *on, *proved, *editable, *names, *object, *owner]
+- <<: *write
+  rule: config_key_write_by_own_constant
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.method::(?<holder>(?<class>[^:|]+)::[^|]+))\|(?:set|clear)\|[^|]+\|(?:self|static)::(?<constant>\w+))$'}]
+    follow: [*class, *from_node, *ancestors, *traits, *declarer, *not_private, *own_constant, *own_text, *own_key, *back, *on, *proved, *editable, *names, *object, *owner]
+
+- <<: *write
+  rule: config_key_write_by_local
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^(?<site>drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|(?:set|clear)\|[^|]+\|(?<variable>\$\w+))$'}]
+    follow: [*local_written, *written_text, *local_key, *back, *on, *proved, *editable, *names, *object, *owner]
+
+# On a parameter typed as configuration: which object it is the code does not write.
+- &read_on_parameter
+  rule: config_key_read_on_parameter
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|get\|\$(?<var>(?!this\b)\w+)\|(?:''(?=[^''\\]+''$)|"(?=[^"\\$]+"$))(?<key>[^''"]+)[''"]$'}]
+    follow: &typed_config
+    - &local_on_parameter {try: [{node: 'drupal.local_written::{holder}::{key}'}, *written_text, *local_key]}
+    - {node: 'php.parameter::{holder}::${var}'}
+    - {edge: parameter_typed_as}
+    - {id_matches: '::\\?Drupal\\Core\\Config\\(?:Immutable)?Config$'}
+    - *owner
+    unless: &reassigned [[{node: 'php.local_variable::{holder}::${var}'}], [{node: 'drupal.closure_parameter::{holder}::${var}'}]]
+  emits: [{edge: {kind: reads_config_key, from: matched_node, to: {template: '{holder}|${var}:{key}', types: [drupal.runtime_config_key], on_miss: unknown_boundary}}}]
+  confidence: declared
+- <<: *read_on_parameter
+  rule: config_key_expression_read_on_parameter
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|get\|\$(?<var>(?!this\b)\w+)\|(?!''[^''\\]+''$|"[^"\\$]+"$)(?<key>.+)$'}]
+    follow: *typed_config
+    unless: *reassigned
+- &write_on_parameter
+  <<: *read_on_parameter
+  rule: config_key_write_on_parameter
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|(?:set|clear)\|\$(?<var>(?!this\b)\w+)\|(?:''(?=[^''\\]+''$)|"(?=[^"\\$]+"$))(?<key>[^''"]+)[''"]$'}]
+    follow: &typed_editable
+    - *local_on_parameter
+    - {node: 'php.parameter::{holder}::${var}'}
+    - {edge: parameter_typed_as}
+    - {id_matches: '::\\?Drupal\\Core\\Config\\Config$'}
+    - *owner
+    unless: *reassigned
+  emits: [{edge: {kind: writes_config_key, from: matched_node, to: {template: '{holder}|${var}:{key}', types: [drupal.runtime_config_key], on_miss: unknown_boundary}}}]
+- <<: *write_on_parameter
+  rule: config_key_expression_write_on_parameter
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|(?:set|clear)\|\$(?<var>(?!this\b)\w+)\|(?!''[^''\\]+''$|"[^"\\$]+"$)(?<key>.+)$'}]
+    follow: *typed_editable
+    unless: *reassigned

@@ -32,7 +32,7 @@ def _plant(root: Path, controller_body: str, module_body: str = "") -> None:
     (root / MODULE / "src" / "Controller").mkdir(parents=True)
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n"
     )
     (root / MODULE / "mymod.info.yml").write_text("name: My module\ntype: module\n")
     (root / MODULE / "mymod.routing.yml").write_text(ROUTING)
@@ -81,13 +81,22 @@ def test_static_route_calls_link_method_and_function_to_route_c1(tmp_path):
 
 
 @pytest.mark.criterion(id="c2")
-def test_redirect_call_links_method_to_route_inferred_c2(tmp_path):
+def test_redirect_call_of_a_core_controller_links_method_to_route_c2(tmp_path):
     _plant(
         tmp_path,
         "  public function page() { return $this->redirect('mymod.page'); }\n",
     )
+    controller = tmp_path / MODULE / "src" / "Controller" / "LinkController.php"
+    # A redirect() method of a class with no core base is not known to take a route.
     _, edges, _ = _map(tmp_path)
-    assert edges == [(METHOD_ID, "drupal.route::mymod.page", ("inferred",))]
+    assert edges == []
+    controller.write_text(
+        controller.read_text().replace(
+            "class LinkController", "class LinkController extends \\Drupal\\Core\\Form\\FormBase"
+        )
+    )
+    _, edges, _ = _map(tmp_path)
+    assert [edge[:2] for edge in edges] == [(METHOD_ID, "drupal.route::mymod.page")]
 
 
 @pytest.mark.criterion(id="c3")

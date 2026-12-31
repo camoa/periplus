@@ -170,7 +170,7 @@ def test_the_map_rule_mark_is_stored_as_a_file_rule_mark(tmp_path: Path) -> None
 
 def test_the_report_counts_the_mark_as_a_run_time_unknown_boundary(tmp_path: Path) -> None:
     report, _ = _map(tmp_path)
-    assert report.unknown == (("own", "run-time"),), report.unknown
+    assert report.unknown == (("own", "chosen when the code runs"),), report.unknown
 
 
 def test_a_mark_stays_when_another_rule_finds_the_target(tmp_path: Path) -> None:

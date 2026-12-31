@@ -146,5 +146,5 @@ def test_a_table_no_visible_pack_declares_is_refused(tmp_path: Path) -> None:
         _project(root, f"[alpha, {{table: {table}}}]", extender)
         assert [p.message for p in _run(root).problems] == [
             f"own/rules/own.yaml: the rule call cannot be executed: skip_names names the table "
-            f"{table}, which no tables key of the pack or a pack it depends on declares"
+            f"{table}, which no tables key of the rutter or a rutter it depends on declares"
         ]

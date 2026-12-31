@@ -1,0 +1,114 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The functions a template calls that the project adds, {{ t "menu.title" }} or {{ .Body | safeHTML }}.
+# Each key written in a FuncMap literal, template.FuncMap{"md5": Md5}, is a nethttp.template_function of
+# that name. The code around the literal adds it, and a value written F or pkg.F is the function it
+# is; a method value, a call and a function literal are not joined, so there the code that adds it is
+# the end. A name a template calls that no FuncMap literal writes ends unresolved. The functions
+# Go's templates define themselves, as len and printf, make nothing.
+#
+# Two maps that give one name are one node with both locations: which of them a set of templates is
+# given is not read. A name set by a key, m["md5"] = Md5, is not read either, nor {{ under other
+# delimiters.
+node_types:
+- name: nethttp.template_function
+  description: "a function a template calls by that name, which the project adds in a FuncMap literal"
+  id_namespace: nethttp.template_function
+- name: nethttp.template_function_value
+  description: "internal: a key of a FuncMap literal and the name its value is, <file>:<line>|<key>|<name>"
+  id_namespace: nethttp.template_function_value
+  internal: true
+
+edge_kinds:
+- kind: nethttp_uses_template_function
+  cause: from
+  description: "the template calls that function"
+  from: nethttp.template
+  to: nethttp.template_function
+- kind: nethttp_template_function_is
+  cause: from
+  description: "the name the template calls is that function"
+  from: nethttp.template_function
+  to: [go.function, go.name]
+- kind: nethttp_template_function_added_by
+  cause: from
+  description: "the function, method, variable or constant writes the FuncMap literal that adds the name"
+  from: nethttp.template_function
+  to: [go.function, go.method, go.var, go.const]
+
+rules:
+- rule: template_function
+  reads: file
+  in: [go_source]
+  match: &func_map
+    declaration: composite_literal
+    name_child: type
+    filetype: go
+    where: [{name_matches: '(?:\w+\.)?FuncMap'}]
+    each: {child: body, of: [keyed_element], pattern: '(?s)"(?<fn>[A-Za-z_]\w*)"\s*:.*'}
+  id: &function_name {from: declared_name, template: '{declared_name}|{fn}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: nethttp.template_function}}]
+  confidence: declared
+- rule: template_function_added_by
+  reads: file
+  in: [go_source]
+  match: *func_map
+  id: *function_name
+  emits: [{edge: {kind: nethttp_template_function_added_by, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: template_function_value
+  reads: file
+  in: [go_source]
+  match:
+    declaration: composite_literal
+    name_child: type
+    filetype: go
+    where: [{name_matches: '(?:\w+\.)?FuncMap'}]
+    each: {child: body, of: [keyed_element], pattern: '(?<pair>"[A-Za-z_]\w*"\s*:\s*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)'}
+  id: {from: go_file, template: '{go_file}:{line}|{pair}', normalize: [{replace: '"\s*:\s*', with: '|'}, {replace: '"', with: ''}]}
+  emits: [{node: {type: nethttp.template_function_value}}]
+  confidence: declared
+# F and pkg.F as go_basic reads a function used as a value (rules/value_refs.yaml).
+- rule: template_function_is
+  reads: map
+  match:
+    node_type: nethttp.template_function_value
+    where: [{id_matches: '^nethttp\.template_function_value::(?<at>[^|]+)\|(?<fn>\w+)\|(?<ref>\w+)$'}]
+    follow:
+    - {node: 'go.value_ref::{at}|{ref}'}
+    - {edge: go_value_ref_in}
+    - {not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{ref}$'}]}
+    - {edge: go_in_package}
+    - {id_matches: '^go\.package::(?<pkg>.+)$'}
+    - {node: 'go.function::{pkg}.{ref}'}
+  emits: &is [{edge: {kind: nethttp_template_function_is, from: {template: '{fn}', types: [nethttp.template_function]}, to: matched_node}}]
+  confidence: inferred
+- rule: template_function_is_imported
+  reads: map
+  match:
+    node_type: nethttp.template_function_value
+    where: [{id_matches: '^nethttp\.template_function_value::(?<at>(?<file>[^|]+):\d+)\|(?<fn>\w+)\|(?<ref>(?<x>\w+)\.(?<f>\w+))$'}]
+    follow:
+    - {node: 'go.value_ref::{at}|{ref}'}
+    - {edge: go_value_ref_in}
+    - {not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::[^|]+\|{x}$'}]}
+    - {edge: go_in_package}
+    - {incoming_edge: go_file_import_in}
+    - {id_matches: '^go\.file_import::{file}\|{x}\|(?<path>.+)$'}
+    - {node: 'nethttp.template_function::{fn}'}
+  emits: [{edge: {kind: nethttp_template_function_is, from: matched_node, to: {template: '{path}.{f}', types: [go.function, go.name], on_miss: unresolved, on_miss_type: go.name}}}]
+  confidence: inferred
+# Every word of an action that is no field, variable, text or number is a function: the words the
+# template language keeps for itself are left out.
+- rule: uses_template_function
+  reads: file
+  in: [nethttp_templates]
+  match:
+    file: '**'
+    filetype: wp_html
+    text: '\{\{-?(?!\s*/\*)(?<body>(?:"(?:[^"\\\n]|\\.)*"|`[^`]*`|[^"`{}])*)\}\}'
+    split: {group: body, on: '"(?:[^"\\\n]|\\.)*"|`[^`]*`|''[^'']*''|[\s()|,:=-]+', item: '(?:"(?:[^"\\\n]|\\.)*"|`[^`]*`|''[^'']*''|[\s()|,:=-])+$|(?:"(?:[^"\\\n]|\\.)*"|`[^`]*`|''[^'']*''|[\s()|,:=-])*(?:(?<fn>(?!(?:if|else|end|range|with|define|template|block|break|continue|true|false|nil|and|or|not|eq|ne|lt|le|gt|ge|len|index|slice|call|print|printf|println|html|js|urlquery)(?!\w))[A-Za-z_]\w*)(?![^\s()|,:=`''"-])|[^\s()|,:=`''"-]+)'}
+  id: {template: '{nethttp_template_file}'}
+  line: {capture: body}
+  emits: [{edge: {kind: nethttp_uses_template_function, from: this_node, to: {template: '{fn}', types: [nethttp.template_function], on_miss: unresolved}}}]
+  confidence: declared

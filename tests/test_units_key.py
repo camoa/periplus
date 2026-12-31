@@ -1,4 +1,4 @@
-"""A pack file's ``units`` key lists node types; each must be one the pack or a pack it depends on
+"""A pack file's ``units`` key lists node types; each must be one the pack or a rutter it depends on
 declares, and the loaded rules carry the names."""
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _project(root: Path, units: str) -> None:
     rutter(root, "app", MANIFEST, {"units.yaml": f"units: {units}\n"})
-    pin(root, "go_basic@0.1.1", "app@0.0.1")
+    pin(root, "go_basic@0.1.2", "app@0.0.1")
     settings = root / ".periplus" / "settings.yml"
     settings.write_text(settings.read_text() + "values:\n  go_module: example.com/app\n")
     plant(root, {"main.go": "package main\n"})
@@ -63,7 +63,7 @@ def test_a_type_no_visible_pack_declares_is_refused_by_name(
     assert problems == [
         (
             19,
-            "app/rules/units.yaml: units lists no.such, which neither app nor a pack it "
+            "app/rules/units.yaml: units lists no.such, which neither app nor a rutter it "
             "depends on declares",
         )
     ]

@@ -1,0 +1,9 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# What a call or a render starts from: a function, or a kind of function a rutter above this one
+# defines. They share one id namespace, so one edge kind can start at any of them.
+
+node_types:
+- name: typescript.callable
+  description: "A function in a TypeScript file: the shared kind that calls and renders start from"
+  id_namespace: typescript.callable

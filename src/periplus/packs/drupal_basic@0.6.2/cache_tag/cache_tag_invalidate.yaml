@@ -1,0 +1,203 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Where code invalidates cache tags, each tag kept as an internal drupal.cache_tag_site
+# clear|<owner>|<receiver>|<tag as written>, at the tag's line, as cache_tag_use.yaml keeps a
+# tag added. An element of the first argument of invalidateTags([...]), or that whole argument
+# when it is a variable, a property or an array element, on a receiver the code names:
+#
+# - Cache::invalidateTags(), written Cache, \Drupal\Core\Cache\Cache or an alias. The site waits for
+#   php_basic's calls edge from its method or function to Drupal\Core\Cache\Cache::invalidateTags,
+#   which says Cache is core's class by the file's imports; the same check reads the Cache of
+#   Cache::mergeTags(). Under an alias, the method or function must also call no invalidateTags()
+#   or mergeTags() of a class outside Drupal\Core\Cache, which the alias could name;
+# - \Drupal::service('cache_tags.invalidator')->invalidateTags(), the service id written;
+# - $x->invalidateTags() and $this->x->invalidateTags(), where $x is a parameter, or x a property,
+#   whose declared type is Drupal\Core\Cache\CacheTagsInvalidatorInterface or
+#   CacheTagsInvalidator: the type of the parameter; of the property, on the call's class or its
+#   nearest ancestor that declares it; or of the parameter an untyped property is assigned from.
+#   These are call/typed_receivers.yaml's three readings of a declared type. Inferred.
+#
+# A receiver known only by its name, as $invalidator->invalidateTags() with $invalidator untyped,
+# gets no edge and no mark: the method name alone does not say the object takes cache tags, and
+# php_basic keeps the call site. A parameter assigned in the body, or one a closure declares
+# again, is not read, as in call/typed_receivers.yaml.
+
+rules:
+- &method_site
+  rule: cache_tag_site_invalidated_by_cache
+  reads: file
+  in: [source]
+  match: &static_list
+    declaration: scoped_call_expression
+    name_child: name
+    filetype: php
+    where: &static_call [{name_matches: invalidateTags}, {name_matches: {child: scope, pattern: '\\?(?:Drupal\\Core\\Cache\\)?Cache'}}]
+    each: {child: [arguments, argument, array_creation_expression], of: [array_element_initializer], pattern: &element '(?s)(?<el>(?![''"][^''"]*[''"]\s*=>).+)'}
+  id: &method_id
+    from: [enclosing_type, enclosing_method]
+    template: 'clear_static|php.method::{enclosing_type}::{enclosing_method}|invalidateTags|{el}'
+    normalize: &one_line [{replace: '\s+', with: ' '}]
+  emits: [{node: {type: drupal.cache_tag_site}}]
+  confidence: declared
+- &function_site
+  <<: *method_site
+  rule: cache_tag_site_invalidated_by_cache_in_function
+  match: {<<: *static_list, holder: function_definition}
+  id: &function_id
+    from: enclosing_type
+    template: 'clear_static|php.function::{enclosing_type}|invalidateTags|{el}'
+    normalize: *one_line
+- <<: *method_site
+  rule: cache_tag_list_invalidated_by_cache
+  match: &static_variable {<<: *static_list, each: {child: [arguments, argument], of: &variables [variable_name, member_access_expression, subscript_expression], pattern: '(?s)(?<el>.+)'}}
+- <<: *function_site
+  rule: cache_tag_list_invalidated_by_cache_in_function
+  match: {<<: *static_variable, holder: function_definition}
+
+# The same on a class written by another name, as an alias of Cache: the check below reads which.
+- &alias_site
+  <<: *method_site
+  rule: cache_tag_site_invalidated_by_alias
+  match: &alias_list {<<: *static_list, where: &alias_call [{name_matches: invalidateTags}, {name_matches: {child: scope, pattern: '(?!\\?(?:Drupal\\Core\\Cache\\)?Cache$)\\?[A-Za-z_]\w*(?:\\\w+)*'}}]}
+  id: {<<: *method_id, template: 'clear_alias|php.method::{enclosing_type}::{enclosing_method}|invalidateTags|{el}'}
+- &alias_function_site
+  <<: *alias_site
+  rule: cache_tag_site_invalidated_by_alias_in_function
+  match: {<<: *alias_list, holder: function_definition}
+  id: {<<: *function_id, template: 'clear_alias|php.function::{enclosing_type}|invalidateTags|{el}'}
+- <<: *alias_site
+  rule: cache_tag_list_invalidated_by_alias
+  match: &alias_variable {<<: *static_variable, where: *alias_call}
+- <<: *alias_function_site
+  rule: cache_tag_list_invalidated_by_alias_in_function
+  match: {<<: *alias_variable, holder: function_definition}
+
+- &service_site
+  <<: *method_site
+  rule: cache_tag_site_invalidated_by_service
+  match: &service_list
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: &service_call [{name_matches: invalidateTags}, {name_matches: {child: object, pattern: '(?s)\\?Drupal::service\(\s*[''"]cache_tags\.invalidator[''"]\s*\)'}}]
+    each: {child: [arguments, argument, array_creation_expression], of: [array_element_initializer], pattern: *element}
+  id: {<<: *method_id, template: 'clear|php.method::{enclosing_type}::{enclosing_method}|cache_tags.invalidator|{el}'}
+- &service_function_site
+  <<: *service_site
+  rule: cache_tag_site_invalidated_by_service_in_function
+  match: {<<: *service_list, holder: function_definition}
+  id: {<<: *function_id, template: 'clear|php.function::{enclosing_type}|cache_tags.invalidator|{el}'}
+- <<: *service_site
+  rule: cache_tag_list_invalidated_by_service
+  match: &service_variable {<<: *service_list, each: {child: [arguments, argument], of: *variables, pattern: '(?s)(?<el>.+)'}}
+- <<: *service_function_site
+  rule: cache_tag_list_invalidated_by_service_in_function
+  match: {<<: *service_variable, holder: function_definition}
+
+# A parameter or a property of $this; the site waits for the type check below.
+- &typed_site
+  <<: *method_site
+  rule: cache_tag_site_invalidated_on_object
+  match: &typed_list
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: &typed_call [{name_matches: {child: name, pattern: invalidateTags}}, {name_matches: {child: object, pattern: '\$(?!this$)\w+|\$this->\w+'}}]
+    each: {child: [arguments, argument, array_creation_expression], of: [array_element_initializer], pattern: *element}
+  id:
+    from: [enclosing_type, enclosing_method, object]
+    template: 'clear_typed|php.method::{enclosing_type}::{enclosing_method}|{object}|{el}'
+    normalize: *one_line
+- &typed_function_site
+  <<: *typed_site
+  rule: cache_tag_site_invalidated_on_object_in_function
+  match: {<<: *typed_list, holder: function_definition}
+  id:
+    from: [enclosing_type, object]
+    template: 'clear_typed|php.function::{enclosing_type}|{object}|{el}'
+    normalize: *one_line
+- <<: *typed_site
+  rule: cache_tag_list_invalidated_on_object
+  match: &typed_variable {<<: *typed_list, each: {child: [arguments, argument], of: *variables, pattern: '(?s)(?<el>.+)'}}
+- <<: *typed_function_site
+  rule: cache_tag_list_invalidated_on_object_in_function
+  match: {<<: *typed_variable, holder: function_definition}
+
+# The checks. Each marks a site that waits, use_static, clear_static or clear_typed,
+# cache_tag_receiver_known, which cache_tag_site.yaml reads.
+- rule: cache_tag_receiver_is_core_cache
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::(?:use|clear)_static\|(?<owner>[^|]+)\|(?<call>\w+)\|'}]
+    follow: [{node: '{owner}'}, {edge: calls}, {id_matches: '^php\.method::Drupal\\Core\\Cache\\Cache::{call}$'}]
+  emits: &known [{edge: {kind: cache_tag_receiver_known, from: this_node, to: this_node}}]
+  confidence: declared
+
+# A class written by another name is core's Cache when its method or function calls
+# Drupal\Core\Cache\Cache::<method> and calls no <method> of a class outside Drupal\Core\Cache,
+# which that name could be.
+- rule: cache_tag_receiver_is_aliased_core_cache
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::(?:use|clear)_alias\|(?<owner>[^|]+)\|(?<call>\w+)\|'}]
+    follow: [{node: '{owner}'}, {edge: calls}, {id_matches: '^php\.method::Drupal\\Core\\Cache\\Cache::{call}$'}]
+    unless: [[{node: '{owner}'}, {edge: calls}, {id_matches: '^php\.method::(?!Drupal\\Core\\Cache\\)[^:]+::{call}$'}]]
+  emits: *known
+  confidence: declared
+
+- rule: cache_tag_receiver_is_typed_parameter
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::clear_typed\|php\.(?:method|function)::(?<holder>[^|]+)\|\$(?<var>\w+)\|'}]
+    follow:
+    - node: 'php.parameter::{holder}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: &invalidator_type '^php\.(?:parameter|property)_type::[^:]+::\$\w+::\\?Drupal\\Core\\Cache\\CacheTagsInvalidator(?:Interface)?$'
+    unless:
+    - [{node: 'php.local_variable::{holder}::${var}'}]
+    - [{node: 'drupal.closure_parameter::{holder}::${var}'}]
+  emits: *known
+  confidence: inferred
+
+- &typed_property
+  rule: cache_tag_receiver_is_typed_property
+  reads: map
+  match:
+    node_type: drupal.cache_tag_site
+    where: [&on_property {id_matches: '^drupal\.cache_tag_site::clear_typed\|php\.method::(?<class>[^|]+)::\w+\|\$this->(?<member>\w+)\|'}]
+    follow:
+    - &own_class {node: 'php.type::{class}'}
+    - &from_node {id_matches: '^(?<from_node>.+)$'}
+    - &inherits {ancestors: [inherits]}
+    - &mixes_in {ancestors: [mixes_in]}
+    - &owner {id_matches: '^php\.type::(?<owner>.+)$'}
+    - &not_private {not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]}
+    - &property {node: 'php.property::{owner}::${member}'}
+    - edge: property_typed_as
+    - id_matches: *invalidator_type
+  emits: *known
+  confidence: inferred
+- <<: *typed_property
+  rule: cache_tag_receiver_is_assigned_property
+  match:
+    node_type: drupal.cache_tag_site
+    where: [*on_property]
+    follow:
+    - *own_class
+    - *from_node
+    - *inherits
+    - *mixes_in
+    - *owner
+    - *not_private
+    - *property
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: *invalidator_type
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]

@@ -188,7 +188,7 @@ def test_a_problem_goes_to_standard_error_and_nothing_to_standard_output(
     code, out, err = _run(capsys, "neighbors", "nope", "--ids", "--map", path)
 
     assert (code, out) == (ExitCode.NODE_NOT_FOUND, "")
-    assert "31 no node has the id 'nope'" in err
+    assert "error 31: no node has the id 'nope'" in err
 
 
 def test_an_id_holding_a_line_break_prints_escaped_says_so_and_reads_back(
@@ -209,7 +209,7 @@ def test_an_id_holding_a_backslash_prints_as_it_is(
     path = str(_write(tmp_path))
     _, out, err = _run(capsys, "find", "Foo::run", "--ids", "--map", path)
 
-    assert out.splitlines()[0] == "php.method::Drupal\\one\\Foo::run"
+    assert "php.method::Drupal\\one\\Foo::run" in out.splitlines()
     assert err == "2 ids\n"
 
 

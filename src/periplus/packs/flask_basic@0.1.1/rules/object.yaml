@@ -1,0 +1,351 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The name a hook, a command, a configuration key or an init_app() call is written on, and whether
+# the code states that it holds an application or a blueprint. It does when the function, or the
+# function it is nested in, assigns the name Flask(...) or Blueprint(...); when it is a parameter
+# of either annotated Flask, Blueprint or a class that descends from Flask; when it is a module
+# variable that holds one, the module's own or one an import binds; when it is one an import
+# binds that is annotated with such a class; and when it is flask's current_app. Any other name, as an unannotated app parameter or what a function returns, is
+# not taken for one, whatever it is called.
+node_types:
+
+- name: flask.object_ref
+  description: "internal: a name code writes one of the application's members on, as written"
+  id_namespace: flask.object_ref
+  internal: true
+
+- name: flask.class_ref
+  description: "internal: the class a module variable is annotated with, <module>|<class as written>"
+  id_namespace: flask.class_ref
+  internal: true
+
+edge_kinds:
+
+- kind: flask_names_variable_type
+  cause: from
+  description: "internal step: the module variable is annotated with the class written so"
+  from: py.variable
+  to: flask.class_ref
+
+- kind: flask_names_object
+  cause: from
+  description: "internal step: the code writes a member of an application or blueprint on that name"
+  from: py.name
+  to: flask.object_ref
+
+- kind: flask_object
+  cause: from
+  description: "internal step: the code states that the name holds an application or blueprint, or a dict added to an application's Jinja environment"
+  from: py.name
+  to: flask.object_ref
+
+rules:
+
+- rule: object_assigned
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &user {id_matches: '^py::(?<user>(?:(?<outer>.+)\.)?[A-Za-z_]\w*)$'}
+    - &names {edge: flask_names_object}
+    - &bare {id_matches: '^flask\.object_ref::(?<head>[A-Za-z_]\w*)$'}
+    - {node: 'flask.app::{user}.{head}'}
+  emits: [&object {edge: {kind: flask_object, from: this_node, to: {template: '{head}', types: [flask.object_ref]}}}]
+  confidence: declared
+
+- rule: object_assigned_around
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *names
+    - *bare
+    - {node: 'flask.app::{outer}.{head}'}
+  emits: [*object]
+  confidence: declared
+
+- rule: object_assigned_blueprint
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *names
+    - *bare
+    - {node: 'py::{user}'}
+    - {edge: flask_assigns_blueprint}
+    - {id_matches: '^flask\.local_holder::{head}\|'}
+  emits: [*object]
+  confidence: declared
+
+- rule: object_assigned_blueprint_around
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *names
+    - *bare
+    - {node: 'py::{outer}'}
+    - {edge: flask_assigns_blueprint}
+    - {id_matches: '^flask\.local_holder::{head}\|'}
+  emits: [*object]
+  confidence: declared
+
+# The same, for a class an import binds that descends from Flask.
+- rule: object_assigned_subclass
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {node: 'py::{user}'}
+    - {id_matches: '^py::(?<fn>{user})$'}
+    - {edge: py_defined_in}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{fn}'}
+    - {edge: flask_assigns_instance}
+    - {id_matches: '^flask\.instance_ref::(?<head>[A-Za-z_]\w*)\|(?<cls>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py::{fn}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{cls}'}]}
+    - {node: 'py.binding::{mod}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::flask(?:\.app)?\.Flask$'}
+    - {node: 'py::{user}'}
+    - *names
+    - {id_matches: '^flask\.object_ref::{head}$'}
+  emits: [*object]
+  confidence: declared
+
+- rule: object_assigned_subclass_around
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {node: 'py::{outer}'}
+    - {id_matches: '^py::(?<fn>{outer})$'}
+    - {edge: py_defined_in}
+    - *module
+    - {node: 'py::{fn}'}
+    - {edge: flask_assigns_instance}
+    - {id_matches: '^flask\.instance_ref::(?<head>[A-Za-z_]\w*)\|(?<cls>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py::{fn}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{cls}'}]}
+    - {node: 'py.binding::{mod}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::flask(?:\.app)?\.Flask$'}
+    - {node: 'py::{user}'}
+    - *names
+    - {id_matches: '^flask\.object_ref::{head}$'}
+  emits: [*object]
+  confidence: declared
+
+# A parameter by its annotation, the function's own or one of the function around it.
+- rule: object_typed
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {node: 'py::{user}'}
+    - {edge: py_defined_in}
+    - *module
+    - {node: 'py::{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - &annotation {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?<crest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: 'py::{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{chead}'}]}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>flask(?:\.(?:app|blueprints|Flask|Blueprint))*)$'}
+    - {node: 'py::{target}{crest}'}
+    - {id_matches: '^py::flask(?:\.(?:app|blueprints))?\.(?:Flask|Blueprint)$'}
+    - {node: 'py::{user}'}
+    - *names
+    - {id_matches: '^flask\.object_ref::{parameter}$'}
+  emits: [{edge: {kind: flask_object, from: this_node, to: {template: '{parameter}', types: [flask.object_ref]}}}]
+  confidence: declared
+
+- rule: object_typed_around
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {node: 'py::{outer}'}
+    - {edge: py_defined_in}
+    - *module
+    - {node: 'py::{outer}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - *annotation
+    - {not: [{node: 'py::{outer}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{chead}'}]}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>flask(?:\.(?:app|blueprints|Flask|Blueprint))*)$'}
+    - {node: 'py::{target}{crest}'}
+    - {id_matches: '^py::flask(?:\.(?:app|blueprints))?\.(?:Flask|Blueprint)$'}
+    - {node: 'py::{user}'}
+    - *names
+    - {id_matches: '^flask\.object_ref::{parameter}$'}
+  emits: [{edge: {kind: flask_object, from: this_node, to: {template: '{parameter}', types: [flask.object_ref]}}}]
+  confidence: declared
+
+- rule: object_typed_subclass
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {node: 'py::{user}'}
+    - {edge: py_defined_in}
+    - *module
+    - {node: 'py::{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - *annotation
+    - {not: [{node: 'py::{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{chead}'}]}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{crest}'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::flask(?:\.app)?\.Flask$'}
+    - {node: 'py::{user}'}
+    - *names
+    - {id_matches: '^flask\.object_ref::{parameter}$'}
+  emits: [{edge: {kind: flask_object, from: this_node, to: {template: '{parameter}', types: [flask.object_ref]}}}]
+  confidence: declared
+
+- rule: object_typed_subclass_around
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - {node: 'py::{outer}'}
+    - {edge: py_defined_in}
+    - *module
+    - {node: 'py::{outer}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - *annotation
+    - {not: [{node: 'py::{outer}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{chead}'}]}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{crest}'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::flask(?:\.app)?\.Flask$'}
+    - {node: 'py::{user}'}
+    - *names
+    - {id_matches: '^flask\.object_ref::{parameter}$'}
+  emits: [{edge: {kind: flask_object, from: this_node, to: {template: '{parameter}', types: [flask.object_ref]}}}]
+  confidence: declared
+
+# A module variable, unless the function or the one around it takes a parameter of the name.
+- rule: object_held
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - &user_module {try: [{edge: py_defined_in}]}
+    - *module
+    - &back {node: 'py::{user}'}
+    - *names
+    - *bare
+    - {not: [{node: 'py::{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.variable::{mod}.{head}'}
+    - {edge: flask_holds}
+    unless_matched:
+    - &own_parameter [{node: 'py::{user}'}, {edge: flask_names_parameter}, {id_matches: '^flask\.parameter_ref::{head}\|'}]
+    - &around_parameter [{node: 'py::{outer}'}, {edge: flask_names_parameter}, {id_matches: '^flask\.parameter_ref::{head}\|'}]
+  emits: [*object]
+  confidence: declared
+
+- rule: object_held_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *back
+    - *names
+    - &dotted {id_matches: '^flask\.object_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: 'py::{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.variable)?::(?<target>.+)$'}
+    - {node: 'py.variable::{target}{rest}'}
+    - {edge: flask_holds}
+    unless_matched: [*own_parameter, *around_parameter]
+  emits: [&object_dotted {edge: {kind: flask_object, from: this_node, to: {template: '{head}{rest}', types: [flask.object_ref]}}}]
+  confidence: declared
+
+- rule: object_current_app
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *back
+    - *names
+    - *dotted
+    - {not: [{node: 'py::{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>flask(?:\.globals)?(?:\.current_app)?)$'}
+    - {node: 'py::{target}{rest}'}
+    - {id_matches: '^py::flask(?:\.globals)?\.current_app$'}
+    unless_matched: [*own_parameter, *around_parameter]
+  emits: [*object_dotted]
+  confidence: declared
+
+# A module variable annotated with an application class, current_app: MyFlask = ..., used where
+# an import binds it.
+- rule: variable_type
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?m)^(?<var>[A-Za-z_]\w*)[ \t]*:[ \t]*["'']?(?<cls>[A-Za-z_]\w*)["'']?[ \t]*(?:=|$)'}
+  id: {template: '{module}.{var}'}
+  emits: [{edge: {kind: flask_names_variable_type, from: this_node, to: {template: '{module}|{cls}', types: [flask.class_ref]}}}]
+  confidence: declared
+
+- rule: object_annotated_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *user
+    - *user_module
+    - *module
+    - *back
+    - *names
+    - *bare
+    - {not: [{node: 'py::{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {edge: flask_names_variable_type}
+    - {id_matches: '^flask\.class_ref::(?<vmod>[^|]+)\|(?<cls>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{vmod}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.class::'}
+    - {ancestors: [py_inherits]}
+    - {edge: py_inherits}
+    - {id_matches: '^py::flask(?:\.app)?\.Flask$'}
+    unless_matched: [*own_parameter, *around_parameter]
+  emits: [*object]
+  confidence: declared

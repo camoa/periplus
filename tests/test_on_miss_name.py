@@ -127,7 +127,7 @@ def test_neither_mapped_marks_the_fallback_name(tmp_path):
     assert detail["unresolved_detail"]["searched_for"] == "helper"
 
 
-def test_two_candidate_types_mark_the_fallback_name_under_the_first_type(tmp_path):
+def test_two_candidate_types_mark_the_fallback_name_under_the_on_miss_type(tmp_path):
     rules = (
         RULES.format(end=MARKED)
         .replace(
@@ -136,14 +136,17 @@ def test_two_candidate_types_mark_the_fallback_name_under_the_first_type(tmp_pat
             "  - {name: own.macro, id_namespace: own.macro}\n",
         )
         .replace("to: [own.function]}", "to: [own.function, own.macro]}")
-        .replace("{types: [own.function],", "{types: [own.function, own.macro],")
+        .replace(
+            "{types: [own.function],",
+            "{types: [own.function, own.macro], on_miss_type: own.macro,",
+        )
     )
     plant(tmp_path, rules, CALL_ONLY)
     document = _document(_run(tmp_path))
-    assert _targets(document) == ["own.function::helper"]
+    assert _targets(document) == ["own.macro::helper"]
     assert _states(document) == {
         f"own.function::{CALLER}": "mapped",
-        "own.function::helper": "unresolved",
+        "own.macro::helper": "unresolved",
     }
 
 

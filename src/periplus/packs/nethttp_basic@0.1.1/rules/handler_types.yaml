@@ -1,0 +1,180 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Handler types and middleware.
+# - A struct or named type with a method ServeHTTP is an http.Handler: the attribute
+#   nethttp_handler, printed as [http handler].
+# - A struct that embeds http.Handler serves through the handler it is given: the same attribute,
+#   declared.
+# - A function that takes one http.Handler or http.HandlerFunc and returns one, as
+#   func logging(next http.Handler) http.Handler, is a nethttp.middleware; so is a function that
+#   returns such a function, as func Logger(l *log.Logger) func(http.Handler) http.Handler.
+node_types:
+- name: nethttp.wrapper
+  description: "internal: a function or method that takes and returns a <name>.Handler, <name>|<file>|<name>|<name>"
+  id_namespace: nethttp.wrapper
+  internal: true
+- name: nethttp.serve_method
+  description: "internal: a method with the name and the parameters of http.Handler's ServeHTTP, <type>.ServeHTTP|<file>|<name>|<name>"
+  id_namespace: nethttp.serve_method
+  internal: true
+- name: nethttp.deprecated_type
+  description: "a net/http type its package marks deprecated, as http.CloseNotifier; a boundary node"
+  parent: go.struct
+- name: nethttp.middleware
+  description: "a function that wraps an http.Handler: it takes one and returns one, or returns a function that does"
+  parent: go.function
+- name: nethttp.middleware_method
+  description: "a method that wraps an http.Handler: it takes one and returns one, or returns a function that does"
+  parent: go.method
+
+attributes:
+- {name: nethttp_handler, on: [go.struct, go.type], mark: http handler, description: "the type is an http.Handler: it has a ServeHTTP method, or embeds http.Handler"}
+
+rules:
+
+# ServeHTTP(w http.ResponseWriter, r *http.Request): the signature of http.Handler's method, so its
+# type is a handler, where the file binds the names before the dots to net/http.
+- rule: serve_method
+  reads: file
+  in: [go_source]
+  match:
+    declaration: method_declaration
+    name_child: name
+    filetype: go
+    where: [{name_matches: ServeHTTP}, {name_matches: {child: parameters, pattern: '(?s)\(\s*(?:\w+\s+)?\w+\.ResponseWriter\s*,\s*(?:\w+\s+)?\*\w+\.Request\s*,?\s*\)'}}]
+  id:
+    from: [go_file, pkg, receiver, declared_name, parameters]
+    template: '{pkg}.{receiver}.{declared_name}|{go_file}|{parameters}'
+    normalize:
+    - {replace: '\(\s*(?:\w+\s+)?\*?\s*(?=\w+(?:\[[^\]]*\])?\s*\)\.)', with: ''}
+    - {replace: '(?:\[[^\]]*\])?\s*\)(?=\.\w+\|)', with: ''}
+    - {replace: '\|\(\s*(?:\w+\s+)?(?=\w+\.ResponseWriter)', with: '|'}
+    - {replace: '\.ResponseWriter\s*,\s*(?:\w+\s+)?\*', with: '|'}
+    - {replace: '\.Request\s*,?\s*\)$', with: ''}
+  emits: [{node: {type: nethttp.serve_method}}]
+  confidence: declared
+- rule: handler_struct
+  reads: map
+  match:
+    node_type: nethttp.serve_method
+    where: [{id_matches: '^nethttp\.serve_method::(?<owner>.+)\.ServeHTTP\|(?<file>[^|]+)\|(?<p>\w+)\|(?<q>\w+)$'}]
+    follow: [{node: 'go.file_import::{file}|{p}|net/http'}, {node: 'go.file_import::{file}|{q}|net/http'}, {node: 'go.struct::{owner}'}]
+  emits: [{attribute: {name: nethttp_handler, template: 'yes', target: matched_node}}]
+  confidence: declared
+- rule: handler_named_type
+  reads: map
+  match:
+    node_type: nethttp.serve_method
+    where: [{id_matches: '^nethttp\.serve_method::(?<owner>.+)\.ServeHTTP\|(?<file>[^|]+)\|(?<p>\w+)\|(?<q>\w+)$'}]
+    follow: [{node: 'go.file_import::{file}|{p}|net/http'}, {node: 'go.file_import::{file}|{q}|net/http'}, {node: 'go.type::{owner}'}]
+  emits: [{attribute: {name: nethttp_handler, template: 'yes', target: matched_node}}]
+  confidence: declared
+
+- rule: handler_embedded
+  reads: map
+  match:
+    node_type: go.field_line
+    where: [{id_matches: '^go\.field_line::(?<holder>[^|]+)\|(?<place>[^|]+)\|net/http\.Handler$'}]
+    unless: [[{node: 'go.named_field_line::{holder}|{place}'}]]
+    follow: [{node: 'go.struct::{holder}'}]
+  emits: [{attribute: {name: nethttp_handler, template: 'yes', target: matched_node}}]
+  confidence: declared
+
+# A function or method whose parameter and result, or whose result's, are written <name>.Handler or
+# <name>.HandlerFunc, with the two names. It is a middleware where the file binds both to net/http.
+- rule: wraps_function
+  reads: file
+  in: [go_source]
+  match:
+    declaration: function_declaration
+    name_child: name
+    filetype: go
+    where:
+    - name_matches: {child: parameters, pattern: '(?s)\(\s*(?:[A-Za-z_]\w*\s+)?\w+\.Handler(?:Func)?\s*\)'}
+    - name_matches: {child: result, pattern: '\w+\.Handler(?:Func)?'}
+  id:
+    from: [go_file, pkg, declared_name, parameters, result]
+    template: '{pkg}.{declared_name}|{go_file}|{parameters}|{result}'
+    normalize:
+    - {replace: '\|\(\s*(?:\w+\s+)?(?=\w+\.Handler)', with: '|'}
+    - {replace: '\.Handler(?:Func)?\s*\)\|', with: '|'}
+    - {replace: '\.Handler(?:Func)?$', with: ''}
+  emits: [{node: {type: nethttp.wrapper}}]
+  confidence: declared
+- rule: wraps_function_factory
+  reads: file
+  in: [go_source]
+  match:
+    declaration: function_declaration
+    name_child: name
+    filetype: go
+    where:
+    - name_matches: {child: result, pattern: '(?s)func\s*\(\s*(?:[A-Za-z_]\w*\s+)?\w+\.Handler(?:Func)?\s*\)\s*\w+\.Handler(?:Func)?'}
+  id:
+    from: [go_file, pkg, declared_name, result]
+    template: '{pkg}.{declared_name}|{go_file}|{result}'
+    normalize:
+    - {replace: '\|func\s*\(\s*(?:\w+\s+)?(?=\w+\.Handler)', with: '|'}
+    - {replace: '\.Handler(?:Func)?\s*\)\s*', with: '|'}
+    - {replace: '\.Handler(?:Func)?$', with: ''}
+  emits: [{node: {type: nethttp.wrapper}}]
+  confidence: declared
+- rule: wraps_method
+  reads: file
+  in: [go_source]
+  match:
+    declaration: method_declaration
+    name_child: name
+    filetype: go
+    where:
+    - name_matches: {child: parameters, pattern: '(?s)\(\s*(?:[A-Za-z_]\w*\s+)?\w+\.Handler(?:Func)?\s*\)'}
+    - name_matches: {child: result, pattern: '\w+\.Handler(?:Func)?'}
+  id:
+    from: [go_file, pkg, receiver, declared_name, parameters, result]
+    template: '{pkg}.{receiver}.{declared_name}|{go_file}|{parameters}|{result}'
+    normalize:
+    - {replace: '\(\s*(?:\w+\s+)?\*?\s*(?=\w+(?:\[[^\]]*\])?\s*\)\.)', with: ''}
+    - {replace: '(?:\[[^\]]*\])?\s*\)(?=\.\w+\|)', with: ''}
+    - {replace: '\|\(\s*(?:\w+\s+)?(?=\w+\.Handler)', with: '|'}
+    - {replace: '\.Handler(?:Func)?\s*\)\|', with: '|'}
+    - {replace: '\.Handler(?:Func)?$', with: ''}
+  emits: [{node: {type: nethttp.wrapper}}]
+  confidence: declared
+- rule: wraps_method_factory
+  reads: file
+  in: [go_source]
+  match:
+    declaration: method_declaration
+    name_child: name
+    filetype: go
+    where:
+    - name_matches: {child: result, pattern: '(?s)func\s*\(\s*(?:[A-Za-z_]\w*\s+)?\w+\.Handler(?:Func)?\s*\)\s*\w+\.Handler(?:Func)?'}
+  id:
+    from: [go_file, pkg, receiver, declared_name, result]
+    template: '{pkg}.{receiver}.{declared_name}|{go_file}|{result}'
+    normalize:
+    - {replace: '\(\s*(?:\w+\s+)?\*?\s*(?=\w+(?:\[[^\]]*\])?\s*\)\.)', with: ''}
+    - {replace: '(?:\[[^\]]*\])?\s*\)(?=\.\w+\|)', with: ''}
+    - {replace: '\|func\s*\(\s*(?:\w+\s+)?(?=\w+\.Handler)', with: '|'}
+    - {replace: '\.Handler(?:Func)?\s*\)\s*', with: '|'}
+    - {replace: '\.Handler(?:Func)?$', with: ''}
+  emits: [{node: {type: nethttp.wrapper}}]
+  confidence: declared
+- rule: middleware
+  reads: map
+  match:
+    node_type: nethttp.wrapper
+    where: [{id_matches: '^nethttp\.wrapper::(?<name>[^|]+)\|(?<file>[^|]+)\|(?<p>\w+)\|(?<q>\w+)$'}]
+    follow: [{node: 'go.file_import::{file}|{p}|net/http'}, {node: 'go.file_import::{file}|{q}|net/http'}, {node: 'go.function::{name}'}]
+  id: {template: '{name}'}
+  emits: [{node: {type: nethttp.middleware}}]
+  confidence: declared
+- rule: middleware_method
+  reads: map
+  match:
+    node_type: nethttp.wrapper
+    where: [{id_matches: '^nethttp\.wrapper::(?<name>[^|]+)\|(?<file>[^|]+)\|(?<p>\w+)\|(?<q>\w+)$'}]
+    follow: [{node: 'go.file_import::{file}|{p}|net/http'}, {node: 'go.file_import::{file}|{q}|net/http'}, {node: 'go.method::{name}'}]
+  id: {template: '{name}'}
+  emits: [{node: {type: nethttp.middleware_method}}]
+  confidence: declared

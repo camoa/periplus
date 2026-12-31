@@ -1,0 +1,428 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# What it maps, and what it does not map yet.
+# The basic Symfony pack maps, beside php_basic's classes and methods:
+# - each route a Route attribute declares on a controller method, named by its name: or, with
+#   none, by Symfony's default name, the class and method in lower case joined by _; its path is
+#   the class Route's path joined with the method's, with the methods as an attribute and an edge
+#   to the method. A class Route on an invokable class with no method Route is a route to
+#   __invoke. Each route in config/routes.yaml, config/routes/*.yaml, the older routing.yml and
+#   routing_<env>.yml, and their when@dev, when@test and when@prod blocks, with its path, its methods, and an edge to the controller
+#   method or to the template it renders; a route import with its resource, type and prefix;
+# - each service in services.yaml with its class, the @services its arguments name, its alias and
+#   its decorates, and the event a kernel.event_listener-style tag names, with the tag's name and
+#   method; a resource block, and the class below its namespace another service names as '@App\X';
+#   the HTTP clients, cache pools and message buses the framework key names. A service id the
+#   framework itself provides, as logger or event_dispatcher, is a boundary end from the table under
+#   boundary;
+# - each parameter a configuration file of the config folder gives a value, and each use of one:
+#   '%name%' in those files and in a service's arguments, and getParameter(), hasParameter() and
+#   setParameter() in PHP (rules/parameters.yaml);
+# - each configuration file of the config folder, the file beside it its imports name, and the
+#   templates twig.form_themes lists, also in config/packages/twig.yaml;
+# - each event a subscriber's getSubscribedEvents keys, or an AsEventListener attribute names,
+#   with an edge to the listening method and its priority when written; each event a method dispatches through
+#   an event dispatcher, ->dispatch(new Event(), Event::NAME) or with the event object alone;
+# - each console command an AsCommand attribute, an older static $defaultName or a setName call
+#   names, with an edge to its class or method;
+# - each Doctrine entity an Entity attribute marks, its repositoryClass, and its ManyToOne,
+#   OneToMany, ManyToMany and OneToOne relations to their target entity; a Column attribute's
+#   column name and type on its property; a method called on getRepository(Entity::class),
+#   joined to that method on the entity's repository class;
+# - a form type's data_class; the template a controller renders, the route it links to, the
+#   form type it creates, the controller it forwards to; and a route or template a method of a
+#   controller takes as a parameter and gives on unchanged, joined to the method of the class that
+#   calls it with that name as a text, one step (rules/passed_on.yaml);
+# - each permission an IsGranted attribute, Symfony's or Sensio's, or an isGranted,
+#   denyAccessUnlessGranted or getAccessDecision call checks, and the voter whose
+#   supports() or voteOnAttribute() compares $attribute with it, as a text or a class constant;
+# - security.yaml's access_control roles, with each entry's path, its role_hierarchy, and each
+#   firewall with its pattern and the routes its login, two-factor and logout paths name;
+# - each message a handler's AsMessageHandler attribute handles, and each Twig function, filter
+#   and test an extension provides, with an edge to its method, and each template that calls one of
+#   those functions or filters; the public files a template names in asset() and the Stimulus
+#   controllers it puts on an element (rules/assets.yaml); each %env(NAME)% as the parameter
+#   env(NAME) (rules/parameters.yaml); a template name built at run time as an unknown boundary;
+# - each template, the templates it extends, includes, embeds, imports or uses as a form theme,
+#   the routes its path() and url() name, the controllers its render(controller()) calls, and
+#   the permissions its is_granted() checks;
+# - the classes it marks by their parent: controllers, form types, voters, commands,
+#   subscribers, repositories, Twig extensions and Doctrine migrations; and, inferred, a class
+#   with a Route attribute on itself or a method as a controller, whatever it extends.
+#
+# Not mapped yet:
+# - A member a Twig template reads on a variable, page.get_tags: the template does not write what
+#   class page is of. It is a skipped row (rules/template_members.yaml), and no row for a fourth
+#   member on, a.b.c.d.
+# - when@ blocks of an environment other than dev, test and prod, and services.php, routes.php or
+#   an XML file, which configure the same things in another format;
+# - a %parameter% or %env(NAME)% in a file of config/packages: only the files of the config folder
+#   itself are things of the map;
+# - a route import's prefix, which is kept as an attribute and not joined to the imported paths;
+#   a localized path written as a map of locales; a second unnamed Route on one method, which
+#   Symfony names with a _1 suffix; a Route that is not the first attribute in its group; the
+#   class Route's methods, host and condition, which are not merged into each method's route;
+# - a service's other tags, calls, factory and configurator; a parameter an #[Autowire] attribute
+#   names, one a file of config/packages names, and one read from a parameter bag;
+#   a framework service id the boundary table does not list stays unresolved;
+# - a message dispatched on a bus, an event dispatched on an object the code does not type as an
+#   event dispatcher, an event class named without a use statement in another namespace, and a class
+#   AsEventListener with neither method: nor __invoke, for which Symfony derives on<Event> from
+#   the event name;
+# - a Column attribute's name or type written as a constant, as Types::STRING; a repository held
+#   in a variable before its method is called; ParamConverter, which only resolves arguments;
+# - Doctrine mapping in XML or YAML files, and the older annotations in docblocks;
+# - a role_hierarchy entry written as a list, and the path of an access_control entry whose roles
+#   are a list, which the data rules cannot pair with each item; an access_control entry's host,
+#   methods and ips; a configuration file of config/packages other than security and twig, as
+#   one may hold only comments, which the data reader refuses;
+# - a template call of a function no extension in the map provides, as a macro is called the same
+#   way; a filter so called ends unresolved unless Twig or Symfony defines it; and Twig and Live
+#   components; translation files and the keys templates and code translate, 'x'|trans, which nest at
+#   any depth; a Stimulus data-action or target; the routes a functional test requests by path;
+# - the Route, Entity, AsCommand, AsEventListener, AsMessageHandler and AsTwig attributes count
+#   where the file's use statements give the name Symfony's or Doctrine's class; one imported
+#   under an alias of its own, use ...\Route as Path, is not read. An IsGranted or Template
+#   attribute's argument that no template or permission matches stays a referenced end, not an unresolved one, because
+#   an attribute rule's end takes no on_miss.
+# - a template's read of an entity field, entry.publishedBy, is not joined to the entity's
+#   getPublishedBy(), isPublishedBy() or property, though the controller passes the entity;
+# - no bad-code rutter marks Symfony and Doctrine: the Sensio IsGranted, ParamConverter and Cache
+#   attributes, the removed Security, Session and Doctrine classes, anonymous firewalls and
+#   IS_AUTHENTICATED_ANONYMOUSLY in security.yaml, array and object column types, docblock
+#   routes and the Twig raw filter, each with the version that removes it.
+pack: symfony_basic
+version: 0.1.1
+depends: [php_basic, yaml_basic, twig_basic]
+
+# Detected when composer.json requires the framework bundle, or config/bundles.php exists.
+detect:
+  any_of:
+    - path: composer.json
+      contains: '"symfony/framework-bundle"'
+    - path: config/bundles.php
+
+# Symfony's default layout, relative to the project folder; a project's settings move each one.
+folders:
+  # php_basic's source, narrowed to the application's own PHP: src, tests and migrations. var
+  # holds generated PHP and vendor the framework, and neither is read.
+  source: [./src/**, ./tests/**, ./migrations/**]
+  # config holds routes.yaml and services.yaml; config/routes holds the route files the
+  # framework loads beside them.
+  symfony_config: ./config
+  symfony_routes: ./config/routes/**
+  # config/packages holds each bundle's configuration; security.yaml and twig.yaml are read there.
+  # An older layout keeps them in its symfony_config folder, which the same rules read too.
+  symfony_packages: ./config/packages
+  # A project that moves its templates sets templates_root alone; templates reads every folder
+  # below it.
+  templates_root: ./templates
+  templates: '{templates_root}/**'
+  # The folder the web server serves, whose files asset() names, and the Stimulus controllers
+  # (rules/assets.yaml).
+  symfony_public: ./public
+  symfony_public_files: '{symfony_public}/**'
+  symfony_controllers: ./assets/controllers
+  symfony_controller_files: '{symfony_controllers}/**'
+
+# The older layout of Symfony 2 to 4 keeps its configuration in app/config and its templates in
+# app/Resources/views; init writes the one it finds when the default is absent.
+folder_candidates:
+  symfony_config: [app/config]
+  templates_root: [app/Resources/views]
+  symfony_public: [web]
+
+# php_basic's grammar, pinned again so that this pack may add a key: a Name::class argument, read
+# with {argument: N, qualified: true}, stands for the full name of Name, and self::class and
+# static::class for the enclosing class. The same values as drupal_basic's and laravel_basic's, so
+# the three load together.
+tables:
+  # The filters Twig, its extra packages and Symfony's Twig bridge define. For rules/twig_extensions.yaml.
+  symfony_twig_filters:
+    {
+    "abs": abs, "batch": batch, "capitalize": capitalize, "column": column,
+    "convert_encoding": convert_encoding, "country_name": country_name,
+    "currency_name": currency_name, "currency_symbol": currency_symbol, "data_uri": data_uri,
+    "date": date, "date_modify": date_modify, "default": default, "e": e, "escape": escape,
+    "filter": filter, "find": find, "first": first, "format": format,
+    "format_currency": format_currency, "format_date": format_date,
+    "format_datetime": format_datetime, "format_number": format_number, "format_time": format_time,
+    "html_to_markdown": html_to_markdown, "inky_to_html": inky_to_html, "inline_css": inline_css,
+    "invoke": invoke, "join": join, "json_encode": json_encode, "keys": keys,
+    "language_name": language_name, "last": last, "length": length, "locale_name": locale_name,
+    "lower": lower, "map": map, "markdown_to_html": markdown_to_html, "merge": merge,
+    "nl2br": nl2br, "number_format": number_format, "raw": raw, "reduce": reduce,
+    "replace": replace, "reverse": reverse, "round": round, "shuffle": shuffle,
+    "singular": singular, "plural": plural, "slice": slice, "slug": slug, "sort": sort,
+    "spaceless": spaceless, "split": split, "striptags": striptags, "timezone_name": timezone_name,
+    "title": title, "trim": trim, "u": u, "upper": upper, "url_encode": url_encode,
+    "abbr_class": abbr_class, "abbr_method": abbr_method, "file_excerpt": file_excerpt,
+    "file_link": file_link, "file_relative": file_relative, "format_args": format_args,
+    "format_args_as_text": format_args_as_text, "format_file": format_file,
+    "format_file_from_text": format_file_from_text, "format_log_message": format_log_message,
+    "humanize": humanize, "emojify": emojify, "form_encode_currency": form_encode_currency,
+    "sanitize_html": sanitize_html, "serialize": serialize, "trans": trans, "yaml_dump": yaml_dump,
+    "yaml_encode": yaml_encode
+    }
+  # The class whose supports() and voteOnAttribute() decide a permission. For rules/voters.yaml.
+  symfony_voter_bases:
+    Symfony\Component\Security\Core\Authorization\Voter\Voter: Symfony\Component\Security\Core\Authorization\Voter\Voter
+  # The framework classes whose methods the rules read, each by its full name; a rutter that adds one
+  # lists it under add_table_rows.
+  # The base classes that have render(), generateUrl(), forward(), createForm() and isGranted().
+  symfony_controller_bases:
+    Symfony\Bundle\FrameworkBundle\Controller\AbstractController: AbstractController
+    FOS\RestBundle\Controller\AbstractFOSRestController: AbstractFOSRestController
+  # render() names a template.
+  symfony_template_engines:
+    Twig\Environment: Environment
+  # generate() names a route.
+  symfony_url_generators:
+    Symfony\Component\Routing\Generator\UrlGeneratorInterface: UrlGeneratorInterface
+    Symfony\Component\Routing\Generator\UrlGenerator: UrlGenerator
+    Symfony\Component\Routing\RouterInterface: RouterInterface
+    Symfony\Component\Routing\Router: Router
+    Symfony\Bundle\FrameworkBundle\Routing\Router: Router
+  # getParameter(), hasParameter() and setParameter() name a container parameter.
+  symfony_parameter_holders:
+    Symfony\Component\DependencyInjection\ContainerBuilder: ContainerBuilder
+    Symfony\Component\DependencyInjection\ContainerInterface: ContainerInterface
+    Symfony\Component\DependencyInjection\Container: Container
+  # create(), createBuilder() and their named forms name a form type.
+  symfony_form_factories:
+    Symfony\Component\Form\FormFactoryInterface: FormFactoryInterface
+    Symfony\Component\Form\FormFactory: FormFactory
+  # isGranted() names a permission.
+  symfony_permission_checkers:
+    Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface: AuthorizationCheckerInterface
+    Symfony\Component\Security\Core\Authorization\AuthorizationChecker: AuthorizationChecker
+    Symfony\Component\Security\Core\Security: Security
+    Symfony\Bundle\SecurityBundle\Security: Security
+  # dispatch() names an event.
+  symfony_event_dispatchers:
+    Symfony\Component\EventDispatcher\EventDispatcherInterface: EventDispatcherInterface
+    Symfony\Component\EventDispatcher\EventDispatcher: EventDispatcher
+    Symfony\Contracts\EventDispatcher\EventDispatcherInterface: EventDispatcherInterface
+    Psr\EventDispatcher\EventDispatcherInterface: EventDispatcherInterface
+  # getRepository() gives the repository of an entity class. The last two are service names.
+  symfony_entity_managers:
+    Doctrine\ORM\EntityManagerInterface: EntityManagerInterface
+    Doctrine\ORM\EntityManager: EntityManager
+    Doctrine\Persistence\ObjectManager: ObjectManager
+    Doctrine\Persistence\ManagerRegistry: ManagerRegistry
+    Doctrine\Bundle\DoctrineBundle\Registry: Registry
+    doctrine.orm.entity_manager: doctrine.orm.entity_manager
+    doctrine: doctrine
+
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: php
+  grammar_version: "0.24.1"
+  constant_access:
+    node: class_constant_access_expression
+    scope: [name, qualified_name, relative_scope]
+    name: [name]
+    enclosing: [self, static]
+    names_scope: [class]
+  constant_declaration:
+    node: const_element
+    name: [name]
+    value: [string, encapsed_string]
+
+files:
+  extends: php_basic
+  types:
+    php: {endings: [php], reader: tree}
+    # PHP read as text, for what a tree rule cannot join: a route's class prefix, a subscriber's
+    # event keys, a form's data_class. Each span names its captures for the rules' values.
+    php_text:
+      endings: [php]
+      reader: text
+      spans:
+      # From each use line that imports classes to the end of the file, whose balance tokens never
+      # match. A rule that reads a class by its short name counts it only when an import gives it.
+      # The braces of a grouped use, use A\B\{C, D as E}; prefix is the group's (rules/events.yaml).
+      - name: use_group
+        open: '(?m)^use\s+\\?(?<prefix>[A-Za-z_][\w\\]*\\)(?=\{)'
+        balance: ['{', '}']
+      - name: file_import
+        open: '(?m)^use\s+(?!(?:function|const)\s)(?<imported>[^;(]+);'
+        balance: ['(?!x)x', '(?!y)y']
+      # The namespace a file declares, for the full names of its classes.
+      - name: sf_namespace
+        open: '(?m)^namespace\s+(?<ns>[A-Za-z_][\w\\]*)\s*;'
+        balance: ['(?!x)x', '(?m)^namespace\b']
+      # A class, from the attributes written before it to its closing brace: class is its name,
+      # attrs the attributes as written, with the comments between them.
+      - name: sf_class
+        open: '(?<attrs>(?:#\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[(?:[^\[\]''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])*\](?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*)*)*)(?:(?:final|abstract|readonly)\s+)*(?<![\w$>:])class\s+(?!extends\b|implements\b)(?<class>\w+)[^{;]*'
+        balance: ['{', '}']
+      # A function or method, from its name to its closing brace; function is its name.
+      - name: sf_function
+        open: '\bfunction\s+&?(?<function>\w+)\s*\([^{;]*'
+        balance: ['{', '}']
+      # The body of getSubscribedEvents(), and each event key in it whose value is a list of
+      # lists, X::NAME => [['first', 10], ['second']]; key is the event as written.
+      - name: sf_subscribed_events
+        open: '\b(?<mark>function)\s+getSubscribedEvents\s*\(\s*\)[^{;]*'
+        balance: ['{', '}']
+      - name: sf_listener_list
+        open: '(?<key>\\?[A-Za-z_][\w\\]*::[A-Za-z_]\w*|''[^'']+''|"[^"]+")\s*=>\s*(?=\[\s*\[)'
+        balance: ['[', ']']
+      # The body of a Twig extension's getFunctions(), getFilters() or getTests(); what is
+      # Functions, Filters or Tests.
+      - name: sf_twig_callables
+        open: '\bfunction\s+get(?<what>Functions|Filters|Tests)\s*\(\s*\)[^{;]*'
+        balance: ['{', '}']
+    # A configuration file read as text, for a %parameter% at any depth (rules/parameters.yaml). The
+    # type keeps drupal_basic's name, as drupal_template_text below does.
+    drupal_yml_text:
+      endings: [yaml, yml]
+      reader: text
+      sections:
+      - name: comment
+        open: '(?m)(?:(?<=\s)|^)#'
+        close: '\n'
+        blank: true
+    # The files of the public folder, by path alone, and the Stimulus controllers
+    # (rules/assets.yaml). Each type keeps the name other rutters give
+    # its endings; they read txt as a template, so a .txt asset ends unresolved.
+    css_text:
+      endings: [css]
+      reader: text
+      path_values: &asset_path
+        asset_path:
+          relative_to: symfony_public
+          pattern: '^(?<path>.+)$'
+          template: '{path}'
+    js_text:
+      endings: [js, mjs]
+      reader: text
+      path_values:
+        <<: *asset_path
+        stimulus_name:
+          relative_to: symfony_controllers
+          pattern: '^(?<name>.+)[-_]controller\.m?js$'
+          template: '{name}'
+          normalize: [{replace: '/', with: '--'}, {replace: '_', with: '-'}]
+    typescript_asset:
+      endings: [scss, sass, less, svg, png, jpg, jpeg, gif, webp, json]
+      reader: text
+      path_values: *asset_path
+    static_asset:
+      endings: [map, avif, ico, webmanifest, woff, woff2, ttf, otf, eot, mp4, webm, mp3, pdf]
+      reader: text
+      path_values: *asset_path
+    # Templates read as text. The type keeps drupal_basic's name, because one ending is read as
+    # text by one file type across every rutter a project loads; the path value and the comment
+    # section here are this rutter's own, and merge into that type.
+    drupal_template_text:
+      endings: [twig]
+      reader: text
+      path_values:
+        # Below templates_root, templates/blog/index.html.twig is blog/index.html.twig, the name
+        # render() and include use.
+        symfony_template:
+          pattern: '^(?<name>.+\.twig)$'
+          template: '{name}'
+          relative_to: templates_root
+      # The code of a template (rules/template_members.yaml).
+      spans:
+      - {name: symfony_code, open: '\{(?<code>\{)', balance: ['(?!)', '\}\}']}
+      - {name: symfony_code, open: '\{(?<code>%)', balance: ['(?!)', '%\}']}
+      sections:
+      - name: comment
+        open: '\{#'
+        close: '#\}'
+        blank: true
+      - name: verbatim
+        open: '\{%-?\s*verbatim\s*-?%\}'
+        close: '\{%-?\s*endverbatim\s*-?%\}'
+
+# The framework classes an application's classes extend or implement. Each one an inherits or
+# implements edge reaches is a boundary node with no location, and a class that descends from a
+# name with a type takes that type.
+boundary:
+  # The parameters the kernel sets, from Symfony's configuration reference, Kernel Configuration.
+  symfony_kernel_parameters:
+    type: symfony.parameter
+    ancestry: [symfony_config_uses_parameter, symfony_service_uses_parameter, symfony_names_parameter]
+    names:
+      kernel.build_dir: ~
+      kernel.bundles: ~
+      kernel.bundles_metadata: ~
+      kernel.cache_dir: ~
+      kernel.charset: ~
+      kernel.container_class: ~
+      kernel.debug: ~
+      kernel.default_locale: ~
+      kernel.enabled_locales: ~
+      kernel.environment: ~
+      kernel.error_controller: ~
+      kernel.http_method_override: ~
+      kernel.logs_dir: ~
+      kernel.name: ~
+      kernel.project_dir: ~
+      kernel.root_dir: ~
+      kernel.runtime_environment: ~
+      kernel.runtime_mode: ~
+      kernel.secret: ~
+      kernel.share_dir: ~
+      kernel.trust_x_sendfile_type_header: ~
+      kernel.trusted_headers: ~
+      kernel.trusted_hosts: ~
+      kernel.trusted_proxies: ~
+  symfony_classes:
+    type: php.class_like
+    members: [{type: php.method, separator: '::'}, {type: php.member_constant, separator: '::'}]
+    ancestry: [inherits, implements]
+    names:
+      Symfony\Bundle\FrameworkBundle\Controller\AbstractController: symfony.controller_class
+      Symfony\Component\Form\AbstractType: symfony.form_type_class
+      Symfony\Component\Form\FormTypeInterface: symfony.form_type_class
+      Symfony\Component\Security\Core\Authorization\Voter\Voter: symfony.voter_class
+      Symfony\Component\Security\Core\Authorization\Voter\VoterInterface: symfony.voter_class
+      Symfony\Component\Console\Command\Command: symfony.command_class
+      Symfony\Component\EventDispatcher\EventSubscriberInterface: symfony.subscriber_class
+      Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository: symfony.repository_class
+      Doctrine\ORM\EntityRepository: symfony.repository_class
+      Twig\Extension\AbstractExtension: symfony.twig_extension_class
+      Twig\Extension\ExtensionInterface: symfony.twig_extension_class
+      Doctrine\Migrations\AbstractMigration: symfony.migration_class
+      Symfony\Component\HttpKernel\Kernel: ~
+      Symfony\Contracts\EventDispatcher\Event: ~
+      Symfony\Component\Security\Core\User\UserInterface: ~
+      Symfony\Component\Security\Core\User\PasswordAuthenticatedUserInterface: ~
+      Symfony\Component\Form\DataTransformerInterface: ~
+  # The service ids the framework and the Doctrine bundles register, as a services file's
+  # arguments, alias and decorates name them: '@event_dispatcher'. Each such end is a boundary
+  # node. A bundle's other ids are unresolved.
+  symfony_services:
+    type: symfony.service
+    ancestry: [symfony_service_argument, symfony_service_alias, symfony_service_decorates]
+    names:
+      cache.app: ~
+      doctrine: ~
+      doctrine.dbal.default_connection: ~
+      doctrine.migrations.migrations_factory: ~
+      doctrine.migrations.storage.table_storage: ~
+      doctrine.orm.default_entity_manager: ~
+      doctrine.orm.entity_manager: ~
+      event_dispatcher: ~
+      filesystem: ~
+      form.factory: ~
+      http_client: ~
+      logger: ~
+      mailer: ~
+      parameter_bag: ~
+      request_stack: ~
+      router: ~
+      security.authorization_checker: ~
+      security.helper: ~
+      security.token_storage: ~
+      serializer: ~
+      service_container: ~
+      translator: ~
+      twig: ~
+      validator: ~

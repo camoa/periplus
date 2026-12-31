@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from test_demo_a_support import not_written, undeclared
 from test_demo_b_support import (
     clean_map,
     edge_set,
@@ -677,14 +678,18 @@ def test_an_import_binds_the_last_segment_of_its_whole_path_and_a_dotted_call_en
         (run, "porter.function::App/Text/Words\\tally", line_of(main, "W\\tally();")),
         (run, "porter.function::App/Main\\local", line_of(main, "local();")),
     }
-    none_holds = "no resolution step holds for function"
     file = "src/App/Main/main.php"
     assert sorted(report.skipped) == sorted(
         [
-            (file, line_of(main, "Missing\\thing();"), "call", none_holds),
-            (file, line_of(main, "Strings::make()();"), "call", "function is not a written name"),
-            (file, line_of(main, "_\\hide();"), "call", none_holds),
-            (file, line_of(main, "Hidden\\hide();"), "call", none_holds),
+            (file, line_of(main, "Missing\\thing();"), "call", undeclared("Missing\\thing")),
+            (
+                file,
+                line_of(main, "Strings::make()();"),
+                "call",
+                not_written("function", "Strings::make()"),
+            ),
+            (file, line_of(main, "_\\hide();"), "call", undeclared("_\\hide")),
+            (file, line_of(main, "Hidden\\hide();"), "call", undeclared("Hidden\\hide")),
         ]
     )
     assert fires(report)[("porter", "call")] == 3
@@ -765,7 +770,7 @@ def test_a_call_argument_reads_on_a_grammar_with_two_literal_types_and_no_wrappe
         tmp_path,
         {
             **settings(
-                "go_basic@0.1.1", "shop@0.0.1", values="values:\n  go_module: example.com/app\n"
+                "go_basic@0.1.2", "shop@0.0.1", values="values:\n  go_module: example.com/app\n"
             ),
             ".periplus/packs/shop@0.0.1/pack.yaml": SHOP_PACK,
             ".periplus/packs/shop@0.0.1/rules/shop.yaml": SHOP_RULES,

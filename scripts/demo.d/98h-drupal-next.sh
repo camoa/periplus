@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# The bundled Drupal rutters drupal_more@0.1.2 and drupal_next@0.1.3, pinned with their
+# The bundled Drupal rutters drupal_more@0.1.3 and drupal_next@0.1.4, pinned with their
 # dependencies. A module holds an entity class whose annotation names a storage handler and whose
-# baseFieldDefinitions declares one field, and a class calling ->hasPermission('view content').
+# baseFieldDefinitions declares one field, and a class calling ->hasPermission('view content')
+# on a parameter typed as an account.
 # The site config holds a Next.js site and a per-bundle Next.js config for node.article, and a
-# TypeScript file calls drupal.fetch('/node/1'). The check names each node type and edge kind the
+# TypeScript file calls drupal.fetch('/node/1') on a client from next-drupal. The check names each node type and edge kind the
 # map must hold, and fails naming the ones missing.
 set -euo pipefail
 
@@ -48,9 +49,11 @@ cat >"$module/src/Access/ItemAccess.php" <<'PHP'
 
 namespace Drupal\mymodule\Access;
 
+use Drupal\Core\Session\AccountInterface;
+
 class ItemAccess {
 
-  public function check($account) {
+  public function check(AccountInterface $account) {
     return $account->hasPermission('view content');
   }
 
@@ -79,21 +82,25 @@ mymodule.item:
     _permission: 'access content'
 YML
 cat >"$site/frontend/lib/items.ts" <<'TS'
-export async function loadNode(drupal: { fetch: (path: string) => Promise<Response> }) {
+import { NextDrupal } from 'next-drupal';
+
+const drupal = new NextDrupal(process.env.NEXT_PUBLIC_DRUPAL_BASE_URL);
+
+export async function loadNode() {
   return drupal.fetch('/node/1');
 }
 TS
 cat >"$site/.periplus/settings.yml" <<'YML'
 periplus_version: 0
 packs:
-  - drupal_basic@0.6.1
-  - php_basic@0.5.1
+  - drupal_basic@0.6.2
+  - php_basic@0.5.2
   - advancedqueue_basic@0.0.3
-  - typescript@0.3.0
-  - react@0.2.0
-  - nextjs@0.2.2
-  - drupal_more@0.1.2
-  - drupal_next@0.1.3
+  - typescript@0.3.1
+  - react@0.2.1
+  - nextjs@0.2.3
+  - drupal_more@0.1.3
+  - drupal_next@0.1.4
 values:
   typescript_alias_root: frontend
 YML

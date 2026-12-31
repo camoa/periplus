@@ -1,0 +1,213 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# HTML templates. Each .html file below a templates folder at any depth is a nethttp.template
+# named by its file name, as html/template's ParseGlob, ParseFiles and ParseFS name it, and each
+# {{define "name"}} in one is a nethttp.template of that name. {{template "name"}} gives the file a
+# nethttp_includes edge to the template of that name, unresolved when no template holds it.
+# x.ExecuteTemplate(w, "name", data) in a function or method gives it a nethttp_renders edge to the
+# template of that name, inferred, since the receiver's type is not read; unresolved when no
+# template holds it.
+node_types:
+- name: nethttp.template_name
+  description: "internal: a template's name, a file's or a {{define}}'s, as a tag or a call names it"
+  id_namespace: nethttp.template_name
+  internal: true
+- name: nethttp.template_call
+  description: "internal: an ExecuteTemplate call, <file>:<line>|<value>.ExecuteTemplate|<template>"
+  id_namespace: nethttp.template_call
+  internal: true
+- name: nethttp.template
+  description: "an HTML template, named by its path, or <path>:<name> for a {{define}} in it, as ExecuteTemplate names it"
+  id_namespace: nethttp.template
+- name: nethttp.chosen_template
+  description: "a template name several files or {{define}}s have: which one it means is decided at run time, by the files parsed together"
+  id_namespace: nethttp.chosen_template
+
+edge_kinds:
+- kind: nethttp_defines_name
+  cause: from
+  description: "the file or {{define}} has that name, which others have too"
+  from: nethttp.template
+  to: nethttp.chosen_template
+- kind: nethttp_template_named
+  cause: none
+  description: "internal step: the file or {{define}} has that name"
+  from: nethttp.template
+  to: nethttp.template_name
+- kind: nethttp_includes_name
+  cause: none
+  description: "internal step: the template file includes the template of that name"
+  from: nethttp.template
+  to: nethttp.template_name
+- kind: nethttp_includes
+  cause: from
+  description: "the template file includes that template with {{template \"name\"}}"
+  from: nethttp.template
+  to: [nethttp.template, nethttp.chosen_template]
+- kind: nethttp_renders
+  cause: from
+  description: "the function or method renders that template with ExecuteTemplate"
+  from: [go.function, go.method]
+  to: [nethttp.template, nethttp.chosen_template]
+
+rules:
+- rule: template_html
+  reads: file
+  in: [nethttp_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{nethttp_template_file}'}
+  emits: [{node: {type: nethttp.template}}]
+  confidence: declared
+- rule: template_define
+  reads: file
+  in: [nethttp_templates]
+  match: {file: '**', filetype: wp_html, text: '\{\{-?\s*define\s+"(?<name>[^"]+)"'}
+  # <path>:<name>, or the path alone when the {{define}} has the file's own name.
+  values:
+    place: &define_place {template: '{nethttp_template_file}|{nethttp_template_file}:{name}', normalize: [{replace: '(?<=[/|])(?<n>[^/|:]+):(?P=n)$', with: '//'}, {replace: '\|[^|]*//$', with: ''}, {replace: '^[^|]*\|', with: ''}]}
+  id: {template: '{place}'}
+  emits: [{node: {type: nethttp.template}}]
+  confidence: declared
+- rule: template_include
+  reads: file
+  in: [nethttp_templates]
+  match: {file: '**', filetype: wp_html, text: '\{\{-?\s*template\s+"(?<name>[^"]+)"'}
+  id: {template: '{nethttp_template_file}'}
+  emits: [{edge: {kind: nethttp_includes_name, from: this_node, to: {template: '{name}', types: [nethttp.template_name]}}}]
+  confidence: declared
+
+# The template a name reaches: the one file or {{define}} of that name. When several have it, as a
+# "content" each view defines for one layout, which one it means depends on the files parsed
+# together, so it ends at a nethttp.chosen_template, an unknown boundary, that each of them has a
+# nethttp_defines_name edge to.
+- rule: template_name_html
+  reads: file
+  in: [nethttp_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{nethttp_template_name}'}
+  emits: [{node: {type: nethttp.template_name}}]
+  confidence: declared
+- rule: template_named_html
+  reads: file
+  in: [nethttp_templates]
+  match: {file: '**', filetype: wp_html, text: '\A'}
+  id: {template: '{nethttp_template_file}'}
+  emits: [{edge: {kind: nethttp_template_named, from: this_node, to: {template: '{nethttp_template_name}', types: [nethttp.template_name]}}}]
+  confidence: declared
+- rule: template_define_name_html
+  reads: file
+  in: [nethttp_templates]
+  match: {file: '**', filetype: wp_html, text: '\{\{-?\s*define\s+"(?<name>[^"]+)"'}
+  id: {from: {capture: name}}
+  emits: [{node: {type: nethttp.template_name}}]
+  confidence: declared
+- rule: template_define_named_html
+  reads: file
+  in: [nethttp_templates]
+  match: {file: '**', filetype: wp_html, text: '\{\{-?\s*define\s+"(?<name>[^"]+)"'}
+  values:
+    place: *define_place
+  id: {template: '{place}'}
+  emits: [{edge: {kind: nethttp_template_named, from: this_node, to: {template: '{name}', types: [nethttp.template_name]}}}]
+  confidence: declared
+- rule: template_include_named
+  reads: map
+  match:
+    node_type: nethttp.template
+    follow:
+    - {edge: nethttp_includes_name}
+    - {place: edge}
+    - {id_matches: '^nethttp\.template_name::(?<template>.+)$'}
+    - &one_name {not: [{node: 'nethttp.template_name::{template}'}, {incoming_edge: nethttp_template_named}, {id_matches: '^nethttp\.template::(?<place>.+)$'}, {node: 'nethttp.template_name::{template}'}, {incoming_edge: nethttp_template_named}, {id_matches: '^nethttp\.template::(?!{place}$)'}]}
+    - &one_template_of_name
+      try:
+      - {node: 'nethttp.template_name::{template}'}
+      - {incoming_edge: nethttp_template_named}
+      - {id_matches: '^nethttp\.template::(?<place>.+)$'}
+      - {not: [{node: 'nethttp.template_name::{template}'}, {incoming_edge: nethttp_template_named}, {id_matches: '^nethttp\.template::(?!{place}$)'}]}
+      - {id_matches: '^nethttp\.template::(?<template>.+)$'}
+  emits: [{edge: {kind: nethttp_includes, from: this_node, to: {template: '{template}', types: [nethttp.template], on_miss: unresolved}}}]
+  confidence: inferred
+
+# t.ExecuteTemplate(w, "name", data) where t is declared a *template.Template: the call and the
+# template, and the join once go_basic has read t's type.
+- rule: template_call
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - {name_matches: '[A-Za-z_]\w*\.ExecuteTemplate'}
+    - {name_matches: {child: arguments, pattern: '(?s)\([^,]+,\s*"[^"\\]+"\s*,.*'}}
+    each: {child: arguments, of: [interpreted_string_literal], pattern: '"(?<template>[^"\\]+)"'}
+  id: {from: [go_file, declared_name], template: '{go_file}:{line}|{declared_name}|{template}'}
+  emits: [{node: {type: nethttp.template_call}}]
+  confidence: declared
+- rule: execute_template
+  reads: map
+  match:
+    node_type: nethttp.template_call
+    where: [{id_matches: '^nethttp\.template_call::(?<site>[^|]+\|[^|]+)\|(?<template>.+)$'}]
+    follow:
+    - node: 'go.value_call::{site}'
+    - edge: go_value_type
+    - id_matches: '^go\.value_type::(?:html|text)/template\.Template$'
+    - *one_name
+    - *one_template_of_name
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+  emits: [{edge: {kind: nethttp_renders, from: matched_node, to: {template: '{template}', types: [nethttp.template], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_include_chosen
+  reads: map
+  match:
+    node_type: nethttp.template
+    follow:
+    - {edge: nethttp_includes_name}
+    - {place: edge}
+    - {id_matches: '^nethttp\.template_name::(?<template>.+)$'}
+    - {node: 'nethttp.template_name::{template}'}
+    - {incoming_edge: nethttp_template_named}
+    - {id_matches: '^nethttp\.template::(?<place>.+)$'}
+    - {node: 'nethttp.template_name::{template}'}
+    - {incoming_edge: nethttp_template_named}
+    - {id_matches: '^nethttp\.template::(?!{place}$)'}
+  emits: [{edge: {kind: nethttp_includes, from: this_node, to: {template: '{template}', types: [nethttp.chosen_template], on_miss: unknown_boundary}}}]
+  confidence: declared
+- rule: execute_chosen_template
+  reads: map
+  match:
+    node_type: nethttp.template_call
+    where: [{id_matches: '^nethttp\.template_call::(?<site>[^|]+\|[^|]+)\|(?<template>.+)$'}]
+    follow:
+    - node: 'go.value_call::{site}'
+    - edge: go_value_type
+    - id_matches: '^go\.value_type::(?:html|text)/template\.Template$'
+    - {node: 'nethttp.template_name::{template}'}
+    - {incoming_edge: nethttp_template_named}
+    - {id_matches: '^nethttp\.template::(?<place>.+)$'}
+    - {node: 'nethttp.template_name::{template}'}
+    - {incoming_edge: nethttp_template_named}
+    - {id_matches: '^nethttp\.template::(?!{place}$)'}
+    - node: 'go.value_call::{site}'
+    - edge: go_typed_call_in
+  emits: [{edge: {kind: nethttp_renders, from: matched_node, to: {template: '{template}', types: [nethttp.chosen_template], on_miss: unknown_boundary}}}]
+  confidence: declared
+# The name must be used by a template or a call, so a name nothing writes makes no node.
+- rule: template_defines_chosen
+  reads: map
+  match:
+    node_type: nethttp.template
+    where: [{id_matches: '^nethttp\.template::(?<place>.+)$'}]
+    follow:
+    - {edge: nethttp_template_named}
+    - {id_matches: '^nethttp\.template_name::(?<template>.+)$'}
+    - {incoming_edge: nethttp_includes_name}
+    - {node: 'nethttp.template_name::{template}'}
+    - {incoming_edge: nethttp_template_named}
+    - {id_matches: '^nethttp\.template::(?!{place}$)'}
+  emits: [{edge: {kind: nethttp_defines_name, from: this_node, to: {template: '{template}', types: [nethttp.chosen_template], on_miss: unknown_boundary}}}]
+  confidence: declared

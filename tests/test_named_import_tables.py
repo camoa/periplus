@@ -263,3 +263,78 @@ def test_a_template_end_with_a_table_and_no_steps_is_refused(tmp_path: Path) -> 
     message = report.problems[0].message
     assert message.startswith("probe/rules/probe.yaml: the rule call cannot be executed: "), message
     assert "imports_table" in message, message
+
+
+def _kept(pattern: str = "(?i)function") -> str:
+    """The function table's entry, binding only a clause whose use_kind fits ``pattern``."""
+    return (
+        _tabled(ALL_ENTRY, "function").replace("{alias: alias}", "{alias: alias, use_kind: type}")
+        + f"    keep_when_field_matches: {{fact: use_kind, pattern: '{pattern}'}}\n"
+        + "    from_first_clause: [use_kind]\n"
+    )
+
+
+def _source(uses: str, body: str) -> str:
+    body = f"class K\n{{\n    function run() {{ {body} }}\n}}\n"
+    return f"<?php\n\nnamespace App;\n\n{uses}\n\n{body}"
+
+
+def _refusal(tmp_path: Path, entry: str) -> str:
+    report, document = _map(tmp_path, TYPES_ENTRY + entry, _call_reads(RULES, "function"), BOTH)
+    assert document is None
+    assert {p.code for p in report.problems} == {ExitCode.RULE_NOT_EXECUTABLE}, report.problems
+    return report.problems[0].message
+
+
+def test_an_entry_binds_only_the_clauses_whose_field_matches(tmp_path: Path) -> None:
+    """The function table takes a function import, whole, in a group and on a member of a mixed
+    group, and neither a class import nor a constant's: those names take the namespace."""
+    uses = (
+        "use Lib\\A; use const Lib\\B; use FUNCTION Lib\\c; use function Lib\\{d, e as f};\n"
+        "use Lib\\{function g, const H, I};"
+    )
+    source = _source(uses, "A(); B(); c(); d(); f(); g(); H(); I();")
+    report, document = _map(
+        tmp_path, TYPES_ENTRY + _kept(), _call_reads(RULES, "function"), source
+    )
+    assert report.problems == (), report.problems
+    assert [to for _, _, to in _edges(document)] == [
+        *(f"probe.fn::App\\{n}" for n in "ABHI"),
+        *(f"probe.fn::Lib\\{n}" for n in "cdeg"),
+    ]
+
+
+def test_a_fact_the_first_clause_states_holds_for_the_later_clauses(tmp_path: Path) -> None:
+    """use function Lib\\a, Lib\\b; writes its kind once, on the first clause: both names bind as
+    functions and neither as a class. A group's member states its own kind alone."""
+    types = TYPES_ENTRY + "    from_first_clause: [use_kind]\n"
+    source = _source(
+        "use function Lib\\a, Lib\\b; use Lib\\{function g, I};", "b(); I(); new b(); new I();"
+    )
+    report, document = _map(tmp_path, types + _kept(), _call_reads(RULES, "function"), source)
+    assert report.problems == (), report.problems
+    assert [to for _, _, to in _edges(document)] == [
+        *("probe.fn::App\\I", "probe.fn::Lib\\b"),
+        *("probe.class::App\\b", "probe.class::Lib\\I"),
+    ]
+
+
+def test_a_kept_field_of_no_declared_fact_is_refused_at_load(tmp_path: Path) -> None:
+    message = _refusal(tmp_path, _kept().replace("fact: use_kind", "fact: kind"))
+    assert message.endswith(
+        "the bind of the imports entry for namespace_use_declaration in probe/rules/probe.yaml "
+        "names the fact kind under keep_when_field_matches, which its facts do not declare"
+    ), message
+
+
+def test_a_kept_fields_pattern_that_does_not_compile_is_refused_at_load(tmp_path: Path) -> None:
+    message = _refusal(tmp_path, _kept("("))
+    assert "keep_when_field_matches: the expression ( does not compile" in message, message
+
+
+def test_a_first_clause_fact_no_condition_reads_is_refused_at_load(tmp_path: Path) -> None:
+    message = _refusal(tmp_path, _kept().replace("[use_kind]", "[alias]"))
+    assert message.endswith(
+        "names the fact alias under from_first_clause, which neither skip_when_field_set nor "
+        "keep_when_field_matches reads"
+    ), message

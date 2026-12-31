@@ -1,0 +1,27 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A broadcast channel, Broadcast::channel('user.{id}', ...) in a route file, read as text: a node
+# named by the channel's name as written. Its authorization callback is not joined.
+
+node_types:
+- name: laravel.channel
+  description: "A broadcast channel a route file registers with Broadcast::channel(), named as written, such as user.{id}"
+  id_namespace: laravel.channel
+
+rules:
+
+- rule: broadcast_channel
+  reads: file
+  in: [routes]
+  match:
+    file: '*'
+    filetype: php_text
+    text: '(?<![\w$>:\\])(?<q>\\(?:Illuminate\\Support\\Facades\\)?)?(?<an>Broadcast)::channel\(\s*[''"](?<name>[^''"]+)[''"]'
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: &imports {from: {enclosing: file_import, capture: imported}, join: '|'}
+    core: &core {template: '{an}/{q}|{ns}|{imports}', normalize: [{replace: '^(?:(\w+)/(?:\\[^|]*\|[\s\S]*|[^|\\][^|]*\|\|[\s\S]*|\|[^|]*\|(?:[\s\S]*\|)?\\?Illuminate\\Support\\Facades\\(?:\1|\{(?:[^|}]*[\s,])?\1\s*(?:,[^|}]*)?\})\s*(?:\|[\s\S]*)?)|(\w+)/\|\|(?![\s\S]*(?:\\|\sas\s+|[{,]\s*)\2\s*(?:[,}|]|$))[\s\S]*|(\w+)/\|[^|]*\|(?:[\s\S]*\|)?\\?\3\s*(?:\|[\s\S]*)?)$', with: x}, {replace: '^(?!x$)[\s\S]*$', with: ''}]}
+    gated: {template: '{core}|{name}', normalize: [{replace: '^x\|', with: ''}, {replace: '^\|[\s\S]*$', with: ''}]}
+  id: {template: '{gated}'}
+  emits: [{node: {type: laravel.channel}}]
+  confidence: declared

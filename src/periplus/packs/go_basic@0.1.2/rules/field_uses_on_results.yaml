@@ -1,0 +1,98 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The other locals whose field the code names: x.F where x holds what a method returns,
+# u, err := h.store.UserByID(id), as local_made_calls.yaml reads it: the method called on a typed
+# value or field, on the receiver, or at the end of a chain. x gets the type the declaration of the
+# method writes for its one result, or its first of two. field_uses.yaml joins F to that type. A
+# name bound at two lines of the function, or that the file also imports, gives nothing.
+rules:
+- rule: field_use_on_method_result
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: &one_step '^go\.field_use::(?<file>[^|:]+):\d+\|(?<x>\w+)\.\w+$'}]
+    follow:
+    - edge: go_field_use_in
+    - incoming_edge: go_local_in
+    - id_matches: '^(?<local>go\.short_local::[^|]+\|{x})$'
+    - incoming_edge: go_made_local
+    - &maker {id_matches: '^go\.made_local::(?<at>[^|]+)\|[^|]+\|(?<made_by>.*\.(?<maker>\w+))$'}
+    - try: [{node: 'go.field_call::{at}|{made_by}'}]
+    - try: [{node: 'go.value_call::{at}|{made_by}'}]
+    - edge: go_value_type
+    - &owner {id_matches: '^go\.value_type::(?<declarer>(?<owner>.+))$'}
+    - &embedded
+      try:
+      - node: 'go.struct::{owner}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<declarer>.+)$'
+      - node: 'go.method::{declarer}.{maker}'
+    - &interface {try: [{node: 'go.interface_method::{owner}.{maker}'}]}
+    - &method {try: [{node: 'go.method::{declarer}.{maker}'}]}
+    - &result {incoming_edge: go_method_result_of}
+    - &type {id_matches: '^go\.method_result::[^|]+\|(?<type>.+)$'}
+    - &the_type {node: 'go.receiver_scope::{type}'}
+    # Back to the function, for the checks that read all it binds.
+    - &back {node: '{local}'}
+    - &its_function {edge: go_local_in}
+    - &bound_once
+      not: [{incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::(?<first>[^|]+)\|{x}$'}, {edge: go_held_name_in}, {incoming_edge: go_held_name_in}, {id_matches: '^go\.held_name::(?!{first}\|)[^|]+\|{x}$'}]
+    - &no_import
+      not: [{edge: go_in_package}, {incoming_edge: go_file_import_in}, {id_matches: '^go\.file_import::{file}\|{x}\|.+$'}]
+    - *the_type
+  emits: &on_type [{edge: {kind: go_field_use_on, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: field_use_on_receiver_method_result
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: *one_step}]
+    follow:
+    - edge: go_field_use_in
+    - incoming_edge: go_local_in
+    - id_matches: '^(?<local>go\.short_local::[^|]+\|{x})$'
+    - incoming_edge: go_made_local
+    - *maker
+    - node: 'go.call_site::{at}|{made_by}'
+    - edge: go_call_site_in
+    - edge: go_receiver_type
+    - id_matches: '^go\.receiver_scope::(?<declarer>(?<owner>.+))$'
+    - *embedded
+    - *method
+    - *result
+    - *type
+    - *the_type
+    - *back
+    - *its_function
+    - *bound_once
+    - *no_import
+    - *the_type
+  emits: *on_type
+  confidence: inferred
+- rule: field_use_on_chain_result
+  reads: map
+  match:
+    node_type: go.field_use
+    where: [{id_matches: *one_step}]
+    follow:
+    - edge: go_field_use_in
+    - incoming_edge: go_local_in
+    - id_matches: '^(?<local>go\.short_local::[^|]+\|{x})$'
+    - incoming_edge: go_made_local
+    - id_matches: '^go\.made_chain::(?<in>[^|]+)\|(?<file>[^|]+):\d+\|[^|]+\|(?<chain>.+\.(?<maker>\w+))$'
+    - node: 'go.chain_call::{in}|{file}|{chain}'
+    - edge: go_chain_on
+    - *owner
+    - *embedded
+    - *interface
+    - *method
+    - *result
+    - *type
+    - *the_type
+    - *back
+    - *its_function
+    - *bound_once
+    - *no_import
+    - *the_type
+  emits: *on_type
+  confidence: inferred

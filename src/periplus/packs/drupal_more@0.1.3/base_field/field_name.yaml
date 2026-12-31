@@ -1,0 +1,15 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A base field's name, the end that every base field of that name meets on.
+
+node_types:
+- {name: drupal_more.field_name, id_namespace: drupal_more.field_name, description: "A base field's machine name, where the base fields of that name meet"}
+
+rules:
+- rule: base_field_name
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '\$fields\[[''"](?<f>\w+)[''"]\]\s*=\s*BaseFieldDefinition::create\('}
+  id: {template: '{f}'}
+  emits: [{node: {type: drupal_more.field_name}}]
+  confidence: declared

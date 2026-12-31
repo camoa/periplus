@@ -81,7 +81,7 @@ from periplus.manifest import LoadedPack, resolve_pack_order
 from periplus.mapshared import _section
 from periplus.packs import PackCandidate, match_pins
 from periplus.preflight import DependencyStatus
-from periplus.report import _escape, _json_problem
+from periplus.report import _escape, _json_problem, error_line
 from periplus.resolution import resolve
 
 if TYPE_CHECKING:
@@ -462,7 +462,7 @@ def _describe_pack(
     )
     if not entries:
         problems.append(_unknown_pack(requested, candidates))
-        return absent, None, None, f"no rutter on the pack search path is named {requested!r}"
+        return absent, None, None, f"no rutter on the rutter search path is named {requested!r}"
 
     matches, pin_problems = match_pins(entries, candidates)
     order, walk_problems = resolve_pack_order(matches, candidates)
@@ -596,7 +596,7 @@ def _unknown_pack(requested: str, candidates: Sequence[PackCandidate]) -> Proble
     )
     return Problem(
         code=ExitCode.PACK_UNKNOWN,
-        message=f"no pack on the pack search path is named {requested!r}",
+        message=f"no rutter on the rutter search path is named {requested!r}",
         detail={"pack": requested, "available": ", ".join(available)},
     )
 
@@ -679,9 +679,9 @@ def render_text_summary(report: SpecReport) -> str:
     of them knows exactly what to ask for, and no line of this block stands in for prose it
     summarises. What is dropped is the documents' bytes and nothing else.
     """
-    lines: list[str] = [f"periplus {_escape(report.tool_version)} pack contract"]
+    lines: list[str] = [f"periplus {_escape(report.tool_version)} rutter contract"]
     lines += _section("Contract documents", [document.path for document in report.documents])
-    lines += _section("Pack", _pack_lines(report.pack))
+    lines += _section("Rutter", _pack_lines(report.pack))
     lines += _section("Inherited vocabulary", _vocabulary_lines(report.inherited, report.unread))
     if report.pack is not None:
         lines += _section("Names a rule may use", _name_lines(report.names, report.unread))
@@ -701,7 +701,7 @@ def _pack_lines(pack: PackSubject | None) -> list[str]:
     Every value comes off a command line, a filesystem or a manifest, so every value is escaped.
     """
     if pack is None:
-        return ["no pack was named"]
+        return ["no rutter was named"]
     declared = (
         "not declared"
         if pack.declares is None
@@ -709,7 +709,7 @@ def _pack_lines(pack: PackSubject | None) -> list[str]:
     )
     return [
         _labelled("requested", _escape(pack.requested)),
-        _labelled("directory", _escape(pack.directory or "not found on the pack search path")),
+        _labelled("directory", _escape(pack.directory or "not found on the rutter search path")),
         _labelled("declares", declared),
         _labelled("depends", _joined(pack.depends) or "none"),
         _labelled("inherits", _joined(pack.inherits_from) or "none"),
@@ -759,7 +759,7 @@ def _problem_lines(problems: Sequence[Problem]) -> list[str]:
     """One line per problem, its code first, with its named facts under it."""
     lines: list[str] = []
     for problem in problems:
-        lines.append(f"{int(problem.code)}  {_escape(problem.message)}")
+        lines.append(error_line(problem))
         lines += [
             f"    {_escape(key)}: {_escape(problem.detail[key])}" for key in sorted(problem.detail)
         ]

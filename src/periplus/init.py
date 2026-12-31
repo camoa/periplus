@@ -34,7 +34,7 @@ from pathlib import Path
 from periplus.detect import Detection, Placement
 from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.layout import PACKS_DIRECTORY, PROJECT_MARKER, SETTINGS_FILENAME
-from periplus.report import _escape
+from periplus.report import _escape, error_line
 
 __all__ = ["InitReport", "TargetExists", "initialise_project", "render_text"]
 
@@ -46,18 +46,18 @@ STUB = "settings.stub.yml"
 #: thing that varies between two runs is the list of pins, and the sentence a person reads about
 #: them does not.
 _PACKS_PREAMBLE = (
-    "# The packs `periplus init` recognised in this repository. An ordinary declaration and not a\n"
+    "# The rutters `periplus init` recognised in this repository. An ordinary declaration, not a\n"
     "# record of what was detected: it overrides the commented reference block above, and what a\n"
-    "# later run loads is what this list says. Delete a line and that pack stops loading; add one\n"
-    "# and it starts. Nothing re-runs detection.\n"
+    "# later run loads is what this list says. Delete a line and that rutter stops loading; add\n"
+    "# one and it starts. Nothing re-runs detection.\n"
     "packs:\n"
 )
 
 #: The prose that introduces a prefilled ``folders:`` block.
 _FOLDERS_PREAMBLE = (
-    "# Where `periplus init` found folders the packs above read, where a pack's default\n"
+    "# Where `periplus init` found folders the rutters above read, where a rutter's default\n"
     "# folder does not exist in this repository. Edit a path that is wrong; a folder not listed\n"
-    "# here uses the pack's default.\n"
+    "# here uses the rutter's default.\n"
     "folders:\n"
 )
 
@@ -375,7 +375,7 @@ def render_text(report: InitReport) -> str:
     **One ``detected`` line per detection, and none at all when nothing was detected.** The pin
     alone would be the wrong half to print: a pin that was written into the settings file is
     already visible in that file, and what the file cannot say is *why*. So the line carries the
-    evidence — ``drupal_basic@0.6.1 via composer.json`` — which is the only form in which the
+    evidence — ``drupal_basic@0.6.2 via composer.json`` — which is the only form in which the
     prefill is checkable by the person expected to edit it.
 
     Printed on the created path only. A refused run wrote nothing, so a detection it reports is a
@@ -397,7 +397,7 @@ def render_text(report: InitReport) -> str:
             for found in report.detected
         ]
         if not report.detected:
-            lines.append("  matched   no rutter, so no pack is pinned")
+            lines.append("  matched   no rutter, so no rutter is pinned")
             lines.append(
                 "  next      periplus status shows the bundled rutters; list one under packs in "
                 f"{PROJECT_MARKER}/{SETTINGS_FILENAME}"
@@ -408,7 +408,7 @@ def render_text(report: InitReport) -> str:
             f"{PROJECT_MARKER}/{SETTINGS_FILENAME} when this folder is that one unit."
             for name, text in report.root_names
         ]
-    lines += [f"  {int(problem.code)}  {_escape(problem.message)}" for problem in report.problems]
+    lines += [f"  {error_line(problem)}" for problem in report.problems]
     return "\n".join(lines) + "\n"
 
 
@@ -418,13 +418,13 @@ def _placement_line(one: Placement) -> str:
     if one.path is None:
         tried = _escape(", ".join(dict.fromkeys((*one.default, *one.candidates))))
         if one.optional:
-            return f"  optional  {name}: none of {tried} exists; the pack needs none"
+            return f"  optional  {name}: none of {tried} exists; the rutter needs none"
         return (
             f"  unplaced  {name}: none of {tried} exists; declare it under folders in "
             f"{PROJECT_MARKER}/{SETTINGS_FILENAME}"
         )
     if one.kept:
-        return f"  folder    {name} = {_escape(one.path)}, the pack's default"
+        return f"  folder    {name} = {_escape(one.path)}, the rutter's default"
     written = f"  folder    {name} = {_escape(one.path)}, written to the settings"
     if not one.default:
         return f"{written}; it has no default"

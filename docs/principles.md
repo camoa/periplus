@@ -73,12 +73,12 @@ A rule that relies on a naming convention says `inferred`. A rule that links two
 name is written as text, such as a string equal to a known id, says `mentioned`. The rule declares the value. The
 engine does not decide it at run time.
 
-Each node states how it was found. `mapped` means a rule found its definition. `boundary` means
-it is outside the mapped files, and a rule identified what it is. `unknown_boundary` means the map
-could not make it known: a call whose target is built at run time, or an end that leaves the
-mapped files with no rule identifying it yet. `unresolved` means a rule searched the mapped files
-for it and found nothing. `referenced` means the code names it, and no rule marked it. A
-reference that a rule found is marked, never filled with a guess. A thing or link that no rule
+Each node states how the map knows it. `mapped`: a rule found the thing in a file of the project.
+`boundary`: it is outside the project's code, and a rutter or a dependency file of the project says
+what it is. `unresolved`: the code writes the name, a rule looked for it, and nothing declares or
+lists it. `unknown_boundary`: the code does not say which thing it is, as when it is chosen at run
+time. `referenced`: a file names the thing, and no rule looked for where it is declared. A name a
+rule could not place keeps its mark. The map never fills it with a guess. A thing or link that no rule
 looks for is not in the map, and nothing marks its absence.
 
 ## What this design costs

@@ -1,0 +1,32 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The permission a view's display asks for, from the view's config file: a display whose
+# display_options.access has the type perm names one permission under options.perm, and a display
+# with no access of its own takes the default display's, which has its own line. The view's config
+# node gets the edge, at the line of the permission. An access of type role or of another plugin
+# names no permission and gives nothing here.
+
+edge_kinds:
+- kind: view_requires_permission
+  cause: touch
+  description: "a display of the view asks for that permission: its access plugin is perm"
+  from: drupal.config_object
+  to: drupal.permission
+
+rules:
+- rule: view_access_permission
+  reads: file
+  in: [config, module_config]
+  match:
+    file: 'views.view.*'
+    filetype: yaml
+    each: display.*
+    where:
+    - key: {name: display_options.access.type, equals: perm}
+  id: {from: file_stem}
+  emits:
+  - edge:
+      kind: view_requires_permission
+      from: this_node
+      to: {from: {key: display_options.access.options.perm}, on_miss: unresolved}
+  confidence: declared

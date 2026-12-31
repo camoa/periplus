@@ -1,0 +1,208 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Cache tags: the node types and edge kinds, the tag and prefix nodes, and the joins from a tag to
+# what Drupal invalidates it for. cache_tag_use.yaml and cache_tag_invalidate.yaml keep each tag
+# they read as an internal drupal.cache_tag_site; cache_tag_site.yaml turns a site into its edge.
+#
+# A drupal.cache_tag is a quoted tag written where code adds cache tags: an element of the list
+# given to addCacheTags() or setCacheTags(), to Cache::mergeTags(), returned by getCacheTags(),
+# assigned to $x['#cache']['tags'] or appended with $x['#cache']['tags'][] =, or under 'tags' =>
+# in a '#cache' => [...] array. It is mapped at each line that writes it. A
+# drupal.cache_tag_prefix is the written start of a tag built at run time, 'node:' . $id or
+# "node:$id", as node:. A tag only an invalidation writes gets no node here: its edge ends
+# unresolved.
+#
+# Drupal names two kinds of tag after what it invalidates them for. A tag config:<name> is
+# invalidated when the configuration object <name> is saved, so it joins to that object, unresolved
+# when no config folder of the map holds it. A tag <type>_list, <type>_list:<bundle> or <type>:<id>,
+# and a prefix <type>: or <type>_list:, is invalidated when an entity of type <type> is saved; it
+# joins to the entity type only when <type> is an entity type the table entity_type_ids (pack.yaml)
+# lists or an entity class in the map declares. Any other tag joins nothing: its shape alone says
+# nothing about what invalidates it.
+
+node_types:
+- name: drupal.cache_tag
+  id_namespace: drupal.cache_tag
+  description: "a cache tag, named by its text, as node_list, at each line where code adds it to cacheable output"
+- name: drupal.cache_tag_prefix
+  id_namespace: drupal.cache_tag_prefix
+  description: "the written start of a cache tag the code builds at run time, as node: for 'node:' . $id"
+- name: drupal.runtime_cache_tag
+  parent: drupal.cache_tag
+  id_namespace: drupal.runtime_cache_tag
+  description: "a cache tag or tag list held in a variable or property, named <method or function>|<expression>; known only when the code runs"
+- name: drupal.cache_tag_site
+  id_namespace: drupal.cache_tag_site
+  internal: true
+  description: "internal: one tag, lifetime, list of keys or dependency where code writes cacheability, <how>|<method or function>|<receiver>|<value as written>, at the value's line"
+
+edge_kinds:
+- kind: uses_cache_tag
+  cause: from
+  from: [php.method, php.function]
+  to: [drupal.cache_tag, drupal.cache_tag_prefix]
+  description: "the method or function adds that cache tag to what it builds, so invalidating the tag rebuilds it"
+- kind: invalidates_cache_tag
+  cause: both
+  from: [php.method, php.function]
+  to: [drupal.cache_tag, drupal.cache_tag_prefix]
+  description: "the method or function invalidates that cache tag"
+- kind: cache_tag_receiver_known
+  cause: none
+  from: drupal.cache_tag_site
+  to: drupal.cache_tag_site
+  description: "a self-link: the object the value is given to is known to take cacheability, so cache_tag_site.yaml reads the site one pass later"
+- kind: cache_tag_for_config
+  cause: from
+  from: drupal.cache_tag
+  to: drupal.config_object
+  description: "Drupal invalidates the tag config:<name> when that configuration object is saved"
+- kind: cache_tag_for_entity_type
+  cause: from
+  from: [drupal.cache_tag, drupal.cache_tag_prefix]
+  to: drupal.entity_type
+  description: "Drupal invalidates the tag when an entity of that type is saved"
+
+rules:
+# The tag and prefix nodes, one pair of rules per place code adds tags. Each pattern reads one
+# element as written; a call, a constant or a variable makes no node here (cache_tag_site.yaml makes
+# the tag of a variable whose one value is a text). A tag of addCacheTags() or setCacheTags() is
+# taken back at its line by cache_tag_metadata.yaml when nothing states that the object takes cache
+# tags.
+- &tag_node
+  rule: cache_tag_in_metadata_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: [&metadata_call {name_matches: '(?:add|set)CacheTags'}]
+    each: {child: [arguments, argument, array_creation_expression], of: [array_element_initializer], pattern: &tag '[''"](?<tag>[^''"\s$\\{}]+)[''"]'}
+  id: &tag_id {from: declared_name, template: '{declared_name}|{tag}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: drupal.cache_tag}}]
+  confidence: declared
+- &prefix_node
+  rule: cache_tag_prefix_in_metadata_call
+  reads: file
+  in: [source]
+  match:
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where: [*metadata_call]
+    each: {child: [arguments, argument, array_creation_expression], of: [array_element_initializer], pattern: &prefix '(?s)[''"](?<prefix>[^''"\s$\\{}]+)(?:[''"]\s*\..+|\{?\$.*")'}
+  id: &prefix_id {from: declared_name, template: '{declared_name}|{prefix}', normalize: [{replace: '^[^|]*\|', with: ''}]}
+  emits: [{node: {type: drupal.cache_tag_prefix}}]
+  confidence: declared
+
+# The same with ?->.
+- <<: *tag_node
+  rule: cache_tag_in_nullsafe_metadata_call
+  match: &nullsafe_metadata
+    declaration: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where: [*metadata_call]
+    each: {child: [arguments, argument, array_creation_expression], of: [array_element_initializer], pattern: *tag}
+- <<: *prefix_node
+  rule: cache_tag_prefix_in_nullsafe_metadata_call
+  match: {<<: *nullsafe_metadata, each: {child: [arguments, argument, array_creation_expression], of: [array_element_initializer], pattern: *prefix}}
+
+# The list getCacheTags() returns: the first return statement of its body. A return in a closure
+# inside the body is not that statement.
+- <<: *tag_node
+  rule: cache_tag_returned
+  match: &returned
+    declaration: method_declaration
+    name_child: name
+    filetype: php
+    where: [{name_matches: getCacheTags}]
+    each: {child: [body, return_statement, array_creation_expression], of: [array_element_initializer], pattern: *tag}
+- <<: *prefix_node
+  rule: cache_tag_prefix_returned
+  match: {<<: *returned, each: {child: [body, return_statement, array_creation_expression], of: [array_element_initializer], pattern: *prefix}}
+
+# $x['#cache']['tags'] = [...] and $x['#cache']['tags'][] = '...'.
+- <<: *tag_node
+  rule: cache_tag_assigned
+  match: &assigned
+    declaration: assignment_expression
+    name_child: left
+    filetype: php
+    where:
+    - {name_matches: {child: left, pattern: '(?s).*\[\s*[''"]#cache[''"]\s*\]\s*\[\s*[''"]tags[''"]\s*\](?:\s*\[\s*\])?'}}
+    - {name_matches: {child: right, pattern: '(?s)\[.*|array\s*\(.*|[''"].*'}}
+    each: {child: right, of: &assigned_values [array_element_initializer, string, encapsed_string, binary_expression, variable_name, member_access_expression, subscript_expression], pattern: *tag}
+- <<: *prefix_node
+  rule: cache_tag_prefix_assigned
+  match: {<<: *assigned, each: {child: right, of: *assigned_values, pattern: *prefix}}
+
+# The list under 'tags' => in a '#cache' => [...] array or in $x['#cache'] = [...], the span
+# cache_array of pack.yaml with its 'tags' list the innermost cache_tag_call span, and an array argument of Cache::mergeTags(), where the innermost
+# cache_tag_call span is that call's own. The tree gives an array's keys no field and a call's
+# second argument no step, so these read text.
+- &text_tag_node
+  rule: cache_tag_in_cache_array
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: &text_tag '(?:(?<![\w\])}])\[|(?<=\barray)\s*\(|[,\s])[''"](?<tag>[^''"\s$\\{}]+)[''"](?=\s*[,\])])'}
+  values:
+    in_list: &in_list {from: {enclosing: cache_array, capture: mark}, join: '|', normalize: [{replace: '\|.*', with: ''}]}
+    in_tags: &in_tags {from: {enclosing: cache_tag_call, capture: mark}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '^(?!tags$).*', with: ''}]}
+  id: {template: '{in_list}|{in_tags}|{tag}', normalize: &strip [{replace: '^[^|]*\|[^|]*\|', with: ''}]}
+  line: {capture: tag}
+  emits: [{node: {type: drupal.cache_tag}}]
+  confidence: declared
+- &text_prefix_node
+  rule: cache_tag_prefix_in_cache_array
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: &text_prefix '(?:(?<![\w\])}])\[|(?<=\barray)\s*\(|[,\s])[''"](?<prefix>[^''"\s$\\{}]+)(?:[''"]\s*\.|\{?\$)'}
+  values: {in_list: *in_list, in_tags: *in_tags}
+  id: {template: '{in_list}|{in_tags}|{prefix}', normalize: *strip}
+  line: {capture: prefix}
+  emits: [{node: {type: drupal.cache_tag_prefix}}]
+  confidence: declared
+- <<: *text_tag_node
+  rule: cache_tag_in_merge
+  match: {file: '**', filetype: php_text, text: '(?:(?<![\w\])}])\[|(?<=\barray)\s*\(|,)\s*[''"](?<tag>[^''"\s$\\{}]+)[''"](?=\s*[,\])])'}
+  values: {in_list: &in_merge {from: {enclosing: cache_tag_call, capture: mark}, join: '|', normalize: [{replace: '^.*\|', with: ''}, {replace: '^(?!Cache::mergeTags$).*', with: ''}]}}
+  id: {template: '{in_list}|{tag}', normalize: &strip_one [{replace: '^[^|]*\|', with: ''}]}
+- <<: *text_prefix_node
+  rule: cache_tag_prefix_in_merge
+  match: {file: '**', filetype: php_text, text: '(?:(?<![\w\])}])\[|(?<=\barray)\s*\(|,)\s*[''"](?<prefix>[^''"\s$\\{}]+)(?:[''"]\s*\.|\{?\$)'}
+  values: {in_list: *in_merge}
+  id: {template: '{in_list}|{prefix}', normalize: *strip_one}
+
+# The joins. Inferred: they rest on what Drupal core does when it saves.
+- rule: cache_tag_for_config
+  reads: map
+  match:
+    node_type: drupal.cache_tag
+    where: [{id_matches: '^drupal\.cache_tag::config:(?<name>[^:\s]+)$'}]
+  emits: [{edge: {kind: cache_tag_for_config, from: this_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}]
+  confidence: inferred
+- &listed_entity
+  rule: cache_tag_for_listed_entity_type
+  reads: map
+  match:
+    node_type: drupal.cache_tag
+    where: [&entity_tag {id_matches: '^drupal\.cache_tag::(?=(?<etype>[a-z][a-z0-9_]*?)(?:_list(?::.+)?|:[^:]+)$)'}, &listed {in_table: {table: entity_type_ids, capture: etype}}]
+  emits: &entity_edge [{edge: {kind: cache_tag_for_entity_type, from: this_node, to: {template: 'drupal.entity_type::{etype}'}}}]
+  confidence: inferred
+- &mapped_entity
+  rule: cache_tag_for_mapped_entity_type
+  reads: map
+  match:
+    node_type: drupal.cache_tag
+    where: [*entity_tag]
+    follow: &entity_class [{node: 'drupal.entity_type::{etype}'}, {edge: entity_class}]
+  emits: *entity_edge
+  confidence: inferred
+- <<: *listed_entity
+  rule: cache_tag_prefix_for_listed_entity_type
+  match: {node_type: drupal.cache_tag_prefix, where: [&entity_prefix {id_matches: '^drupal\.cache_tag_prefix::(?<etype>[a-z][a-z0-9_]*?)(?:_list)?:$'}, *listed]}
+- <<: *mapped_entity
+  rule: cache_tag_prefix_for_mapped_entity_type
+  match: {node_type: drupal.cache_tag_prefix, where: [*entity_prefix], follow: *entity_class}

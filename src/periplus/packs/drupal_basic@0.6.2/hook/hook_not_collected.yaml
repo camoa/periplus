@@ -1,0 +1,99 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A function named as a hook that Drupal does not run as one, by what the code writes. Core's
+# HookCollectorPass and ThemeHookCollectorPass, read at 11.5.1, leave out:
+# - a function that carries #[LegacyHook], #[LegacyModuleImplementsAlter] or
+#   #[LegacyRequirementsHook], kept for a core older than 11.1 beside the method that has the hook;
+# - the first function of a file that carries #[ProceduralHookScanStop], and every one below it;
+# - every function of a module whose services file sets <module>.skip_procedural_hook_scan to true.
+# The hooks of the installer and the update system, as install, schema and update_N, are not
+# collected but called by name, so the last two leave them. A function of an .inc file is a hook only
+# by the name of a module or theme: one whose file starts with another name, as helper.inc's
+# helper_form_x_alter, is none, unless the map holds that module or theme.
+# The rules here take back, before the map rules run, the drupal.hook node and the implements_hook
+# link that hook.yaml and hook_theme_include.yaml gave at such a function. It stays a php.function.
+
+node_types:
+- name: drupal.scan_stopped
+  description: "internal: a function at or below a ProceduralHookScanStop attribute, by its name"
+  id_namespace: drupal.scan_stopped
+  internal: true
+- name: drupal.scan_skipped
+  description: "internal: a module whose services file sets skip_procedural_hook_scan"
+  id_namespace: drupal.scan_skipped
+  internal: true
+- name: drupal.hook_function
+  description: "internal: a function named with its file's extension name, <extension>|<function>"
+  id_namespace: drupal.hook_function
+  internal: true
+- name: drupal.inc_hook_function
+  description: "internal: the same for a function of an .inc file"
+  id_namespace: drupal.inc_hook_function
+  internal: true
+
+rules:
+- rule: function_below_scan_stop
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, ending: [module, install, inc, theme, profile], text: '(?m)^[ \t]*function\s+&?(?<fn>\w+)\s*\('}
+  values: {stop: {from: {enclosing: hook_scan_stop, capture: mark}}}
+  id: {template: '{fn}|{stop}', normalize: [{replace: '\|.*$', with: ''}]}
+  line: {capture: fn}
+  emits: [{node: {type: drupal.scan_stopped}}]
+  confidence: declared
+- rule: module_skips_hook_scan
+  reads: file
+  in: [module_root]
+  match: {file: '*.services', filetype: drupal_yml_text, text: '(?m)^ +[''"]?(?<module>\w+)\.skip_procedural_hook_scan[''"]?:[ \t]*(?i:true|1)[ \t]*(?:#.*)?$'}
+  id: {template: '{module}'}
+  emits: [{node: {type: drupal.scan_skipped}}]
+  confidence: declared
+- rule: hook_function
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php, ending: [module, install, inc, theme, profile]}
+  id: {from: declared_name, pattern: '^(?<fn>{extension}_\w+)$', template: '{extension}|{fn}'}
+  emits: [{node: {type: drupal.hook_function}}]
+  confidence: declared
+- rule: inc_hook_function
+  reads: file
+  in: [source]
+  match: {declaration: function_definition, name_child: name, filetype: php, ending: [inc]}
+  id: {from: declared_name, pattern: '^(?<fn>{extension}_\w+)$', template: '{extension}|{fn}'}
+  emits: [{node: {type: drupal.inc_hook_function}}]
+  confidence: declared
+
+- rule: legacy_hook_not_collected
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: has_attribute}, {id_matches: '^php\.type::Drupal\\Core\\Hook\\Attribute\\Legacy(?:Hook|ModuleImplementsAlter|RequirementsHook)$'}]}]
+    - edge: implements_hook
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: hook_below_scan_stop_not_collected
+  reads: map
+  match:
+    node_type: php.function
+    where: [{id_matches: '^php\.function::(?<fn>\w+)$'}]
+    follow: [{node: 'drupal.scan_stopped::{fn}'}, {node: 'php.function::{fn}'}, {edge: implements_hook}, &collected {id_matches: '^drupal\.hook::(?!(?:install|install_tasks|install_tasks_alter|schema|uninstall|update_last_removed|update_dependencies|update_N|post_update_NAME|deploy_NAME)$)'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: hook_of_skipped_module_not_collected
+  reads: map
+  match:
+    node_type: drupal.hook_function
+    where: [&function_parts {id_matches: '^drupal\.\w+::(?<extension>[^|]+)\|(?<fn>\w+)$'}]
+    follow: [{node: 'drupal.scan_skipped::{extension}'}, {node: 'php.function::{fn}'}, {edge: implements_hook}, *collected]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: hook_of_unknown_extension
+  reads: map
+  match:
+    node_type: drupal.inc_hook_function
+    where: [*function_parts]
+    unless: [[{node: 'drupal.module::{extension}'}], [{node: 'drupal.theme::{extension}'}]]
+    follow: [{node: 'php.function::{fn}'}, {edge: implements_hook}]
+  emits: [{withhold: matched_node}]
+  confidence: declared

@@ -1,0 +1,367 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A handler or a middleware handed over as a struct field, e.GET("/", s.handler), where s is the
+# receiver of the method around the call, or a local of a written type or of the type a called
+# function is declared to return, and the struct, or one it embeds, declares the field and the
+# type declares no method of that name. The route, the group, or the instance a Use or Pre call is
+# on, gets the edge handlers.yaml and middleware.yaml give any other argument, echo_handled_by,
+# echo_middleware, echo_uses or echo_pre_uses:
+# - to the type the field is declared with, when it is written as a name, as
+#   handler echo.HandlerFunc, mapped or unresolved;
+# - to a go.func_value, <function>|s.handler, an unknown boundary, when the type is written
+#   out, as handler func(c echo.Context) error, and for a call of the field, s.handler(), whose
+#   result no declaration names. What the code assigns the field is not followed.
+# A method of the field's value, e.GET("/", s.users.List), gets the echo_resolves_method edge of
+# handlers.yaml, to the method the field's type, or a struct it embeds, declares, to the method its
+# interface lists, or, where neither is mapped, to the method under the type's name, unresolved.
+node_types:
+- name: echo.called_arg
+  description: "internal: an echo.arg written as a call, by the same name"
+  id_namespace: echo.called_arg
+  internal: true
+
+edge_kinds:
+- kind: echo_names_field
+  cause: none
+  description: "internal step: the argument names that struct field"
+  from: echo.arg
+  to: go.field
+
+rules:
+- rule: called_arg
+  reads: file
+  in: [go_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where: [{name_matches: '(?:[A-Za-z_]\w*\.)+(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Match|Add|Static|StaticFS|File|FileFS|Group|Host|Use|Pre)'}]
+    each: {child: arguments, of: [call_expression], pattern: '(?s)(?<value>[A-Za-z_]\w*\.[A-Za-z_]\w*)\s*\((?!.*\)\s*\.\s*\w+\s*\((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*\)$).*\)'}
+  id:
+    from: [pkg, go_file, declared_name]
+    template: '{pkg}|{go_file}:{line}|{declared_name}#{index}|{value}'
+    normalize: [{replace: '\|(?:[A-Za-z_]\w*\.)+(?=[A-Za-z]+#)', with: '|'}]
+  emits: [{node: {type: echo.called_arg}}]
+  confidence: declared
+
+# The field x.f names, by what the code writes for x.
+- rule: field_of_self
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [&dotted {id_matches: '^echo\.arg::(?<arg>(?<pkg>[^|]+)\|[^|]+\|[^|]+\|(?<x>[A-Za-z_]\w*)\.(?<f>[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)?)$'}]
+    follow:
+    - edge: echo_arg_in
+    - id_matches: '^go\.method::(?<m>(?<owner>.+)\.[A-Za-z_]\w*)$'
+    - node: 'echo.self::{m}|{x}'
+    - &struct {node: 'go.struct::{owner}'}
+    - &embedded {ancestors: [go_embeds]}
+    - &holder {id_matches: '^go\.struct::(?<holder>.+)$'}
+    - &field {node: 'go.field::{holder}.{f}'}
+    unless_matched: &a_method [[{node: 'go.method::{owner}.{f}'}]]
+  emits: &names_field [{edge: {kind: echo_names_field, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: field_of_local
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*dotted]
+    follow:
+    - edge: echo_arg_in
+    - incoming_edge: echo_local_in
+    - id_matches: '^echo\.local_type::[^|]+\|{x}\|(?<t>[A-Za-z_]\w*)$'
+    - node: 'go.struct::{pkg}.{t}'
+    - &owner {id_matches: '^go\.struct::(?<owner>.+)$'}
+    - *embedded
+    - *holder
+    - *field
+    unless_matched: *a_method
+  emits: *names_field
+  confidence: inferred
+- rule: field_of_local_imported
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*dotted]
+    follow:
+    - edge: echo_arg_in
+    - incoming_edge: echo_local_in
+    - id_matches: '^echo\.local_type::[^|]+\|{x}\|[A-Za-z_]\w*\.(?<t>[A-Za-z_]\w*)$'
+    - edge: echo_bound
+    - id_matches: '^go\.file_import::[^|]+\|[^|]+\|(?<path>[^|]+)$'
+    - node: 'go.struct::{path}.{t}'
+    - *owner
+    - *embedded
+    - *holder
+    - *field
+    unless_matched: *a_method
+  emits: *names_field
+  confidence: inferred
+- rule: field_of_call
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*dotted]
+    follow:
+    - edge: echo_arg_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::[^|]+\|[^|]+\|{x}\|(?<g>[A-Za-z_]\w*)$'
+    - node: 'go.function::{pkg}.{g}'
+    - incoming_edge: echo_result_of
+    - id_matches: '^echo\.result::[^|]+\|(?<t>[A-Za-z_]\w*)$'
+    - node: 'go.struct::{pkg}.{t}'
+    - *owner
+    - *embedded
+    - *holder
+    - *field
+    unless_matched: *a_method
+  emits: *names_field
+  confidence: inferred
+- rule: field_of_call_imported
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*dotted]
+    follow:
+    - edge: echo_arg_in
+    - incoming_edge: echo_var_in
+    - id_matches: '^echo\.call_var::[^|]+\|[^|]+\|{x}\|[A-Za-z_]\w*\.(?<g>[A-Za-z_]\w*)$'
+    - edge: echo_bound
+    - id_matches: '^go\.file_import::[^|]+\|[^|]+\|(?<path>[^|]+)$'
+    - node: 'go.function::{path}.{g}'
+    - incoming_edge: echo_result_of
+    - id_matches: '^echo\.result::[^|]+\|(?<t>[A-Za-z_]\w*)$'
+    - node: 'go.struct::{path}.{t}'
+    - *owner
+    - *embedded
+    - *holder
+    - *field
+    unless_matched: *a_method
+  emits: *names_field
+  confidence: inferred
+
+# s.users.List: the method List of the field's type.
+- rule: method_of_field
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [&chained {id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+\|[^|]+\|[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*))$'}]
+    follow:
+    - edge: echo_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<declarer>(?<type>.+))$'
+    - try:
+      - node: 'go.struct::{type}'
+      - ancestors: [go_embeds]
+      - id_matches: '^go\.struct::(?<declarer>.+)$'
+      - node: 'go.method::{declarer}.{method}'
+    - node: 'go.method::{declarer}.{method}'
+  emits: &resolves_method [{edge: {kind: echo_resolves_method, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: interface_method_of_field
+  reads: map
+  match:
+    node_type: echo.arg
+    where: [*chained]
+    follow:
+    - edge: echo_names_field
+    - edge: go_field_value_type
+    - id_matches: '^go\.value_type::(?<type>.+)$'
+    - node: 'go.interface_method::{type}.{method}'
+  emits: *resolves_method
+  confidence: inferred
+
+# The route's handler.
+- rule: handler_field_type
+  reads: map
+  match:
+    node_type: echo.route
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound)#2|(?:Add|Match)#3)\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*))$'
+    - edge: echo_names_field
+    - edge: go_field_value_type
+    - &field_type {id_matches: '^go\.value_type::(?<type>.+)$'}
+    unless_matched: &not_called [[{node: 'echo.called_arg::{arg}'}]]
+  emits: [{edge: {kind: echo_handled_by, from: this_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: handler_field_value
+  reads: map
+  match:
+    node_type: echo.route
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound)#2|(?:Add|Match)#3)\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?))$'
+    - edge: echo_names_field
+    - node: 'echo.arg::{arg}'
+    - edge: echo_arg_in
+    - &caller {id_matches: '^go\.(?:function|method)::(?<function>.+)$'}
+    unless_matched: &typed [[{not: [{node: 'echo.called_arg::{arg}'}]}, {node: 'echo.arg::{arg}'}, {edge: echo_names_field}, {edge: go_field_value_type}]]
+  emits: [{edge: {kind: echo_handled_by, from: this_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+
+# A route's or a group's middleware.
+- rule: middleware_field_type
+  reads: map
+  match:
+    node_type: echo.chain
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Static|StaticFS|File)#(?:[3-9]|\d\d+)|(?:Add|Match|FileFS)#(?:[4-9]|\d\d+)|(?:Group|Host)#(?:[2-9]|\d\d+))\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*))$'
+    - edge: echo_names_field
+    - edge: go_field_value_type
+    - *field_type
+    unless_matched: *not_called
+  emits: [{edge: {kind: echo_middleware, from: this_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: middleware_field_value
+  reads: map
+  match:
+    node_type: echo.chain
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Static|StaticFS|File)#(?:[3-9]|\d\d+)|(?:Add|Match|FileFS)#(?:[4-9]|\d\d+)|(?:Group|Host)#(?:[2-9]|\d\d+))\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?))$'
+    - edge: echo_names_field
+    - node: 'echo.arg::{arg}'
+    - edge: echo_arg_in
+    - *caller
+    unless_matched: *typed
+  emits: [{edge: {kind: echo_middleware, from: this_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+
+# A middleware Use() adds.
+- rule: uses_field_type
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<use>[^|]+)\|use$'}]
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|[^|]+\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*))$'
+    - edge: echo_names_field
+    - edge: go_field_value_type
+    - *field_type
+    - node: 'echo.use::{use}|use'
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    unless_matched: *not_called
+  emits: [{edge: {kind: echo_uses, from: matched_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: uses_field_value
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<use>[^|]+)\|use$'}]
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|[^|]+\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?))$'
+    - edge: echo_names_field
+    - node: 'echo.arg::{arg}'
+    - edge: echo_arg_in
+    - *caller
+    - node: 'echo.use::{use}|use'
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    unless_matched: *typed
+  emits: [{edge: {kind: echo_uses, from: matched_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+
+# A middleware Pre() adds.
+- rule: pre_uses_field_type
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<use>[^|]+)\|pre$'}]
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|[^|]+\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*))$'
+    - edge: echo_names_field
+    - edge: go_field_value_type
+    - *field_type
+    - node: 'echo.use::{use}|pre'
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    unless_matched: *not_called
+  emits: [{edge: {kind: echo_pre_uses, from: matched_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: pre_uses_field_value
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<use>[^|]+)\|pre$'}]
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|[^|]+\|(?<name>[A-Za-z_]\w*\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?))$'
+    - edge: echo_names_field
+    - node: 'echo.arg::{arg}'
+    - edge: echo_arg_in
+    - *caller
+    - node: 'echo.use::{use}|pre'
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    unless_matched: *typed
+  emits: [{edge: {kind: echo_pre_uses, from: matched_node, to: {template: '{function}@{line}|{name}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+
+# s.client.List where no mapped type declares the field type's method List, as with a type of
+# another module: the method by its written name, unresolved.
+- rule: handler_field_method
+  reads: map
+  match:
+    node_type: echo.route
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound)#2|(?:Add|Match)#3)\|[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*))$'
+    - edge: echo_names_field
+    - edge: go_field_value_type
+    - *field_type
+    unless_matched: &unresolved_method [[{node: 'echo.arg::{arg}'}, {edge: echo_names_field}, {edge: go_field_value_type}, {id_matches: '^go\.value_type::(?<owner>.+)$'}, {try: [{node: 'go.struct::{owner}'}, {ancestors: [go_embeds]}, {id_matches: '^go\.struct::(?<owner>.+)$'}, {node: 'go.method::{owner}.{method}'}]}, {not: [{not: [{node: 'go.method::{owner}.{method}'}]}, {not: [{node: 'go.interface_method::{type}.{method}'}]}]}]]
+  emits: [{edge: {kind: echo_handled_by_method, from: this_node, to: {template: '{type}.{method}', types: [go.method, go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: middleware_field_method
+  reads: map
+  match:
+    node_type: echo.chain
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|CONNECT|TRACE|QUERY|Any|RouteNotFound|Static|StaticFS|File)#(?:[3-9]|\d\d+)|(?:Add|Match|FileFS)#(?:[4-9]|\d\d+)|(?:Group|Host)#(?:[2-9]|\d\d+))\|[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*))$'
+    - edge: echo_names_field
+    - edge: go_field_value_type
+    - *field_type
+    unless_matched: *unresolved_method
+  emits: [{edge: {kind: echo_middleware_method, from: this_node, to: {template: '{type}.{method}', types: [go.method, go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: uses_field_method
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<use>[^|]+)\|use$'}]
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|[^|]+\|[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*))$'
+    - edge: echo_names_field
+    - edge: go_field_value_type
+    - *field_type
+    - node: 'echo.use::{use}|use'
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    unless_matched: *unresolved_method
+  emits: [{edge: {kind: echo_uses_method, from: matched_node, to: {template: '{type}.{method}', types: [go.method, go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: pre_uses_field_method
+  reads: map
+  match:
+    node_type: echo.use
+    where: [{id_matches: '^echo\.use::(?<use>[^|]+)\|pre$'}]
+    follow:
+    - incoming_edge: echo_arg_at
+    - id_matches: '^echo\.arg::(?<arg>[^|]+\|[^|]+:(?<line>\d+)\|[^|]+\|[A-Za-z_]\w*\.[A-Za-z_]\w*\.(?<method>[A-Za-z_]\w*))$'
+    - edge: echo_names_field
+    - edge: go_field_value_type
+    - *field_type
+    - node: 'echo.use::{use}|pre'
+    - incoming_edge: echo_receiver_of
+    - edge: echo_receiver_holder
+    unless_matched: *unresolved_method
+  emits: [{edge: {kind: echo_pre_uses_method, from: matched_node, to: {template: '{type}.{method}', types: [go.method, go.interface_method], on_miss: unresolved}}}]
+  confidence: inferred

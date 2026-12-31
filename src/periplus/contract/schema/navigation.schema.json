@@ -7,6 +7,7 @@
   "anyOf": [
     {"$ref": "#/$defs/types"},
     {"$ref": "#/$defs/legend"},
+    {"$ref": "#/$defs/legend_missing"},
     {"$ref": "#/$defs/find"},
     {"$ref": "#/$defs/show"},
     {"$ref": "#/$defs/neighbors"},
@@ -112,6 +113,29 @@
       }
     },
 
+    "legend_missing": {
+      "description": "What `periplus legend --missing` prints: for each rutter the map was built with, the lines of its header that say what it does not read, or the whole header when it names no part for that.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rutters", "warnings", "problems"],
+      "properties": {
+        "rutters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rutter", "lines", "whole"],
+            "properties": {
+              "rutter": {"type": "string"},
+              "lines": {"type": "array", "items": {"type": "string"}},
+              "whole": {"type": "boolean"}
+            }
+          }
+        },
+        "warnings": {"$ref": "#/$defs/warnings"},
+        "problems": {"$ref": "#/$defs/problems"}
+      }
+    },
     "legend": {
       "description": "The edge kinds and node types the map holds, most frequent first, each with the pack's one-line description from the map's legend, or null.",
       "type": "object", "additionalProperties": false, "required": ["edge_kinds", "node_types", "left_out", "warnings", "problems"],
@@ -126,7 +150,8 @@
               "from": {"description": "The types at the edges' from ends, with how many edges each.", "type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},
               "to": {"description": "The types at the edges' to ends, with how many edges each.", "type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},
               "description": {"type": ["string", "null"]},
-              "cause": {"description": "Which end sets off the other, from the map's cause lists; null when the map lists the kind under none.", "enum": ["from", "to", "none", "touch", null]}
+              "cause": {"description": "Which end sets off the other, from the map's cause lists; null when the map lists the kind under none.", "enum": ["from", "to", "none", "touch", null]},
+              "both": {"description": "true, with cause to, when a change to the to end reaches the from end too, as a method that implements the to end; left out otherwise.", "const": true}
             }
           }
         },
@@ -355,13 +380,14 @@
         "marks": {"$ref": "#/$defs/marks"},
         "supporting": {"description": "true when the node is in supporting code, by the map's supporting_paths.", "type": "boolean"},
         "hub": {"description": "The fan of a node the walk listed and did not walk from, or null.", "type": ["integer", "null"], "minimum": 1},
-        "touch": {"description": "true for a node a reached node only points at, by a kind listed under cause touch; given with --touch and never walked from.", "type": "boolean"}
+        "touch": {"description": "true for a node a reached node only points at, by a kind listed under cause touch; given with --touch and never walked from.", "type": "boolean"},
+        "declares": {"description": "true, for affected, for a declaration the node above is a form of, as an interface method a method implements: what uses the declaration reaches that node through it; left out otherwise.", "const": true}
       }
     },
     "cause_walk": {
       "description": "neighbors (direction off: what the starts set off) or affected (direction by: what sets them off), walked by the map's cause lists to the end; rows holds every row within --depth, with no text budget.",
       "type": "object", "additionalProperties": false,
-      "required": ["command", "direction", "starts", "rows", "hops", "total", "last_hop", "shown_hops", "hubs", "undeclared", "again", "warnings", "problems"],
+      "required": ["command", "direction", "starts", "rows", "hops", "total", "zero", "last_hop", "shown_hops", "hubs", "left_out", "undeclared", "again", "warnings", "problems"],
       "properties": {
         "command": {"enum": ["neighbors", "affected"]},
         "direction": {"enum": ["off", "by"]},
@@ -380,9 +406,28 @@
           }
         },
         "total": {"description": "Every thing the walk reached to its end.", "type": "integer", "minimum": 0},
+        "zero": {
+          "description": "When the walk reached nothing, what the map leaves open about the starts; else null.",
+          "type": ["object", "null"], "additionalProperties": false, "required": ["unresolved", "unknown_boundary", "skipped"],
+          "properties": {
+            "unresolved": {"description": "How many links of the starts have an end in the state unresolved.", "type": "integer", "minimum": 0},
+            "unknown_boundary": {"description": "How many have an end in the state unknown_boundary.", "type": "integer", "minimum": 0},
+            "skipped": {"description": "How many places write a start's short name where the map run could not say what it is, by the inputs record beside the map; 0 with no record of this map.", "type": "integer", "minimum": 0}
+          }
+        },
+        "named_unread": {"description": "The project files the map did not read, excluded or in no rule's reach, that hold the short name of a start as a whole word, sorted; for affected, and empty with no inputs record of this map. A name in a file is no link.", "type": "array", "items": {"type": "string"}},
+        "named_unjoined": {"description": "How many places of the files the map read write the short name of a start where no rule could tell what it belongs to; for affected, and 0 with no inputs record of this map.", "type": "integer", "minimum": 0},
         "last_hop": {"type": "integer", "minimum": 0},
         "shown_hops": {"description": "The hops rows holds: --depth, or last_hop when that is less.", "type": "integer", "minimum": 0},
         "hubs": {"type": "array", "items": {"$ref": "#/$defs/hub"}},
+        "left_out": {
+          "description": "How many things the defaults left out: those the rows only point at, or that only point at them, which --touch adds, and those only a walk past the hubs reaches.",
+          "type": "object", "additionalProperties": false, "required": ["touch", "past_hubs"],
+          "properties": {
+            "touch": {"type": "integer", "minimum": 0},
+            "past_hubs": {"type": "integer", "minimum": 0}
+          }
+        },
         "undeclared": {"description": "The kinds under no cause list that reached a row; walked by raw direction.", "type": "array", "items": {"type": "string"}},
         "again": {"description": "The command that prints the whole walk.", "type": "string"},
         "warnings": {"$ref": "#/$defs/warnings"},
@@ -451,10 +496,12 @@
     },
 
     "path": {
-      "type": "object", "additionalProperties": false, "required": ["from", "to", "chains", "warnings", "problems"],
+      "type": "object", "additionalProperties": false, "required": ["from", "to", "chain", "joining_kinds", "chains", "warnings", "problems"],
       "properties": {
         "from": {"type": "string"},
         "to": {"type": "string"},
+        "chain": {"description": "sets_off when each step goes to what the thing before it sets off; links when the edges were followed in their own direction, whatever they say.", "enum": ["sets_off", "links"]},
+        "joining_kinds": {"description": "The kinds in the listed chains of links that do not say the from thing sets off the to thing, sorted.", "type": "array", "items": {"type": "string"}},
         "chains": {
           "allOf": [{"$ref": "#/$defs/listing"}],
           "properties": {
@@ -463,9 +510,10 @@
               "items": {
                 "type": "array",
                 "items": {
-                  "type": "object", "additionalProperties": false, "required": ["from", "kind", "attributes", "to", "from_marks", "to_marks", "location", "source", "description"],
+                  "type": "object", "additionalProperties": false, "required": ["from", "kind", "attributes", "to", "from_marks", "to_marks", "location", "source", "description", "backward"],
                   "properties": {
                     "from": {"type": "string"},
+                    "backward": {"description": "true when the edge goes from the step's to thing to its from thing: the from thing sets off the other all the same.", "type": "boolean"},
                     "kind": {"type": "string"},
                     "attributes": {"$ref": "#/$defs/edge_attributes"},
                     "to": {"type": "string"},
@@ -811,16 +859,19 @@
       }
     },
 
+    "diff_files": {"description": "The first file that declares the thing in each map, when they are two.", "type": "object", "additionalProperties": false, "required": ["old", "new"], "properties": {"old": {"type": "string"}, "new": {"type": "string"}}},
     "diff_things": {
       "allOf": [{"$ref": "#/$defs/listing"}],
       "properties": {
         "items": {
           "items": {
-            "type": "object", "additionalProperties": false, "required": ["id", "type", "fields"],
+            "type": "object", "additionalProperties": false, "required": ["id", "type", "state", "fields", "details"],
             "properties": {
               "id": {"type": "string"},
               "type": {"description": "The type in the map that holds the thing: the old map's for a removed thing.", "type": "string"},
-              "fields": {"description": "The fields whose values differ, sorted; empty for a thing added or removed.", "type": "array", "items": {"type": "string"}}
+              "state": {"description": "The state in the map that holds the thing: the old map's for a removed thing. Only a mapped thing is in the project's own files.", "type": "string"},
+              "fields": {"description": "The fields whose values differ, sorted; empty for a thing added or removed.", "type": "array", "items": {"type": "string"}},
+              "details": {"$ref": "#/$defs/diff_details"}, "was": {"description": "The id the old map gives the thing, only when it is another: the count in the id changed.", "type": "string"}
             }
           }
         }
@@ -832,14 +883,32 @@
       "properties": {
         "items": {
           "items": {
-            "type": "object", "additionalProperties": false, "required": ["kind", "from", "to", "fields"],
+            "type": "object", "additionalProperties": false, "required": ["kind", "from", "to", "from_state", "to_state", "fields", "details"],
             "properties": {
               "kind": {"type": "string"},
               "from": {"type": "string"},
               "to": {"type": "string"},
-              "fields": {"type": "array", "items": {"type": "string"}}
+              "from_state": {"description": "The state of the end in the map that holds the edge: the old map's for a removed edge.", "type": "string"},
+              "to_state": {"type": "string"},
+              "fields": {"type": "array", "items": {"type": "string"}},
+              "details": {"$ref": "#/$defs/diff_details"}, "was": {"description": "The ends the old map gives the edge, only when either id is another.", "type": "object", "additionalProperties": false, "required": ["from", "to"], "properties": {"from": {"type": "string"}, "to": {"type": "string"}}}
             }
           }
+        }
+      }
+    },
+
+    "diff_details": {
+      "description": "Each changed field but locations, with its value in each map, in the order of fields: one entry per attribute that changed, named by the attribute; one per pack/rule whose provenance rows changed, named pack/rule, its value the rule's rows without pack and rule, sorted; one for any other field, without a name. A value only the new map holds has no old, one only the old map holds no new. Empty for a record added, removed or moved.",
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["field", "change"],
+        "properties": {
+          "field": {"type": "string"},
+          "name": {"type": "string"},
+          "change": {"enum": ["added", "removed", "changed"]},
+          "old": {},
+          "new": {}
         }
       }
     },
@@ -858,11 +927,13 @@
       "properties": {
         "items": {
           "items": {
-            "type": "object", "additionalProperties": false, "required": ["id", "type", "fields", "provenance"],
+            "type": "object", "additionalProperties": false, "required": ["id", "type", "state", "fields", "details", "provenance"],
             "properties": {
               "id": {"type": "string"},
               "type": {"type": "string"},
+              "state": {"type": "string"},
               "fields": {"type": "array", "items": {"type": "string"}},
+              "details": {"$ref": "#/$defs/diff_details"}, "was": {"description": "The id the old map gives the thing, only when it is another: the count in the id changed.", "type": "string"},
               "provenance": {"$ref": "#/$defs/diff_provenance"}
             }
           }
@@ -875,12 +946,15 @@
       "properties": {
         "items": {
           "items": {
-            "type": "object", "additionalProperties": false, "required": ["kind", "from", "to", "fields", "provenance"],
+            "type": "object", "additionalProperties": false, "required": ["kind", "from", "to", "from_state", "to_state", "fields", "details", "provenance"],
             "properties": {
               "kind": {"type": "string"},
               "from": {"type": "string"},
               "to": {"type": "string"},
+              "from_state": {"description": "The state of the end in the map that holds the edge: the old map's for a removed edge.", "type": "string"},
+              "to_state": {"type": "string"},
               "fields": {"type": "array", "items": {"type": "string"}},
+              "details": {"$ref": "#/$defs/diff_details"}, "was": {"description": "The ends the old map gives the edge, only when either id is another.", "type": "object", "additionalProperties": false, "required": ["from", "to"], "properties": {"from": {"type": "string"}, "to": {"type": "string"}}},
               "provenance": {"$ref": "#/$defs/diff_provenance"}
             }
           }
@@ -889,24 +963,24 @@
     },
 
     "diff_rule": {
-      "description": "One rule's share of a diff --by-rule: the records it made, in either map, that were added, removed, changed, or reassigned (equal but for provenance, and made by other rules than before), each list cut to --limit rows.",
+      "description": "One rule's share of a diff --by-rule: the records it made, in either map, that were added, removed, changed, reassigned (equal but for provenance, and made by other rules than before), renumbered (another count in an id), or moved (changed in locations alone), each list cut to --limit rows; renumbered and moved hold no items without --moves, only their totals.",
       "type": "object", "additionalProperties": false, "required": ["pack", "rule", "things", "edges"],
       "properties": {
         "pack": {"type": "string"},
         "rule": {"type": "string"},
         "things": {
-          "type": "object", "additionalProperties": false, "required": ["added", "removed", "changed", "reassigned"],
-          "properties": {"added": {"$ref": "#/$defs/diff_rule_things"}, "removed": {"$ref": "#/$defs/diff_rule_things"}, "changed": {"$ref": "#/$defs/diff_rule_things"}, "reassigned": {"$ref": "#/$defs/diff_rule_things"}}
+          "type": "object", "additionalProperties": false, "required": ["added", "removed", "changed", "reassigned", "moved"],
+          "properties": {"added": {"$ref": "#/$defs/diff_rule_things"}, "removed": {"$ref": "#/$defs/diff_rule_things"}, "changed": {"$ref": "#/$defs/diff_rule_things"}, "reassigned": {"$ref": "#/$defs/diff_rule_things"}, "renumbered": {"$ref": "#/$defs/diff_rule_things"}, "moved": {"$ref": "#/$defs/diff_rule_things"}}
         },
         "edges": {
-          "type": "object", "additionalProperties": false, "required": ["added", "removed", "changed", "reassigned"],
-          "properties": {"added": {"$ref": "#/$defs/diff_rule_edges"}, "removed": {"$ref": "#/$defs/diff_rule_edges"}, "changed": {"$ref": "#/$defs/diff_rule_edges"}, "reassigned": {"$ref": "#/$defs/diff_rule_edges"}}
+          "type": "object", "additionalProperties": false, "required": ["added", "removed", "changed", "reassigned", "moved"],
+          "properties": {"added": {"$ref": "#/$defs/diff_rule_edges"}, "removed": {"$ref": "#/$defs/diff_rule_edges"}, "changed": {"$ref": "#/$defs/diff_rule_edges"}, "reassigned": {"$ref": "#/$defs/diff_rule_edges"}, "renumbered": {"$ref": "#/$defs/diff_rule_edges"}, "moved": {"$ref": "#/$defs/diff_rule_edges"}}
         }
       }
     },
 
     "diff": {
-      "description": "periplus diff: the two maps with their sizes, the header fields that differ, and for things and for edges the lists added, removed and changed, each cut to --limit rows, with counts by type or kind; with --by-rule, also by_rule.",
+      "description": "periplus diff: the two maps with their sizes, the header fields that differ, and for things and for edges the lists added, removed, changed and moved, each cut to --limit rows, with counts of the first three by type or kind; with --by-rule, also by_rule. A record whose only changed field is locations is moved, not changed; one whose id or end changed in its count alone, as part#2 to part#3, is renumbered. Numbered siblings of one holder are paired by what the map says of them, so the one added or removed is the one named. moved and renumbered hold no items without --moves, only their totals, and truncated is then true when there were any.",
       "type": "object", "additionalProperties": false, "required": ["command", "maps", "header", "things", "edges", "things_by_type", "edges_by_kind", "warnings", "problems"],
       "properties": {
         "command": {"const": "diff"},
@@ -922,13 +996,23 @@
           }
         },
         "header": {"description": "The header fields, other than nodes, edges and counts, whose values differ, sorted.", "type": "array", "items": {"type": "string"}},
+        "renamed": {
+          "description": "Each thing whose last word alone changed, with how many other things and edges changed their ids with it and nothing else; none of these is in a list below. A value of the thing that changed too is under changed.",
+          "type": "array",
+          "items": {"type": "object", "additionalProperties": false, "required": ["old", "new", "type", "things", "edges"], "properties": {"old": {"type": "string"}, "new": {"type": "string"}, "type": {"type": "string"}, "things": {"type": "integer", "minimum": 0}, "files": {"$ref": "#/$defs/diff_files"}, "edges": {"type": "integer", "minimum": 0}}}
+        },
+        "possibly_moved": {
+          "description": "Each thing gone and new one that may be one thing: how is moved when each alone has that last word and type, under another holder or in another file, and renamed when each is the only one of its holder and type that went or came. A guess for a reader: both stay in the lists below.",
+          "type": "array",
+          "items": {"type": "object", "additionalProperties": false, "required": ["how", "old", "new", "type"], "properties": {"how": {"enum": ["moved", "renamed"]}, "old": {"type": "string"}, "new": {"type": "string"}, "type": {"type": "string"}, "files": {"$ref": "#/$defs/diff_files"}}}
+        },
         "things": {
-          "type": "object", "additionalProperties": false, "required": ["added", "removed", "changed"],
-          "properties": {"added": {"$ref": "#/$defs/diff_things"}, "removed": {"$ref": "#/$defs/diff_things"}, "changed": {"$ref": "#/$defs/diff_things"}}
+          "type": "object", "additionalProperties": false, "required": ["added", "removed", "changed", "moved"],
+          "properties": {"added": {"$ref": "#/$defs/diff_things"}, "removed": {"$ref": "#/$defs/diff_things"}, "changed": {"$ref": "#/$defs/diff_things"}, "renumbered": {"$ref": "#/$defs/diff_things"}, "moved": {"$ref": "#/$defs/diff_things"}}
         },
         "edges": {
-          "type": "object", "additionalProperties": false, "required": ["added", "removed", "changed"],
-          "properties": {"added": {"$ref": "#/$defs/diff_edges"}, "removed": {"$ref": "#/$defs/diff_edges"}, "changed": {"$ref": "#/$defs/diff_edges"}}
+          "type": "object", "additionalProperties": false, "required": ["added", "removed", "changed", "moved"],
+          "properties": {"added": {"$ref": "#/$defs/diff_edges"}, "removed": {"$ref": "#/$defs/diff_edges"}, "changed": {"$ref": "#/$defs/diff_edges"}, "renumbered": {"$ref": "#/$defs/diff_edges"}, "moved": {"$ref": "#/$defs/diff_edges"}}
         },
         "things_by_type": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "integer"}}},
         "edges_by_kind": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "integer"}}},

@@ -16,7 +16,7 @@ def _plant(root: Path) -> None:
     (module / "js").mkdir(parents=True)
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n  - drupal_js_basic@0.3.0\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n  - drupal_js_basic@0.3.1\n"
     )
     (module / "mymodule.info.yml").write_text(
         "name: My module\ntype: module\ncore_version_requirement: ^10\n"
@@ -55,7 +55,8 @@ def test_a_library_links_to_its_scripts_and_each_script_to_its_behavior(tmp_path
         script = f"js.file::{MODULE}/js/{name}.js"
         assert nodes[script] == "mapped"
         assert ("library_includes_script", library, script) in edges
-        assert ("script_declares_behavior", script, f"drupal.js_behavior::{behavior}") in edges
+        declared = f"drupal.js_behavior::{MODULE}/js/{name}.js:{behavior}"
+        assert ("script_declares_behavior", script, declared) in edges
 
 
 def test_the_library_nodes_and_edges_the_map_had_before_are_kept(tmp_path: Path) -> None:
@@ -101,7 +102,7 @@ def test_a_pack_that_declares_the_type_yml_again_in_full_keeps_the_library_edges
         "          template: '{s}'\n"
     )
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n  - drupal_js_basic@0.3.0\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n  - drupal_js_basic@0.3.1\n"
         "  - local@0.0.1\n"
     )
     document = _map(tmp_path)

@@ -1,0 +1,267 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Notifications. Each class that descends from Illuminate\Notifications\Notification
+# (rules/ancestry.yaml) is a notification, with an
+# implemented_by edge to its class. And $user->notify(new X), notifyNow(new X) and
+# Notification::send($users, new X) or sendNow in a function or method, read from the parse tree:
+# an edge to the class X. notify() counts on an object whose stated class uses Laravel's
+# Notifiable trait. A notification held in a variable, ->notify($n), or created with
+# new $class, gives no edge.
+
+node_types:
+- name: laravel.notification_sent
+  description: "internal: a method that sends a new X so"
+  id_namespace: laravel.notification_sent
+  internal: true
+- name: laravel.notify_call
+  description: "internal: a notify() call given a new object, <class>::<method>::<object>->notify, until its object is read"
+  id_namespace: laravel.notify_call
+  internal: true
+- name: laravel.notification
+  description: "A class that descends from Laravel's Notification, taken as a notification"
+  id_namespace: laravel.notification
+
+edge_kinds:
+- kind: laravel_notification_sent_class
+  cause: none
+  description: "internal step: the call sends an object of that class"
+  from: laravel.notification_sent
+  to: php.class_like
+- kind: laravel_notify_call_names
+  cause: none
+  description: "internal step: the call creates that class"
+  from: laravel.notify_call
+  to: laravel.argument
+- kind: laravel_notifies
+  cause: from
+  description: "the function or method sends that notification class, written ->notify(new X), notifyNow(new X) or Notification::send(..., new X)"
+  from: [php.function, php.method]
+  to: php.class_like
+
+rules:
+
+- rule: notification_by_ancestry
+  reads: map
+  match: &notification
+    node_type: php.class
+    where: [{id_matches: '^php\.type::(?<cls>.+)$'}]
+    follow: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\Notifications\\Notification$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.notification}}]
+  confidence: inferred
+
+- rule: notification_by_ancestry_is_class
+  reads: map
+  match: *notification
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.notification]}, to: this_node}}]
+  confidence: inferred
+
+# The method around the call.
+- rule: notification_sent_in_method
+  reads: file
+  in: [source]
+  match:
+    declaration: object_creation_expression
+    name_child: [name, qualified_name]
+    filetype: php
+    where:
+    - &facade_scope {within: [{type: scoped_call_expression, field: arguments, with: {field: scope, text: '\\?(?:Illuminate\\Support\\Facades\\)?Notification'}}]}
+    - &facade_send {within: [{type: scoped_call_expression, field: arguments, with: {field: name, text: 'send|sendNow'}}]}
+  id: {from: [enclosing_type, enclosing_method], template: 'php.method::{enclosing_type}::{enclosing_method}'}
+  emits: [{node: {type: laravel.notification_sent}}]
+  confidence: declared
+
+- rule: notification_sent_class_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [name]
+    filetype: php
+    where:
+    - name_matches: {child: name, pattern: '\w+'}
+    - *facade_scope
+    - *facade_send
+    skip_names: [self, static, parent]
+  emits: [{edge: {kind: laravel_notification_sent_class, from: {template: 'php.method::{enclosing_type}::{enclosing_method}'}, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: notification_sent_qualified_class_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: object_creation_expression
+    name_child: [qualified_name]
+    filetype: php
+    where:
+    - name_matches: {child: qualified_name, pattern: '.+'}
+    - *facade_scope
+    - *facade_send
+  emits: [{edge: {kind: laravel_notification_sent_class, from: {template: 'php.method::{enclosing_type}::{enclosing_method}'}, to: {types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+# In a function outside any class: read as text, the first new X of each such call.
+- rule: notification_sent_in_function
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '(?<![\w$>:\\])(?<q>\\(?:Illuminate\\Support\\Facades\\)?)?(?<an>Notification)::(?:send|sendNow)\([^;{}]*?\bnew\s+(?!(?:class|self|static|parent)\b)(?<class>\\?[A-Za-z_]\w*(?:\\\w+)*)'}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}, join: '|'}
+    imports: {from: {enclosing: file_import, capture: imported}, join: '|'}
+    core: {template: '{an}/{q}|{ns}|{imports}', normalize: [{replace: '^(?:(\w+)/(?:\\[^|]*\|[\s\S]*|[^|\\][^|]*\|\|[\s\S]*|\|[^|]*\|(?:[\s\S]*\|)?\\?Illuminate\\Support\\Facades\\(?:\1|\{(?:[^|}]*[\s,])?\1\s*(?:,[^|}]*)?\})\s*(?:\|[\s\S]*)?)|(\w+)/\|\|(?![\s\S]*(?:\\|\sas\s+|[{,]\s*)\2\s*(?:[,}|]|$))[\s\S]*|(\w+)/\|[^|]*\|(?:[\s\S]*\|)?\\?\3\s*(?:\|[\s\S]*)?)$', with: x}, {replace: '^(?!x$)[\s\S]*$', with: ''}]}
+    in_class: {from: {enclosing: php_class, capture: cls}, join: '|'}
+    named: {from: {enclosing: php_function, capture: function}, join: '|', normalize: [{replace: '\|.*$', with: ''}]}
+    function: {template: '{core}{in_class}|{ns}\{named}', normalize: [{replace: '^x\|\\?', with: ''}, {replace: '^.*(?:\||\\$).*$', with: ''}]}
+  id: {template: '{class}', resolve: [{full_if_prefixed: '\'}, bound_first_segment, prefix_with: ns], separator: '\'}
+  line: {capture: class}
+  emits: [{edge: {kind: laravel_notifies, from: {template: '{function}', types: [php.function]}, to: this_node}}]
+  confidence: declared
+
+# The edge, when the method calls Laravel's Notification, by the name the file's imports give it.
+# Laravel aliases Notification in the global namespace.
+- rule: notification_sent_by_facade
+  reads: map
+  match:
+    node_type: laravel.notification_sent
+    where: [{id_matches: '^laravel\.notification_sent::(?<owner>.+)$'}]
+    follow:
+    - node: '{owner}'
+    - edge: calls
+    - id_matches: '^php\.method::(?:Illuminate\\Support\\Facades\\)?Notification::send(?:Now)?$'
+    - node: 'laravel.notification_sent::{owner}'
+    - edge: laravel_notification_sent_class
+    - place: edge
+    - id_matches: '^php\.type::(?<class>.+)$'
+    - node: '{owner}'
+  emits: [{edge: {kind: laravel_notifies, from: matched_node, to: {template: '{class}', types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+# $user->notify(new X) and notifyNow(new X), where $user is $this, a parameter, a property, or an
+# untyped property assigned one parameter, of a class that uses a trait of
+# laravel_notifiable_traits in pack.yaml, itself or through its ancestors and their traits.
+- rule: notify_call
+  reads: file
+  in: [source]
+  match: &notify {file: '*', filetype: php_text, text: '(?<recv>\$(?:this\s*->\s*)?\w+)\s*->\s*(?<called>notify(?:Now)?)\s*\(\s*new\s+(?!(?:self|static|parent)\b)(?<note>\\?[A-Za-z_]\w*(?:\\\w+)*)'}
+  values: &notify_values
+    ns: {from: {enclosing: php_namespace, capture: ns}}
+    cls: {from: {enclosing: php_class, capture: cls}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    fn: {from: {enclosing: php_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    on: {from: {capture: recv}, normalize: [{replace: '\s+', with: ''}]}
+  id: &notify_id {template: '{ns}\{cls}::{fn}::{on}->{called}', normalize: [{replace: '^\\', with: ''}]}
+  line: {capture: note}
+  emits: [{node: {type: laravel.notify_call}}]
+  confidence: declared
+- rule: notify_call_names
+  reads: file
+  in: [source]
+  match: *notify
+  values: *notify_values
+  id: *notify_id
+  line: {capture: note}
+  emits: [{edge: {kind: laravel_notify_call_names, from: this_node, to: {from: {capture: note}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}, as_written], separator: '\', types: [laravel.argument]}}}]
+  confidence: declared
+- rule: notifies_on_this
+  reads: map
+  match:
+    node_type: laravel.notify_call
+    where: [{id_matches: '^laravel\.notify_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?:notify|notifyNow))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - edge: mixes_in
+    - id_matches: '^php\.type::(?<trait>.+)$'
+    - in_table: {table: laravel_notifiable_traits, capture: trait}
+    - node: 'laravel.notify_call::{call}'
+    - edge: laravel_notify_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: laravel_notifies, from: matched_node, to: {template: '{name}', types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+- rule: notifies_on_parameter
+  reads: map
+  match:
+    node_type: laravel.notify_call
+    where: [{id_matches: '^laravel\.notify_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:notify|notifyNow))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - node: 'php.type::{type}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - edge: mixes_in
+    - id_matches: '^php\.type::(?<trait>.+)$'
+    - in_table: {table: laravel_notifiable_traits, capture: trait}
+    - node: 'laravel.notify_call::{call}'
+    - edge: laravel_notify_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: laravel_notifies, from: matched_node, to: {template: '{name}', types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+- rule: notifies_on_property
+  reads: map
+  match:
+    node_type: laravel.notify_call
+    where: [{id_matches: '^laravel\.notify_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:notify|notifyNow))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - node: 'php.type::{type}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - edge: mixes_in
+    - id_matches: '^php\.type::(?<trait>.+)$'
+    - in_table: {table: laravel_notifiable_traits, capture: trait}
+    - node: 'laravel.notify_call::{call}'
+    - edge: laravel_notify_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: laravel_notifies, from: matched_node, to: {template: '{name}', types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+- rule: notifies_on_assigned_property
+  reads: map
+  match:
+    node_type: laravel.notify_call
+    where: [{id_matches: '^laravel\.notify_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:notify|notifyNow))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - node: 'php.type::{type}'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - edge: mixes_in
+    - id_matches: '^php\.type::(?<trait>.+)$'
+    - in_table: {table: laravel_notifiable_traits, capture: trait}
+    - node: 'laravel.notify_call::{call}'
+    - edge: laravel_notify_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: laravel_notifies, from: matched_node, to: {template: '{name}', types: [php.class], on_miss: unresolved}}}]
+  confidence: declared

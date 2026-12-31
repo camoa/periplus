@@ -89,8 +89,8 @@ def _map(root: Path):
 def test_an_empty_id_capture_or_template_value_lists_a_row_naming_it(tmp_path: Path) -> None:
     report, document = _map(tmp_path)
     assert report.skipped == (
-        ("src/list.row", 2, "by_capture", "id: no value for capture key"),
-        ("src/list.row", 2, "by_template", "id: no value for key"),
+        ("src/list.row", 2, "by_capture", "no id: capture key matched empty text"),
+        ("src/list.row", 2, "by_template", "no id: key matched empty text"),
     ), report.skipped
     ids = sorted(node["id"] for node in document["nodes"])
     assert ids == [

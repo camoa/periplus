@@ -1,0 +1,315 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Instances. A module-level variable assigned a call to a class, x = C(...), gets a py_instance_of
+# edge to that class, joined through the imports or to a class of the module's own, as a call is.
+# An instance attribute a method assigns, self.x = C(...), or self.x = p for a parameter p
+# annotated with a class, gets the same edge, internal. A call on either, x.m() in the module or
+# where an import binds x, and self.x.m() in any method of the class, joins the method m of that
+# class or of its nearest ancestor that declares it. Inferred: the joins read the assignment as
+# written, not the value at run time. A local or a parameter of the same name as a module variable
+# hides it (structure/locals.yaml), and an attribute assigned in a base class's method is not read.
+# A variable or an attribute the code gives instances of two classes, and an attribute the class
+# body declares with a type of another name, joins nothing: which one a call meets is not written.
+node_types:
+- name: py.declared_attribute
+  description: "internal: an attribute a class body declares with a type, <name>|<the type as written>"
+  id_namespace: py.declared_attribute
+  internal: true
+edge_kinds:
+- kind: py_declares_attribute
+  cause: none
+  description: "internal step: the class body declares the attribute with that type"
+  from: py.class
+  to: py.declared_attribute
+rules:
+- rule: declared_attribute
+  reads: file
+  in: [python_source]
+  match:
+    reference: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {not_within: [function_definition]}
+    - {within: [class_definition]}
+    - {name_matches: {child: left, pattern: '(?<a>[A-Za-z_]\w*)'}}
+    - {name_matches: {child: type, pattern: '(?s)(?<written>.+)'}}
+  emits: [{edge: {kind: py_declares_attribute, from: enclosing_declaration, to: {template: '{a}|{written}', types: [py.declared_attribute]}}}]
+  confidence: declared
+- rule: variable_instance_imported
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_instance}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{rest}'}
+  emits: [{edge: {kind: py_instance_of, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: variable_instance_local
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_instance}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+  emits: [{edge: {kind: py_instance_of, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: self_attribute_instance_imported
+  reads: map
+  match:
+    node_type: py.self_attribute
+    follow:
+    - {id_matches: '^(?<me>py\.self_attribute::(?<user>.+)\.[A-Za-z_]\w*)$'}
+    - {node: 'py::{user}'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_instance}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: 'py::{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{rest}'}
+  emits: [{edge: {kind: py_instance_of, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: self_attribute_instance_local
+  reads: map
+  match:
+    node_type: py.self_attribute
+    follow:
+    - {id_matches: '^(?<me>py\.self_attribute::(?<user>.+)\.[A-Za-z_]\w*)$'}
+    - {node: 'py::{user}'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_instance}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: 'py::{user}'}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+  emits: [{edge: {kind: py_instance_of, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: self_attribute_parameter_imported
+  reads: map
+  match:
+    node_type: py.self_attribute
+    follow:
+    - {id_matches: '^(?<me>py\.self_attribute::(?<user>.+)\.[A-Za-z_]\w*)$'}
+    - {node: 'py::{user}'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: 'py::{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{target}{rest}'}
+    - {node: '{me}'}
+    - {edge: py_names_attribute_value}
+    - {id_matches: '^py\.attribute_value::{parameter}$'}
+    - {node: 'py.class::{target}{rest}'}
+  emits: [{edge: {kind: py_instance_of, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: self_attribute_parameter_local
+  reads: map
+  match:
+    node_type: py.self_attribute
+    follow:
+    - {id_matches: '^(?<me>py\.self_attribute::(?<user>.+)\.[A-Za-z_]\w*)$'}
+    - {node: 'py::{user}'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{user}'}
+    - {edge: py_names_parameter_type}
+    - {edge_attribute: parameter}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: 'py::{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {not: [{node: 'py.binding::{mod}:{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    - {node: '{me}'}
+    - {edge: py_names_attribute_value}
+    - {id_matches: '^py\.attribute_value::{parameter}$'}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+  emits: [{edge: {kind: py_instance_of, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_variable_instance_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<v>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{v}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{v}'}]}
+    - {not: [{node: 'py.binding::{mod}:{v}'}]}
+    - {node: 'py.variable::{mod}.{v}'}
+    - {edge: py_instance_of}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - &mro {first_ancestor: {kinds: [py_inherits, py_base_unread], order: position, until: [[{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.variable::{d}.{m}'}], [{id_matches: '^py\.class::(?<d>.+)$'}, {node: 'py.class::{d}.{m}'}], [{id_matches: '^(?!py\.class::)py[a-z_.]*::(?<o>.+)$'}, {not: [{in_table: {table: python_bases_without_methods, capture: o}}]}]]}}
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+    unless_matched:
+    - - {node: 'py.variable::{mod}.{v}'}
+      - {edge: py_names_instance}
+      - {id_matches: '^(?<one>.+)$'}
+      - {node: 'py.variable::{mod}.{v}'}
+      - {edge: py_names_instance}
+      - {id_matches: '^(?!{one}$)'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: calls_variable_instance_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<v>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{v}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{v}'}]}
+    - {node: 'py.binding::{mod}:{v}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::(?<held>.+)$'}
+    - {edge: py_instance_of}
+    - {id_matches: '^py\.class::(?<cls>.+)$'}
+    - *mro
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+    unless_matched:
+    - - {node: 'py.variable::{held}'}
+      - {edge: py_names_instance}
+      - {id_matches: '^(?<one>.+)$'}
+      - {node: 'py.variable::{held}'}
+      - {edge: py_names_instance}
+      - {id_matches: '^(?!{one}$)'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred
+# x.m() on a module variable assigned a call to a class an import binds and the table
+# instance_classes lists, x = Limiter(...), in the module or where an import binds x: m of that class, <class>.m,
+# unresolved when no rutter lists it. A variable assigned any other call gives nothing here.
+- rule: calls_variable_instance_local_external
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<v>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{v}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{v}'}]}
+    - {not: [{node: 'py.binding::{mod}:{v}'}]}
+    - {node: 'py.variable::{mod}.{v}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?<crest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<cls>.+)$'}
+    - {in_table: {table: instance_classes, capture: cls}}
+    - {not: [{edge: py_defined_in}]}
+    unless_matched:
+    - - {node: 'py.variable::{mod}.{v}'}
+      - {edge: py_names_instance}
+      - {id_matches: '^(?<one>.+)$'}
+      - {node: 'py.variable::{mod}.{v}'}
+      - {edge: py_names_instance}
+      - {id_matches: '^(?!{one}$)'}
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{cls}{crest}.{m}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: calls_variable_instance_imported_external
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<place>py[a-z_.]*::(?<caller>.+))$'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::(?<mod>[^:]+):(?<v>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {not: [{node: 'py.local::{caller}|{v}'}]}
+    - {not: [{node: '{place}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{v}'}]}
+    - {node: 'py.binding::{mod}:{v}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::(?<target>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<vmod>.+)$'}
+    - {node: 'py.variable::{target}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?<crest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {node: 'py.binding::{vmod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<cls>.+)$'}
+    - {in_table: {table: instance_classes, capture: cls}}
+    - {not: [{edge: py_defined_in}]}
+    unless_matched:
+    - - {node: 'py.variable::{target}'}
+      - {edge: py_names_instance}
+      - {id_matches: '^(?<one>.+)$'}
+      - {node: 'py.variable::{target}'}
+      - {edge: py_names_instance}
+      - {id_matches: '^(?!{one}$)'}
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
+  emits: [{edge: {kind: py_calls, from: this_node, to: {template: '{cls}{crest}.{m}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: calls_self_attribute
+  reads: map
+  match:
+    node_type: py.method
+    follow:
+    - {id_matches: '^(?<me>py::(?<own>.+))$'}
+    - {edge: py_in_class_scope}
+    - {id_matches: '^py\.class_scope::(?<cls>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_makes_call}
+    - {place: edge}
+    - {id_matches: '^py\.call_site::[^:]+:(?<recv>[A-Za-z_]\w*)\.(?<a>[A-Za-z_]\w*)\.(?<m>[A-Za-z_]\w*)$'}
+    - {node: 'py.receiver::{own}|{recv}'}
+    - {node: 'py.class_scope::{cls}'}
+    - {incoming_edge: py_in_class_scope}
+    - {id_matches: '^py::(?<sibling>.+)$'}
+    - {node: 'py.receiver::{sibling}|self'}
+    - {node: 'py.self_attribute::{sibling}.{a}'}
+    - {edge: py_instance_of}
+    - {id_matches: '^(?<held>py\.class::(?:.*\.)?(?<short>\w+))$'}
+    - *mro
+    - {id_matches: '^py\.class::(?<declarer>.+)$'}
+    - {node: 'py::{declarer}.{m}'}
+    # Another method assigns the attribute an instance of another class, or a call to something else,
+    # or the class declares it with a type of another name: the code does not say which one holds.
+    unless_matched:
+    - - {node: 'py.class_scope::{cls}'}
+      - {incoming_edge: py_in_class_scope}
+      - {id_matches: '^py::(?<other>.+)$'}
+      - {node: 'py.self_attribute::{other}.{a}'}
+      - {edge: py_instance_of}
+      - {id_matches: '^(?!{held}$)'}
+    - - {node: 'py.class::{cls}'}
+      - {edge: py_declares_attribute}
+      - {id_matches: '^py\.declared_attribute::{a}\|(?!(?s:.*)\b{short}\b)'}
+  emits: [{edge: {kind: py_calls, from: this_node, to: matched_node}}]
+  confidence: inferred

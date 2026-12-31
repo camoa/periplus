@@ -1,0 +1,138 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The key path a template reads below a variable: data.limit_alert in {{ data.limit_alert }} or
+# {% if data.limit_alert %} is the drupal.template_key <template>|data.limit_alert, with a
+# template_reads_key edge from the template at the line of each read. A key in quotes,
+# data['limit_alert'], is the same key. A path ends where the template stops writing it: before a
+# method call, as attributes.addClass(...), a number or a name in brackets, and a filter.
+#
+# Below the name a {% for %} loop binds, the path starts at the value the loop runs over, when that
+# is a plain name or path: row.label in {% for row in data.rows %} is data.rows[].label, through
+# three loops at most. The name of any other loop, as {% for row in rows|sort %}, a loop's key name
+# and a name an arrow function in the same tag binds, as rows|filter(row => row.label), are no
+# variable, and the path says so, for row.label. Below a name a {% set %} assigns, the path is as
+# written, p.quota.pct, and the edge key_of_template_variable joins it to the set name, whose own
+# edge gives the value it is set from. Any other path has that edge to the variable the theme hook of
+# the template declares, when one does.
+#
+# Read as text in {{ }} and {% %} of an .html.twig file. A name in a Twig comment or in quotes is no
+# read, loop, _self and _context, Twig's own, give nothing, and neither does a macro, whose names
+# are its arguments. Not read: what follows a hash in the same tag, and get(...) and attribute(...).
+
+node_types:
+- name: drupal.template_key
+  description: "a key path a template reads below a variable, as invoice-card|data.limits[].label"
+  id_namespace: drupal.template_key
+
+edge_kinds:
+- kind: template_reads_key
+  cause: from
+  description: "the template reads that key path"
+  from: drupal.template
+  to: drupal.template_key
+- kind: key_of_template_variable
+  cause: none
+  groups: true
+  description: "the key path starts at that variable"
+  from: drupal.template_key
+  to: [drupal.theme_variable, drupal.template_set_variable]
+- kind: template_key_root
+  cause: none
+  description: "internal step: the key path starts at that name, which no loop binds and no set assigns"
+  from: drupal.template_key
+  to: drupal.template_variable_read
+
+rules:
+- &key
+  rule: template_key
+  reads: file
+  in: [module_root, theme_root]
+  match:
+    file: '*.html'
+    filetype: drupal_template_text
+    text: '(?<![\w.$|''"/@#-])(?!(?:loop|_self|_context)\b)(?<root>[A-Za-z_]\w*)(?<keys>(?:\.\w+(?![\w(])|\[\s*(?:''[^''{}\n]+''|"[^"{}\n]+")\s*\])+)(?=(?:[^''"{}%]|''[^''{}\n]*''|"[^"{}\n]*"|\{[^{}]*\}|%(?!\}))*[%}])'
+  values: &values
+    in_expression: {from: {enclosing: twig_expression, capture: mark}}
+    loops: {from: {enclosing: for_loop, capture: binding}, join: '|', normalize: [{replace: '\s+', with: ' '}]}
+    own_tag: {from: {enclosing: for_tag, capture: tag}}
+    arrows: {from: {enclosing: arrow_tag, capture: arrows}}
+    # The path's first name when an arrow function of the tag binds it, else empty.
+    arrow: {template: '{root}#{arrows}#{root}', normalize: [{replace: '^(\w+)#[\s\S]*(?<!\w)\1\s*(?:,\s*\w+\s*)?\)?\s*=>[\s\S]*#(?=\w+$)', with: ''}, {replace: '^[\s\S]*#[\s\S]*$', with: ''}]}
+    # |<loop>|<loop>|§<path>, the innermost loop last, an arrow function a loop of its own. A read in
+    # a {% for %} tag is outside that tag's loop. Then, three times: ¤ replaces the innermost loop
+    # of the path's first name, and what stands from the end of its value to that name becomes [];
+    # with no such loop, only the path is left, behind for when its first name is a loop's with no
+    # plain value.
+    path:
+      template: '|{loops}|{own_tag}~{arrow} in|§{root}{keys}'
+      normalize:
+      - {replace: '[^|]*\|\{%~', with: '~'}
+      - {replace: '~(?: in\|)?', with: ''}
+      - {replace: '\[\s*[''"]', with: '.'}
+      - {replace: '[''"]\s*\]', with: ''}
+      - {replace: ', ?(?=\w+ in\b)', with: ' in|'}
+      - &other_loop {replace: '^.*\|(\w+) in\|(?:(?!\1 in\b)[^|§]*\|)*§(?=\1(?!\w))', with: 'for '}
+      - &loop {replace: '(?<=\|)(\w+) in (?=[\w.]+\|(?:(?!\1 in\b)[^|§]*\|)*§\1(?!\w))', with: '¤'}
+      - &no_loop {replace: '^[^¤]*§(?=[^¤]*$)', with: '§'}
+      - &item {replace: '\|[^¤§]*§\w+(?=[^§]*$)', with: '[]'}
+      - &next {replace: '¤', with: '§'}
+      - *other_loop
+      - *loop
+      - *no_loop
+      - *item
+      - *next
+      - *other_loop
+      - *loop
+      - *no_loop
+      - *item
+      - {replace: '^.*[§¤]', with: ''}
+    macro: {from: {enclosing: macro_body, capture: macro}}
+    # @ when no macro holds the read, else empty, and an id that names an empty value makes nothing.
+    outside: {template: '#{macro}', normalize: [{replace: '^#$', with: '@'}, {replace: '^#.+$', with: ''}]}
+  id: {template: '{template_file}|{in_expression}{path}{outside}', normalize: &strip [{replace: '\|[{%]+', with: '|'}, {replace: '@+$', with: ''}]}
+  line: {capture: root}
+  emits: [{node: {type: drupal.template_key}}]
+  confidence: declared
+- <<: *key
+  rule: template_reads_key
+  emits: [{edge: {kind: template_reads_key, from: {template: '{template_file}', type: drupal.template}, to: this_node}}]
+
+- <<: *key
+  rule: template_key_root
+  values:
+    <<: *values
+    first: {template: '{path}', normalize: [{replace: '[.\[].*$', with: ''}]}
+    loop_names: &loop_names {from: {enclosing: for_loop, capture: bound}, join: '|'}
+    loop_keys: &loop_keys {from: {enclosing: for_loop, capture: key}, join: '|'}
+    sets: &sets {from: {enclosing: set_scope, capture: set}, join: '|'}
+    # @ when nothing in the template binds the first name, else empty.
+    unbound: {template: '{first}#|{loop_names}|{loop_keys}|{sets}|', normalize: [{replace: '^for .*$', with: ''}, {replace: '^(\w+)#.*\|\1\|.*$', with: ''}, {replace: '^.+$', with: '@'}]}
+  id: {template: '{template_file}|{in_expression}{path}{outside}{unbound}', normalize: *strip}
+  emits: [{edge: {kind: template_key_root, from: this_node, to: {template: '{template_file}|{first}', type: drupal.template_variable_read}}}]
+- <<: *key
+  rule: template_key_of_set_variable
+  values:
+    <<: *values
+    first: {template: '{path}', normalize: [{replace: '[.\[].*$', with: ''}]}
+    loop_names: *loop_names
+    loop_keys: *loop_keys
+    sets: *sets
+    # @ when a set above, and no loop, gives the first name, else empty.
+    set_above: {template: '{first}#|{loop_names}|{loop_keys}|#|{sets}|', normalize: [{replace: '^for .*$', with: ''}, {replace: '^(\w+)#[^#]*\|\1\|.*$', with: ''}, {replace: '^(\w+)#[^#]*#.*\|\1\|.*$', with: '@'}, {replace: '^(?!@$).*$', with: ''}]}
+  id: {template: '{template_file}|{in_expression}{path}{outside}{set_above}', normalize: *strip}
+  emits: [{edge: {kind: key_of_template_variable, from: this_node, to: {template: '{template_file}|{first}', types: [drupal.template_set_variable]}}}]
+
+- rule: template_key_of_theme_variable
+  reads: map
+  match:
+    node_type: drupal.template_key
+    where: [{id_matches: '^drupal\.template_key::(?<template>[^|]+)\|'}]
+    follow:
+    - edge: template_key_root
+    - id_matches: '\|(?<var>\w+)$'
+    - node: 'drupal.template::{template}'
+    - incoming_edge: theme_hook_template
+    - id_matches: '^drupal\.theme_hook::(?<hook>.+)$'
+    - node: 'drupal.theme_variable::{hook}.{var}'
+  emits: [{edge: {kind: key_of_template_variable, from: this_node, to: matched_node}}]
+  confidence: inferred

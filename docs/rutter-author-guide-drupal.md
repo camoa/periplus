@@ -13,7 +13,7 @@ A bundled path value that misreads a path is fixed in its own pack, never shadow
 `grammar` pins the parser exactly, because the rules name tree node types and those change across
 releases. `folders` names where the rules read. `files` claims the endings and excludes folders.
 
-```yaml php_basic@0.5.1/pack.yaml
+```yaml php_basic@0.5.2/pack.yaml
 grammar:
   provider: tree-sitter
   provider_version: "0.26.0"
@@ -30,7 +30,7 @@ name. `namespace` names the tree node that declares one. `written_names` lists t
 written name. `resolve` turns a written name into a full one. The next two keys, `attribute` and
 `comment`, name the tree nodes of an attribute and a docblock; the plugin rules below read them.
 
-```yaml php_basic@0.5.1/pack.yaml
+```yaml php_basic@0.5.2/pack.yaml
 identity:
   qualified_name:
     parts: [namespace, declared_name]
@@ -52,12 +52,12 @@ identity:
 
 An import rule names the tree nodes of a `use` statement. Its `bind` names a clause by its alias,
 which must be a field of the clause, else by its path's last segment; a grouped use joins its
-prefix; a function or const use binds nothing. A second entry, not shown, binds every use into
+prefix; a function or const use binds nothing. A second entry, not shown, binds each `use function` into
 the table `function`, which only a plain function call reads ([Named import
 tables](rutter-author-guide-imports.md#named-import-tables)). Segments split on the `qualified_name` separator only, so with Go's dot
 separator `"a/b"` binds whole; [`path` and `normalize`](rutter-author-guide-imports.md) bind b.
 
-```yaml php_basic@0.5.1/imports/imports.yaml
+```yaml php_basic@0.5.2/imports/imports.yaml
 imports:
 - ast: namespace_use_declaration
   group_ast: namespace_use_group
@@ -70,12 +70,13 @@ imports:
     prefix_from_group: true
     strip_prefix: "\\"
     skip_when_field_set: use_kind
+    from_first_clause: [use_kind]
 ```
 
 A declaration rule fires once per tree node of the named type. `name_child` holds the name and
 `body_child` the methods; the id is the full name.
 
-```yaml php_basic@0.5.1/types/find_declarations.yaml
+```yaml php_basic@0.5.2/types/find_declarations.yaml
 - rule: find_class
   reads: file
   in: [source]
@@ -88,12 +89,12 @@ A declaration rule fires once per tree node of the named type. `name_child` hold
 A structure rule makes one edge per name written in a clause, from the enclosing class to the
 name's full form.
 
-```yaml php_basic@0.5.1/edges/find_structure.yaml
+```yaml php_basic@0.5.2/edges/find_structure.yaml
 - rule: inherits_from_base_clause
   reads: file
   in: [source]
   match: {declaration: base_clause, filetype: php}
-  emits: [{edge: {kind: inherits, from: enclosing_class, to: {from: qualified_name}}}]
+  emits: [{edge: {kind: inherits, from: enclosing_class, to: {from: qualified_name, on_miss: unresolved}}}]
   confidence: declared
 ```
 
@@ -105,7 +106,7 @@ contrib. `custom_module` is `./web/modules/custom`; `module_root` is each folder
 below it. Each plugin kind reads its own folder below a module's `src`: `block_plugin_classes` is
 `{module_root}/src/Plugin/Block/**`. A class outside that folder is not a plugin.
 
-```yaml drupal_basic@0.6.1/pack.yaml
+```yaml drupal_basic@0.6.2/pack.yaml
 # php_basic's source, narrowed to the custom modules and themes at any depth.
 source:
 - "{custom_module}/**"
@@ -117,7 +118,7 @@ source:
 An attribute rule matches a PHP attribute by its class name, on a class. `must_be` refuses a
 constant id, which goes under `skipped`.
 
-```yaml drupal_basic@0.6.1/block_plugin/block_plugin_attribute.yaml
+```yaml drupal_basic@0.6.2/block_plugin/block_plugin_attribute.yaml
 - rule: block_plugin_from_attribute
   reads: file
   in:
@@ -138,7 +139,7 @@ differs from the attribute rule in its match and id: it takes the id from the `i
 records `admin_label` on the node. Probe `annotation_key` before reading a docblock key as text on
 the guess that the grammar cannot reach it.
 
-```yaml drupal_basic@0.6.1/block_plugin/block_plugin_annotation.yaml
+```yaml drupal_basic@0.6.2/block_plugin/block_plugin_annotation.yaml
 match:
   annotation: Block
   filetype: php
@@ -158,7 +159,7 @@ the key itself, the service's name. YAML read as text to reshape a value, or to 
 and second item, misreads this: `route_definition.yaml` reshapes a key's value with `pattern` and
 `template`, and `each` walks every item.
 
-```yaml drupal_basic@0.6.1/service/service_definition.yaml
+```yaml drupal_basic@0.6.2/service/service_definition.yaml
 - rule: service_alias_from_services_file
   reads: file
   in:
@@ -191,7 +192,7 @@ rules that join a call to a method. Each edge to a service id carries `on_miss: 
 Boundary beats unresolved, so an id the rutter lists is a boundary node, and any other id no
 services file declares is unresolved:
 
-```yaml drupal_basic@0.6.1/pack.yaml
+```yaml drupal_basic@0.6.2/pack.yaml
 tables:
   core_service_class:
     config.factory: Drupal\Core\Config\ConfigFactory
@@ -207,9 +208,11 @@ boundary:
 ```
 
 A map rule reads a table with `in_table`. It reads the table only when no services file of the
-project declares the id, so a custom service under a core id keeps its own class:
+project declares the id, so a custom service under a core id keeps its own class. The rule in the
+rutter has one step more, which leaves out a `get()` on a variable the code does not type as a
+container:
 
-```yaml drupal_basic@0.6.1/service/service_chain_calls.yaml
+```yaml
 - rule: calls_through_core_service_chain
   reads: map
   match:
@@ -225,8 +228,7 @@ project declares the id, so a custom service under a core id keeps its own class
 
 The excerpts show one row of each table; the rutter lists 1,364 ids. Core's hooks and event names
 are listed the same way: the tables `hook_names` and `core_event_names`, and the boundary groups
-`core_hooks` and `core_events`. Each edge to an event, and the `named_like_hook` edge of a
-function only named like a hook, carries `on_miss: unresolved`.
+`core_hooks` and `core_events`. Each edge to an event carries `on_miss: unresolved`.
 
 Some text rules name the service as `this_node`, the node their id gives, and such an end takes
 no `on_miss`. They read `X::class` in `\Drupal::service()` or an `#[Autowire]` attribute, and a
@@ -242,7 +244,7 @@ module's `*.api.php` files document and those its code invokes by a written name
 `alterInfo('webform_exporter_info')` for `webform_exporter_info_alter`. `webform_basic` adds
 Webform's hooks to `hook_names` and lists its services and hooks in groups of its own:
 
-```yaml webform_basic@0.0.3/pack.yaml
+```yaml webform_basic@0.0.4/pack.yaml
 add_table_rows:
   drupal_basic:
     hook_names:
@@ -271,7 +273,7 @@ narrows a rule to the files of one ending, or of any in a list, written without 
 `ending`, every file the type claims passes. The rule for a theme's include files reads `.inc` and
 `.theme` files. The theme's own `.theme` file has no `theme_name`, so there it leaves one skipped row:
 
-```yaml drupal_basic@0.6.1/hook/hook_theme_include.yaml
+```yaml drupal_basic@0.6.2/hook/hook_theme_include.yaml
 - rule: hook_from_theme_include
   reads: file
   in:
@@ -302,9 +304,10 @@ in it; `behavior_from_assignment_in_file` makes a `script_declares_behavior` edg
 `Drupal.behaviors.name = {...}`. So `periplus` follows library, script, behavior.
 
 A library attachment or a `drupalSettings` key in the array form, `'#attached' => ['library' =>
-[...], 'drupalSettings' => [...]]`, is read as text. `drupal_js_basic` declares, on
-`php_text`, the spans `function_body`, whose `name` is the function's name, and
-`settings_list`, the array after `'drupalSettings' =>`. A rule reads the function's name as
+[...], 'drupalSettings' => [...]]`, is read as text: `drupal_basic` reads the library and
+`drupal_js_basic` the key. On `php_text`, `drupal_basic` declares the span `function_body`, whose
+`name` is the function's name, and `drupal_js_basic` the span `settings_list`, the array after
+`'drupalSettings' =>`. A rule reads the function's name as
 `fn_name` from `{enclosing: function_body, capture: name}` and the class's mark as `in_class` from
 `{enclosing: class_body, capture: mark}`. It empties `fn` through `normalize` when a class holds
 the function, so a method makes no edge. It starts its edge at `{template: '{fn}', types:
@@ -324,7 +327,7 @@ meet at one node. A third party gets the same links from a project-local pack
 
 ## Configuration owners, theme hooks, stylesheets, forms, entity hooks and paths
 
-Each relation below is an edge kind `drupal_basic@0.6.1` or `drupal_js_basic@0.3.0` declares.
+Each relation below is an edge kind `drupal_basic@0.6.2` or `drupal_js_basic@0.3.1` declares.
 The pack's `pack.yaml` lists what each one misses and where it is wrong. The list is partial:
 `drupal_basic` also maps plugin types and their managers (`plugin_of_type`,
 `manages_plugin_type`), entity handlers (`has_access_handler` and its siblings), constraint
@@ -340,14 +343,13 @@ map rule joins it to the entity type. A `has_form_handler`, `has_route_provider`
 `edit`, `html` or `views_data`. A class named under two keys holds both, under `differs`. A
 `tagged_as` edge holds its own tag's `applies_to` and `priority`.
 A `subscribed_by` edge holds the listener's `priority` as written, as `100` or `self::LATE`, and
-`0` when none is written, the priority Symfony gives it: from a `getSubscribedEvents()` key, an
+none when the code writes none: from a `getSubscribedEvents()` key, an
 `#[AsEventListener]` attribute or a `kernel.event_listener` tag. An exception handler holds the
-value `getPriority()` returns, as the next list says, or `computed` when that method computes it. A tag's or attribute's `dispatcher`, when it
+value `getPriority()` returns, as the next list says, or none when that method computes it. A tag's or attribute's `dispatcher`, when it
 names one, is the edge attribute `dispatcher`, as written; an edge without it is on the main
 `event_dispatcher`. A registration by `->addListener()` or `->addSubscriber()`, and a
-`->dispatch()`, on an object whose type the map does not show holds `receiver: not known to be an
-event dispatcher`, and one on a known event dispatcher `receiver: an event dispatcher`, so an edge
-two calls share holds each place's value under `differs`.
+`->dispatch()`, counts only on an object the code states to be an event dispatcher: by a declared
+type, or as the `event_dispatcher` service.
 
 - `config_provided_by` and `config_provided_by_theme`, from a configuration object to a module
   or a theme: each simple configuration file, one with no top-level `uuid`, names the extension
@@ -357,10 +359,12 @@ two calls share holds each place's value under `differs`.
   on an internal `drupal.config_owner` node. The map rule `simple_config_provided_by_theme` ends
   it at a theme of that name the map holds, mapped or referenced, as `core.extension`'s
   `installs_theme` edges reference each installed theme; `simple_config_provided_by_module` at a
-  module of that name the map holds; and `simple_config_provided_by_guess`, inferred, at a
-  referenced module when the map holds neither. The guess tests that neither node exists with a
-  `try` step and an `id_matches` whose alternation captures a name only on the path where the
-  `try` reached nothing; the edge's template names that capture.
+  module of that name the map holds. When the map holds neither, the rule
+  `simple_config_owner_unidentified` gives a `config_owner_unidentified` edge to an unresolved
+  `drupal.config_owner_name` of the name the file's name starts with: the owner is not known, and
+  no module is made up. It tests that neither node exists with a `try` step and an `id_matches`
+  whose alternation captures a name only on the path where the `try` reached nothing; the edge's
+  template names that capture.
 - `drupal.theme_hook`, a node for each entry of a `hook_theme` function; `renders_theme_hook`,
   inferred, from the method of a class under `src` whose render array gives
   `'#theme' => 'name'`, or from the function around it in a module, install, inc, theme or profile
@@ -402,10 +406,10 @@ two calls share holds each place's value under `differs`.
   code writes it (`#submit`, `#process`, `#ajax` for its callback); an edge registered under two
   keys at two places holds each key at its place. The map rule `form_handler_function_is_no_hook` withholds
   the hook a function's name would give it when it is added under any of these keys.
-- `hook_acts_on_entity_type`, inferred from a hook named `<extension>_<type>_<operation>`, such as
-  `mymod_node_presave`, to the entity type `node`.
-- `hook_known`, an attribute with the mark `hook by name only`, from `hook/hook_known.yaml`. A
-  hook a function's name gives is known when the table `hook_names` lists it, every hook of
+- `hook_acts_on_entity_type`, inferred from a hook named `<type>_<operation>`, such as
+  `node_presave`, to the entity type `node`, when the table `entity_type_ids` lists the type or the
+  map holds it.
+- From `hook/hook_known.yaml`: a hook a function's name gives is known when the table `hook_names` lists it, every hook of
   core's `*.api.php` files and each hook core invokes by a written name that none documents;
   when it fits one of core's placeholder forms, such as
   `form_FORM_ID_alter`, with `ENTITY_TYPE` bound to an entity type the table `entity_type_ids`
@@ -416,9 +420,8 @@ two calls share holds each place's value under `differs`.
   its rutter adds them to `hook_names`, as `webform_basic` adds Webform's. The map also knows a
   hook that an `invokes_hook`, `registers_alter_hook` or `documents_hook` edge reaches, and one
   that a function's docblock names as `Implements hook_NAME().` Any other hook is no hook node:
-  the rule `hook_by_name_only` takes back its `implements_hook` edges, and the map rule
-  `function_named_like_hook` gives each function a `named_like_hook` edge to an unresolved hook,
-  confidence `mentioned`, and writes `hook_known: no` on the function. A rutter for a contributed
+  the rule `hook_by_name_only` takes back its `implements_hook` edges, and the function stays a
+  plain function. A rutter for a contributed
   module or a tool adds its hooks to `hook_names` under `add_table_rows`, as `drush_basic` adds
   `deploy_NAME`. A placeholder hook it lists as written, as `webform_element_ELEMENT_TYPE_alter`,
   equals no implementation's name, so the rutter adds two small rules of its own
@@ -437,23 +440,19 @@ two calls share holds each place's value under `differs`.
   `path`; `links_to_path`, from the method or function around `Url::fromUserInput('/x')` or
   `Url::fromUri('internal:/x')` to that path. A route and a link meet only on the same text.
   Two text rules add links from a path written whole. `path_in_template_attribute` gives
-  `links_to_path` from a template whose attribute value is a path, as `data-endpoint="/x"`.
-  `path_in_script_string` gives `script_links_to_path` from a script's `js.file` node to a path
-  it holds in a quoted string, as `"/x"`. Only a path written whole counts: it starts with one
+  `links_to_path` from a template whose attribute value is a path, as `href="/x"`, one of the
+  attributes the rule lists. `path_requested` and the rules beside it give `script_links_to_path`
+  from a script's `js.file` node to a path given whole to a listed request or navigation, as
+  `fetch("/x")` or `location.href = "/x"`. Only a path written whole counts: it starts with one
   `/` and holds no space. A path joined to another value with `+` on either side, as `"/x/" + id`
   or `base + "/x/y"`, links nothing, and `/x/{{ id }}` links to no path node. `drupal_url_in_script`
-  links `Drupal.url('x')` to `/x`, and `path_in_script_template` a template literal that starts
-  with one `/`, with each `${...}` kept as written.
-- `shape_of_route`, from an internal `drupal.path_shape` node to each route whose path has that
-  shape, each `{x}` written as `*`. The map rule `template_links_to_route_by_shape` gives an
-  inferred `template_links_route` edge from a template whose attribute path has the shape, each
-  `{{ ... }}` written as `*`, and `drupal_js_basic`'s `script_links_to_route_by_shape` an inferred
-  `script_links_to_route` edge from a script whose template literal has it, each `${...}` written
-  as `*`. A query string and a fragment are cut first; a literal value in a placeholder slot meets
-  no route.
+  links `Drupal.url('x')` to `/x`. A template literal keeps each `${...}` as written.
+- A template or a script meets a route at a path written whole: `route_serves_path` runs from the
+  route to the same `drupal.url_path`. A path with a hole in it, `/x/{{ id }}` or `/x/${id}`,
+  meets no route: which route it reaches is not written.
 - `script_requests_url`, from a script to a `js.url_call` node marked `resolution: runtime`, for
-  `fetch`, `$.ajax`, `$.get`, `$.getJSON`, `$.post` or `Drupal.url` whose first argument is no
-  quoted text, template literal or object: the URL is built at run time.
+  a listed request, as `fetch`, `$.ajax` or `$.post`, whose first argument is no whole text and no
+  object: the URL is built at run time. `Drupal.url()` builds a URL and is no request.
 - `links_to_route`, from the method or function around `Url::fromRoute('x')`,
   `Link::createFromRoute('t', 'x')`, `new Url('x')`, `$this->redirect('x')` or `->setRedirect('x')`
   to the route `x`: declared for the two static calls and `new Url`, inferred for
@@ -487,7 +486,7 @@ two calls share holds each place's value under `differs`.
   `on<status>` or `on<digit>xx` of a class that descends from `HttpExceptionSubscriberBase` gets
   an inferred `subscribed_by` edge from `KernelEvents::EXCEPTION`, read from its name, holding
   the priority of the nearest class of its line that declares `getPriority()` with a literal
-  `return`, `computed` when that one computes it, or core's `0` when none declares it. A priority
+  `return`, none when that one computes it, or core's `0` when none declares it. A priority
   written as a constant, `self::LATE` or `X::FIRST`, holds the integer a mapped file declares the
   constant with, found on the class or its ancestors through the internal `use_priority_constant`
   edge, and stays as written when no mapped file gives one an integer.
@@ -582,8 +581,8 @@ two calls share holds each place's value under `differs`.
   parenthesis and its arguments. Each is one
   internal `drupal.event_use` site with edges to its event and its listener's class, joined in the
   map. The map rules read the type of the object a call runs on from the parameter and property
-  types `php_basic` maps: an object whose known type is not an event dispatcher gives nothing, and
-  one of no known type, as a call's result, keeps the edge with the `receiver` attribute. A
+  types `php_basic` maps, or from `\Drupal::service('event_dispatcher')` written as the object: any
+  other object, as an untyped parameter or a method's result, gives nothing. A
   subclass inherits the keys of a mapped base and, from data the rutter holds, of the core bases
   that key their subclasses' events (`event/inherited_subscription.yaml`), unless a class between
   them overrides `getSubscribedEvents()` without the parent's. What only the running code names, as
@@ -598,17 +597,13 @@ two calls share holds each place's value under `differs`.
   `twig_function_provided_by` to the class; `template_uses_twig_filter` and
   `template_uses_twig_function`, from a template that calls the name inside the span
   `twig_expression`. A name no extension provides, such as `|t`, stays on an internal node.
-- `accesses_field`, from a method, function or template that names a field, to a field storage,
-  joined through the internal hub `drupal.field_name`. A template read whose variable, through
-  the table `twig_entity_variables`, or whose suggestion's hook, through `template_entity_hooks`,
-  names an entity type reaches that entity type's storage. Any other read reaches the one storage
-  of its name; when storages on two or more entity types share the name, it is an
-  `accesses_shared_field_name` edge to the visible `drupal.shared_field_name` node, whose
-  `shared_field_name_of` edges reach each storage. The map rule `field_name_shared` marks such a
-  hub in the first pass, and the rules that need a name not to be shared read the hub's
-  `field_name_ready` edge first, so they run in the second pass. A `field_` name with no storage
-  ends at the unresolved `field.storage.<name>`. A call on a config factory or a config object
-  names a hub of its own, `<object><name>`, which no map rule joins.
+- `accesses_field`, from a method, function or template that names a field, to the field's storage
+  on an entity type, only where the code writes the entity type. In a template, the variable's name
+  in the table `twig_entity_variables`, or the suggestion's hook in `template_entity_hooks`, gives
+  it. In PHP, `field/field_read_on_entity.yaml` proves it by the object's written type, listed in
+  `entity_interfaces`, or by what the variable is assigned. A template's
+  field with no storage in the map ends unresolved. Any other read keeps a `names_field` edge to the internal
+  hub `drupal.field_name` and no more: a field's name does not say whose field it is.
 - `suggests_block_plugin`, `suggests_block_placement`, `suggests_theme_hook` and
   `suggests_field`, inferred from a suggestion template's file name to a node the map holds.
 - `checks_role` and `changes_role`, from the method or function around `->hasRole('x')`, or
@@ -622,11 +617,6 @@ two calls share holds each place's value under `differs`.
   `in_array(self::X, $account->getRoles())`, `in_array(Owner::X, $account->getRoles())` or
   `in_array(self::X, $roles)`, gives an inferred `checks_role` to the role the constant's text
   names; `self::X` is read from the nearest class or interface up the parents that declares it.
-- `mentions_role`, from a method, function or class that holds a string literal equal to a role's
-  name, through `mention/php_literal.yaml`'s internal literal site at the text's line, with
-  confidence `mentioned`. A
-  literal the same method, function or class writes as an array key, `$x['k']` or `'k' => value`,
-  is an internal `names_literal_key` edge and gives no mention.
 - `creates_entity_type`, inferred, from the method or function around `X::create([...])` on an
   entity class to its entity type, beside the `uses_entity_type` edge of the same call. The same
   edge from `create()` on a storage: `->getStorage('x')->create(`, a local variable assigned
@@ -673,11 +663,16 @@ two calls share holds each place's value under `differs`.
 - `drupal.template_variable`, a node for each top-level key of the hash an include hands a template,
   in `{% include 'x.html.twig' with {...} %}`, `include('x.html.twig', {...})` or
   `{% embed 'x.html.twig' with {...} %}`, with `passes_template_variable` from the including
-  template. `template_variable_from`, inferred, to the including template's hook variable or
+  template. Its id starts with the name as the include writes it: `x.flag`. `template_variable_from`, inferred, to the including template's hook variable or
   passed variable that the value starts with; `template_reads_passed_variable`, inferred, from the
   included template that writes the name. An include with no hash names no variable.
-- `theme_overrides_template`, inferred, from a theme to a template that both it and a module ship
-  under one file name.
+- `drupal.template`, one node for each file, by its path from the project folder. A name an include,
+  an import or a theme hook writes ends at the file it stands for: `@shop/card.html.twig` at the
+  file in that module's or theme's `templates` folder, a written path at the file of that path, and
+  a bare `card.html.twig` at the one mapped template of that name. A bare name of two files, or of
+  none, ends unresolved as written, since only the active theme decides it.
+- `theme_overrides_template`, inferred, from a theme that ships a template to the module's template
+  of the same file name.
 - `reads_config_object` and `edits_config_object`, from the method or function around
   `\Drupal::config('x')`, `$this->config('x')`, or `get('x')` and `getEditable('x')` on a config
   factory, to the configuration object `x`, unresolved when no file declares it.
@@ -702,13 +697,12 @@ two calls share holds each place's value under `differs`.
   `class_in_module`, `template_in_module` and `template_in_theme`, from a route, service, library,
   class or template to the module or theme that holds it. A route or service is read from its
   file, a library by its name's first part and a class by the part after `Drupal\`, both in the
-  map, and a template by its folder's name, inferred.
+  map, and a template by the module or theme folder that holds its file.
 - `builds_form`, inferred, from the method around `->getForm(X::class)`, or the function around it
   in a module file, to the form class `X`, resolved through the file's namespace and imports.
 - `route_from_view`, from the route `view.<view>.<display>` of each page display of a view that
   has a path, to the view's configuration object. The route also gets its `route_serves_path`
-  edge, and a `shape_of_route` edge from its path's shape, each `%` argument written as `*`. The
-  edges to the view and the shape are read as text, at the indentation Drupal exports.
+  edge. The edge to the view is read as text, at the indentation Drupal exports.
 
 ## Where to look when the map misses a thing
 

@@ -328,11 +328,11 @@ def test_a_rule_counts_only_the_walks_to_a_withhold_rule_it_does_not_yield_to(
     [
         (
             "own/nothing",
-            "yields_to names own/nothing, which is no rule of own or of a pack it depends on",
+            "yields_to names own/nothing, which is no rule of own or of a rutter it depends on",
         ),
         (
             "kit/hidden",
-            "yields_to names kit/hidden, which is no rule of own or of a pack it depends on",
+            "yields_to names kit/hidden, which is no rule of own or of a rutter it depends on",
         ),
         ("own/seen", "yields_to names own/seen, which is no withhold rule the engine runs"),
     ],
@@ -361,7 +361,7 @@ depends: DEPENDS
             "[]",
             (
                 "kit/rules/kit.yaml: the rule by_name cannot be executed: yields_to names "
-                "own/hidden, which is no rule of kit or of a pack it depends on",
+                "own/hidden, which is no rule of kit or of a rutter it depends on",
             ),
         ),
     ],

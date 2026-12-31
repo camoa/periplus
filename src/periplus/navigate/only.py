@@ -12,7 +12,7 @@ from periplus.navigate.ids import resolve_all
 from periplus.navigate.listing import first_location, marked_text, place, problem_lines
 from periplus.navigate.mapfile import MapIndex, as_json, as_text, load_map, reading_fields
 from periplus.navigate.names import Names
-from periplus.navigate.source import places
+from periplus.navigate.source import places, same_file_note
 from periplus.navigate.walk import HUB, CauseRow, cause_walk, head_line, summary, ways
 from periplus.report import _escape, _json_problem
 
@@ -141,6 +141,7 @@ def render_text(report: OnlyReport) -> str:
         lines.append(summary("sets off:", report.walked, False))
         lines.append(f"only through the starts: {len(report.things)} of {len(report.walked)}")
         at = places([t.location for t in report.things])
+        lines += same_file_note(at)
         lines += [
             f"  {_escape(t.name)}  {_escape(t.row.type)}  {_escape(t.row.state)}"
             f"  hop {t.row.hop}  {_escape(where)}{marked_text(t.marks, t.supporting)}"

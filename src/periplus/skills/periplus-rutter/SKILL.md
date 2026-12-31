@@ -39,7 +39,7 @@ for a new stack, or to make a custom rutter that extends a bundled one.
    them, and `periplus show <id>` prints each with its line.
 8. Offer the next rule, one per turn, until the person says stop.
 
-The [README](https://github.com/camoa/periplus/blob/v0.16.0/README.md) section "Write a rutter" and [CONTRIBUTING](https://github.com/camoa/periplus/blob/v0.16.0/CONTRIBUTING.md) give the loop: write the rutter in the
+The [README](https://github.com/camoa/periplus/blob/v0.17.0/README.md) section "Write a rutter" and [CONTRIBUTING](https://github.com/camoa/periplus/blob/v0.17.0/CONTRIBUTING.md) give the loop: write the rutter in the
 project's own `.periplus/packs` first, and map that project until the map holds what the code holds.
 
 ## Which kind of rule
@@ -74,7 +74,7 @@ Add `groups`, `realizes` and a `description` where they apply. The keys and a wo
 Several cases are several rules, even when they emit one type: in `php_basic`,
 `find_declarations.yaml` and `find_runtime_calls.yaml` each find `php.call_site` in their own way.
 The example adds a rule file to `python_text` in a project that already holds the
-[second-stack example](https://github.com/camoa/periplus/blob/v0.16.0/examples/second-stack) rutters. A module-level name in capitals is a constant only by convention,
+[second-stack example](https://github.com/camoa/periplus/blob/v0.17.0/examples/second-stack) rutters. A module-level name in capitals is a constant only by convention,
 so the rule is `inferred`:
 
 <!-- example write-rule: .periplus/packs/python_text@0.1.0/rules/constants.yaml -->
@@ -104,6 +104,34 @@ Check the rutter, then map the project; the map report's `not_executed` and `pro
 $ periplus validate python_text
 $ periplus map
 ```
+
+## A rule never guesses
+
+A rule states only what the project's code writes or what a rutter lists: a table, a boundary
+list, a name list, a framework's placeholder pattern. It guesses when it makes a node, or picks a
+target, a type or an owner, from a naming pattern, a position or a likeness with nothing written
+and nothing listed behind it. Remove such a rule; never add one. A written name no rule lists stays
+unresolved, and a name a variable holds is an unknown boundary: that find shows a missing rutter or
+list entry, and it is the map working.
+
+Right: a step's first part names a task only when the table lists it. Wrong: the same rule without
+`in_table`, which turns `clean_cache` into a task `clean` that nothing names.
+
+```yaml
+- rule: step_runs_listed_task
+  reads: map
+  match:
+    node_type: chores.step
+    where:
+    - {id_matches: '^chores\.step::(?<task>[a-z]+)_\w+$'}
+    - {in_table: {table: tasks, capture: task}}   # drop this line and the rule guesses
+  emits: [{edge: {kind: runs_task, from: this_node, to: {template: '{task}', type: chores.task}}}]
+  confidence: inferred
+```
+
+With `tables: {tasks: {build: build, deploy: deploy}}` and `step build_site`, `step clean_cache`
+in a `.chore` file, the right shape gives one edge, to the boundary node `chores.task::build`. The
+wrong shape adds an edge to `chores.task::clean`, which nothing lists or writes.
 
 ## Close a gap through an internal node
 
@@ -147,9 +175,10 @@ rules apart when they differ in what they match, in their walk, or in the edge t
 | two operators of one node type told apart | `with: {field, kind, text}`, with `{name}` | [tree-rules](references/tree-rules.md#with-test-another-child-of-that-node) |
 | a name tested against a table, or the second child | `in_table`, `fill`, `name_matches` with `nth` | [tree-rules](references/tree-rules.md#name-tests) |
 | a call's argument, a second name, a dependent's start | `{argument: N}`, `fallback`, `encloses_for` | [tree-rules](references/tree-rules.md#ends-of-a-reference-rule) |
-| two imports of one short name in separate tables, as `use function` | `bind.table` on an imports entry, `imports_table` on the end | [tree-rules](references/tree-rules.md#ends-of-a-reference-rule) |
+| two imports of one short name in separate tables, as `use function` | `bind.table` and `keep_when_field_matches` on an imports entry, `imports_table` on the end | [tree-rules](references/tree-rules.md#ends-of-a-reference-rule) |
 | code nested in a method or in an anonymous class | a holder rule whose id names `enclosing_type` | [tree-rules](references/tree-rules.md#code-nested-in-a-method-or-a-nameless-class) |
 | a grammar key the bundled rutter lacks | `files.extends` and the key in your manifest | [tree-rules](references/tree-rules.md#grammar-keys-in-a-rutter-you-extend) |
+| a document named by one of its own keys, not by its file | `id: {from: {key: a.b}}` in a data rule | [text-and-data-rules](references/text-and-data-rules.md#a-document-that-writes-its-own-name) |
 | a name the rule computes, on a data end | `values`, `file_stem`, `key` | [text-and-data-rules](references/text-and-data-rules.md#values-a-rule-computes) |
 | a part of a value moved, as `ab-cd` to `cd.ab` | captures in the template, not `$1` | [text-and-data-rules](references/text-and-data-rules.md#normalize) |
 | some values of a data key skipped | `where` globs on the end | [text-and-data-rules](references/text-and-data-rules.md#skip-some-values-of-a-data-key) |
@@ -227,16 +256,16 @@ the issue. Five parts, in this order:
 2. One minimal example of the shape, written fresh. Quote no site file.
 3. The measured counts, from the measurement.
 4. The engine message, verbatim.
-5. A link to [When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.16.0/docs/map-report-guide.md#when-a-gap-is-the-engines).
+5. A link to [When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.17.0/docs/map-report-guide.md#when-a-gap-is-the-engines).
 
 ## The full guides
 
-The [rutter author guide](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide.md)
-and its pages on [text](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-text.md),
-[abilities](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-abilities.md),
-[references](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-references.md),
-[imports](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-imports.md),
-[map rules](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-map-rules.md) and
-[the Drupal rutters](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide-drupal.md)
-hold every detail and edge case. [Bundled rutters](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutters.md)
+The [rutter author guide](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutter-author-guide.md)
+and its pages on [text](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutter-author-guide-text.md),
+[abilities](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutter-author-guide-abilities.md),
+[references](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutter-author-guide-references.md),
+[imports](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutter-author-guide-imports.md),
+[map rules](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutter-author-guide-map-rules.md) and
+[the Drupal rutters](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutter-author-guide-drupal.md)
+hold every detail and edge case. [Bundled rutters](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutters.md)
 lists every rutter that ships with Periplus.

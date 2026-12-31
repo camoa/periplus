@@ -20,7 +20,7 @@ from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.layout import PROJECT_MARKER
 from periplus.mapshared import _DEFAULT_MAP, MAP_SCHEMA, SHEETS, first_error
 from periplus.navigate.mapfile import _locate, _parse, _sheets, _whole, is_cover
-from periplus.report import _escape, _json_problem
+from periplus.report import _escape, _json_problem, error_line
 from periplus.validate import _schema
 
 __all__ = ["RENDERERS", "CheckReport", "render_json", "render_text", "run"]
@@ -242,7 +242,7 @@ def render_text(report: CheckReport) -> str:
     """One line: the map matches the schema, or the problem."""
     if not report.problems and report.map_path is not None:
         return f"{_escape(report.map_path)} matches the map schema\n"
-    return "".join(f"{_escape(problem.message)}\n" for problem in report.problems)
+    return "".join(f"{error_line(problem)}\n" for problem in report.problems)
 
 
 def render_json(report: CheckReport) -> str:

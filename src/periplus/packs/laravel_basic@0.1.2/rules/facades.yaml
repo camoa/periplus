@@ -1,0 +1,232 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A facade whose getFacadeAccessor() returns X::class stands for the class X, read in the map from
+# php_basic's references_class edge from that method: an edge from the facade's class to X, at the
+# line of X::class. The class must descend from Illuminate\Support\Facades\Facade. An accessor that returns
+# a text name, return 'cache', gives an edge to that container key.
+#
+# A static call on such a facade, Activity::add(), runs the method of the class behind it: the class
+# the accessor returns, or the one class a provider's $bindings or $singletons gives for its text
+# name. When that class, a parent or a trait of it declares the method, the call ends there and not
+# at Activity::add, which no code declares. A name bound by a closure, bound to two classes, or a
+# method the class does not declare leaves the call at the facade, unresolved.
+
+node_types:
+- name: laravel.accessor
+  description: "internal: a getFacadeAccessor() method that returns a text, <class>::getFacadeAccessor, until its class is read as a facade"
+  id_namespace: laravel.accessor
+  internal: true
+
+- name: laravel.static_call
+  description: "internal: a static call, <class>::<method>, until its class is read as a facade"
+  id_namespace: laravel.static_call
+  internal: true
+
+edge_kinds:
+- kind: laravel_calls_static
+  cause: none
+  description: "internal step: the function or method makes that static call"
+  from: [php.function, php.method]
+  to: laravel.static_call
+- kind: laravel_accessor_returns
+  cause: none
+  description: "internal step: the method returns that text"
+  from: laravel.accessor
+  to: laravel.argument
+- kind: laravel_facade_for
+  cause: from
+  description: "the facade class stands for that class, which its getFacadeAccessor() method returns as X::class"
+  from: php.class_like
+  to: php.class_like
+
+- kind: laravel_facade_for_key
+  cause: from
+  description: "the facade class stands for what the container binds under that text name, which its getFacadeAccessor() method returns"
+  from: php.class_like
+  to: laravel.container_key
+
+rules:
+
+- rule: facade_accessor_class
+  reads: map
+  match:
+    node_type: php.method
+    where: [{id_matches: '^php\.method::(?<facade>.+)::getFacadeAccessor$'}]
+    follow:
+    - node: 'php.type::{facade}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::Illuminate\\Support\\Facades\\Facade$'
+    - node: 'php.method::{facade}::getFacadeAccessor'
+    - edge: references_class
+    - place: edge
+  emits: [{edge: {kind: laravel_facade_for, from: {template: '{facade}', types: [php.class]}, to: matched_node}}]
+  confidence: declared
+
+# A facade whose getFacadeAccessor() returns a text name, return 'activity', read as text with the
+# class it sits in: an edge from the class to that name, and from the facade's class to the
+# container key, unresolved when no rule found that key bound.
+- rule: facade_accessor
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bfunction\s+getFacadeAccessor\s*\(\s*\)[^{;]*\{\s*return\s+(?<q>[''"])(?<key>[\w.:-]+)(?P=q)\s*;'}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}}
+    cls: {from: {enclosing: php_class, capture: cls}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    facade: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{facade}::getFacadeAccessor'}
+  line: {capture: key}
+  emits: [{node: {type: laravel.accessor}}]
+  confidence: declared
+
+- rule: facade_accessor_returns
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\bfunction\s+getFacadeAccessor\s*\(\s*\)[^{;]*\{\s*return\s+(?<q>[''"])(?<key>[\w.:-]+)(?P=q)\s*;'}
+  values:
+    ns: {from: {enclosing: php_namespace, capture: ns}}
+    cls: {from: {enclosing: php_class, capture: cls}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    facade: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{facade}::getFacadeAccessor'}
+  line: {capture: key}
+  emits: [{edge: {kind: laravel_accessor_returns, from: this_node, to: {template: '{key}', types: [laravel.argument]}}}]
+  confidence: declared
+
+- rule: facade_accessor_key
+  reads: map
+  match:
+    node_type: laravel.accessor
+    where: [{id_matches: '^laravel\.accessor::(?<facade>.+)::getFacadeAccessor$'}]
+    follow:
+    - node: 'php.type::{facade}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::Illuminate\\Support\\Facades\\Facade$'
+    - node: 'laravel.accessor::{facade}::getFacadeAccessor'
+    - edge: laravel_accessor_returns
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    - node: 'php.type::{facade}'
+  emits: [{edge: {kind: laravel_facade_for_key, from: matched_node, to: {template: '{name}', types: [laravel.container_key], on_miss: unresolved}}}]
+  confidence: declared
+
+# Each static call, X::m(), with X by its full name, twice: a node at the call, which the two rules
+# after it use to take back the call's edge to a facade, and an edge from the caller, which the last
+# two use to end the call at the class behind the facade.
+- rule: static_call
+  reads: file
+  in: [source]
+  match: {declaration: scoped_call_expression, name_child: name, filetype: php, where: [{name_matches: {child: scope, pattern: '(?!(?i:self|static|parent)$)\\?[A-Za-z_][\w\\]*'}}]}
+  id: {from: [{qualified: scope}, declared_name], template: '{scope}::{declared_name}'}
+  emits: [{node: {type: laravel.static_call}}]
+  confidence: declared
+- rule: static_call_made
+  reads: file
+  in: [source]
+  match: {reference: scoped_call_expression, name_child: [scope, name], filetype: php, skip_names: [self, static, parent], where: [{name_matches: {child: name, pattern: '[^\W\d]\w*'}}]}
+  emits: [{edge: {kind: laravel_calls_static, from: enclosing_declaration, to: {types: [laravel.static_call], separator: '::'}}}]
+  confidence: declared
+- rule: facade_call_taken_back_by_class
+  reads: map
+  match:
+    node_type: laravel.static_call
+    where: [{id_matches: '^laravel\.static_call::(?<facade>.+)::(?<meth>\w+)$'}]
+    follow:
+    - not: [{node: 'php.method::{facade}::{meth}'}, {incoming_edge: contains}]
+    - node: 'php.type::{facade}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::Illuminate\\Support\\Facades\\Facade$'
+    - node: 'php.method::{facade}::getFacadeAccessor'
+    - edge: references_class
+    - id_matches: '^php\.type::(?<cls>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - node: 'php.method::{owner}::{meth}'
+    - incoming_edge: contains
+    - node: 'php.method::{facade}::{meth}'
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: facade_call_taken_back_by_key
+  reads: map
+  match:
+    node_type: laravel.static_call
+    where: [{id_matches: '^laravel\.static_call::(?<facade>.+)::(?<meth>\w+)$'}]
+    follow:
+    - not: [{node: 'php.method::{facade}::{meth}'}, {incoming_edge: contains}]
+    - node: 'php.type::{facade}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::Illuminate\\Support\\Facades\\Facade$'
+    - node: 'laravel.accessor::{facade}::getFacadeAccessor'
+    - edge: laravel_accessor_returns
+    - id_matches: '^laravel\.argument::(?<key>.+)$'
+    - node: 'laravel.container_key::{key}'
+    - edge: laravel_key_bound_to
+    - id_matches: '^php\.type::(?<bound>.+)$'
+    - not: [{node: 'laravel.container_key::{key}'}, {edge: laravel_key_bound_to}, {id_matches: '^php\.type::(?!{bound}$)'}]
+    - node: 'php.type::{bound}'
+    - id_matches: '^php\.type::(?<cls>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - node: 'php.method::{owner}::{meth}'
+    - incoming_edge: contains
+    - node: 'php.method::{facade}::{meth}'
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: facade_call_by_class
+  reads: map
+  match:
+    node_type: laravel.static_call
+    where: [{id_matches: '^(?<call>laravel\.static_call::(?<facade>.+)::(?<meth>\w+))$'}]
+    follow:
+    - not: [{node: 'php.method::{facade}::{meth}'}, {incoming_edge: contains}]
+    - node: 'php.type::{facade}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::Illuminate\\Support\\Facades\\Facade$'
+    - node: 'php.method::{facade}::getFacadeAccessor'
+    - edge: references_class
+    - id_matches: '^php\.type::(?<cls>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - node: 'php.method::{owner}::{meth}'
+    - incoming_edge: contains
+    - node: '{call}'
+    - incoming_edge: laravel_calls_static
+    - place: edge
+  emits: [{edge: {kind: calls, from: matched_node, to: {template: '{owner}::{meth}', types: [php.method]}}}]
+  confidence: inferred
+- rule: facade_call_by_key
+  reads: map
+  match:
+    node_type: laravel.static_call
+    where: [{id_matches: '^(?<call>laravel\.static_call::(?<facade>.+)::(?<meth>\w+))$'}]
+    follow:
+    - not: [{node: 'php.method::{facade}::{meth}'}, {incoming_edge: contains}]
+    - node: 'php.type::{facade}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::Illuminate\\Support\\Facades\\Facade$'
+    - node: 'laravel.accessor::{facade}::getFacadeAccessor'
+    - edge: laravel_accessor_returns
+    - id_matches: '^laravel\.argument::(?<key>.+)$'
+    - node: 'laravel.container_key::{key}'
+    - edge: laravel_key_bound_to
+    - id_matches: '^php\.type::(?<bound>.+)$'
+    - not: [{node: 'laravel.container_key::{key}'}, {edge: laravel_key_bound_to}, {id_matches: '^php\.type::(?!{bound}$)'}]
+    - node: 'php.type::{bound}'
+    - id_matches: '^php\.type::(?<cls>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - node: 'php.method::{owner}::{meth}'
+    - incoming_edge: contains
+    - node: '{call}'
+    - incoming_edge: laravel_calls_static
+    - place: edge
+  emits: [{edge: {kind: calls, from: matched_node, to: {template: '{owner}::{meth}', types: [php.method]}}}]
+  confidence: inferred

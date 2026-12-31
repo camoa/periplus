@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from test_demo_a_support import NO_TEXT
 
 from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
@@ -186,8 +187,8 @@ def test_a_constant_with_no_declared_text_keeps_its_own_row(tmp_path: Path) -> N
     report, _ = _map(tmp_path, {"a.php": USE, "z.php": DECLARE})
     rows = {(line, rule, reason) for _, line, rule, reason in report.skipped}
     assert rows == {
-        (15, "show", "argument 0 is a class constant with no declared text"),
-        (16, "show", "argument 0 is a class constant with no declared text"),
+        (15, "show", f"argument 0 {NO_TEXT}"),
+        (16, "show", f"argument 0 {NO_TEXT}"),
     }, rows
 
 
@@ -205,7 +206,8 @@ def test_a_parent_scope_the_grammar_does_not_list_keeps_the_row(tmp_path: Path) 
     report, document = _map(tmp_path, {"a.php": USE.replace("self::OWN", "parent::OWN")})
     assert [e for e in document["edges"] if e["locations"][0]["line"] == 13] == [], document
     rows = {(line, reason) for _, line, _, reason in report.skipped}
-    assert (13, "argument 0 is a class constant with no declared text") in rows, rows
+    reason = f"argument 0 {NO_TEXT}"
+    assert (13, reason) in rows, rows
 
 
 def test_without_enclosing_no_scope_stands_for_the_enclosing_class(tmp_path: Path) -> None:
@@ -215,7 +217,8 @@ def test_without_enclosing_no_scope_stands_for_the_enclosing_class(tmp_path: Pat
     assert report.problems == () and report.not_executed == (), report
     rows = {(line, reason) for _, line, _, reason in report.skipped}
     assert rows == {
-        (line, "argument 0 is a class constant with no declared text") for line in (13, 14, 15, 16)
+        (line, f"argument 0 {NO_TEXT}")
+        for line in (13, 14, 15, 16)
     }, rows
 
 

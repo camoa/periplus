@@ -1,0 +1,40 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call or a conversion t(x) in the value of a struct type written in place,
+# struct { ... }{F: t(x)}, where t is a name the function around it declares: a local type, a
+# parameter or a local variable. The tree rules read the names up to the struct, so they take t
+# for a function of the package. The text rules below read the names of the whole function. Where
+# t is one of them, the call's line gets an internal go.local_name_call and a record of the
+# function <package>.t, and the withholding rule takes that record back, with every edge at the line
+# that ends at it.
+
+node_types:
+- name: go.local_name_call
+  description: "internal: a call t(x) in an anonymous struct's value where t is a local name, <package>.t"
+  id_namespace: go.local_name_call
+  internal: true
+
+rules:
+- &local_name_call
+  rule: local_name_call
+  reads: file
+  in: [go_source]
+  match: {file: '**', filetype: go_text, text: '(?<![\w.])(?<callee>[A-Za-z_]\w*)\('}
+  values:
+    in_struct: {from: {enclosing: anonymous_struct_value, capture: mark}}
+    names: {from: {enclosing: local_names, capture: names}, join: ','}
+    bound: {template: '{callee}§{in_struct}§{names}', normalize: [{replace: '(?s)^(\w+)§struct§(?:.*,)?\s*\1(?:\s*,.*|\s+[\w*.\[\](].*)?$', with: '¤'}, {replace: '(?s)^[^¤].*$', with: ''}]}
+  id: {template: '{bound}|{pkg}.{callee}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^¤\|', with: ''}]}
+  emits: [{node: {type: go.local_name_call}}]
+  confidence: declared
+- <<: *local_name_call
+  rule: local_name_call_as_function
+  emits: [{node: {type: go.function}}]
+- rule: local_name_is_no_function
+  reads: map
+  match:
+    node_type: go.local_name_call
+    where: [{id_matches: '^go\.local_name_call::(?<function>.+)$'}]
+    follow: [{node: 'go.function::{function}'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared

@@ -1,0 +1,47 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A member a Twig template reads, page.get_tags or topic.url, in {{ }} or {% %}. A template does
+# not write what class page is of, so the read is no edge: it is a skipped row of the map report under
+# the name as written, which periplus affected counts for the thing of that name. loop.x is
+# Twig's own. The rules differ in the count of members only; a fourth member on is not read.
+
+node_types:
+- name: symfony.template_member
+  description: "internal: a member read on a template's variable, which nothing written ties to a class"
+  id_namespace: symfony.template_member
+  internal: true
+
+edge_kinds:
+- {kind: symfony_reads_member, cause: none, description: "internal step: the template reads that member", from: symfony.template, to: symfony.template_member}
+
+rules:
+- rule: template_reads_member
+  reads: file
+  in: [templates]
+  match: {file: '**', filetype: drupal_template_text, text: '(?<![\w./''"$-])(?!loop\.)(?<member>[A-Za-z_]\w*\.\w+)'}
+  values:
+    code: {from: {enclosing: symfony_code, capture: code}, normalize: [{replace: '^.+$', with: x}]}
+    at: {template: '{code}|{symfony_template}', normalize: [{replace: '^\|[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: symfony_reads_member, from: this_node, to: {from: {capture: member}, types: [symfony.template_member], resolve: [bound_first_segment], separator: '.'}}}]
+  confidence: declared
+- rule: template_reads_second_member
+  reads: file
+  in: [templates]
+  match: {file: '**', filetype: drupal_template_text, text: '(?<![\w./''"$-])(?!loop\.)(?<member>[A-Za-z_]\w*\.\w+\.\w+)'}
+  values:
+    code: {from: {enclosing: symfony_code, capture: code}, normalize: [{replace: '^.+$', with: x}]}
+    at: {template: '{code}|{symfony_template}', normalize: [{replace: '^\|[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: symfony_reads_member, from: this_node, to: {from: {capture: member}, types: [symfony.template_member], resolve: [bound_first_segment], separator: '.'}}}]
+  confidence: declared
+- rule: template_reads_third_member
+  reads: file
+  in: [templates]
+  match: {file: '**', filetype: drupal_template_text, text: '(?<![\w./''"$-])(?!loop\.)(?<member>[A-Za-z_]\w*\.\w+\.\w+\.\w+)'}
+  values:
+    code: {from: {enclosing: symfony_code, capture: code}, normalize: [{replace: '^.+$', with: x}]}
+    at: {template: '{code}|{symfony_template}', normalize: [{replace: '^\|[\s\S]*$', with: ''}, {replace: '^x\|', with: ''}]}
+  id: {template: '{at}'}
+  emits: [{edge: {kind: symfony_reads_member, from: this_node, to: {from: {capture: member}, types: [symfony.template_member], resolve: [bound_first_segment], separator: '.'}}}]
+  confidence: declared

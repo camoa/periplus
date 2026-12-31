@@ -1,0 +1,353 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Laravel's helper functions view(), config(), response(), trans(), trans_choice(), __(), event(),
+# dispatch() and broadcast(), called in a function or method. The file rules (rules/views.yaml,
+# rules/config.yaml, rules/translations.yaml, rules/events.yaml) join the function to what the call
+# names on an internal step; the rules here give the public edge when the name is Laravel's: the
+# function has a calls edge to the global function of that name, which php_basic gives through the
+# file's namespace and its use function lines, and the project declares no global function of that
+# name itself. A project's own App\view() or an imported Lib\config() so gives nothing.
+# A view name written with slashes, view('books/show'), is the view books.show, as Laravel reads it.
+
+node_types:
+- name: laravel.own_helper
+  description: "internal: a global function the project declares under the name of a Laravel helper"
+  id_namespace: laravel.own_helper
+  internal: true
+
+edge_kinds:
+- kind: laravel_view_call_names
+  cause: none
+  description: "internal step: the function's view() call names that view"
+  from: [php.function, php.method]
+  to: laravel.argument
+- kind: laravel_response_view_names
+  cause: none
+  description: "internal step: the function's response()->view() call names that view"
+  from: [php.function, php.method]
+  to: laravel.argument
+- kind: laravel_config_call_names
+  cause: none
+  description: "internal step: the function's config() call names that key"
+  from: [php.function, php.method]
+  to: laravel.argument
+- kind: laravel_view_config_names
+  cause: none
+  description: "internal step: the text a config() call in that template names"
+  from: laravel.view
+  to: laravel.argument
+- kind: laravel_migration_config_names
+  cause: none
+  description: "internal step: the text a config() call in that migration names"
+  from: laravel.migration
+  to: laravel.argument
+- kind: laravel_translation_call_names
+  cause: none
+  description: "internal step: the function's translation helper call names that key"
+  from: [php.function, php.method]
+  to: laravel.argument
+- kind: laravel_dispatch_call_names
+  cause: none
+  description: "internal step: the function's event(), dispatch() or broadcast() call makes an object of that class"
+  from: [php.function, php.method]
+  to: laravel.argument
+
+rules:
+
+- rule: own_helper
+  reads: file
+  in: [source]
+  match:
+    declaration: function_definition
+    name_child: name
+    filetype: php
+    where: [{name_matches: '(?i)view|config|response|trans|trans_choice|__|event|dispatch|broadcast|app'}]
+  id: {from: qualified_name}
+  emits: [{node: {type: laravel.own_helper}}]
+  confidence: declared
+
+- rule: view_helper_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:view)$'}]}]
+    - edge: laravel_view_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:view))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{name}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: view_helper_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:view)$'}]}]
+    - edge: laravel_view_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:view))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{name}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: response_view_helper_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:response)$'}]}]
+    - edge: laravel_response_view_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:response))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{name}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: response_view_helper_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:response)$'}]}]
+    - edge: laravel_response_view_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:response))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{name}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: view_helper_one_slash_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:view)$'}]}]
+    - edge: laravel_view_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:view))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: view_helper_one_slash_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:view)$'}]}]
+    - edge: laravel_view_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:view))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: response_view_helper_one_slash_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:response)$'}]}]
+    - edge: laravel_response_view_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:response))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: response_view_helper_one_slash_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:response)$'}]}]
+    - edge: laravel_response_view_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:response))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: view_helper_two_slashes_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:view)$'}]}]
+    - edge: laravel_view_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)/(?<c>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:view))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}.{c}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: view_helper_two_slashes_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:view)$'}]}]
+    - edge: laravel_view_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)/(?<c>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:view))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}.{c}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: response_view_helper_two_slashes_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:response)$'}]}]
+    - edge: laravel_response_view_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)/(?<c>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:response))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}.{c}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: response_view_helper_two_slashes_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:response)$'}]}]
+    - edge: laravel_response_view_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)/(?<c>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:response))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}.{c}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: view_helper_three_slashes_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:view)$'}]}]
+    - edge: laravel_view_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)/(?<c>[^/]+)/(?<d>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:view))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}.{c}.{d}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: view_helper_three_slashes_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:view)$'}]}]
+    - edge: laravel_view_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)/(?<c>[^/]+)/(?<d>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:view))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}.{c}.{d}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: response_view_helper_three_slashes_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:response)$'}]}]
+    - edge: laravel_response_view_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)/(?<c>[^/]+)/(?<d>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:response))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}.{c}.{d}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: response_view_helper_three_slashes_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:response)$'}]}]
+    - edge: laravel_response_view_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<a>[^/]+)/(?<b>[^/]+)/(?<c>[^/]+)/(?<d>[^/]+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:response))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: renders, from: this_node, to: {template: '{a}.{b}.{c}.{d}', types: [laravel.view], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: config_helper_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:config)$'}]}]
+    - edge: laravel_config_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:config))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: reads_config, from: this_node, to: {template: '{name}', types: [laravel.config_key], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: config_helper_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:config)$'}]}]
+    - edge: laravel_config_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:config))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: reads_config, from: this_node, to: {template: '{name}', types: [laravel.config_key], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: translation_helper_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:trans|trans_choice|__)$'}]}]
+    - edge: laravel_translation_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:trans|trans_choice|__))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: laravel_translates, from: this_node, to: {template: '{name}', types: [laravel.translation_key], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: translation_helper_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:trans|trans_choice|__)$'}]}]
+    - edge: laravel_translation_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:trans|trans_choice|__))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: laravel_translates, from: this_node, to: {template: '{name}', types: [laravel.translation_key], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: dispatch_helper_in_function
+  reads: map
+  match:
+    node_type: php.function
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:event|dispatch|broadcast)$'}]}]
+    - edge: laravel_dispatch_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:event|dispatch|broadcast))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: laravel_dispatches, from: this_node, to: {template: '{name}', types: [php.class], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: dispatch_helper_in_method
+  reads: map
+  match:
+    node_type: php.method
+    follow:
+    - not: [{not: [{edge: calls}, {id_matches: '^php\.function::(?i:event|dispatch|broadcast)$'}]}]
+    - edge: laravel_dispatch_call_names
+    - place: edge
+    - id_matches: '^laravel\.argument::(?<name>.+)$'
+    unless: [[{edge: calls}, {id_matches: '^php\.function::(?<helper>(?i:event|dispatch|broadcast))$'}, {node: 'laravel.own_helper::{helper}'}]]
+  emits: [{edge: {kind: laravel_dispatches, from: this_node, to: {template: '{name}', types: [php.class], on_miss: unresolved}}}]
+  confidence: declared

@@ -50,7 +50,7 @@ def _plant(root: Path) -> None:
     sync.mkdir(parents=True)
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n"
     )
     (module / "mymodule.info.yml").write_text(
         "name: My module\ntype: module\ncore_version_requirement: ^10\n"
@@ -98,7 +98,7 @@ def test_configuration_that_names_a_form_id_links_to_that_form_id(tmp_path: Path
         ("drupal.config::honeypot.settings", "drupal.form_id::contact_message_feedback_form"),
     }
     nodes = {str(n["id"]): n["state"] for n in document["nodes"]}
-    assert nodes["drupal.form_id::user_login_form"] == "referenced"
+    assert nodes["drupal.form_id::user_login_form"] == "boundary"
 
 
 def test_a_captcha_point_reaches_the_form_class_in_two_steps(tmp_path: Path) -> None:

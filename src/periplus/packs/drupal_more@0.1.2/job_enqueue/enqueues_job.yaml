@@ -1,7 +1,0 @@
-$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
-
-# The edge kind of Job::create('type'): a method or function that builds a job of a queue job type.
-# Building is not enqueueing, but the build is the only place the type name is written.
-
-edge_kinds:
-- {kind: enqueues_job, cause: from, from: [php.method, php.function], to: drupal.queue_job_type, description: "The method or function builds a job of that queue job type with Job::create(); building a job is not the same as queueing it"}

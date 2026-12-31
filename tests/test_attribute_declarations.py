@@ -1,8 +1,8 @@
 """What the pack check refuses about declared attributes, before any source file is read.
 
-A map rule writes only an attribute its pack or a pack it depends on declares; any rule that writes
-a declared attribute is held to it; one name is declared one way; a mark is short text with no
-bracket and no line break. Every name here is invented.
+A map rule writes only an attribute its pack or a rutter it depends on declares; any rule that
+writes a declared attribute is held to it; one name is declared one way; a mark is short text with
+no bracket and no line break. Every name here is invented.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def test_a_map_rule_writing_an_undeclared_attribute_is_refused(tmp_path: Path) -
         (
             ExitCode.PACK_RULES_UNREADABLE,
             "box/rules/map.yaml: the rule unit_off writes the attribute switched, which neither "
-            "box nor a pack it depends on declares",
+            "box nor a rutter it depends on declares",
         )
     ]
 
@@ -101,7 +101,7 @@ def test_a_file_rule_writing_a_name_another_pack_declares_is_held_to_it(tmp_path
         (
             ExitCode.PACK_RULES_UNREADABLE,
             "cart/rules/a.yaml: the rule thing writes the attribute switched, which neither cart "
-            "nor a pack it depends on declares",
+            "nor a rutter it depends on declares",
         )
     ]
 
@@ -126,7 +126,7 @@ def test_a_type_in_on_that_no_visible_pack_declares_is_refused(tmp_path: Path) -
         (
             ExitCode.PACK_RULES_UNREADABLE,
             "box/rules/attributes.yaml: the attribute switched lists box.nowhere in on, which "
-            "neither box nor a pack it depends on declares",
+            "neither box nor a rutter it depends on declares",
         )
     ]
 
@@ -140,7 +140,7 @@ def test_spreads_along_an_undeclared_kind_is_refused(tmp_path: Path) -> None:
         (
             ExitCode.PACK_RULES_UNREADABLE,
             "box/rules/attributes.yaml: the attribute switched spreads along the edge kind "
-            "nowhere, which neither box nor a pack it depends on declares",
+            "nowhere, which neither box nor a rutter it depends on declares",
         )
     ]
 

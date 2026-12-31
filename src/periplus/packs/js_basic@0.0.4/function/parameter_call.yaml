@@ -1,0 +1,46 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call f() of a parameter of a function outside the class or object around the call,
+# (function (save) { window.X = { open() { save(); } }; })(fn). function_call reads the tree up to
+# the nearest class or object, so it takes save for a function of the script. The text rule below
+# reads the parameters of every function around the call. Where one of them is f, the call's line
+# gets an internal js.parameter_call, function/scope.yaml ends the call at a js.held_function, and
+# the withholding rules take the other edge at the line back. A name a library also has is no other
+# case: $ in (function ($) { ... })(jQuery) is a parameter.
+
+node_types:
+- name: js.parameter_call
+  description: "internal: a call f() where f is a parameter of a function around it, <script path>@<line>|f"
+  id_namespace: js.parameter_call
+  internal: true
+
+rules:
+- rule: parameter_call
+  reads: file
+  in: [js_source]
+  match:
+    file: '**'
+    filetype: js_text
+    text: '(?<![\w$]|(?<!\.\.)\.)(?!(?:if|for|while|switch|catch|with|function|return|super|import)\b)(?<callee>[A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\('
+  values:
+    parameters: {from: {enclosing: function_body, capture: parameters}, join: ','}
+    bound: {template: '{callee}§{parameters}', normalize: [{replace: '(?s)^([\w$]+)§(?:.*(?:[,{\[(:]|\.\.\.))?\s*(?<![\w$])\1\s*(?:[,}\])=].*)?$', with: '¤'}, {replace: '(?s)^[^¤].*$', with: ''}]}
+  id: {template: '{bound}|{script}@{line}|{callee}', normalize: [{replace: '^\|.*$', with: ''}, {replace: '^¤\|', with: ''}]}
+  emits: [{node: {type: js.parameter_call}}]
+  confidence: declared
+- rule: parameter_is_no_function
+  reads: map
+  match:
+    node_type: js.parameter_call
+    where: [&at {id_matches: '^js\.parameter_call::(?<script>.+)@(?<line>\d+)\|(?<callee>[\w$]+)$'}]
+    follow: [{node: 'js.function::{script}:{callee}'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: parameter_is_no_global
+  reads: map
+  match:
+    node_type: js.parameter_call
+    where: [*at]
+    follow: [{node: 'js.function::{callee}'}]
+  emits: [{withhold: matched_node}]
+  confidence: declared

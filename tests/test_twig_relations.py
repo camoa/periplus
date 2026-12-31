@@ -30,13 +30,16 @@ TEMPLATES = {
 }
 
 
+TEMPLATE = f"drupal.template::{THEME}/templates/"
+
+
 def _plant(root: Path) -> None:
     theme = root / THEME
     (theme / "templates").mkdir(parents=True)
     (theme / "components" / "button").mkdir(parents=True)
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n"
     )
     (theme / "mytheme.info.yml").write_text("name: My theme\ntype: theme\nbase theme: false\n")
     for name, text in TEMPLATES.items():
@@ -64,20 +67,21 @@ def test_a_template_links_to_each_template_and_component_it_names(tmp_path: Path
     edges = sorted(
         (str(e["kind"]), str(e["to"]))
         for e in document["edges"]
-        if e["from"] == "drupal.template::page" and str(e["kind"]).startswith("template_includes")
+        if e["from"] == f"{TEMPLATE}page.html.twig"
+        and str(e["kind"]).startswith("template_includes")
     )
     assert edges == [
-        ("template_includes", "drupal.template::base"),
-        ("template_includes", "drupal.template::card"),
-        ("template_includes", "drupal.template::footer"),
-        ("template_includes", "drupal.template::header"),
-        ("template_includes", "drupal.template::macros"),
-        ("template_includes", "drupal.template::missing"),
+        ("template_includes", "drupal.template::@mytheme/partials/footer.html.twig"),
+        ("template_includes", "drupal.template::missing.html.twig"),
+        ("template_includes", f"{TEMPLATE}base.html.twig"),
+        ("template_includes", f"{TEMPLATE}card.html.twig"),
+        ("template_includes", f"{TEMPLATE}header.html.twig"),
+        ("template_includes", f"{TEMPLATE}macros.html.twig"),
         ("template_includes_component", "drupal.component::alert"),
         ("template_includes_component", "drupal.component::button"),
     ]
-    assert nodes["drupal.template::base"] == "mapped"
+    assert nodes[f"{TEMPLATE}base.html.twig"] == "mapped"
     assert nodes["drupal.component::button"] == "mapped"
-    assert nodes["drupal.template::missing"] == "referenced"
+    assert nodes["drupal.template::missing.html.twig"] == "unresolved"
     assert nodes["drupal.component::alert"] == "referenced"
     assert "commented" not in {t.rsplit("::", 1)[-1] for k, t in edges}

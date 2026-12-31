@@ -28,7 +28,7 @@ def test_a_node_whose_links_are_cut_short_names_show(tmp_path: Path) -> None:
     at = lines.index("  :4  add  t.method")
     block = lines[at : at + 5]
 
-    assert "      calls -> Mailer (3), total (+2 outside the project: dump, write)" in block
+    assert "      calls -> shop.Mailer (3), total (+2 outside the project: dump, write)" in block
     assert "      all links: periplus show add --limit 0" in block
 
 
@@ -115,7 +115,7 @@ def test_the_starts_the_cap_dropped_name_find(tmp_path: Path) -> None:
     dropped = [line for line in lines if line.startswith("+") and "match the words" in line]
 
     assert dropped == [
-        "+2 more nodes match the words: periplus find WORD --limit 0 for each of: mail;"
+        "+2 more nodes match the words: periplus find mail --limit 0;"
         " start from any with periplus slice --from ID"
     ]
     assert not any("match the words" in line for line in _text(_piece(tmp_path / "b", "mail")))

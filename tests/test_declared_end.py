@@ -1,5 +1,5 @@
 """Tests for the edge end ``{declared: <type>}`` of a tree declaration rule: the id of the node of
-that type a rule of the pack or a pack it depends on declares at the same match."""
+that type a rule of the rutter or a rutter it depends on declares at the same match."""
 
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ def test_both_ends_take_the_node_another_rule_declared_at_the_match(tmp_path: Pa
     edges = [(e["kind"], e["from"], e["to"]) for e in document["edges"]]
     assert edges == [("runs_task", "php.function::mymod_cron", "tag.task::cron")]
     rows = [(line, rule, reason) for _, line, rule, reason in report.skipped]
-    assert rows == [(7, "runs", "edge runs_task: no value for {declared: tag.task}")]
+    assert rows == [(7, "runs", "no runs_task edge: no rule makes a tag.task of the code there")]
 
 
 def test_a_second_rule_gives_the_id_where_the_first_that_fires_gives_none(tmp_path: Path) -> None:
@@ -375,3 +375,48 @@ def test_enclosing_method_takes_the_next_rule_where_the_first_that_fires_mints_n
     assert report.skipped == ()
     edges = [(e["kind"], e["from"], e["to"]) for e in document["edges"]]
     assert edges == [("marked", "own.method::Foo::bar", "own.mark::x")]
+
+
+WRITTEN = """\
+node_types:
+- {name: tag.kind, id_namespace: tag.kind}
+edge_kinds:
+- {kind: extends, from: tag.kind, to: tag.kind}
+rules:
+- rule: kind
+  reads: file
+  in: [code]
+  match:
+    declaration: class_declaration
+    name_child: name
+    body_child: declaration_list
+    filetype: php
+  id: {from: qualified_name}
+  emits: [{node: {type: tag.kind}}]
+  confidence: declared
+- rule: extends
+  reads: file
+  in: [code]
+  match: {declaration: base_clause, filetype: php}
+  emits:
+  - edge:
+      kind: extends
+      from: enclosing_class
+      to: {from: qualified_name, on_miss: unresolved}
+  confidence: declared
+"""
+
+
+def test_a_written_name_no_rule_declares_ends_unresolved_when_the_end_says_so(
+    tmp_path: Path,
+) -> None:
+    source = "<?php\nclass A extends B {}\nclass B extends \\Lib\\C {}\n"
+    _, document = _map(tmp_path, "", "", WRITTEN, source)
+    tags = {n["id"]: n for n in document["nodes"] if n["id"].startswith("tag.kind::")}
+    assert {name: node["state"] for name, node in tags.items()} == {
+        "tag.kind::A": "mapped",
+        "tag.kind::B": "mapped",
+        "tag.kind::Lib\\C": "unresolved",
+    }
+    gone = tags["tag.kind::Lib\\C"]
+    assert gone["unresolved_detail"]["searched_for"] == "Lib\\C"

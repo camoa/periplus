@@ -14,6 +14,10 @@ from periplus.navigate import show, slice
 BILLING = "php.type::Acme\\Billing\\Account"
 USER = "php.type::Acme\\User\\Account"
 OLD = "php.type::Old\\Billing\\Account"
+REFUSED = (
+    "'Billing\\Account' matches 3 nodes; run the command again with one of these ids, "
+    "the likeliest first"
+)
 TYPED = "php.parameter_type::Acme\\Billing\\Invoicer::$account::Acme\\Billing\\Account"
 CHARGE = "php.parameter::Acme\\Billing\\Invoicer::charge::$account"
 REFUND = "php.parameter::Acme\\Billing\\Invoicer::refund::$account"
@@ -41,10 +45,10 @@ def test_the_refusal_prints_the_name_as_rows_print_an_id(tmp_path: Path) -> None
     report = show.run(_root(tmp_path, OLD), "Billing\\Account", 50, None)
 
     assert report.exit_code == ExitCode.NODE_NOT_FOUND
-    assert report.problems[0].message == "'Billing\\Account' matches 3 nodes; give one of these ids"
+    assert report.problems[0].message == REFUSED
     assert show.render_text(report).splitlines()[1:3] == [
-        "31 'Billing\\\\Account' matches 3 nodes; give one of these ids",
-        f"  {TYPED}  php.parameter_type  src/a.php:7".replace("\\", "\\\\"),
+        f"error 31: {REFUSED}",
+        f"  {BILLING}  php.class  src/a.php:4",
     ]
 
 
@@ -61,7 +65,7 @@ def test_several_main_things_or_only_parts_are_refused_with_every_candidate(
     root = _root(tmp_path)
 
     for name, candidates in (
-        ("Account", [CHARGE, REFUND, TYPED, BILLING, USER]),
+        ("Account", [BILLING, USER, CHARGE, REFUND, TYPED]),
         ("$account", [CHARGE, REFUND]),
     ):
         problem = show.run(root, name, 50, None).problems[0]
@@ -83,5 +87,5 @@ def test_the_resolved_warning_prints_the_name_as_rows_print_an_id(tmp_path: Path
     report = show.run(_root(tmp_path), "Acme\\Billing\\Account", 50, None)
 
     assert show.render_text(report).splitlines()[-1] == (
-        f"warning: resolved 'Acme\\Billing\\Account' to {BILLING}".replace("\\", "\\\\")
+        f"warning: resolved 'Acme\\Billing\\Account' to {BILLING}"
     )

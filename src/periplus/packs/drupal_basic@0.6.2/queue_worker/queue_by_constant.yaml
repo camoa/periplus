@@ -1,0 +1,142 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A queue named by a class constant, $this->queueFactory->get(Dispatcher::QUEUE), where a mapped
+# file declares the constant as text and the code states that the object is the queue factory: a
+# declared parameter or property type, or the service queue got from a container
+# (call/typed_receivers.yaml, call/core_member_receivers.yaml). get(X::Y) on any other object
+# gives nothing, and php_basic keeps its call site. self::Y and static::Y are read by
+# call/inherited_constant.yaml.
+
+node_types:
+- name: drupal.constant_queue_call
+  description: "internal: get() called with a class constant, <class>::<method>::<object>->get"
+  id_namespace: drupal.constant_queue_call
+  internal: true
+- name: drupal.queue_name
+  description: "internal: the queue a class constant names in a get() call"
+  id_namespace: drupal.queue_name
+  internal: true
+
+edge_kinds:
+- kind: names_queue_by_constant
+  cause: none
+  description: "internal step: the call's first argument is a class constant that holds that text"
+  from: drupal.constant_queue_call
+  to: drupal.queue_name
+
+rules:
+- rule: constant_queue_call
+  reads: file
+  in: [source]
+  match: &constant_queue
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$this->\w+(?:\(\))?(?:->get\(\s*[''"]queue[''"]\s*\))?|\$(?!this\b)\w+(?:->get\(\s*[''"]queue[''"]\s*\))?'}
+    - name_matches: {child: name, pattern: 'get'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?!(?:self|static|parent)::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*\s*[,)].*'}
+  id: &constant_queue_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: drupal.constant_queue_call}}]
+  confidence: declared
+- rule: constant_queue_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>get)'
+    - name_matches: {child: object, pattern: '(?<on>\$this->\w+(?:\(\))?(?:->get\(\s*[''"]queue[''"]\s*\))?|\$(?!this\b)\w+(?:->get\(\s*[''"]queue[''"]\s*\))?)'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?!(?:self|static|parent)::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*\s*[,)].*'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: names_queue_by_constant, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 0}, types: [drupal.queue_name]}}}]
+  confidence: declared
+- rule: queue_constant_on_parameter
+  reads: map
+  match:
+    node_type: drupal.constant_queue_call
+    where: [{id_matches: '^drupal\.constant_queue_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:get))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: queue_factory_types, capture: type}
+    - node: 'drupal.constant_queue_call::{call}'
+    - edge: names_queue_by_constant
+    - place: edge
+    - id_matches: '^drupal\.queue_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: uses_queue, from: matched_node, to: {template: '{name}', types: [drupal.queue_worker_plugin]}}}]
+  confidence: declared
+- rule: queue_constant_on_property
+  reads: map
+  match:
+    node_type: drupal.constant_queue_call
+    where: [{id_matches: '^drupal\.constant_queue_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:get))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: queue_factory_types, capture: type}
+    - node: 'drupal.constant_queue_call::{call}'
+    - edge: names_queue_by_constant
+    - place: edge
+    - id_matches: '^drupal\.queue_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: uses_queue, from: matched_node, to: {template: '{name}', types: [drupal.queue_worker_plugin]}}}]
+  confidence: declared
+- rule: queue_constant_on_assigned_property
+  reads: map
+  match:
+    node_type: drupal.constant_queue_call
+    where: [{id_matches: '^drupal\.constant_queue_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:get))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: queue_factory_types, capture: type}
+    - node: 'drupal.constant_queue_call::{call}'
+    - edge: names_queue_by_constant
+    - place: edge
+    - id_matches: '^drupal\.queue_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: uses_queue, from: matched_node, to: {template: '{name}', types: [drupal.queue_worker_plugin]}}}]
+  confidence: declared
+- rule: queue_constant_on_factory_from_container
+  reads: map
+  match:
+    node_type: drupal.constant_queue_call
+    where: [{id_matches: '^drupal\.constant_queue_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::(?<get>\$(?:this->)?\w+(?:\(\))?->get\([^)]*\))->get)$'}]
+    follow:
+    - node: 'drupal.typed_call::{class}::{meth}::{get}'
+    - edge: container_get
+    - node: 'drupal.constant_queue_call::{call}'
+    - edge: names_queue_by_constant
+    - place: edge
+    - id_matches: '^drupal\.queue_name::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: uses_queue, from: matched_node, to: {template: '{name}', types: [drupal.queue_worker_plugin]}}}]
+  confidence: declared

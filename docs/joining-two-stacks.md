@@ -251,7 +251,7 @@ packs:
 ```
 $ periplus path cart show_post
 periplus path shop.page::cart blog.handler::show_post
-1 shortest chain
+1 shortest chain by which the first depends on the last: each thing calls, uses or reads the next, or (<--) is changed by it
   chain 1:
     shop.page::cart --page_calls_endpoint--> shop_blog.endpoint::/posts/{}  shop/cart.page:2
       | fetch /posts/:slug
@@ -266,10 +266,11 @@ The walk back from the handler finds every page that reaches it:
 ```
 $ periplus affected show_post --depth all
 periplus affected blog.handler::show_post
-set off by:   3 hops, 3 things; 0 hubs stopped
+set off by:   3 hops, 3 things
+how to read a row: B with KIND, indented under A, says A KIND B; KIND (rev) says B KIND A; :N is line N of the file of the row above
 show_post  blog.handler  mapped  start  blog/handlers.yaml:2
   post_show  blog.route  mapped  route_runs (rev)  blog/routes.yaml:4
-    posts/{}  shop_blog.endpoint  mapped  endpoint_served_by (rev)  :3
+    /posts/{}  shop_blog.endpoint  mapped  endpoint_served_by (rev)  :3
       cart  shop.page  mapped  page_calls_endpoint (rev)  shop/cart.page:2
 ```
 
@@ -311,24 +312,25 @@ show_post  blog.handler  mapped  start  blog/handlers.yaml:2
 | `shop_blog.endpoint`, id `/posts/{}` | `drupal_next.endpoint`, id `drupal/api/items/{}`: `drupal` and the path, each parameter `{}` |
 | `endpoint_from_route` on `routes.yaml` | `endpoint_from_routing` on each `*.routing.yml`, read as text |
 | `endpoint_served_by` to `blog.route` | `endpoint_served_by` to `drupal.route`, and `endpoint_served_by_rest_resource` to a REST resource plugin |
-| `page_calls_endpoint` from a page | `calls_endpoint` from a `typescript.module`, and `function_calls_endpoint` from a `react.component`, `react.hook` or `typescript.function` |
+| `page_calls_endpoint` from a page | `calls_endpoint` from a `typescript.module`, and `function_calls_endpoint` from a `react.component` or `typescript.function` |
 | `route_runs` to a handler | `drupal_basic`'s `handled_by`, from a route to its controller method |
 
 Every kind on that chain is `cause: from`, so one walk runs from a React component to a Drupal
-controller method. In a project with a route `/api/items/{item_id}` and a component that calls
+controller method. In a project with a route `/api/items/{item_id}`, a client
+`const drupal = new NextDrupal(url)` from `next-drupal`, and a component that calls
 `` drupal.fetch(`/api/items/${id}`) ``:
 
 ```
 $ periplus path typescript.callable::front/app/cart/ItemCard:ItemCard ItemController::show
-periplus path typescript.callable::front/app/cart/ItemCard:ItemCard php.method::Drupal\\shopapi\\Controller\\ItemController::show
-1 shortest chain
+periplus path typescript.callable::front/app/cart/ItemCard:ItemCard php.method::Drupal\shopapi\Controller\ItemController::show
+1 shortest chain by which the first depends on the last: each thing calls, uses or reads the next, or (<--) is changed by it
   chain 1:
     typescript.callable::front/app/cart/ItemCard:ItemCard --function_calls_endpoint--> drupal_next.endpoint::drupal/api/items/{}  front/app/cart/ItemCard.tsx:4
       | const item = drupal.fetch(`/api/items/${id}`);
     drupal_next.endpoint::drupal/api/items/{} --endpoint_served_by--> drupal.route::shopapi.item  web/modules/custom/shopapi/shopapi.routing.yml:2
       | path: '/api/items/{item_id}'
-    drupal.route::shopapi.item --handled_by--> php.method::Drupal\\shopapi\\Controller\\ItemController::show  web/modules/custom/shopapi/shopapi.routing.yml:4
-      | _controller: '\\Drupal\\shopapi\\Controller\\ItemController::show'
+    drupal.route::shopapi.item --handled_by--> php.method::Drupal\shopapi\Controller\ItemController::show  web/modules/custom/shopapi/shopapi.routing.yml:4
+      | _controller: '\Drupal\shopapi\Controller\ItemController::show'
 ```
 
 The component's short name `ItemCard` also names its module, so the full id is given.
@@ -339,12 +341,14 @@ The component's short name `ItemCard` also names its module, so the full id is g
 
 A call joins when its path is written in the call, in one of these forms:
 
-- `drupal.fetch('/path')`, through a client whose name starts with `drupal`.
+- `drupal.fetch('/path')`, where `drupal` is a next-drupal client: a `const` at the top of a module
+  given `new NextDrupal(...)`, `NextDrupalPages`, `NextDrupalBase` or `DrupalClient`, in the same
+  module or imported from it. Its name does not matter.
 - `` fetch(`${base}/path`) ``, where the same file assigns `base` from
   `process.env.NEXT_PUBLIC_DRUPAL_BASE_URL`.
 - `` fetch(`${process.env.NEXT_PUBLIC_DRUPAL_BASE_URL}/path`) ``.
-- `translatePath`, `getResourceByPath` and `enableDraftMode`, to the paths the next-drupal library
-  calls.
+- `translatePath` and `getResourceByPath` on such a client, and `enableDraftMode` imported from
+  `next-drupal/draft`, to the paths the next-drupal library calls.
 
 A `${id}` in the path is written `{}`, as Drupal writes `{id}`. `await` before the call changes
 nothing. The module's `calls_endpoint` edge holds for a call anywhere in the file. For the first
@@ -371,8 +375,8 @@ the route does not list stays `referenced`: the server refuses that call. A rout
 nested deeper, as under `options:`, is not the route's. Each method a call uses then gets its node at the route's
 `path:` line, served by the route, and the route's `endpoint_served_by` edge holds `methods: any`.
 
-These make no edge to an endpoint: a base variable assigned in another file, a client with another
-name, a path held in a variable, a path added with `+`, and a function that a hook only returns, as
+These make no edge to an endpoint: a base variable assigned in another file, a client that
+arrives as a parameter, that a function returns or that a property holds, a path held in a variable, a path added with `+`, and a function that a hook only returns, as
 `return { load }`.
 
 A plain `fetch('/api/items')` goes to the Next.js server, not to Drupal, so `drupal_next` does not

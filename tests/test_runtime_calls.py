@@ -7,7 +7,7 @@ from typing import Any
 from periplus.map import run
 from periplus.preflight import check_runtime_dependencies
 
-PACK = "php_basic@0.5.1"
+PACK = "php_basic@0.5.2"
 METHOD = "php.method::App\\Page::run"
 
 DIRECT = """<?php

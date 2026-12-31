@@ -346,16 +346,16 @@ def _old_new(root: Path) -> tuple[Path, Path]:
     return old, new
 
 
-def test_diff_lists_things_added_removed_and_changed_with_the_fields(tmp_path: Path) -> None:
-    report = diff.run(tmp_path, *_old_new(tmp_path))
+def test_diff_lists_things_added_removed_and_moved_with_the_fields(tmp_path: Path) -> None:
+    report = diff.run(tmp_path, *_old_new(tmp_path), moves=True)
     assert report.things is not None
 
-    assert {
-        c: [(r.id, r.type, r.fields) for r in report.things[c].items] for c in diff.CHANGES
-    } == {
+    assert {c: [(r.id, r.type, r.fields) for r in report.things[c].items] for c in diff.LISTS} == {
         "added": [("f::d", "t.function", ())],
         "removed": [("f::c", "t.function", ())],
-        "changed": [("f::a", "t.function", ("locations",))],
+        "changed": [],
+        "renumbered": [],
+        "moved": [("f::a", "t.function", ("locations",))],
     }
 
 
@@ -383,26 +383,25 @@ def test_diff_text_gives_the_counts_first_then_the_lists(tmp_path: Path) -> None
         f"old: {old} (4 things, 4 edges)",
         f"new: {new} (4 things, 4 edges)",
         "header: generated_by",
-        "things: 1 added, 1 removed, 1 changed",
+        "things: 1 added, 1 removed, 0 changed, 1 moved",
         "  added by type: t.function 1",
         "  removed by type: t.function 1",
-        "  changed by type: t.function 1",
-        "edges: 1 added, 1 removed, 1 changed",
+        "edges: 1 added, 1 removed, 1 changed, 0 moved",
         "  added by kind: calls 1",
         "  removed by kind: calls 1",
         "  changed by kind: calls 1",
         "things added:",
-        "  f::d  t.function",
+        "  f::d  t.function  mapped",
         "things removed:",
-        "  f::c  t.function",
-        "things changed:",
-        "  f::a  t.function  (locations)",
+        "  f::c  t.function  mapped",
         "edges added:",
         "  calls  f::b -> f::d",
         "edges removed:",
         "  calls  f::c -> f::a",
         "edges changed:",
         "  calls  f::a -> f::b  (occurrences)",
+        "    occurrences: 2 -> 3",
+        "--moves lists the things and edges that only moved",
     ]
 
 
@@ -414,8 +413,8 @@ def test_a_cut_list_says_how_many_it_shows_and_names_the_option_for_all(tmp_path
 
     assert lines[-5:] == [
         "things added:",
-        "  c::B  t.class",
-        "  f::a  t.function",
+        "  c::B  t.class  referenced",
+        "  f::a  t.function  mapped",
         "  showing 2 of 3",
         "--limit 0 prints every row",
     ]
@@ -428,8 +427,8 @@ def test_a_map_against_itself_has_no_change(tmp_path: Path) -> None:
 
     assert lines[3:] == [
         "header: same",
-        "things: 0 added, 0 removed, 0 changed",
-        "edges: 0 added, 0 removed, 0 changed",
+        "things: 0 added, 0 removed, 0 changed, 0 moved",
+        "edges: 0 added, 0 removed, 0 changed, 0 moved",
     ]
 
 
@@ -442,8 +441,8 @@ def test_diff_ids_picks_the_changes_asked(
         main(["diff", str(old), str(new), "--ids", "--change", "removed", "--change", "changed"])
         == 0
     )
-    assert capsys.readouterr().out == "f::a\nf::c\n"
-    assert main(["diff", str(old), str(new), "--ids"]) == 0
+    assert capsys.readouterr().out == "f::c\n"
+    assert main(["diff", str(old), str(new), "--ids", "--moves"]) == 0
     assert capsys.readouterr().out == "f::a\nf::c\nf::d\n"
 
 
@@ -470,6 +469,6 @@ def test_diff_json_matches_the_navigation_schema(tmp_path: Path) -> None:
     document = json.loads(diff.render_json(diff.run(tmp_path, *_old_new(tmp_path), limit=1)))
 
     assert document["things"]["added"]["items"] == [
-        {"id": "f::d", "type": "t.function", "fields": []}
+        {"id": "f::d", "type": "t.function", "state": "mapped", "fields": [], "details": []}
     ]
     assert list(Draft202012Validator(NAV).iter_errors(document)) == []

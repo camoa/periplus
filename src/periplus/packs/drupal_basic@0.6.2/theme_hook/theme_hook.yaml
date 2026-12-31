@@ -1,0 +1,258 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A theme hook: a name a render array gives '#theme' and a hook_theme function declares, as
+# my_card. hook_theme returns one entry per hook, an array whose first key is one of the registry
+# keys (variables, render element, template and the like); that first key tells a hook's entry
+# from the 'variables' array inside it. An entry may also open with path or file when a registry
+# key follows at its own bracket level; a variable default such as 'link' => ['path' => NULL]
+# has none, so it does not read as a hook. An array inside another entry is no entry of the registry,
+# whatever its first key: the value top is empty there, and an id that names an empty value makes
+# nothing. An entry that opens with type, pattern or function is
+# not found. A hook links to the template that renders it: the one
+# its 'template' key names at confidence declared, the last part of it when the value holds a
+# folder, as 'cards/my-card' for my-card, and when the entry has neither a 'template'
+# nor a 'function' key the hook name with underscores written as dashes, at confidence inferred.
+# An entry is read inside a function named theme or ending in _theme, and a template or function
+# key is found beside up to four levels of brackets.
+
+node_types:
+- name: drupal.theme_hook
+  description: "a theme hook a hook_theme function declares, as my_card"
+  id_namespace: drupal.theme_hook
+
+edge_kinds:
+- kind: theme_hook_template
+  cause: from
+  description: "the theme hook renders with that template: the one its 'template' key names, or with no template or function key, the hook name with dashes by naming convention"
+  from: drupal.theme_hook
+  to: drupal.template
+- kind: renders_theme_hook
+  cause: from
+  description: "the method or function holds a render array whose '#theme' key names that theme hook, read as text"
+  from: [php.class, php.trait, php.method, php.function]
+  to: drupal.theme_hook
+- kind: theme_hook_names_template
+  cause: none
+  description: "internal step: the hook's template key names a template of that file name"
+  from: drupal.theme_hook
+  to: drupal.template_name
+- kind: theme_hook_default_template_name
+  cause: none
+  description: "internal step: the hook names no template, so Drupal gives it the one of that file name"
+  from: drupal.theme_hook
+  to: drupal.template_name
+
+rules:
+- rule: theme_hook_entry
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '[\[,(\s][''"](?<hook>(?!variables[''"])[A-Za-z][A-Za-z0-9_]*)[''"]\s*=>\s*(?=\[\s*[''"](?:variables|render element|template|base hook|initial preprocess|preprocess functions|theme path)[''"]\s*=>|\[\s*[''"](?:file|path)[''"]\s*=>(?:[^\[\]]|\[(?:[^\[\]]|\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\]]*\])*\])*\])*\])*?[''"](?:variables|render element|template|base hook|initial preprocess|preprocess functions|theme path)[''"]\s*=>)'
+  values:
+    in_theme: {from: {enclosing: hook_theme_body, capture: mark}}
+    keys: {from: {enclosing: quoted_key_array, capture: key, excluding_own: true}, join: '|'}
+    top: {template: '{in_theme}|{keys}', normalize: [{replace: '^function\|$', with: '@'}, {replace: '^(?!@$).*$', with: ''}]}
+  id:
+    template: '{in_theme}|{hook}{top}'
+    normalize:
+    - {replace: '^.*\|', with: ''}
+    - {replace: '@$', with: ''}
+  line: {capture: hook}
+  emits: [{node: {type: drupal.theme_hook}}]
+  confidence: declared
+
+- rule: theme_hook_template_key
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '[\[,(\s][''"](?<hook>(?!variables[''"])[A-Za-z][A-Za-z0-9_]*)[''"]\s*=>\s*\[(?:(?![''"]template[''"]\s*=>)(?:[^\[\]]|\[(?:[^\[\]]|\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\]]*\])*\])*\])*\]))*[''"]template[''"]\s*=>\s*[''"](?<template>[A-Za-z0-9_-]+)[''"]'
+  values:
+    in_theme: {from: {enclosing: hook_theme_body, capture: mark}}
+    keys: {from: {enclosing: quoted_key_array, capture: key, excluding_own: true}, join: '|'}
+    top: {template: '{in_theme}|{keys}', normalize: [{replace: '^function\|$', with: '@'}, {replace: '^(?!@$).*$', with: ''}]}
+  id:
+    template: '{in_theme}|{hook}{top}'
+    normalize:
+    - {replace: '^.*\|', with: ''}
+    - {replace: '@$', with: ''}
+  line: {capture: hook}
+  emits:
+  - edge:
+      kind: theme_hook_names_template
+      from: this_node
+      to: {from: {capture: template}}
+  confidence: declared
+
+# The same with a folder before the template name: 'template' => 'cards/my-card' names my-card.
+# A sibling of theme_hook_template_key, whose template capture stops at the slash.
+- rule: theme_hook_template_key_in_folder
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '[\[,(\s][''"](?<hook>(?!variables[''"])[A-Za-z][A-Za-z0-9_]*)[''"]\s*=>\s*\[(?:(?![''"]template[''"]\s*=>)(?:[^\[\]]|\[(?:[^\[\]]|\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\]]*\])*\])*\])*\]))*[''"]template[''"]\s*=>\s*[''"](?:[A-Za-z0-9_-]+/)+(?<template>[A-Za-z0-9_-]+)[''"]'
+  values:
+    in_theme: {from: {enclosing: hook_theme_body, capture: mark}}
+    keys: {from: {enclosing: quoted_key_array, capture: key, excluding_own: true}, join: '|'}
+    top: {template: '{in_theme}|{keys}', normalize: [{replace: '^function\|$', with: '@'}, {replace: '^(?!@$).*$', with: ''}]}
+  id:
+    template: '{in_theme}|{hook}{top}'
+    normalize:
+    - {replace: '^.*\|', with: ''}
+    - {replace: '@$', with: ''}
+  line: {capture: hook}
+  emits:
+  - edge:
+      kind: theme_hook_names_template
+      from: this_node
+      to: {from: {capture: template}}
+  confidence: declared
+
+# The id of this rule is the hook. Drupal names its template after it, with dashes for underscores.
+- rule: theme_hook_default_template
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: '[\[,(\s][''"](?<hook>(?!variables[''"])[A-Za-z][A-Za-z0-9_]*)[''"]\s*=>\s*(?=\[\s*[''"](?:variables|render element|template|base hook|initial preprocess|preprocess functions|theme path)[''"]\s*=>|\[\s*[''"](?:file|path)[''"]\s*=>(?:[^\[\]]|\[(?:[^\[\]]|\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\]]*\])*\])*\])*\])*?[''"](?:variables|render element|template|base hook|initial preprocess|preprocess functions|theme path)[''"]\s*=>)(?=\[(?:(?![''"](?:template|function)[''"]\s*=>)(?:[^\[\]]|\[(?:[^\[\]]|\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\]]*\])*\])*\])*\]))*\])'
+  values:
+    in_theme: {from: {enclosing: hook_theme_body, capture: mark}}
+    keys: {from: {enclosing: quoted_key_array, capture: key, excluding_own: true}, join: '|'}
+    top: {template: '{in_theme}|{keys}', normalize: [{replace: '^function\|$', with: '@'}, {replace: '^(?!@$).*$', with: ''}]}
+    name: {template: '{hook}', normalize: [{replace: '_', with: '-'}]}
+  id:
+    template: '{in_theme}|{hook}{top}'
+    normalize:
+    - {replace: '^.*\|', with: ''}
+    - {replace: '@$', with: ''}
+  line: {capture: hook}
+  emits:
+  - edge:
+      kind: theme_hook_default_template_name
+      from: this_node
+      to: {template: '{name}', types: [drupal.template_name]}
+  confidence: inferred
+
+# The file: the one template of that name; and with more than one, the template of the module or
+# theme that declares the hook, and each theme's template of that name, which Drupal renders for the
+# hook while that theme is active. Another module's template of the name is not the hook's.
+- rule: theme_hook_named_only_template
+  reads: map
+  match:
+    node_type: drupal.theme_hook
+    where: [{id_matches: '^drupal\.theme_hook::(?<hook>.+)$'}]
+    follow:
+    - {edge: theme_hook_names_template}
+    - {place: edge}
+    - {incoming_edge: template_has_name}
+    - {id_matches: '^drupal\.template::(?<template>.+)$'}
+    - {not: [{edge: template_has_name}, {incoming_edge: template_has_name}, {id_matches: '^drupal\.template::(?!{template}$)'}]}
+  emits: [{edge: {kind: theme_hook_template, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: theme_hook_named_module_template
+  reads: map
+  match:
+    node_type: drupal.theme_hook
+    where: [{id_matches: '^drupal\.theme_hook::(?<hook>.+)$'}]
+    follow:
+    - {edge: theme_hook_names_template}
+    - {place: edge}
+    - {incoming_edge: template_has_name}
+    - {id_matches: '^drupal\.template::(?<template>.+)$'}
+    - {edge: template_in_module}
+    - {id_matches: '^(?<module>drupal\.module::.+)$'}
+    - {node: 'drupal.theme_hook::{hook}'}
+    - {edge: theme_hook_in_module}
+    - {id_matches: '^{module}$'}
+    - {node: 'drupal.template::{template}'}
+  emits: [{edge: {kind: theme_hook_template, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: theme_hook_named_theme_template
+  reads: map
+  match:
+    node_type: drupal.theme_hook
+    where: [{id_matches: '^drupal\.theme_hook::(?<hook>.+)$'}]
+    follow:
+    - {edge: theme_hook_names_template}
+    - {place: edge}
+    - {incoming_edge: template_has_name}
+    - {id_matches: '^drupal\.template::(?<template>.+)$'}
+    - {edge: template_in_theme}
+    - {node: 'drupal.template::{template}'}
+  emits: [{edge: {kind: theme_hook_template, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: theme_hook_named_template_missing
+  reads: map
+  match:
+    node_type: drupal.theme_hook
+    where: [{id_matches: '^drupal\.theme_hook::(?<hook>.+)$'}]
+    follow:
+    - {edge: theme_hook_names_template}
+    - {place: edge}
+    - {not: [{incoming_edge: template_has_name}]}
+    - {id_matches: '^drupal\.template_name::(?<name>.+)$'}
+  emits: [{edge: {kind: theme_hook_template, from: this_node, to: {template: '{name}.html.twig', types: [drupal.template], on_miss: unresolved}}}]
+  confidence: declared
+- rule: theme_hook_default_only_template
+  reads: map
+  match:
+    node_type: drupal.theme_hook
+    where: [{id_matches: '^drupal\.theme_hook::(?<hook>.+)$'}]
+    follow:
+    - {edge: theme_hook_default_template_name}
+    - {place: edge}
+    - {incoming_edge: template_has_name}
+    - {id_matches: '^drupal\.template::(?<template>.+)$'}
+    - {not: [{edge: template_has_name}, {incoming_edge: template_has_name}, {id_matches: '^drupal\.template::(?!{template}$)'}]}
+  emits: [{edge: {kind: theme_hook_template, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: theme_hook_default_module_template
+  reads: map
+  match:
+    node_type: drupal.theme_hook
+    where: [{id_matches: '^drupal\.theme_hook::(?<hook>.+)$'}]
+    follow:
+    - {edge: theme_hook_default_template_name}
+    - {place: edge}
+    - {incoming_edge: template_has_name}
+    - {id_matches: '^drupal\.template::(?<template>.+)$'}
+    - {edge: template_in_module}
+    - {id_matches: '^(?<module>drupal\.module::.+)$'}
+    - {node: 'drupal.theme_hook::{hook}'}
+    - {edge: theme_hook_in_module}
+    - {id_matches: '^{module}$'}
+    - {node: 'drupal.template::{template}'}
+  emits: [{edge: {kind: theme_hook_template, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: theme_hook_default_theme_template
+  reads: map
+  match:
+    node_type: drupal.theme_hook
+    where: [{id_matches: '^drupal\.theme_hook::(?<hook>.+)$'}]
+    follow:
+    - {edge: theme_hook_default_template_name}
+    - {place: edge}
+    - {incoming_edge: template_has_name}
+    - {id_matches: '^drupal\.template::(?<template>.+)$'}
+    - {edge: template_in_theme}
+    - {node: 'drupal.template::{template}'}
+  emits: [{edge: {kind: theme_hook_template, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: theme_hook_default_template_missing
+  reads: map
+  match:
+    node_type: drupal.theme_hook
+    where: [{id_matches: '^drupal\.theme_hook::(?<hook>.+)$'}]
+    follow:
+    - {edge: theme_hook_default_template_name}
+    - {place: edge}
+    - {not: [{incoming_edge: template_has_name}]}
+    - {id_matches: '^drupal\.template_name::(?<name>.+)$'}
+  emits: [{edge: {kind: theme_hook_template, from: this_node, to: {template: '{name}.html.twig', types: [drupal.template], on_miss: unresolved}}}]
+  confidence: inferred

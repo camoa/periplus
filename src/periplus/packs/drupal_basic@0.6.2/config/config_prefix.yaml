@@ -1,0 +1,120 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Code that lists configuration names by their start: listAll('mymod.item.') on the config factory,
+# written \Drupal::configFactory() or \Drupal::service('config.factory') here, or a parameter or a
+# property whose declared type is the factory (call/typed_receivers.yaml), and on the active config
+# storage, \Drupal::service('config.storage'). The call returns every name that starts with the
+# text, so it names no single configuration object: it gives lists_config_prefix, from the method
+# or function around the call to the drupal.config_prefix node of the text as written. A map rule
+# joins that prefix to each configuration object the map holds whose name starts with it, cut
+# after whole parts, as mymod.item. or mymod.item for mymod.item.default, by prefix_of_config. A
+# config schema key ending in .* (config/config_schema.yaml) and a config entity type's names meet
+# at the same prefix node.
+#
+# A configuration name built from a quoted start of whole parts and a variable, as
+# get('mymod.item.' . $id) or getEditable() on \Drupal::configFactory(), \Drupal::config(), or
+# getLanguageConfigOverride($langcode, 'mymod.item.' . $id) on \Drupal::languageManager(), names
+# one object the code picks at run time from that prefix: names_config_by_prefix, from the method
+# or function around the call, at the call's line. The call also keeps its run-time mark
+# (config_runtime_name.yaml).
+#
+# Limits: a prefix cut inside a part, as listAll('views.view.my_'), joins no configuration object;
+# listAll() with no argument gives nothing, one with a variable known only at run time keeps its
+# run-time mark (config_runtime_name.yaml), and any call on an object whose type nothing written
+# says gives nothing.
+
+node_types:
+- name: drupal.config_prefix
+  description: "the start of configuration names, as mymod.item., that code lists with listAll() or a schema key or config entity type covers: every name starting with it"
+  id_namespace: drupal.config_prefix
+
+edge_kinds:
+- kind: lists_config_prefix
+  cause: from
+  description: "the function or method lists every configuration name starting with that prefix, by listAll('prefix') on a config factory or the config storage"
+  from: [php.method, php.function]
+  to: drupal.config_prefix
+- kind: names_config_by_prefix
+  cause: from
+  description: "the function or method names one configuration object whose name starts with that prefix and ends in a value known only at run time, as get('mymod.item.' . $id)"
+  from: [php.method, php.function]
+  to: drupal.config_prefix
+- kind: prefix_of_config
+  cause: none
+  description: "the configuration object's name starts with that prefix, cut after whole parts"
+  from: drupal.config_prefix
+  to: drupal.config_object
+
+rules:
+- rule: config_prefix_listed_from_factory
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\\?Drupal::(?:configFactory\(\)|(?:service|getContainer\(\)->get)\(\s*[''"](?:config\.factory)[''"]\s*\))'}
+    - name_matches: {child: name, pattern: listAll}
+  emits: [{edge: {kind: lists_config_prefix, from: enclosing_declaration, to: {from: {argument: 0}, types: [drupal.config_prefix]}}}]
+  confidence: declared
+
+- rule: config_prefix_listed_from_storage
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\\?Drupal::(?:service|getContainer\(\)->get)\(\s*[''"]config\.storage[''"]\s*\)'}
+    - name_matches: {child: name, pattern: listAll}
+  emits: [{edge: {kind: lists_config_prefix, from: enclosing_declaration, to: {from: {argument: 0}, types: [drupal.config_prefix]}}}]
+  confidence: declared
+
+# A name built from a quoted prefix and a variable, in a method and in a function.
+- rule: config_named_by_prefix_in_method
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: &prefix_text '(?<![\w\\$>:])\\?Drupal::(?:config\(\s*|(?:configFactory\(\)|service\([''"]config\.factory[''"]\))\s*->\s*(?:get|getEditable)\(\s*|(?:languageManager\(\)|service\([''"]language_manager[''"]\))\s*->\s*getLanguageConfigOverride\(\s*(?:[^,()''"]|''[^'']*''|"[^"]*"|\([^()]*\))+,\s*)[''"](?<prefix>[a-z0-9_]+(?:\.[a-z0-9_]+)*\.)[''"]\s*\.\s*\$'}
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+    method: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+  id: {template: '{prefix}'}
+  line: {capture: prefix}
+  emits: [{edge: {kind: names_config_by_prefix, from: {template: '{own_class}::{method}', types: [php.method]}, to: this_node}}]
+  confidence: declared
+
+- rule: config_named_by_prefix_in_function
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, ending: [module, install, inc, theme, profile], text: *prefix_text}
+  values:
+    fn_name: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    fn_class: {from: {enclosing: class_like_body, capture: class}, join: '|'}
+    function: {template: '{fn_class}§{fn_name}', normalize: [{replace: '^[^§]+§.*$', with: ''}, {replace: '^§', with: ''}]}
+  id: {template: '{prefix}'}
+  line: {capture: prefix}
+  emits: [{edge: {kind: names_config_by_prefix, from: {template: '{function}', types: [php.function]}, to: this_node}}]
+  confidence: declared
+
+# Each prefix of whole parts, at any depth: the name and each shorter start without the dot after
+# it, and each shorter start with it.
+- rule: config_prefix
+  reads: map
+  match:
+    node_type: drupal.config_object
+    where: [{id_matches: '^drupal\.config::(?<name>.+)$'}]
+    follow: [{prefixes: {of: '{name}', on: ., as: prefix, every: true, node: 'drupal.config_prefix::{prefix}'}}]
+  emits: [{edge: {kind: prefix_of_config, from: matched_node, to: this_node}}]
+  confidence: declared
+
+- rule: config_prefix_dot
+  reads: map
+  match:
+    node_type: drupal.config_object
+    where: [{id_matches: '^drupal\.config::(?<kept>.+)\.[^.]+$'}]
+    follow: [{prefixes: {of: '{kept}', on: ., as: prefix, every: true, node: 'drupal.config_prefix::{prefix}.'}}]
+  emits: [{edge: {kind: prefix_of_config, from: matched_node, to: this_node}}]
+  confidence: declared

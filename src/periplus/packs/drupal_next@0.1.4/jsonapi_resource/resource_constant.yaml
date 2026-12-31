@@ -1,0 +1,211 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# const RESOURCE = 'entity--bundle', for a next-drupal client call that writes the constant as its
+# argument (drupal_call/client_call.yaml). The constant is at the top of a module or in a function
+# of it, in capitals or not, and the call reaches it in the same function, else in the same
+# module, else through a named import, { X } or { X as Y } from './y' or '@/y'. The constant alone
+# is no resource: a CSS class 'card--featured' has the same shape. A constant a function holds is
+# not reached from a function nested in it, nor is a let, a default import or a re-export read.
+node_types:
+- name: drupal_next.resource_constant
+  description: "internal: a const that holds a text shaped entity--bundle, <module>:<name>, or <module>:<function>|<name> in a function"
+  id_namespace: drupal_next.resource_constant
+  internal: true
+- name: drupal_next.resource_text
+  description: "internal: a text shaped entity--bundle that a const holds, no resource until a client call names the const"
+  id_namespace: drupal_next.resource_text
+  internal: true
+- name: drupal_next.imported_constant
+  description: "internal: a name a module imports from a module of the project, <module>|<the name in the file>"
+  id_namespace: drupal_next.imported_constant
+  internal: true
+
+edge_kinds:
+- kind: drupal_next_constant_holds
+  cause: none
+  description: "internal step: the const holds that text"
+  from: drupal_next.resource_constant
+  to: drupal_next.resource_text
+- kind: drupal_next_imports_constant
+  cause: none
+  description: "internal step: the name is that const of the module it is imported from"
+  from: drupal_next.imported_constant
+  to: drupal_next.resource_constant
+
+rules:
+- rule: resource_constant
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^(?:export\s+)?const\s+(?<var>\w+)\s*(?::[^=;\n]*)?=\s*[''"](?<resource>[a-z_]+--[a-z_-]+)[''"]'
+  id: {template: '{module}:{var}'}
+  emits: [{node: {type: drupal_next.resource_constant}}]
+  confidence: declared
+- rule: resource_constant_holds
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^(?:export\s+)?const\s+(?<var>\w+)\s*(?::[^=;\n]*)?=\s*[''"](?<resource>[a-z_]+--[a-z_-]+)[''"]'
+  id: {template: '{module}:{var}'}
+  emits: [{edge: {kind: drupal_next_constant_holds, from: this_node, to: {template: '{resource}', types: [drupal_next.resource_text]}}}]
+  confidence: declared
+- rule: resource_constant_text
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^(?:export\s+)?const\s+(?<var>\w+)\s*(?::[^=;\n]*)?=\s*[''"](?<resource>[a-z_]+--[a-z_-]+)[''"]'
+  id: {template: '{resource}'}
+  emits: [{node: {type: drupal_next.resource_text}}]
+  confidence: declared
+- rule: resource_constant_in_function
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^[ \t]+const\s+(?<var>\w+)\s*(?::[^=;\n]*)?=\s*[''"](?<resource>[a-z_]+--[a-z_-]+)[''"]'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{var}'}
+  emits: [{node: {type: drupal_next.resource_constant}}]
+  confidence: declared
+- rule: resource_constant_in_function_holds
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^[ \t]+const\s+(?<var>\w+)\s*(?::[^=;\n]*)?=\s*[''"](?<resource>[a-z_]+--[a-z_-]+)[''"]'
+  values:
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+  id: {template: '{module}:{fn}|{var}'}
+  emits: [{edge: {kind: drupal_next_constant_holds, from: this_node, to: {template: '{resource}', types: [drupal_next.resource_text]}}}]
+  confidence: declared
+- rule: resource_constant_in_function_text
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?m)^[ \t]+const\s+(?<var>\w+)\s*(?::[^=;\n]*)?=\s*[''"](?<resource>[a-z_]+--[a-z_-]+)[''"]'
+  id: {template: '{resource}'}
+  emits: [{node: {type: drupal_next.resource_text}}]
+  confidence: declared
+- rule: imported_constant_relative
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<!as )(?<!import )(?<!import type )(?<![\w$])(?<name>[A-Za-z_$][\w$]*)(?=\s*(?:,|\}|\n))'
+  values:
+    src: {from: {enclosing: import_named_relative, capture: src}}
+    mod:
+      template: '{dir}/{src}:{name}'
+      normalize:
+      - {replace: '/\./', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '/index:', with: ':'}
+      # A name outside an import list has no source, so it makes nothing.
+      - {replace: '^[^:]*/:.*$', with: ''}
+    as:
+      template: '{mod}|{name}'
+      normalize:
+      - {replace: '^\|.*$', with: ''}
+      - {replace: '^.*\|', with: ''}
+  id: {template: '{module}|{as}'}
+  emits: [{edge: {kind: drupal_next_imports_constant, from: this_node, to: {template: '{mod}', types: [drupal_next.resource_constant]}}}]
+  confidence: declared
+- rule: imported_constant_renamed_relative
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![\w$])(?<name>[A-Za-z_$][\w$]*)\s+as\s+(?<local>[A-Za-z_$][\w$]*)'
+  values:
+    src: {from: {enclosing: import_named_relative, capture: src}}
+    mod:
+      template: '{dir}/{src}:{name}'
+      normalize:
+      - {replace: '/\./', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '/index:', with: ':'}
+      # A name outside an import list has no source, so it makes nothing.
+      - {replace: '^[^:]*/:.*$', with: ''}
+    as:
+      template: '{mod}|{local}'
+      normalize:
+      - {replace: '^\|.*$', with: ''}
+      - {replace: '^.*\|', with: ''}
+  id: {template: '{module}|{as}'}
+  emits: [{edge: {kind: drupal_next_imports_constant, from: this_node, to: {template: '{mod}', types: [drupal_next.resource_constant]}}}]
+  confidence: declared
+- rule: imported_constant_alias
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<!as )(?<!import )(?<!import type )(?<![\w$])(?<name>[A-Za-z_$][\w$]*)(?=\s*(?:,|\}|\n))'
+  values:
+    src: {from: {enclosing: import_named_alias, capture: src}}
+    mod:
+      template: '{typescript_alias_root}/{src}:{name}'
+      normalize:
+      - {replace: '/index:', with: ':'}
+      # A name outside an import list has no source, so it makes nothing.
+      - {replace: '^[^:]*/:.*$', with: ''}
+    as:
+      template: '{mod}|{name}'
+      normalize:
+      - {replace: '^\|.*$', with: ''}
+      - {replace: '^.*\|', with: ''}
+  id: {template: '{module}|{as}'}
+  emits: [{edge: {kind: drupal_next_imports_constant, from: this_node, to: {template: '{mod}', types: [drupal_next.resource_constant]}}}]
+  confidence: declared
+- rule: imported_constant_renamed_alias
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: '(?<![\w$])(?<name>[A-Za-z_$][\w$]*)\s+as\s+(?<local>[A-Za-z_$][\w$]*)'
+  values:
+    src: {from: {enclosing: import_named_alias, capture: src}}
+    mod:
+      template: '{typescript_alias_root}/{src}:{name}'
+      normalize:
+      - {replace: '/index:', with: ':'}
+      # A name outside an import list has no source, so it makes nothing.
+      - {replace: '^[^:]*/:.*$', with: ''}
+    as:
+      template: '{mod}|{local}'
+      normalize:
+      - {replace: '^\|.*$', with: ''}
+      - {replace: '^.*\|', with: ''}
+  id: {template: '{module}|{as}'}
+  emits: [{edge: {kind: drupal_next_imports_constant, from: this_node, to: {template: '{mod}', types: [drupal_next.resource_constant]}}}]
+  confidence: declared

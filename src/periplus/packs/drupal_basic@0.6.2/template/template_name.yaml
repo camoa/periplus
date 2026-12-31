@@ -1,0 +1,124 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The template a written name stands for. An include, an extends, an embed or an import writes it
+# in one of three ways:
+# - '@name/sub/card.html.twig': the file sub/card.html.twig in the templates folder of the module
+#   or theme name, the namespace Drupal gives each extension;
+# - 'themes/shop/templates/card.html.twig': the file at that path, from the project folder or from
+#   the web root, one folder below it;
+# - 'card.html.twig': the one template of that file name in the map. Drupal takes it from the active
+#   theme's registry, which the code does not write, so a name of two files stays unresolved.
+# A name that reaches no file is unresolved as written.
+
+node_types:
+- name: drupal.template_name
+  description: "internal: a template's file name less .html.twig: card, macros.twig"
+  id_namespace: drupal.template_name
+  internal: true
+- name: drupal.template_ref
+  description: "internal: a template as an include writes it, @shop/card.html.twig"
+  id_namespace: drupal.template_ref
+  internal: true
+
+edge_kinds:
+- {kind: template_has_name, cause: none, description: "internal step: the template's file has that name", from: drupal.template, to: drupal.template_name}
+- {kind: template_ref_named, cause: none, description: "internal step: the written name ends in that file name", from: drupal.template_ref, to: drupal.template_name}
+- {kind: template_names_template, cause: none, description: "internal step: the template includes that written name", from: drupal.template, to: drupal.template_ref}
+- {kind: component_names_template, cause: none, description: "internal step: the component includes that written name", from: drupal.component, to: drupal.template_ref}
+
+rules:
+- rule: template_file_name
+  reads: file
+  in: &roots [module_root, theme_root]
+  match: {file: '**', filetype: drupal_template_text, reads_sections: [comment, verbatim], text: '\A'}
+  values: {name: {template: '{template_basename}', normalize: [{replace: '\.html\.twig$', with: ''}]}}
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: template_has_name, from: this_node, to: {template: '{name}', types: [drupal.template_name]}}}]
+  confidence: declared
+- rule: template_ref
+  reads: file
+  in: *roots
+  match: &ref {file: '**', filetype: drupal_template_text, text: '[''"](?<ref>(?:[^''":\n]*/)?(?<base>[^''"/:\n]+\.twig))[''"]'}
+  id: {template: '{ref}'}
+  emits: [{node: {type: drupal.template_ref}}]
+  confidence: declared
+- rule: template_ref_name
+  reads: file
+  in: *roots
+  match: *ref
+  values: {name: {template: '{base}', normalize: [{replace: '\.html\.twig$', with: ''}]}}
+  id: {template: '{ref}'}
+  emits: [{edge: {kind: template_ref_named, from: this_node, to: {template: '{name}', types: [drupal.template_name]}}}]
+  confidence: declared
+- rule: template_includes_file
+  reads: map
+  match:
+    node_type: drupal.template
+    follow:
+    - {edge: template_names_template}
+    - {place: edge}
+    - {id_matches: '^(?<written>drupal\.template_ref::(?<ref>.+))$'}
+    - {edge: template_ref_named}
+    - {incoming_edge: template_has_name}
+    - {id_matches: '^drupal\.template::(?<template>.+)$'}
+    - {node: '{written}'}
+    - &namespace {not: [{id_matches: '^drupal\.template_ref::@(?<ext>[^/]+)/(?<sub>.+)$'}, {node: 'drupal.template::{template}'}, {not: [{id_matches: '^drupal\.template::(?:.*/)?{ext}/templates/{sub}$'}]}]}
+    - &path {not: [{id_matches: '^drupal\.template_ref::/?(?<sub>[^@/][^/]*/.+)$'}, {node: 'drupal.template::{template}'}, {not: [{id_matches: '^drupal\.template::(?:[^/]+/)?{sub}$'}]}]}
+    - &only {not: [{id_matches: '^drupal\.template_ref::[^/]+$'}, {node: 'drupal.template::{template}'}, {edge: template_has_name}, {incoming_edge: template_has_name}, {id_matches: '^drupal\.template::(?!{template}$)'}]}
+    - {node: 'drupal.template::{template}'}
+  emits: [{edge: {kind: template_includes, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: template_includes_unresolved
+  reads: map
+  match:
+    node_type: drupal.template
+    follow:
+    - {edge: template_names_template}
+    - {place: edge}
+    - {id_matches: '^(?<written>drupal\.template_ref::(?<ref>.+))$'}
+    - not:
+      - {edge: template_ref_named}
+      - {incoming_edge: template_has_name}
+      - {id_matches: '^drupal\.template::(?<template>.+)$'}
+      - {node: '{written}'}
+      - *namespace
+      - *path
+      - *only
+  emits: [{edge: {kind: template_includes, from: this_node, to: {template: '{ref}', types: [drupal.template], on_miss: unresolved}}}]
+  confidence: declared
+- rule: component_includes_template_file
+  reads: map
+  match:
+    node_type: drupal.component
+    follow:
+    - {edge: component_names_template}
+    - {place: edge}
+    - {id_matches: '^(?<written>drupal\.template_ref::(?<ref>.+))$'}
+    - {edge: template_ref_named}
+    - {incoming_edge: template_has_name}
+    - {id_matches: '^drupal\.template::(?<template>.+)$'}
+    - {node: '{written}'}
+    - *namespace
+    - *path
+    - *only
+    - {node: 'drupal.template::{template}'}
+  emits: [{edge: {kind: component_includes_template, from: this_node, to: matched_node}}]
+  confidence: declared
+- rule: component_includes_template_unresolved
+  reads: map
+  match:
+    node_type: drupal.component
+    follow:
+    - {edge: component_names_template}
+    - {place: edge}
+    - {id_matches: '^(?<written>drupal\.template_ref::(?<ref>.+))$'}
+    - not:
+      - {edge: template_ref_named}
+      - {incoming_edge: template_has_name}
+      - {id_matches: '^drupal\.template::(?<template>.+)$'}
+      - {node: '{written}'}
+      - *namespace
+      - *path
+      - *only
+  emits: [{edge: {kind: component_includes_template, from: this_node, to: {template: '{ref}', types: [drupal.template], on_miss: unresolved}}}]
+  confidence: declared

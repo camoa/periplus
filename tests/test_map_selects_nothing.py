@@ -106,7 +106,7 @@ def test_the_empty_pack_warning_is_printed_above_the_map_section(tmp_path: Path)
 
     text = render_text(_map(tmp_path))
 
-    assert text.index("Packs that selected no file:") < text.index("\nMap:")
+    assert text.index("Rutters that selected no file:") < text.index("\nMap:")
     assert (
         "  beta: base = ./src, no such folder; if the code is elsewhere, declare the folder "
         "under folders in .periplus/settings.yml\n"
@@ -133,11 +133,11 @@ def test_the_whole_run_message_says_nothing_was_selected_and_no_map_written(
 
     assert report.problems[0].message == (
         "no file was selected, so no map was written and any existing map was left as it was: "
-        "every pinned pack looked only in folders that hold none of its files; declare where the "
+        "every pinned rutter looked only in folders that hold none of its files; declare where the "
         "code is under folders in .periplus/settings.yml"
     )
     text = render_text(report)
-    assert text.index("Packs that selected no file:") < text.index("\nMap:")
+    assert text.index("Rutters that selected no file:") < text.index("\nMap:")
     assert "  alpha: lib = ./lib, no such folder;" in text
 
 

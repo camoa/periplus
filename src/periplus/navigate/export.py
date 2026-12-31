@@ -11,7 +11,7 @@ from xml.sax.saxutils import escape
 from periplus.errors import ExitCode, HarnessError, Problem
 from periplus.navigate.listing import first_location
 from periplus.navigate.mapfile import as_json, load_document, reading_fields
-from periplus.report import _escape, _json_problem
+from periplus.report import _escape, _json_problem, error_line
 
 __all__ = ["RENDERERS", "WRITERS", "ExportReport", "render_json", "render_text", "run"]
 
@@ -167,7 +167,7 @@ def run(start: Path, format: str, map_path: Path | None) -> ExportReport:
 def render_text(report: ExportReport) -> str:
     """The warnings and problems as lines a person reads. Every outside string is escaped."""
     lines = [f"warning: {_escape(w)}\n" for w in report.warnings]
-    lines += [f"{int(p.code)} {_escape(p.message)}\n" for p in report.problems]
+    lines += [f"{error_line(p)}\n" for p in report.problems]
     return "".join(lines)
 
 

@@ -1,0 +1,18 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The class that defines a base field.
+
+edge_kinds:
+- {kind: base_field_of, cause: none, from: drupal_more.base_field, to: [php.class, php.trait], description: "The base field is defined in that entity class, or in a trait such classes use"}
+
+rules:
+- rule: base_field_of
+  reads: file
+  in: [source]
+  match: {file: '**', filetype: php_text, text: '\$fields\[[''"](?<f>\w+)[''"]\]\s*=\s*BaseFieldDefinition::create\('}
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+  id: {template: '{own_class}|{f}'}
+  emits: [{edge: {kind: base_field_of, from: this_node, to: {template: '{own_class}', types: [php.class, php.trait]}}}]
+  confidence: declared

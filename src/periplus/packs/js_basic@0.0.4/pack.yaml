@@ -1,0 +1,1902 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# What it maps, and what it does not map yet.
+# The basic JavaScript pack reads .js and .mjs scripts. It maps each function that has a name of
+# its own, as a node named <script path>:<name>: function name() {}, async function name() {},
+# a const, let or var whose value is an arrow function or a function expression, and a name with
+# no var, let or const assigned one, name = function () {} or name = () => {}, inferred, unless a
+# function or a for loop around it declares the name. A function assigned to a dotted name,
+# A.b.c = function () {} or A.b.c = () => {}, is a js.member_function node (member/):
+# named by the dotted name alone, A.b.c, when the table shared_objects holds A, such as window,
+# and else named in its script, <script path>:A.b.c. A function written directly in an object
+# literal assigned to a dotted name, A.b = { open() {}, close: function () {} }, is named the same
+# way, A.b.open or <script path>:A.b.open. Each script is a js.file node named by its path, and
+# each function above has a script_declares_function edge from its script.
+# Calls: f() is a js_calls edge to <script path>:f; a.b.c() is a js_calls edge to the member
+# function a.b.c when one is mapped. When shared_objects holds a and builtin_objects does not, a call no script assigns is
+# a js_calls edge to one unresolved member function a.b.c for every script; any other a.b.c() is
+# nothing. A dotted name split over lines, a\n  .b(), is read as a.b, up to three parts. Each edge
+# starts at the nearest named or member function that holds the call, else at the script; a rutter
+# that depends on this one may name a node of its own that holds the call (encloses_for). A call
+# f() of a name the code around it binds, a parameter or a const, let or var that holds no
+# function, ends at a js.held_function, <script path>|f, an unknown boundary: what it holds is
+# decided at run time (function/scope.yaml, function/parameter_call.yaml), also for a parameter with
+# the name of a library's function, $ in (function ($) {...})(jQuery).
+# A call to a JavaScript or browser global the table globals holds, such as parseInt(), setTimeout()
+# or fetch(), and new URL(), end at a boundary node of the name, unless the script declares a
+# function of that name, which the call reaches; JSON.stringify(), Math.max() and the other functions
+# the table global_members holds end at a boundary js.member_function. The functions of window and
+# document do not: they leave no node.
+# A class is a js.class node with a script_declares_class edge from its script; new Shop(), extends
+# Shop, x instanceof Shop and Shop.open() are js_uses_class edges to it from the function around
+# them, else the script (class/class.yaml).
+# Not mapped yet:
+# - import() of a path computed at run time: nothing. A call to a name the table library_globals
+#   holds, which a rutter for a library adds, is one unresolved function named by the table's
+#   value for every script, unless the script declares a function of that name. No edge joins it
+#   to its library.
+# - A member call on an object shared_objects does not hold, or builtin_objects holds, to a name
+#   no member function has, such as document.querySelector(), e.x() or this.x(): no
+#   edge, no node and no skipped row. So is a method called on a call, an index, a new object or an
+#   array, $('.x').hide() or a[0].m(), a call through ?. or a private name, a dotted name of four
+#   parts or more split over lines, and a function called where it is written,
+#   (function () {})(). A callee computed at run time, a[i](), f()() or (c ? f : g)(): no edge,
+#   and a row of the map report's matches skipped. A parenthesis that holds an arrow anywhere is
+#   taken as a function called where it is written, so (c ? () => 1 : g)() gives no row.
+# - A function assigned to a dotted name whose first part shared_objects does not hold, such as an
+#   application's own global object, App.x = function () {}, is named in its script, so a call
+#   App.x() in another script gives no edge. A project adds the name to shared_objects under
+#   add_table_rows, from a pack of its own.
+# - A default value that holds a function's name after : or in brackets, g(o = { x: helper }): a
+#   call of helper() in that function's body gives nothing. So does a call of helper() on one line
+#   with the call of a parameter helper, and one of a function helper declared inside a function
+#   that has a parameter helper.
+#   a = b = function () {} gives b only.
+# - A call to a function another script declares without an import: it ends unresolved under the
+#   name alone, js.function::<name>, one node for every script, as a name no script binds is the
+#   page's. A script that happens to declare a function of that name is not joined to it. A call to an imported name ends at the
+#   function the script it comes from declares (import/import_name.yaml). When that script is not
+#   mapped, or does not declare the function, the end is unresolved under the path or the package
+#   the import writes: js.function::src/dom.ts:pick, js.function::lodash:pick.
+# - A generator, function* name() {}, and a class method: no node. A class ends the walk
+#   to the object around it, so a class written inside a member function of A.b = {...} gives its
+#   methods no node.
+# - A dotted name that starts at this, this.x = function () {}: no node. A[k] = function () {},
+#   an object literal assigned to a variable, var A = { open() {} }, and one nested inside another,
+#   A.b = { c: { open() {} } }: no node. In the object literal, a key written as a quoted text or
+#   computed, and an arrow function as a value, { name: () => {} }: no node. A call inside one of
+#   these starts at the nearest named function that holds it, or at the script if none does. A
+#   function passed as an argument: no node. A function named as an argument, as in
+#   button.on('click', open) or addEventListener('click', this.open): no edge to it.
+# - A function declared inside another gets the same kind of id, so two functions of one name in
+#   one script are one node holding both locations. Two scripts that assign one dotted name named
+#   without its script, or write it in an object literal, give one member function holding both
+#   locations.
+# - An import of a package, of an alias or of a file that is no script, import './shop.css': no edge of
+#   its own. An import by path is a script_imports_script edge (import/script_import.yaml). A script in a
+#   .cjs or .jsx file is not read; a .ts one is typescript's, and js_typescript_basic joins the
+#   calls into it.
+# - A class read from an object, new kinds[k]() or new shop.Cart(): no edge.
+# - The script path is the path from the project folder, so the same script mapped from another
+#   folder gets another id.
+# - A function assigned to P.x, or written in an object literal assigned to P.x, where the table
+#   excluded_objects holds P: no member function. A rutter that adds P maps it, and its node may be
+#   where the calls inside start. A function assigned to P.x.y stays a member function. A call to
+#   P.x.y on a shared object makes no unresolved member function: that rutter marks it.
+# - A property read on an object, data.balance, makes no node or edge, so the code that reads
+#   a field an API sends is not in the map.
+# The grammar is pinned at tree-sitter-javascript 0.25.0, and periplus map installs it when it is
+# missing. With another version installed, periplus map stops with a problem that names the pin.
+pack: js_basic
+version: 0.0.4
+depends: []
+
+# Detected by a script at the usual entry places, not by package.json: a TypeScript project holds
+# one too, and a config script at the project folder is not the project's code.
+detect:
+  any_of:
+    - path: "index.js"
+    - path: "src/*.js"
+    - path: "lib/*.js"
+
+grammar:
+  provider: tree-sitter
+  provider_version: "0.26.0"
+  language: javascript
+  grammar_version: "0.25.0"
+# The whole project at any depth; a dependent pack or the project settings narrows it.
+folders:
+  js_source: ./**
+files:
+  exclude: ['**/node_modules/**']
+  # Test files by the names test runners look for: mapped, and printed after the rest.
+  supporting: ['**/__tests__/**', '**/*.test.js', '**/*.spec.js']
+  types:
+    javascript:
+      endings: [js, mjs]
+      reader: tree
+      path_values:
+        # A script is named by its path from the project folder.
+        script:
+          pattern: '^(?<file>.+)$'
+          template: '{file}'
+    # The same scripts read as text, for the parameters of every function around a call
+    # (function/parameter_call.yaml).
+    js_text:
+      endings: [js, mjs]
+      reader: text
+      path_values:
+        script:
+          pattern: '^(?<file>.+)$'
+          template: '{file}'
+        # The folder the script sits in, with its last slash; empty at the project folder.
+        script_dir:
+          pattern: '^(?<script_dir>(?:.+/)?)[^/]+$'
+          template: '{script_dir}'
+      sections:
+      - name: block_comment
+        open: '/\*'
+        close: '\*/'
+        blank: true
+      - name: line_comment
+        open: '//'
+        close: '\n'
+        blank: true
+      - name: string
+        open: ''''
+        close: '(?:[^''\\\n]|\\.)*'''
+      - name: string
+        open: '"'
+        close: '(?:[^"\\\n]|\\.)*"'
+      # So a quote or a brace inside a regex literal is not read as code.
+      - name: regex
+        open: '(?:(?<=[=(,:!&|?{\[])|(?<=\breturn))\s*/(?![/*])'
+        close: '(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])*/'
+      - name: template_string
+        open: '`'
+        close: '(?:[^`\\]|\\(?s:.))*`'
+        code: {open: '(?<!\\)\$\{', balance: ['{', '}']}
+      spans:
+      # The body of a function, a method or an arrow function; parameters is the list as written, and
+      # header all that stands before the body, which names the body's scope (function/scope.yaml).
+      - name: function_body
+        open: '(?<![\w$]|(?<!\.\.)\.)(?!(?:if|for|while|switch|catch|with)\b)(?<header>[A-Za-z_$][\w$]*\s*(?:\*\s*)?(?:[\w$]+\s*)?\((?<parameters>(?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\))\s*(?=\{)'
+        balance: ['{', '}']
+      - name: function_body
+        open: '(?<header>\((?<parameters>(?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*=>)\s*(?=\{)'
+        balance: ['{', '}']
+      - name: function_body
+        open: '(?<![\w$]|(?<!\.\.)\.)(?<header>(?<parameters>[A-Za-z_$][\w$]*)\s*=>)\s*(?=\{)'
+        balance: ['{', '}']
+identity:
+  # A full name is the script's path, a colon, and the declared name.
+  qualified_name:
+    parts: [namespace, declared_name]
+    separator: ":"
+  namespace:
+    path_value: script
+  written_names: [identifier]
+  # f() names <script path>:f.
+  resolve: [prefix_bare_with: namespace]
+  # The tree node type of a comment; a docblock is the comment just before a declaration.
+  comment: comment
+# The JavaScript and browser global functions and classes, each the value of its own key, read from
+# TypeScript 6.0.3's lib.esnext.d.ts and lib.dom.d.ts, which follow the ECMAScript, HTML and DOM
+# standards, with Node's require, setImmediate and clearImmediate. function_call ends a call at one, and function_call_named_like_global joins it to a function of that name the
+# script declares. A rutter for a library adds the library's globals under add_table_rows, each the
+# value of its own key too.
+tables:
+  globals: {
+    AbortController: AbortController, AbortSignal: AbortSignal, AbstractRange: AbstractRange,
+    addEventListener: addEventListener, AggregateError: AggregateError, alert: alert,
+    AnalyserNode: AnalyserNode, Animation: Animation, AnimationEffect: AnimationEffect,
+    AnimationEvent: AnimationEvent, AnimationPlaybackEvent: AnimationPlaybackEvent,
+    AnimationTimeline: AnimationTimeline, Array: Array, ArrayBuffer: ArrayBuffer,
+    AsyncDisposableStack: AsyncDisposableStack, atob: atob, Attr: Attr, Audio: Audio,
+    AudioBuffer: AudioBuffer, AudioBufferSourceNode: AudioBufferSourceNode, AudioContext:
+    AudioContext, AudioData: AudioData, AudioDecoder: AudioDecoder, AudioDestinationNode:
+    AudioDestinationNode, AudioEncoder: AudioEncoder, AudioListener: AudioListener, AudioNode:
+    AudioNode, AudioParam: AudioParam, AudioParamMap: AudioParamMap, AudioProcessingEvent:
+    AudioProcessingEvent, AudioScheduledSourceNode: AudioScheduledSourceNode, AudioWorklet:
+    AudioWorklet, AudioWorkletNode: AudioWorkletNode, AuthenticatorAssertionResponse:
+    AuthenticatorAssertionResponse, AuthenticatorAttestationResponse:
+    AuthenticatorAttestationResponse, AuthenticatorResponse: AuthenticatorResponse, BarProp:
+    BarProp, BaseAudioContext: BaseAudioContext, BeforeUnloadEvent: BeforeUnloadEvent, BigInt:
+    BigInt, BigInt64Array: BigInt64Array, BigUint64Array: BigUint64Array, BiquadFilterNode:
+    BiquadFilterNode, Blob: Blob, BlobEvent: BlobEvent, blur: blur, Boolean: Boolean,
+    BroadcastChannel: BroadcastChannel, btoa: btoa, ByteLengthQueuingStrategy:
+    ByteLengthQueuingStrategy, Cache: Cache, CacheStorage: CacheStorage, cancelAnimationFrame:
+    cancelAnimationFrame, cancelIdleCallback: cancelIdleCallback, CanvasCaptureMediaStreamTrack:
+    CanvasCaptureMediaStreamTrack, CanvasGradient: CanvasGradient, CanvasPattern: CanvasPattern,
+    CanvasRenderingContext2D: CanvasRenderingContext2D, captureEvents: captureEvents,
+    CaretPosition: CaretPosition, CDATASection: CDATASection, ChannelMergerNode:
+    ChannelMergerNode, ChannelSplitterNode: ChannelSplitterNode, CharacterData: CharacterData,
+    clearImmediate: clearImmediate, clearInterval: clearInterval, clearTimeout: clearTimeout,
+    Clipboard: Clipboard, ClipboardEvent: ClipboardEvent, ClipboardItem: ClipboardItem, close:
+    close, CloseEvent: CloseEvent, CommandEvent: CommandEvent, Comment: Comment,
+    CompositionEvent: CompositionEvent, CompressionStream: CompressionStream, confirm: confirm,
+    ConstantSourceNode: ConstantSourceNode, ContentVisibilityAutoStateChangeEvent:
+    ContentVisibilityAutoStateChangeEvent, ConvolverNode: ConvolverNode, CookieChangeEvent:
+    CookieChangeEvent, CookieStore: CookieStore, CookieStoreManager: CookieStoreManager,
+    CountQueuingStrategy: CountQueuingStrategy, createImageBitmap: createImageBitmap,
+    Credential: Credential, CredentialsContainer: CredentialsContainer, Crypto: Crypto,
+    CryptoKey: CryptoKey, CSSAnimation: CSSAnimation, CSSConditionRule: CSSConditionRule,
+    CSSContainerRule: CSSContainerRule, CSSCounterStyleRule: CSSCounterStyleRule,
+    CSSFontFaceRule: CSSFontFaceRule, CSSFontFeatureValuesRule: CSSFontFeatureValuesRule,
+    CSSFontPaletteValuesRule: CSSFontPaletteValuesRule, CSSGroupingRule: CSSGroupingRule,
+    CSSImageValue: CSSImageValue, CSSImportRule: CSSImportRule, CSSKeyframeRule:
+    CSSKeyframeRule, CSSKeyframesRule: CSSKeyframesRule, CSSKeywordValue: CSSKeywordValue,
+    CSSLayerBlockRule: CSSLayerBlockRule, CSSLayerStatementRule: CSSLayerStatementRule,
+    CSSMathClamp: CSSMathClamp, CSSMathInvert: CSSMathInvert, CSSMathMax: CSSMathMax,
+    CSSMathMin: CSSMathMin, CSSMathNegate: CSSMathNegate, CSSMathProduct: CSSMathProduct,
+    CSSMathSum: CSSMathSum, CSSMathValue: CSSMathValue, CSSMatrixComponent: CSSMatrixComponent,
+    CSSMediaRule: CSSMediaRule, CSSNamespaceRule: CSSNamespaceRule, CSSNestedDeclarations:
+    CSSNestedDeclarations, CSSNumericArray: CSSNumericArray, CSSNumericValue: CSSNumericValue,
+    CSSPageDescriptors: CSSPageDescriptors, CSSPageRule: CSSPageRule, CSSPerspective:
+    CSSPerspective, CSSPositionTryDescriptors: CSSPositionTryDescriptors, CSSPositionTryRule:
+    CSSPositionTryRule, CSSPropertyRule: CSSPropertyRule, CSSRotate: CSSRotate, CSSRule:
+    CSSRule, CSSRuleList: CSSRuleList, CSSScale: CSSScale, CSSScopeRule: CSSScopeRule, CSSSkew:
+    CSSSkew, CSSSkewX: CSSSkewX, CSSSkewY: CSSSkewY, CSSStartingStyleRule: CSSStartingStyleRule,
+    CSSStyleDeclaration: CSSStyleDeclaration, CSSStyleProperties: CSSStyleProperties,
+    CSSStyleRule: CSSStyleRule, CSSStyleSheet: CSSStyleSheet, CSSStyleValue: CSSStyleValue,
+    CSSSupportsRule: CSSSupportsRule, CSSTransformComponent: CSSTransformComponent,
+    CSSTransformValue: CSSTransformValue, CSSTransition: CSSTransition, CSSTranslate:
+    CSSTranslate, CSSUnitValue: CSSUnitValue, CSSUnparsedValue: CSSUnparsedValue,
+    CSSVariableReferenceValue: CSSVariableReferenceValue, CSSViewTransitionRule:
+    CSSViewTransitionRule, CustomElementRegistry: CustomElementRegistry, CustomEvent:
+    CustomEvent, CustomStateSet: CustomStateSet, DataTransfer: DataTransfer, DataTransferItem:
+    DataTransferItem, DataTransferItemList: DataTransferItemList, DataView: DataView, Date:
+    Date, decodeURI: decodeURI, decodeURIComponent: decodeURIComponent, DecompressionStream:
+    DecompressionStream, DelayNode: DelayNode, DeviceMotionEvent: DeviceMotionEvent,
+    DeviceOrientationEvent: DeviceOrientationEvent, DigitalCredential: DigitalCredential,
+    dispatchEvent: dispatchEvent, DisposableStack: DisposableStack, Document: Document,
+    DocumentFragment: DocumentFragment, DocumentTimeline: DocumentTimeline, DocumentType:
+    DocumentType, DOMException: DOMException, DOMImplementation: DOMImplementation, DOMMatrix:
+    DOMMatrix, DOMMatrixReadOnly: DOMMatrixReadOnly, DOMParser: DOMParser, DOMPoint: DOMPoint,
+    DOMPointReadOnly: DOMPointReadOnly, DOMQuad: DOMQuad, DOMRect: DOMRect, DOMRectList:
+    DOMRectList, DOMRectReadOnly: DOMRectReadOnly, DOMStringList: DOMStringList, DOMStringMap:
+    DOMStringMap, DOMTokenList: DOMTokenList, DragEvent: DragEvent, DynamicsCompressorNode:
+    DynamicsCompressorNode, Element: Element, ElementInternals: ElementInternals,
+    EncodedAudioChunk: EncodedAudioChunk, EncodedVideoChunk: EncodedVideoChunk, encodeURI:
+    encodeURI, encodeURIComponent: encodeURIComponent, Error: Error, ErrorEvent: ErrorEvent,
+    escape: escape, eval: eval, EvalError: EvalError, Event: Event, EventCounts: EventCounts,
+    EventSource: EventSource, EventTarget: EventTarget, External: External, fetch: fetch, File:
+    File, FileList: FileList, FileReader: FileReader, FileSystem: FileSystem,
+    FileSystemDirectoryEntry: FileSystemDirectoryEntry, FileSystemDirectoryHandle:
+    FileSystemDirectoryHandle, FileSystemDirectoryReader: FileSystemDirectoryReader,
+    FileSystemEntry: FileSystemEntry, FileSystemFileEntry: FileSystemFileEntry,
+    FileSystemFileHandle: FileSystemFileHandle, FileSystemHandle: FileSystemHandle,
+    FileSystemWritableFileStream: FileSystemWritableFileStream, FinalizationRegistry:
+    FinalizationRegistry, Float16Array: Float16Array, Float32Array: Float32Array, Float64Array:
+    Float64Array, focus: focus, FocusEvent: FocusEvent, FontFace: FontFace, FontFaceSet:
+    FontFaceSet, FontFaceSetLoadEvent: FontFaceSetLoadEvent, FormData: FormData, FormDataEvent:
+    FormDataEvent, FragmentDirective: FragmentDirective, Function: Function, GainNode: GainNode,
+    Gamepad: Gamepad, GamepadButton: GamepadButton, GamepadEvent: GamepadEvent,
+    GamepadHapticActuator: GamepadHapticActuator, Geolocation: Geolocation,
+    GeolocationCoordinates: GeolocationCoordinates, GeolocationPosition: GeolocationPosition,
+    GeolocationPositionError: GeolocationPositionError, getComputedStyle: getComputedStyle,
+    getSelection: getSelection, GPU: GPU, GPUAdapter: GPUAdapter, GPUAdapterInfo:
+    GPUAdapterInfo, GPUBindGroup: GPUBindGroup, GPUBindGroupLayout: GPUBindGroupLayout,
+    GPUBuffer: GPUBuffer, GPUCanvasContext: GPUCanvasContext, GPUCommandBuffer:
+    GPUCommandBuffer, GPUCommandEncoder: GPUCommandEncoder, GPUCompilationInfo:
+    GPUCompilationInfo, GPUCompilationMessage: GPUCompilationMessage, GPUComputePassEncoder:
+    GPUComputePassEncoder, GPUComputePipeline: GPUComputePipeline, GPUDevice: GPUDevice,
+    GPUDeviceLostInfo: GPUDeviceLostInfo, GPUError: GPUError, GPUExternalTexture:
+    GPUExternalTexture, GPUInternalError: GPUInternalError, GPUOutOfMemoryError:
+    GPUOutOfMemoryError, GPUPipelineError: GPUPipelineError, GPUPipelineLayout:
+    GPUPipelineLayout, GPUQuerySet: GPUQuerySet, GPUQueue: GPUQueue, GPURenderBundle:
+    GPURenderBundle, GPURenderBundleEncoder: GPURenderBundleEncoder, GPURenderPassEncoder:
+    GPURenderPassEncoder, GPURenderPipeline: GPURenderPipeline, GPUSampler: GPUSampler,
+    GPUShaderModule: GPUShaderModule, GPUSupportedFeatures: GPUSupportedFeatures,
+    GPUSupportedLimits: GPUSupportedLimits, GPUTexture: GPUTexture, GPUTextureView:
+    GPUTextureView, GPUUncapturedErrorEvent: GPUUncapturedErrorEvent, GPUValidationError:
+    GPUValidationError, HashChangeEvent: HashChangeEvent, Headers: Headers, Highlight:
+    Highlight, HighlightRegistry: HighlightRegistry, History: History, HTMLAllCollection:
+    HTMLAllCollection, HTMLAnchorElement: HTMLAnchorElement, HTMLAreaElement: HTMLAreaElement,
+    HTMLAudioElement: HTMLAudioElement, HTMLBaseElement: HTMLBaseElement, HTMLBodyElement:
+    HTMLBodyElement, HTMLBRElement: HTMLBRElement, HTMLButtonElement: HTMLButtonElement,
+    HTMLCanvasElement: HTMLCanvasElement, HTMLCollection: HTMLCollection, HTMLDataElement:
+    HTMLDataElement, HTMLDataListElement: HTMLDataListElement, HTMLDetailsElement:
+    HTMLDetailsElement, HTMLDialogElement: HTMLDialogElement, HTMLDirectoryElement:
+    HTMLDirectoryElement, HTMLDivElement: HTMLDivElement, HTMLDListElement: HTMLDListElement,
+    HTMLDocument: HTMLDocument, HTMLElement: HTMLElement, HTMLEmbedElement: HTMLEmbedElement,
+    HTMLFieldSetElement: HTMLFieldSetElement, HTMLFontElement: HTMLFontElement,
+    HTMLFormControlsCollection: HTMLFormControlsCollection, HTMLFormElement: HTMLFormElement,
+    HTMLFrameElement: HTMLFrameElement, HTMLFrameSetElement: HTMLFrameSetElement,
+    HTMLHeadElement: HTMLHeadElement, HTMLHeadingElement: HTMLHeadingElement, HTMLHRElement:
+    HTMLHRElement, HTMLHtmlElement: HTMLHtmlElement, HTMLIFrameElement: HTMLIFrameElement,
+    HTMLImageElement: HTMLImageElement, HTMLInputElement: HTMLInputElement, HTMLLabelElement:
+    HTMLLabelElement, HTMLLegendElement: HTMLLegendElement, HTMLLIElement: HTMLLIElement,
+    HTMLLinkElement: HTMLLinkElement, HTMLMapElement: HTMLMapElement, HTMLMarqueeElement:
+    HTMLMarqueeElement, HTMLMediaElement: HTMLMediaElement, HTMLMenuElement: HTMLMenuElement,
+    HTMLMetaElement: HTMLMetaElement, HTMLMeterElement: HTMLMeterElement, HTMLModElement:
+    HTMLModElement, HTMLObjectElement: HTMLObjectElement, HTMLOListElement: HTMLOListElement,
+    HTMLOptGroupElement: HTMLOptGroupElement, HTMLOptionElement: HTMLOptionElement,
+    HTMLOptionsCollection: HTMLOptionsCollection, HTMLOutputElement: HTMLOutputElement,
+    HTMLParagraphElement: HTMLParagraphElement, HTMLParamElement: HTMLParamElement,
+    HTMLPictureElement: HTMLPictureElement, HTMLPreElement: HTMLPreElement, HTMLProgressElement:
+    HTMLProgressElement, HTMLQuoteElement: HTMLQuoteElement, HTMLScriptElement:
+    HTMLScriptElement, HTMLSelectElement: HTMLSelectElement, HTMLSlotElement: HTMLSlotElement,
+    HTMLSourceElement: HTMLSourceElement, HTMLSpanElement: HTMLSpanElement, HTMLStyleElement:
+    HTMLStyleElement, HTMLTableCaptionElement: HTMLTableCaptionElement, HTMLTableCellElement:
+    HTMLTableCellElement, HTMLTableColElement: HTMLTableColElement, HTMLTableElement:
+    HTMLTableElement, HTMLTableRowElement: HTMLTableRowElement, HTMLTableSectionElement:
+    HTMLTableSectionElement, HTMLTemplateElement: HTMLTemplateElement, HTMLTextAreaElement:
+    HTMLTextAreaElement, HTMLTimeElement: HTMLTimeElement, HTMLTitleElement: HTMLTitleElement,
+    HTMLTrackElement: HTMLTrackElement, HTMLUListElement: HTMLUListElement, HTMLUnknownElement:
+    HTMLUnknownElement, HTMLVideoElement: HTMLVideoElement, IDBCursor: IDBCursor,
+    IDBCursorWithValue: IDBCursorWithValue, IDBDatabase: IDBDatabase, IDBFactory: IDBFactory,
+    IDBIndex: IDBIndex, IDBKeyRange: IDBKeyRange, IDBObjectStore: IDBObjectStore,
+    IDBOpenDBRequest: IDBOpenDBRequest, IDBRequest: IDBRequest, IDBTransaction: IDBTransaction,
+    IDBVersionChangeEvent: IDBVersionChangeEvent, IdleDeadline: IdleDeadline, IIRFilterNode:
+    IIRFilterNode, Image: Image, ImageBitmap: ImageBitmap, ImageBitmapRenderingContext:
+    ImageBitmapRenderingContext, ImageCapture: ImageCapture, ImageData: ImageData, ImageDecoder:
+    ImageDecoder, ImageTrack: ImageTrack, ImageTrackList: ImageTrackList, InputDeviceInfo:
+    InputDeviceInfo, InputEvent: InputEvent, Int16Array: Int16Array, Int32Array: Int32Array,
+    Int8Array: Int8Array, IntersectionObserver: IntersectionObserver, IntersectionObserverEntry:
+    IntersectionObserverEntry, isFinite: isFinite, isNaN: isNaN, Iterator: Iterator,
+    KeyboardEvent: KeyboardEvent, KeyframeEffect: KeyframeEffect, LargestContentfulPaint:
+    LargestContentfulPaint, Location: Location, Lock: Lock, LockManager: LockManager, Map: Map,
+    matchMedia: matchMedia, MathMLElement: MathMLElement, MediaCapabilities: MediaCapabilities,
+    MediaDeviceInfo: MediaDeviceInfo, MediaDevices: MediaDevices, MediaElementAudioSourceNode:
+    MediaElementAudioSourceNode, MediaEncryptedEvent: MediaEncryptedEvent, MediaError:
+    MediaError, MediaKeyMessageEvent: MediaKeyMessageEvent, MediaKeys: MediaKeys,
+    MediaKeySession: MediaKeySession, MediaKeyStatusMap: MediaKeyStatusMap,
+    MediaKeySystemAccess: MediaKeySystemAccess, MediaList: MediaList, MediaMetadata:
+    MediaMetadata, MediaQueryList: MediaQueryList, MediaQueryListEvent: MediaQueryListEvent,
+    MediaRecorder: MediaRecorder, MediaSession: MediaSession, MediaSource: MediaSource,
+    MediaSourceHandle: MediaSourceHandle, MediaStream: MediaStream,
+    MediaStreamAudioDestinationNode: MediaStreamAudioDestinationNode,
+    MediaStreamAudioSourceNode: MediaStreamAudioSourceNode, MediaStreamTrack: MediaStreamTrack,
+    MediaStreamTrackEvent: MediaStreamTrackEvent, MessageChannel: MessageChannel, MessageEvent:
+    MessageEvent, MessagePort: MessagePort, MIDIAccess: MIDIAccess, MIDIConnectionEvent:
+    MIDIConnectionEvent, MIDIInput: MIDIInput, MIDIInputMap: MIDIInputMap, MIDIMessageEvent:
+    MIDIMessageEvent, MIDIOutput: MIDIOutput, MIDIOutputMap: MIDIOutputMap, MIDIPort: MIDIPort,
+    MimeType: MimeType, MimeTypeArray: MimeTypeArray, MouseEvent: MouseEvent, moveBy: moveBy,
+    moveTo: moveTo, MutationObserver: MutationObserver, MutationRecord: MutationRecord,
+    NamedNodeMap: NamedNodeMap, NavigateEvent: NavigateEvent, Navigation: Navigation,
+    NavigationActivation: NavigationActivation, NavigationCurrentEntryChangeEvent:
+    NavigationCurrentEntryChangeEvent, NavigationDestination: NavigationDestination,
+    NavigationHistoryEntry: NavigationHistoryEntry, NavigationPrecommitController:
+    NavigationPrecommitController, NavigationPreloadManager: NavigationPreloadManager,
+    NavigationTransition: NavigationTransition, Navigator: Navigator, NavigatorLogin:
+    NavigatorLogin, Node: Node, NodeIterator: NodeIterator, NodeList: NodeList, Notification:
+    Notification, Number: Number, Object: Object, OfflineAudioCompletionEvent:
+    OfflineAudioCompletionEvent, OfflineAudioContext: OfflineAudioContext, OffscreenCanvas:
+    OffscreenCanvas, OffscreenCanvasRenderingContext2D: OffscreenCanvasRenderingContext2D, open:
+    open, Option: Option, OscillatorNode: OscillatorNode, OverconstrainedError:
+    OverconstrainedError, PageRevealEvent: PageRevealEvent, PageSwapEvent: PageSwapEvent,
+    PageTransitionEvent: PageTransitionEvent, PannerNode: PannerNode, parseFloat: parseFloat,
+    parseInt: parseInt, Path2D: Path2D, PaymentAddress: PaymentAddress,
+    PaymentMethodChangeEvent: PaymentMethodChangeEvent, PaymentRequest: PaymentRequest,
+    PaymentRequestUpdateEvent: PaymentRequestUpdateEvent, PaymentResponse: PaymentResponse,
+    Performance: Performance, PerformanceEntry: PerformanceEntry, PerformanceEventTiming:
+    PerformanceEventTiming, PerformanceMark: PerformanceMark, PerformanceMeasure:
+    PerformanceMeasure, PerformanceNavigation: PerformanceNavigation,
+    PerformanceNavigationTiming: PerformanceNavigationTiming, PerformanceObserver:
+    PerformanceObserver, PerformanceObserverEntryList: PerformanceObserverEntryList,
+    PerformancePaintTiming: PerformancePaintTiming, PerformanceResourceTiming:
+    PerformanceResourceTiming, PerformanceServerTiming: PerformanceServerTiming,
+    PerformanceTiming: PerformanceTiming, PeriodicWave: PeriodicWave, Permissions: Permissions,
+    PermissionStatus: PermissionStatus, PictureInPictureEvent: PictureInPictureEvent,
+    PictureInPictureWindow: PictureInPictureWindow, Plugin: Plugin, PluginArray: PluginArray,
+    PointerEvent: PointerEvent, PopStateEvent: PopStateEvent, postMessage: postMessage, print:
+    print, ProcessingInstruction: ProcessingInstruction, ProgressEvent: ProgressEvent, Promise:
+    Promise, PromiseRejectionEvent: PromiseRejectionEvent, prompt: prompt, Proxy: Proxy,
+    PublicKeyCredential: PublicKeyCredential, PushManager: PushManager, PushSubscription:
+    PushSubscription, PushSubscriptionOptions: PushSubscriptionOptions, queueMicrotask:
+    queueMicrotask, RadioNodeList: RadioNodeList, Range: Range, RangeError: RangeError,
+    ReadableByteStreamController: ReadableByteStreamController, ReadableStream: ReadableStream,
+    ReadableStreamBYOBReader: ReadableStreamBYOBReader, ReadableStreamBYOBRequest:
+    ReadableStreamBYOBRequest, ReadableStreamDefaultController: ReadableStreamDefaultController,
+    ReadableStreamDefaultReader: ReadableStreamDefaultReader, ReferenceError: ReferenceError,
+    RegExp: RegExp, releaseEvents: releaseEvents, RemotePlayback: RemotePlayback,
+    removeEventListener: removeEventListener, reportError: reportError, ReportingObserver:
+    ReportingObserver, Request: Request, requestAnimationFrame: requestAnimationFrame,
+    requestIdleCallback: requestIdleCallback, require: require, resizeBy: resizeBy,
+    ResizeObserver: ResizeObserver, ResizeObserverEntry: ResizeObserverEntry,
+    ResizeObserverSize: ResizeObserverSize, resizeTo: resizeTo, Response: Response,
+    RTCCertificate: RTCCertificate, RTCDataChannel: RTCDataChannel, RTCDataChannelEvent:
+    RTCDataChannelEvent, RTCDtlsTransport: RTCDtlsTransport, RTCDTMFSender: RTCDTMFSender,
+    RTCDTMFToneChangeEvent: RTCDTMFToneChangeEvent, RTCEncodedAudioFrame: RTCEncodedAudioFrame,
+    RTCEncodedVideoFrame: RTCEncodedVideoFrame, RTCError: RTCError, RTCErrorEvent:
+    RTCErrorEvent, RTCIceCandidate: RTCIceCandidate, RTCIceTransport: RTCIceTransport,
+    RTCPeerConnection: RTCPeerConnection, RTCPeerConnectionIceErrorEvent:
+    RTCPeerConnectionIceErrorEvent, RTCPeerConnectionIceEvent: RTCPeerConnectionIceEvent,
+    RTCRtpReceiver: RTCRtpReceiver, RTCRtpScriptTransform: RTCRtpScriptTransform, RTCRtpSender:
+    RTCRtpSender, RTCRtpTransceiver: RTCRtpTransceiver, RTCSctpTransport: RTCSctpTransport,
+    RTCSessionDescription: RTCSessionDescription, RTCStatsReport: RTCStatsReport, RTCTrackEvent:
+    RTCTrackEvent, Sanitizer: Sanitizer, Scheduler: Scheduler, Screen: Screen,
+    ScreenOrientation: ScreenOrientation, ScriptProcessorNode: ScriptProcessorNode, scroll:
+    scroll, scrollBy: scrollBy, ScrollTimeline: ScrollTimeline, scrollTo: scrollTo,
+    SecurityPolicyViolationEvent: SecurityPolicyViolationEvent, Selection: Selection,
+    ServiceWorker: ServiceWorker, ServiceWorkerContainer: ServiceWorkerContainer,
+    ServiceWorkerRegistration: ServiceWorkerRegistration, Set: Set, setImmediate: setImmediate,
+    setInterval: setInterval, setTimeout: setTimeout, ShadowRoot: ShadowRoot, SharedArrayBuffer:
+    SharedArrayBuffer, SharedWorker: SharedWorker, SourceBuffer: SourceBuffer, SourceBufferList:
+    SourceBufferList, SpeechRecognitionAlternative: SpeechRecognitionAlternative,
+    SpeechRecognitionErrorEvent: SpeechRecognitionErrorEvent, SpeechRecognitionEvent:
+    SpeechRecognitionEvent, SpeechRecognitionResult: SpeechRecognitionResult,
+    SpeechRecognitionResultList: SpeechRecognitionResultList, SpeechSynthesis: SpeechSynthesis,
+    SpeechSynthesisErrorEvent: SpeechSynthesisErrorEvent, SpeechSynthesisEvent:
+    SpeechSynthesisEvent, SpeechSynthesisUtterance: SpeechSynthesisUtterance,
+    SpeechSynthesisVoice: SpeechSynthesisVoice, StaticRange: StaticRange, StereoPannerNode:
+    StereoPannerNode, stop: stop, Storage: Storage, StorageEvent: StorageEvent, StorageManager:
+    StorageManager, String: String, structuredClone: structuredClone, StylePropertyMap:
+    StylePropertyMap, StylePropertyMapReadOnly: StylePropertyMapReadOnly, StyleSheet:
+    StyleSheet, StyleSheetList: StyleSheetList, SubmitEvent: SubmitEvent, SubtleCrypto:
+    SubtleCrypto, SuppressedError: SuppressedError, SVGAElement: SVGAElement, SVGAngle:
+    SVGAngle, SVGAnimatedAngle: SVGAnimatedAngle, SVGAnimatedBoolean: SVGAnimatedBoolean,
+    SVGAnimatedEnumeration: SVGAnimatedEnumeration, SVGAnimatedInteger: SVGAnimatedInteger,
+    SVGAnimatedLength: SVGAnimatedLength, SVGAnimatedLengthList: SVGAnimatedLengthList,
+    SVGAnimatedNumber: SVGAnimatedNumber, SVGAnimatedNumberList: SVGAnimatedNumberList,
+    SVGAnimatedPreserveAspectRatio: SVGAnimatedPreserveAspectRatio, SVGAnimatedRect:
+    SVGAnimatedRect, SVGAnimatedString: SVGAnimatedString, SVGAnimatedTransformList:
+    SVGAnimatedTransformList, SVGAnimateElement: SVGAnimateElement, SVGAnimateMotionElement:
+    SVGAnimateMotionElement, SVGAnimateTransformElement: SVGAnimateTransformElement,
+    SVGAnimationElement: SVGAnimationElement, SVGCircleElement: SVGCircleElement,
+    SVGClipPathElement: SVGClipPathElement, SVGComponentTransferFunctionElement:
+    SVGComponentTransferFunctionElement, SVGDefsElement: SVGDefsElement, SVGDescElement:
+    SVGDescElement, SVGElement: SVGElement, SVGEllipseElement: SVGEllipseElement,
+    SVGFEBlendElement: SVGFEBlendElement, SVGFEColorMatrixElement: SVGFEColorMatrixElement,
+    SVGFEComponentTransferElement: SVGFEComponentTransferElement, SVGFECompositeElement:
+    SVGFECompositeElement, SVGFEConvolveMatrixElement: SVGFEConvolveMatrixElement,
+    SVGFEDiffuseLightingElement: SVGFEDiffuseLightingElement, SVGFEDisplacementMapElement:
+    SVGFEDisplacementMapElement, SVGFEDistantLightElement: SVGFEDistantLightElement,
+    SVGFEDropShadowElement: SVGFEDropShadowElement, SVGFEFloodElement: SVGFEFloodElement,
+    SVGFEFuncAElement: SVGFEFuncAElement, SVGFEFuncBElement: SVGFEFuncBElement,
+    SVGFEFuncGElement: SVGFEFuncGElement, SVGFEFuncRElement: SVGFEFuncRElement,
+    SVGFEGaussianBlurElement: SVGFEGaussianBlurElement, SVGFEImageElement: SVGFEImageElement,
+    SVGFEMergeElement: SVGFEMergeElement, SVGFEMergeNodeElement: SVGFEMergeNodeElement,
+    SVGFEMorphologyElement: SVGFEMorphologyElement, SVGFEOffsetElement: SVGFEOffsetElement,
+    SVGFEPointLightElement: SVGFEPointLightElement, SVGFESpecularLightingElement:
+    SVGFESpecularLightingElement, SVGFESpotLightElement: SVGFESpotLightElement,
+    SVGFETileElement: SVGFETileElement, SVGFETurbulenceElement: SVGFETurbulenceElement,
+    SVGFilterElement: SVGFilterElement, SVGForeignObjectElement: SVGForeignObjectElement,
+    SVGGElement: SVGGElement, SVGGeometryElement: SVGGeometryElement, SVGGradientElement:
+    SVGGradientElement, SVGGraphicsElement: SVGGraphicsElement, SVGImageElement:
+    SVGImageElement, SVGLength: SVGLength, SVGLengthList: SVGLengthList,
+    SVGLinearGradientElement: SVGLinearGradientElement, SVGLineElement: SVGLineElement,
+    SVGMarkerElement: SVGMarkerElement, SVGMaskElement: SVGMaskElement, SVGMatrix: SVGMatrix,
+    SVGMetadataElement: SVGMetadataElement, SVGMPathElement: SVGMPathElement, SVGNumber:
+    SVGNumber, SVGNumberList: SVGNumberList, SVGPathElement: SVGPathElement, SVGPatternElement:
+    SVGPatternElement, SVGPoint: SVGPoint, SVGPointList: SVGPointList, SVGPolygonElement:
+    SVGPolygonElement, SVGPolylineElement: SVGPolylineElement, SVGPreserveAspectRatio:
+    SVGPreserveAspectRatio, SVGRadialGradientElement: SVGRadialGradientElement, SVGRect:
+    SVGRect, SVGRectElement: SVGRectElement, SVGScriptElement: SVGScriptElement, SVGSetElement:
+    SVGSetElement, SVGStopElement: SVGStopElement, SVGStringList: SVGStringList,
+    SVGStyleElement: SVGStyleElement, SVGSVGElement: SVGSVGElement, SVGSwitchElement:
+    SVGSwitchElement, SVGSymbolElement: SVGSymbolElement, SVGTextContentElement:
+    SVGTextContentElement, SVGTextElement: SVGTextElement, SVGTextPathElement:
+    SVGTextPathElement, SVGTextPositioningElement: SVGTextPositioningElement, SVGTitleElement:
+    SVGTitleElement, SVGTransform: SVGTransform, SVGTransformList: SVGTransformList,
+    SVGTSpanElement: SVGTSpanElement, SVGUnitTypes: SVGUnitTypes, SVGUseElement: SVGUseElement,
+    SVGViewElement: SVGViewElement, Symbol: Symbol, SyntaxError: SyntaxError, TaskController:
+    TaskController, TaskPriorityChangeEvent: TaskPriorityChangeEvent, TaskSignal: TaskSignal,
+    Text: Text, TextDecoder: TextDecoder, TextDecoderStream: TextDecoderStream, TextEncoder:
+    TextEncoder, TextEncoderStream: TextEncoderStream, TextEvent: TextEvent, TextMetrics:
+    TextMetrics, TextTrack: TextTrack, TextTrackCue: TextTrackCue, TextTrackCueList:
+    TextTrackCueList, TextTrackList: TextTrackList, TimeRanges: TimeRanges, ToggleEvent:
+    ToggleEvent, toString: toString, Touch: Touch, TouchEvent: TouchEvent, TouchList: TouchList,
+    TrackEvent: TrackEvent, TransformStream: TransformStream, TransformStreamDefaultController:
+    TransformStreamDefaultController, TransitionEvent: TransitionEvent, TreeWalker: TreeWalker,
+    TypeError: TypeError, UIEvent: UIEvent, Uint16Array: Uint16Array, Uint32Array: Uint32Array,
+    Uint8Array: Uint8Array, Uint8ClampedArray: Uint8ClampedArray, unescape: unescape, URIError:
+    URIError, URL: URL, URLPattern: URLPattern, URLSearchParams: URLSearchParams,
+    UserActivation: UserActivation, ValidityState: ValidityState, VideoColorSpace:
+    VideoColorSpace, VideoDecoder: VideoDecoder, VideoEncoder: VideoEncoder, VideoFrame:
+    VideoFrame, VideoPlaybackQuality: VideoPlaybackQuality, ViewTimeline: ViewTimeline,
+    ViewTransition: ViewTransition, ViewTransitionTypeSet: ViewTransitionTypeSet,
+    VisualViewport: VisualViewport, VTTCue: VTTCue, VTTRegion: VTTRegion, WakeLock: WakeLock,
+    WakeLockSentinel: WakeLockSentinel, WaveShaperNode: WaveShaperNode, WeakMap: WeakMap,
+    WeakRef: WeakRef, WeakSet: WeakSet, WebGL2RenderingContext: WebGL2RenderingContext,
+    WebGLActiveInfo: WebGLActiveInfo, WebGLBuffer: WebGLBuffer, WebGLContextEvent:
+    WebGLContextEvent, WebGLFramebuffer: WebGLFramebuffer, WebGLProgram: WebGLProgram,
+    WebGLQuery: WebGLQuery, WebGLRenderbuffer: WebGLRenderbuffer, WebGLRenderingContext:
+    WebGLRenderingContext, WebGLSampler: WebGLSampler, WebGLShader: WebGLShader,
+    WebGLShaderPrecisionFormat: WebGLShaderPrecisionFormat, WebGLSync: WebGLSync, WebGLTexture:
+    WebGLTexture, WebGLTransformFeedback: WebGLTransformFeedback, WebGLUniformLocation:
+    WebGLUniformLocation, WebGLVertexArrayObject: WebGLVertexArrayObject, WebKitCSSMatrix:
+    WebKitCSSMatrix, webkitURL: webkitURL, WebSocket: WebSocket, WebTransport: WebTransport,
+    WebTransportBidirectionalStream: WebTransportBidirectionalStream,
+    WebTransportDatagramDuplexStream: WebTransportDatagramDuplexStream, WebTransportError:
+    WebTransportError, WGSLLanguageFeatures: WGSLLanguageFeatures, WheelEvent: WheelEvent,
+    Window: Window, Worker: Worker, Worklet: Worklet, WritableStream: WritableStream,
+    WritableStreamDefaultController: WritableStreamDefaultController,
+    WritableStreamDefaultWriter: WritableStreamDefaultWriter, XMLDocument: XMLDocument,
+    XMLHttpRequest: XMLHttpRequest, XMLHttpRequestEventTarget: XMLHttpRequestEventTarget,
+    XMLHttpRequestUpload: XMLHttpRequestUpload, XMLSerializer: XMLSerializer, XPathEvaluator:
+    XPathEvaluator, XPathExpression: XPathExpression, XPathResult: XPathResult, XSLTProcessor:
+    XSLTProcessor}
+  # The functions of those classes and of the language's and the browser's own objects, as written:
+  # JSON.stringify(), Math.max(), URL.createObjectURL(), console.log(). The members of the objects
+  # builtin_objects holds are left out.
+  global_members: {
+    AbortSignal.abort: AbortSignal.abort, AbortSignal.any: AbortSignal.any, AbortSignal.timeout:
+    AbortSignal.timeout, Array.from: Array.from, Array.fromAsync: Array.fromAsync,
+    Array.isArray: Array.isArray, Array.of: Array.of, ArrayBuffer.isView: ArrayBuffer.isView,
+    Atomics.add: Atomics.add, Atomics.and: Atomics.and, Atomics.compareExchange:
+    Atomics.compareExchange, Atomics.exchange: Atomics.exchange, Atomics.isLockFree:
+    Atomics.isLockFree, Atomics.load: Atomics.load, Atomics.notify: Atomics.notify, Atomics.or:
+    Atomics.or, Atomics.pause: Atomics.pause, Atomics.store: Atomics.store, Atomics.sub:
+    Atomics.sub, Atomics.wait: Atomics.wait, Atomics.waitAsync: Atomics.waitAsync, Atomics.xor:
+    Atomics.xor, AudioDecoder.isConfigSupported: AudioDecoder.isConfigSupported,
+    AudioEncoder.isConfigSupported: AudioEncoder.isConfigSupported, BigInt.asIntN:
+    BigInt.asIntN, BigInt.asUintN: BigInt.asUintN, BigInt64Array.from: BigInt64Array.from,
+    BigInt64Array.of: BigInt64Array.of, BigUint64Array.from: BigUint64Array.from,
+    BigUint64Array.of: BigUint64Array.of, CSS.Hz: CSS.Hz, CSS.Q: CSS.Q, CSS.cap: CSS.cap,
+    CSS.ch: CSS.ch, CSS.cm: CSS.cm, CSS.cqb: CSS.cqb, CSS.cqh: CSS.cqh, CSS.cqi: CSS.cqi,
+    CSS.cqmax: CSS.cqmax, CSS.cqmin: CSS.cqmin, CSS.cqw: CSS.cqw, CSS.deg: CSS.deg, CSS.dpcm:
+    CSS.dpcm, CSS.dpi: CSS.dpi, CSS.dppx: CSS.dppx, CSS.dvb: CSS.dvb, CSS.dvh: CSS.dvh, CSS.dvi:
+    CSS.dvi, CSS.dvmax: CSS.dvmax, CSS.dvmin: CSS.dvmin, CSS.dvw: CSS.dvw, CSS.em: CSS.em,
+    CSS.escape: CSS.escape, CSS.ex: CSS.ex, CSS.fr: CSS.fr, CSS.grad: CSS.grad, CSS.ic: CSS.ic,
+    CSS.kHz: CSS.kHz, CSS.lh: CSS.lh, CSS.lvb: CSS.lvb, CSS.lvh: CSS.lvh, CSS.lvi: CSS.lvi,
+    CSS.lvmax: CSS.lvmax, CSS.lvmin: CSS.lvmin, CSS.lvw: CSS.lvw, CSS.mm: CSS.mm, CSS.ms:
+    CSS.ms, CSS.number: CSS.number, CSS.pc: CSS.pc, CSS.percent: CSS.percent, CSS.pt: CSS.pt,
+    CSS.px: CSS.px, CSS.rad: CSS.rad, CSS.rcap: CSS.rcap, CSS.rch: CSS.rch,
+    CSS.registerProperty: CSS.registerProperty, CSS.rem: CSS.rem, CSS.rex: CSS.rex, CSS.ric:
+    CSS.ric, CSS.rlh: CSS.rlh, CSS.s: CSS.s, CSS.supports: CSS.supports, CSS.svb: CSS.svb,
+    CSS.svh: CSS.svh, CSS.svi: CSS.svi, CSS.svmax: CSS.svmax, CSS.svmin: CSS.svmin, CSS.svw:
+    CSS.svw, CSS.turn: CSS.turn, CSS.vb: CSS.vb, CSS.vh: CSS.vh, CSS.vi: CSS.vi, CSS.vmax:
+    CSS.vmax, CSS.vmin: CSS.vmin, CSS.vw: CSS.vw, CSSNumericValue.parse: CSSNumericValue.parse,
+    CSSStyleValue.parse: CSSStyleValue.parse, CSSStyleValue.parseAll: CSSStyleValue.parseAll,
+    ClipboardItem.supports: ClipboardItem.supports, DOMMatrix.fromFloat32Array:
+    DOMMatrix.fromFloat32Array, DOMMatrix.fromFloat64Array: DOMMatrix.fromFloat64Array,
+    DOMMatrix.fromMatrix: DOMMatrix.fromMatrix, DOMMatrixReadOnly.fromFloat32Array:
+    DOMMatrixReadOnly.fromFloat32Array, DOMMatrixReadOnly.fromFloat64Array:
+    DOMMatrixReadOnly.fromFloat64Array, DOMMatrixReadOnly.fromMatrix:
+    DOMMatrixReadOnly.fromMatrix, DOMPoint.fromPoint: DOMPoint.fromPoint,
+    DOMPointReadOnly.fromPoint: DOMPointReadOnly.fromPoint, DOMQuad.fromQuad: DOMQuad.fromQuad,
+    DOMQuad.fromRect: DOMQuad.fromRect, DOMRect.fromRect: DOMRect.fromRect,
+    DOMRectReadOnly.fromRect: DOMRectReadOnly.fromRect, Date.UTC: Date.UTC, Date.now: Date.now,
+    Date.parse: Date.parse, DigitalCredential.userAgentAllowsProtocol:
+    DigitalCredential.userAgentAllowsProtocol, Document.parseHTMLUnsafe:
+    Document.parseHTMLUnsafe, Error.isError: Error.isError, EvalError.isError:
+    EvalError.isError, Float16Array.from: Float16Array.from, Float16Array.of: Float16Array.of,
+    Float32Array.from: Float32Array.from, Float32Array.of: Float32Array.of, Float64Array.from:
+    Float64Array.from, Float64Array.of: Float64Array.of, HTMLScriptElement.supports:
+    HTMLScriptElement.supports, IDBKeyRange.bound: IDBKeyRange.bound, IDBKeyRange.lowerBound:
+    IDBKeyRange.lowerBound, IDBKeyRange.upperBound: IDBKeyRange.upperBound,
+    ImageDecoder.isTypeSupported: ImageDecoder.isTypeSupported, Int16Array.from:
+    Int16Array.from, Int16Array.of: Int16Array.of, Int32Array.from: Int32Array.from,
+    Int32Array.of: Int32Array.of, Int8Array.from: Int8Array.from, Int8Array.of: Int8Array.of,
+    Intl.Collator: Intl.Collator, Intl.DateTimeFormat: Intl.DateTimeFormat, Intl.NumberFormat:
+    Intl.NumberFormat, Intl.PluralRules: Intl.PluralRules, Intl.getCanonicalLocales:
+    Intl.getCanonicalLocales, Intl.supportedValuesOf: Intl.supportedValuesOf, JSON.parse:
+    JSON.parse, JSON.stringify: JSON.stringify, Map.groupBy: Map.groupBy, Math.abs: Math.abs,
+    Math.acos: Math.acos, Math.acosh: Math.acosh, Math.asin: Math.asin, Math.asinh: Math.asinh,
+    Math.atan: Math.atan, Math.atan2: Math.atan2, Math.atanh: Math.atanh, Math.cbrt: Math.cbrt,
+    Math.ceil: Math.ceil, Math.clz32: Math.clz32, Math.cos: Math.cos, Math.cosh: Math.cosh,
+    Math.exp: Math.exp, Math.expm1: Math.expm1, Math.f16round: Math.f16round, Math.floor:
+    Math.floor, Math.fround: Math.fround, Math.hypot: Math.hypot, Math.imul: Math.imul,
+    Math.log: Math.log, Math.log10: Math.log10, Math.log1p: Math.log1p, Math.log2: Math.log2,
+    Math.max: Math.max, Math.min: Math.min, Math.pow: Math.pow, Math.random: Math.random,
+    Math.round: Math.round, Math.sign: Math.sign, Math.sin: Math.sin, Math.sinh: Math.sinh,
+    Math.sqrt: Math.sqrt, Math.tan: Math.tan, Math.tanh: Math.tanh, Math.trunc: Math.trunc,
+    MediaRecorder.isTypeSupported: MediaRecorder.isTypeSupported, MediaSource.isTypeSupported:
+    MediaSource.isTypeSupported, Notification.requestPermission: Notification.requestPermission,
+    Number.isFinite: Number.isFinite, Number.isInteger: Number.isInteger, Number.isNaN:
+    Number.isNaN, Number.isSafeInteger: Number.isSafeInteger, Number.parseFloat:
+    Number.parseFloat, Number.parseInt: Number.parseInt, Object.assign: Object.assign,
+    Object.create: Object.create, Object.defineProperties: Object.defineProperties,
+    Object.defineProperty: Object.defineProperty, Object.entries: Object.entries, Object.freeze:
+    Object.freeze, Object.fromEntries: Object.fromEntries, Object.getOwnPropertyDescriptor:
+    Object.getOwnPropertyDescriptor, Object.getOwnPropertyDescriptors:
+    Object.getOwnPropertyDescriptors, Object.getOwnPropertyNames: Object.getOwnPropertyNames,
+    Object.getOwnPropertySymbols: Object.getOwnPropertySymbols, Object.getPrototypeOf:
+    Object.getPrototypeOf, Object.groupBy: Object.groupBy, Object.hasOwn: Object.hasOwn,
+    Object.is: Object.is, Object.isExtensible: Object.isExtensible, Object.isFrozen:
+    Object.isFrozen, Object.isSealed: Object.isSealed, Object.keys: Object.keys,
+    Object.preventExtensions: Object.preventExtensions, Object.seal: Object.seal,
+    Object.setPrototypeOf: Object.setPrototypeOf, Object.values: Object.values, Promise.all:
+    Promise.all, Promise.allSettled: Promise.allSettled, Promise.any: Promise.any, Promise.race:
+    Promise.race, Promise.reject: Promise.reject, Promise.resolve: Promise.resolve, Promise.try:
+    Promise.try, Promise.withResolvers: Promise.withResolvers, Proxy.revocable: Proxy.revocable,
+    PublicKeyCredential.getClientCapabilities: PublicKeyCredential.getClientCapabilities,
+    PublicKeyCredential.isConditionalMediationAvailable:
+    PublicKeyCredential.isConditionalMediationAvailable,
+    PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable:
+    PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable,
+    PublicKeyCredential.parseCreationOptionsFromJSON:
+    PublicKeyCredential.parseCreationOptionsFromJSON,
+    PublicKeyCredential.parseRequestOptionsFromJSON:
+    PublicKeyCredential.parseRequestOptionsFromJSON,
+    PublicKeyCredential.signalAllAcceptedCredentials:
+    PublicKeyCredential.signalAllAcceptedCredentials,
+    PublicKeyCredential.signalCurrentUserDetails: PublicKeyCredential.signalCurrentUserDetails,
+    PublicKeyCredential.signalUnknownCredential: PublicKeyCredential.signalUnknownCredential,
+    RTCPeerConnection.generateCertificate: RTCPeerConnection.generateCertificate,
+    RTCRtpReceiver.getCapabilities: RTCRtpReceiver.getCapabilities,
+    RTCRtpSender.getCapabilities: RTCRtpSender.getCapabilities, RangeError.isError:
+    RangeError.isError, ReferenceError.isError: ReferenceError.isError, Reflect.apply:
+    Reflect.apply, Reflect.construct: Reflect.construct, Reflect.defineProperty:
+    Reflect.defineProperty, Reflect.deleteProperty: Reflect.deleteProperty, Reflect.get:
+    Reflect.get, Reflect.getOwnPropertyDescriptor: Reflect.getOwnPropertyDescriptor,
+    Reflect.getPrototypeOf: Reflect.getPrototypeOf, Reflect.has: Reflect.has,
+    Reflect.isExtensible: Reflect.isExtensible, Reflect.ownKeys: Reflect.ownKeys,
+    Reflect.preventExtensions: Reflect.preventExtensions, Reflect.set: Reflect.set,
+    Reflect.setPrototypeOf: Reflect.setPrototypeOf, RegExp.escape: RegExp.escape,
+    Response.error: Response.error, Response.json: Response.json, Response.redirect:
+    Response.redirect, SVGMatrix.fromFloat32Array: SVGMatrix.fromFloat32Array,
+    SVGMatrix.fromFloat64Array: SVGMatrix.fromFloat64Array, SVGMatrix.fromMatrix:
+    SVGMatrix.fromMatrix, SVGPoint.fromPoint: SVGPoint.fromPoint, SVGRect.fromRect:
+    SVGRect.fromRect, String.fromCharCode: String.fromCharCode, String.fromCodePoint:
+    String.fromCodePoint, String.raw: String.raw, Symbol.for: Symbol.for, Symbol.keyFor:
+    Symbol.keyFor, SyntaxError.isError: SyntaxError.isError, TaskSignal.any: TaskSignal.any,
+    TypeError.isError: TypeError.isError, URIError.isError: URIError.isError, URL.canParse:
+    URL.canParse, URL.createObjectURL: URL.createObjectURL, URL.parse: URL.parse,
+    URL.revokeObjectURL: URL.revokeObjectURL, Uint16Array.from: Uint16Array.from,
+    Uint16Array.of: Uint16Array.of, Uint32Array.from: Uint32Array.from, Uint32Array.of:
+    Uint32Array.of, Uint8Array.from: Uint8Array.from, Uint8Array.fromBase64:
+    Uint8Array.fromBase64, Uint8Array.fromHex: Uint8Array.fromHex, Uint8Array.of: Uint8Array.of,
+    Uint8ClampedArray.from: Uint8ClampedArray.from, Uint8ClampedArray.of: Uint8ClampedArray.of,
+    VideoDecoder.isConfigSupported: VideoDecoder.isConfigSupported,
+    VideoEncoder.isConfigSupported: VideoEncoder.isConfigSupported, WebAssembly.CompileError:
+    WebAssembly.CompileError, WebAssembly.LinkError: WebAssembly.LinkError,
+    WebAssembly.RuntimeError: WebAssembly.RuntimeError, WebAssembly.compile:
+    WebAssembly.compile, WebAssembly.compileStreaming: WebAssembly.compileStreaming,
+    WebAssembly.instantiate: WebAssembly.instantiate, WebAssembly.instantiateStreaming:
+    WebAssembly.instantiateStreaming, WebAssembly.validate: WebAssembly.validate,
+    WebKitCSSMatrix.fromFloat32Array: WebKitCSSMatrix.fromFloat32Array,
+    WebKitCSSMatrix.fromFloat64Array: WebKitCSSMatrix.fromFloat64Array,
+    WebKitCSSMatrix.fromMatrix: WebKitCSSMatrix.fromMatrix, caches.delete: caches.delete,
+    caches.has: caches.has, caches.keys: caches.keys, caches.match: caches.match, caches.open:
+    caches.open, console.assert: console.assert, console.clear: console.clear, console.count:
+    console.count, console.countReset: console.countReset, console.debug: console.debug,
+    console.dir: console.dir, console.dirxml: console.dirxml, console.error: console.error,
+    console.group: console.group, console.groupCollapsed: console.groupCollapsed,
+    console.groupEnd: console.groupEnd, console.info: console.info, console.log: console.log,
+    console.table: console.table, console.time: console.time, console.timeEnd: console.timeEnd,
+    console.timeLog: console.timeLog, console.timeStamp: console.timeStamp, console.trace:
+    console.trace, console.warn: console.warn, crypto.getRandomValues: crypto.getRandomValues,
+    crypto.randomUUID: crypto.randomUUID, customElements.define: customElements.define,
+    customElements.get: customElements.get, customElements.getName: customElements.getName,
+    customElements.initialize: customElements.initialize, customElements.upgrade:
+    customElements.upgrade, customElements.whenDefined: customElements.whenDefined,
+    history.back: history.back, history.forward: history.forward, history.go: history.go,
+    history.pushState: history.pushState, history.replaceState: history.replaceState,
+    indexedDB.cmp: indexedDB.cmp, indexedDB.databases: indexedDB.databases,
+    indexedDB.deleteDatabase: indexedDB.deleteDatabase, indexedDB.open: indexedDB.open,
+    localStorage.clear: localStorage.clear, localStorage.getItem: localStorage.getItem,
+    localStorage.key: localStorage.key, localStorage.removeItem: localStorage.removeItem,
+    localStorage.setItem: localStorage.setItem, location.assign: location.assign,
+    location.reload: location.reload, location.replace: location.replace, location.toString:
+    location.toString, navigator.canShare: navigator.canShare, navigator.clearAppBadge:
+    navigator.clearAppBadge, navigator.getGamepads: navigator.getGamepads,
+    navigator.javaEnabled: navigator.javaEnabled, navigator.registerProtocolHandler:
+    navigator.registerProtocolHandler, navigator.requestMIDIAccess: navigator.requestMIDIAccess,
+    navigator.requestMediaKeySystemAccess: navigator.requestMediaKeySystemAccess,
+    navigator.sendBeacon: navigator.sendBeacon, navigator.setAppBadge: navigator.setAppBadge,
+    navigator.share: navigator.share, navigator.vibrate: navigator.vibrate,
+    performance.addEventListener: performance.addEventListener, performance.clearMarks:
+    performance.clearMarks, performance.clearMeasures: performance.clearMeasures,
+    performance.clearResourceTimings: performance.clearResourceTimings,
+    performance.dispatchEvent: performance.dispatchEvent, performance.getEntries:
+    performance.getEntries, performance.getEntriesByName: performance.getEntriesByName,
+    performance.getEntriesByType: performance.getEntriesByType, performance.mark:
+    performance.mark, performance.measure: performance.measure, performance.now:
+    performance.now, performance.removeEventListener: performance.removeEventListener,
+    performance.setResourceTimingBufferSize: performance.setResourceTimingBufferSize,
+    performance.toJSON: performance.toJSON, sessionStorage.clear: sessionStorage.clear,
+    sessionStorage.getItem: sessionStorage.getItem, sessionStorage.key: sessionStorage.key,
+    sessionStorage.removeItem: sessionStorage.removeItem, sessionStorage.setItem:
+    sessionStorage.setItem, speechSynthesis.addEventListener: speechSynthesis.addEventListener,
+    speechSynthesis.cancel: speechSynthesis.cancel, speechSynthesis.dispatchEvent:
+    speechSynthesis.dispatchEvent, speechSynthesis.getVoices: speechSynthesis.getVoices,
+    speechSynthesis.pause: speechSynthesis.pause, speechSynthesis.removeEventListener:
+    speechSynthesis.removeEventListener, speechSynthesis.resume: speechSynthesis.resume,
+    speechSynthesis.speak: speechSynthesis.speak}
+  # The objects every script on a page reaches by one name: the global object under its three
+  # names, and the page's document. A function assigned to a dotted name that starts with one of
+  # them is one member function for every script (member/member_function.yaml). A rutter for a
+  # library adds the library's global objects under add_table_rows, each the value of its own key.
+  shared_objects: {window: window, globalThis: globalThis, self: self, document: document}
+  # The objects of shared_objects that the language or the browser defines. A call to a member of
+  # one that no mapped script assigns makes nothing, so the DOM's methods leave no node
+  # (member/member_call.yaml); a call on an object shared_objects holds and this table does not is
+  # an unresolved member function when no script assigns it.
+  builtin_objects: {window: window, globalThis: globalThis, self: self, document: document}
+  # A global function a library defines, as written, to the name an unresolved call to it takes, so
+  # the calls of every script meet one node (function/function.yaml). A rutter for the library adds
+  # its rows under add_table_rows.
+  library_globals: {}
+  # Dotted object names whose functions a rutter that depends on this one maps instead, each the
+  # value of its own key: a function assigned to <name>.x, or written in an object literal assigned
+  # to <name>.x, makes no member function (member/member_function.yaml), and a call to <name>.x.y
+  # makes no unresolved one (member/member_call.yaml). Empty here; that rutter adds its rows under
+  # add_table_rows.
+  excluded_objects: {}
+
+# The names of the tables globals and global_members. A use of one ends at a boundary node,
+# js.function::fetch or js.member_function::JSON.stringify.
+boundary:
+  js_globals:
+    type: js.function
+    members: [{type: js.member_function, separator: .}]
+    ancestry: [js_calls]
+    names:
+      AbortController: ~
+      AbortSignal: ~
+      AbstractRange: ~
+      addEventListener: ~
+      AggregateError: ~
+      alert: ~
+      AnalyserNode: ~
+      Animation: ~
+      AnimationEffect: ~
+      AnimationEvent: ~
+      AnimationPlaybackEvent: ~
+      AnimationTimeline: ~
+      Array: ~
+      ArrayBuffer: ~
+      AsyncDisposableStack: ~
+      atob: ~
+      Attr: ~
+      Audio: ~
+      AudioBuffer: ~
+      AudioBufferSourceNode: ~
+      AudioContext: ~
+      AudioData: ~
+      AudioDecoder: ~
+      AudioDestinationNode: ~
+      AudioEncoder: ~
+      AudioListener: ~
+      AudioNode: ~
+      AudioParam: ~
+      AudioParamMap: ~
+      AudioProcessingEvent: ~
+      AudioScheduledSourceNode: ~
+      AudioWorklet: ~
+      AudioWorkletNode: ~
+      AuthenticatorAssertionResponse: ~
+      AuthenticatorAttestationResponse: ~
+      AuthenticatorResponse: ~
+      BarProp: ~
+      BaseAudioContext: ~
+      BeforeUnloadEvent: ~
+      BigInt: ~
+      BigInt64Array: ~
+      BigUint64Array: ~
+      BiquadFilterNode: ~
+      Blob: ~
+      BlobEvent: ~
+      blur: ~
+      Boolean: ~
+      BroadcastChannel: ~
+      btoa: ~
+      ByteLengthQueuingStrategy: ~
+      Cache: ~
+      CacheStorage: ~
+      cancelAnimationFrame: ~
+      cancelIdleCallback: ~
+      CanvasCaptureMediaStreamTrack: ~
+      CanvasGradient: ~
+      CanvasPattern: ~
+      CanvasRenderingContext2D: ~
+      captureEvents: ~
+      CaretPosition: ~
+      CDATASection: ~
+      ChannelMergerNode: ~
+      ChannelSplitterNode: ~
+      CharacterData: ~
+      clearImmediate: ~
+      clearInterval: ~
+      clearTimeout: ~
+      Clipboard: ~
+      ClipboardEvent: ~
+      ClipboardItem: ~
+      close: ~
+      CloseEvent: ~
+      CommandEvent: ~
+      Comment: ~
+      CompositionEvent: ~
+      CompressionStream: ~
+      confirm: ~
+      ConstantSourceNode: ~
+      ContentVisibilityAutoStateChangeEvent: ~
+      ConvolverNode: ~
+      CookieChangeEvent: ~
+      CookieStore: ~
+      CookieStoreManager: ~
+      CountQueuingStrategy: ~
+      createImageBitmap: ~
+      Credential: ~
+      CredentialsContainer: ~
+      Crypto: ~
+      CryptoKey: ~
+      CSSAnimation: ~
+      CSSConditionRule: ~
+      CSSContainerRule: ~
+      CSSCounterStyleRule: ~
+      CSSFontFaceRule: ~
+      CSSFontFeatureValuesRule: ~
+      CSSFontPaletteValuesRule: ~
+      CSSGroupingRule: ~
+      CSSImageValue: ~
+      CSSImportRule: ~
+      CSSKeyframeRule: ~
+      CSSKeyframesRule: ~
+      CSSKeywordValue: ~
+      CSSLayerBlockRule: ~
+      CSSLayerStatementRule: ~
+      CSSMathClamp: ~
+      CSSMathInvert: ~
+      CSSMathMax: ~
+      CSSMathMin: ~
+      CSSMathNegate: ~
+      CSSMathProduct: ~
+      CSSMathSum: ~
+      CSSMathValue: ~
+      CSSMatrixComponent: ~
+      CSSMediaRule: ~
+      CSSNamespaceRule: ~
+      CSSNestedDeclarations: ~
+      CSSNumericArray: ~
+      CSSNumericValue: ~
+      CSSPageDescriptors: ~
+      CSSPageRule: ~
+      CSSPerspective: ~
+      CSSPositionTryDescriptors: ~
+      CSSPositionTryRule: ~
+      CSSPropertyRule: ~
+      CSSRotate: ~
+      CSSRule: ~
+      CSSRuleList: ~
+      CSSScale: ~
+      CSSScopeRule: ~
+      CSSSkew: ~
+      CSSSkewX: ~
+      CSSSkewY: ~
+      CSSStartingStyleRule: ~
+      CSSStyleDeclaration: ~
+      CSSStyleProperties: ~
+      CSSStyleRule: ~
+      CSSStyleSheet: ~
+      CSSStyleValue: ~
+      CSSSupportsRule: ~
+      CSSTransformComponent: ~
+      CSSTransformValue: ~
+      CSSTransition: ~
+      CSSTranslate: ~
+      CSSUnitValue: ~
+      CSSUnparsedValue: ~
+      CSSVariableReferenceValue: ~
+      CSSViewTransitionRule: ~
+      CustomElementRegistry: ~
+      CustomEvent: ~
+      CustomStateSet: ~
+      DataTransfer: ~
+      DataTransferItem: ~
+      DataTransferItemList: ~
+      DataView: ~
+      Date: ~
+      decodeURI: ~
+      decodeURIComponent: ~
+      DecompressionStream: ~
+      DelayNode: ~
+      DeviceMotionEvent: ~
+      DeviceOrientationEvent: ~
+      DigitalCredential: ~
+      dispatchEvent: ~
+      DisposableStack: ~
+      Document: ~
+      DocumentFragment: ~
+      DocumentTimeline: ~
+      DocumentType: ~
+      DOMException: ~
+      DOMImplementation: ~
+      DOMMatrix: ~
+      DOMMatrixReadOnly: ~
+      DOMParser: ~
+      DOMPoint: ~
+      DOMPointReadOnly: ~
+      DOMQuad: ~
+      DOMRect: ~
+      DOMRectList: ~
+      DOMRectReadOnly: ~
+      DOMStringList: ~
+      DOMStringMap: ~
+      DOMTokenList: ~
+      DragEvent: ~
+      DynamicsCompressorNode: ~
+      Element: ~
+      ElementInternals: ~
+      EncodedAudioChunk: ~
+      EncodedVideoChunk: ~
+      encodeURI: ~
+      encodeURIComponent: ~
+      Error: ~
+      ErrorEvent: ~
+      escape: ~
+      eval: ~
+      EvalError: ~
+      Event: ~
+      EventCounts: ~
+      EventSource: ~
+      EventTarget: ~
+      External: ~
+      fetch: ~
+      File: ~
+      FileList: ~
+      FileReader: ~
+      FileSystem: ~
+      FileSystemDirectoryEntry: ~
+      FileSystemDirectoryHandle: ~
+      FileSystemDirectoryReader: ~
+      FileSystemEntry: ~
+      FileSystemFileEntry: ~
+      FileSystemFileHandle: ~
+      FileSystemHandle: ~
+      FileSystemWritableFileStream: ~
+      FinalizationRegistry: ~
+      Float16Array: ~
+      Float32Array: ~
+      Float64Array: ~
+      focus: ~
+      FocusEvent: ~
+      FontFace: ~
+      FontFaceSet: ~
+      FontFaceSetLoadEvent: ~
+      FormData: ~
+      FormDataEvent: ~
+      FragmentDirective: ~
+      Function: ~
+      GainNode: ~
+      Gamepad: ~
+      GamepadButton: ~
+      GamepadEvent: ~
+      GamepadHapticActuator: ~
+      Geolocation: ~
+      GeolocationCoordinates: ~
+      GeolocationPosition: ~
+      GeolocationPositionError: ~
+      getComputedStyle: ~
+      getSelection: ~
+      GPU: ~
+      GPUAdapter: ~
+      GPUAdapterInfo: ~
+      GPUBindGroup: ~
+      GPUBindGroupLayout: ~
+      GPUBuffer: ~
+      GPUCanvasContext: ~
+      GPUCommandBuffer: ~
+      GPUCommandEncoder: ~
+      GPUCompilationInfo: ~
+      GPUCompilationMessage: ~
+      GPUComputePassEncoder: ~
+      GPUComputePipeline: ~
+      GPUDevice: ~
+      GPUDeviceLostInfo: ~
+      GPUError: ~
+      GPUExternalTexture: ~
+      GPUInternalError: ~
+      GPUOutOfMemoryError: ~
+      GPUPipelineError: ~
+      GPUPipelineLayout: ~
+      GPUQuerySet: ~
+      GPUQueue: ~
+      GPURenderBundle: ~
+      GPURenderBundleEncoder: ~
+      GPURenderPassEncoder: ~
+      GPURenderPipeline: ~
+      GPUSampler: ~
+      GPUShaderModule: ~
+      GPUSupportedFeatures: ~
+      GPUSupportedLimits: ~
+      GPUTexture: ~
+      GPUTextureView: ~
+      GPUUncapturedErrorEvent: ~
+      GPUValidationError: ~
+      HashChangeEvent: ~
+      Headers: ~
+      Highlight: ~
+      HighlightRegistry: ~
+      History: ~
+      HTMLAllCollection: ~
+      HTMLAnchorElement: ~
+      HTMLAreaElement: ~
+      HTMLAudioElement: ~
+      HTMLBaseElement: ~
+      HTMLBodyElement: ~
+      HTMLBRElement: ~
+      HTMLButtonElement: ~
+      HTMLCanvasElement: ~
+      HTMLCollection: ~
+      HTMLDataElement: ~
+      HTMLDataListElement: ~
+      HTMLDetailsElement: ~
+      HTMLDialogElement: ~
+      HTMLDirectoryElement: ~
+      HTMLDivElement: ~
+      HTMLDListElement: ~
+      HTMLDocument: ~
+      HTMLElement: ~
+      HTMLEmbedElement: ~
+      HTMLFieldSetElement: ~
+      HTMLFontElement: ~
+      HTMLFormControlsCollection: ~
+      HTMLFormElement: ~
+      HTMLFrameElement: ~
+      HTMLFrameSetElement: ~
+      HTMLHeadElement: ~
+      HTMLHeadingElement: ~
+      HTMLHRElement: ~
+      HTMLHtmlElement: ~
+      HTMLIFrameElement: ~
+      HTMLImageElement: ~
+      HTMLInputElement: ~
+      HTMLLabelElement: ~
+      HTMLLegendElement: ~
+      HTMLLIElement: ~
+      HTMLLinkElement: ~
+      HTMLMapElement: ~
+      HTMLMarqueeElement: ~
+      HTMLMediaElement: ~
+      HTMLMenuElement: ~
+      HTMLMetaElement: ~
+      HTMLMeterElement: ~
+      HTMLModElement: ~
+      HTMLObjectElement: ~
+      HTMLOListElement: ~
+      HTMLOptGroupElement: ~
+      HTMLOptionElement: ~
+      HTMLOptionsCollection: ~
+      HTMLOutputElement: ~
+      HTMLParagraphElement: ~
+      HTMLParamElement: ~
+      HTMLPictureElement: ~
+      HTMLPreElement: ~
+      HTMLProgressElement: ~
+      HTMLQuoteElement: ~
+      HTMLScriptElement: ~
+      HTMLSelectElement: ~
+      HTMLSlotElement: ~
+      HTMLSourceElement: ~
+      HTMLSpanElement: ~
+      HTMLStyleElement: ~
+      HTMLTableCaptionElement: ~
+      HTMLTableCellElement: ~
+      HTMLTableColElement: ~
+      HTMLTableElement: ~
+      HTMLTableRowElement: ~
+      HTMLTableSectionElement: ~
+      HTMLTemplateElement: ~
+      HTMLTextAreaElement: ~
+      HTMLTimeElement: ~
+      HTMLTitleElement: ~
+      HTMLTrackElement: ~
+      HTMLUListElement: ~
+      HTMLUnknownElement: ~
+      HTMLVideoElement: ~
+      IDBCursor: ~
+      IDBCursorWithValue: ~
+      IDBDatabase: ~
+      IDBFactory: ~
+      IDBIndex: ~
+      IDBKeyRange: ~
+      IDBObjectStore: ~
+      IDBOpenDBRequest: ~
+      IDBRequest: ~
+      IDBTransaction: ~
+      IDBVersionChangeEvent: ~
+      IdleDeadline: ~
+      IIRFilterNode: ~
+      Image: ~
+      ImageBitmap: ~
+      ImageBitmapRenderingContext: ~
+      ImageCapture: ~
+      ImageData: ~
+      ImageDecoder: ~
+      ImageTrack: ~
+      ImageTrackList: ~
+      InputDeviceInfo: ~
+      InputEvent: ~
+      Int16Array: ~
+      Int32Array: ~
+      Int8Array: ~
+      IntersectionObserver: ~
+      IntersectionObserverEntry: ~
+      isFinite: ~
+      isNaN: ~
+      Iterator: ~
+      KeyboardEvent: ~
+      KeyframeEffect: ~
+      LargestContentfulPaint: ~
+      Location: ~
+      Lock: ~
+      LockManager: ~
+      Map: ~
+      matchMedia: ~
+      MathMLElement: ~
+      MediaCapabilities: ~
+      MediaDeviceInfo: ~
+      MediaDevices: ~
+      MediaElementAudioSourceNode: ~
+      MediaEncryptedEvent: ~
+      MediaError: ~
+      MediaKeyMessageEvent: ~
+      MediaKeys: ~
+      MediaKeySession: ~
+      MediaKeyStatusMap: ~
+      MediaKeySystemAccess: ~
+      MediaList: ~
+      MediaMetadata: ~
+      MediaQueryList: ~
+      MediaQueryListEvent: ~
+      MediaRecorder: ~
+      MediaSession: ~
+      MediaSource: ~
+      MediaSourceHandle: ~
+      MediaStream: ~
+      MediaStreamAudioDestinationNode: ~
+      MediaStreamAudioSourceNode: ~
+      MediaStreamTrack: ~
+      MediaStreamTrackEvent: ~
+      MessageChannel: ~
+      MessageEvent: ~
+      MessagePort: ~
+      MIDIAccess: ~
+      MIDIConnectionEvent: ~
+      MIDIInput: ~
+      MIDIInputMap: ~
+      MIDIMessageEvent: ~
+      MIDIOutput: ~
+      MIDIOutputMap: ~
+      MIDIPort: ~
+      MimeType: ~
+      MimeTypeArray: ~
+      MouseEvent: ~
+      moveBy: ~
+      moveTo: ~
+      MutationObserver: ~
+      MutationRecord: ~
+      NamedNodeMap: ~
+      NavigateEvent: ~
+      Navigation: ~
+      NavigationActivation: ~
+      NavigationCurrentEntryChangeEvent: ~
+      NavigationDestination: ~
+      NavigationHistoryEntry: ~
+      NavigationPrecommitController: ~
+      NavigationPreloadManager: ~
+      NavigationTransition: ~
+      Navigator: ~
+      NavigatorLogin: ~
+      Node: ~
+      NodeIterator: ~
+      NodeList: ~
+      Notification: ~
+      Number: ~
+      Object: ~
+      OfflineAudioCompletionEvent: ~
+      OfflineAudioContext: ~
+      OffscreenCanvas: ~
+      OffscreenCanvasRenderingContext2D: ~
+      open: ~
+      Option: ~
+      OscillatorNode: ~
+      OverconstrainedError: ~
+      PageRevealEvent: ~
+      PageSwapEvent: ~
+      PageTransitionEvent: ~
+      PannerNode: ~
+      parseFloat: ~
+      parseInt: ~
+      Path2D: ~
+      PaymentAddress: ~
+      PaymentMethodChangeEvent: ~
+      PaymentRequest: ~
+      PaymentRequestUpdateEvent: ~
+      PaymentResponse: ~
+      Performance: ~
+      PerformanceEntry: ~
+      PerformanceEventTiming: ~
+      PerformanceMark: ~
+      PerformanceMeasure: ~
+      PerformanceNavigation: ~
+      PerformanceNavigationTiming: ~
+      PerformanceObserver: ~
+      PerformanceObserverEntryList: ~
+      PerformancePaintTiming: ~
+      PerformanceResourceTiming: ~
+      PerformanceServerTiming: ~
+      PerformanceTiming: ~
+      PeriodicWave: ~
+      Permissions: ~
+      PermissionStatus: ~
+      PictureInPictureEvent: ~
+      PictureInPictureWindow: ~
+      Plugin: ~
+      PluginArray: ~
+      PointerEvent: ~
+      PopStateEvent: ~
+      postMessage: ~
+      print: ~
+      ProcessingInstruction: ~
+      ProgressEvent: ~
+      Promise: ~
+      PromiseRejectionEvent: ~
+      prompt: ~
+      Proxy: ~
+      PublicKeyCredential: ~
+      PushManager: ~
+      PushSubscription: ~
+      PushSubscriptionOptions: ~
+      queueMicrotask: ~
+      RadioNodeList: ~
+      Range: ~
+      RangeError: ~
+      ReadableByteStreamController: ~
+      ReadableStream: ~
+      ReadableStreamBYOBReader: ~
+      ReadableStreamBYOBRequest: ~
+      ReadableStreamDefaultController: ~
+      ReadableStreamDefaultReader: ~
+      ReferenceError: ~
+      RegExp: ~
+      releaseEvents: ~
+      RemotePlayback: ~
+      removeEventListener: ~
+      reportError: ~
+      ReportingObserver: ~
+      Request: ~
+      requestAnimationFrame: ~
+      requestIdleCallback: ~
+      require: ~
+      resizeBy: ~
+      ResizeObserver: ~
+      ResizeObserverEntry: ~
+      ResizeObserverSize: ~
+      resizeTo: ~
+      Response: ~
+      RTCCertificate: ~
+      RTCDataChannel: ~
+      RTCDataChannelEvent: ~
+      RTCDtlsTransport: ~
+      RTCDTMFSender: ~
+      RTCDTMFToneChangeEvent: ~
+      RTCEncodedAudioFrame: ~
+      RTCEncodedVideoFrame: ~
+      RTCError: ~
+      RTCErrorEvent: ~
+      RTCIceCandidate: ~
+      RTCIceTransport: ~
+      RTCPeerConnection: ~
+      RTCPeerConnectionIceErrorEvent: ~
+      RTCPeerConnectionIceEvent: ~
+      RTCRtpReceiver: ~
+      RTCRtpScriptTransform: ~
+      RTCRtpSender: ~
+      RTCRtpTransceiver: ~
+      RTCSctpTransport: ~
+      RTCSessionDescription: ~
+      RTCStatsReport: ~
+      RTCTrackEvent: ~
+      Sanitizer: ~
+      Scheduler: ~
+      Screen: ~
+      ScreenOrientation: ~
+      ScriptProcessorNode: ~
+      scroll: ~
+      scrollBy: ~
+      ScrollTimeline: ~
+      scrollTo: ~
+      SecurityPolicyViolationEvent: ~
+      Selection: ~
+      ServiceWorker: ~
+      ServiceWorkerContainer: ~
+      ServiceWorkerRegistration: ~
+      Set: ~
+      setImmediate: ~
+      setInterval: ~
+      setTimeout: ~
+      ShadowRoot: ~
+      SharedArrayBuffer: ~
+      SharedWorker: ~
+      SourceBuffer: ~
+      SourceBufferList: ~
+      SpeechRecognitionAlternative: ~
+      SpeechRecognitionErrorEvent: ~
+      SpeechRecognitionEvent: ~
+      SpeechRecognitionResult: ~
+      SpeechRecognitionResultList: ~
+      SpeechSynthesis: ~
+      SpeechSynthesisErrorEvent: ~
+      SpeechSynthesisEvent: ~
+      SpeechSynthesisUtterance: ~
+      SpeechSynthesisVoice: ~
+      StaticRange: ~
+      StereoPannerNode: ~
+      stop: ~
+      Storage: ~
+      StorageEvent: ~
+      StorageManager: ~
+      String: ~
+      structuredClone: ~
+      StylePropertyMap: ~
+      StylePropertyMapReadOnly: ~
+      StyleSheet: ~
+      StyleSheetList: ~
+      SubmitEvent: ~
+      SubtleCrypto: ~
+      SuppressedError: ~
+      SVGAElement: ~
+      SVGAngle: ~
+      SVGAnimatedAngle: ~
+      SVGAnimatedBoolean: ~
+      SVGAnimatedEnumeration: ~
+      SVGAnimatedInteger: ~
+      SVGAnimatedLength: ~
+      SVGAnimatedLengthList: ~
+      SVGAnimatedNumber: ~
+      SVGAnimatedNumberList: ~
+      SVGAnimatedPreserveAspectRatio: ~
+      SVGAnimatedRect: ~
+      SVGAnimatedString: ~
+      SVGAnimatedTransformList: ~
+      SVGAnimateElement: ~
+      SVGAnimateMotionElement: ~
+      SVGAnimateTransformElement: ~
+      SVGAnimationElement: ~
+      SVGCircleElement: ~
+      SVGClipPathElement: ~
+      SVGComponentTransferFunctionElement: ~
+      SVGDefsElement: ~
+      SVGDescElement: ~
+      SVGElement: ~
+      SVGEllipseElement: ~
+      SVGFEBlendElement: ~
+      SVGFEColorMatrixElement: ~
+      SVGFEComponentTransferElement: ~
+      SVGFECompositeElement: ~
+      SVGFEConvolveMatrixElement: ~
+      SVGFEDiffuseLightingElement: ~
+      SVGFEDisplacementMapElement: ~
+      SVGFEDistantLightElement: ~
+      SVGFEDropShadowElement: ~
+      SVGFEFloodElement: ~
+      SVGFEFuncAElement: ~
+      SVGFEFuncBElement: ~
+      SVGFEFuncGElement: ~
+      SVGFEFuncRElement: ~
+      SVGFEGaussianBlurElement: ~
+      SVGFEImageElement: ~
+      SVGFEMergeElement: ~
+      SVGFEMergeNodeElement: ~
+      SVGFEMorphologyElement: ~
+      SVGFEOffsetElement: ~
+      SVGFEPointLightElement: ~
+      SVGFESpecularLightingElement: ~
+      SVGFESpotLightElement: ~
+      SVGFETileElement: ~
+      SVGFETurbulenceElement: ~
+      SVGFilterElement: ~
+      SVGForeignObjectElement: ~
+      SVGGElement: ~
+      SVGGeometryElement: ~
+      SVGGradientElement: ~
+      SVGGraphicsElement: ~
+      SVGImageElement: ~
+      SVGLength: ~
+      SVGLengthList: ~
+      SVGLinearGradientElement: ~
+      SVGLineElement: ~
+      SVGMarkerElement: ~
+      SVGMaskElement: ~
+      SVGMatrix: ~
+      SVGMetadataElement: ~
+      SVGMPathElement: ~
+      SVGNumber: ~
+      SVGNumberList: ~
+      SVGPathElement: ~
+      SVGPatternElement: ~
+      SVGPoint: ~
+      SVGPointList: ~
+      SVGPolygonElement: ~
+      SVGPolylineElement: ~
+      SVGPreserveAspectRatio: ~
+      SVGRadialGradientElement: ~
+      SVGRect: ~
+      SVGRectElement: ~
+      SVGScriptElement: ~
+      SVGSetElement: ~
+      SVGStopElement: ~
+      SVGStringList: ~
+      SVGStyleElement: ~
+      SVGSVGElement: ~
+      SVGSwitchElement: ~
+      SVGSymbolElement: ~
+      SVGTextContentElement: ~
+      SVGTextElement: ~
+      SVGTextPathElement: ~
+      SVGTextPositioningElement: ~
+      SVGTitleElement: ~
+      SVGTransform: ~
+      SVGTransformList: ~
+      SVGTSpanElement: ~
+      SVGUnitTypes: ~
+      SVGUseElement: ~
+      SVGViewElement: ~
+      Symbol: ~
+      SyntaxError: ~
+      TaskController: ~
+      TaskPriorityChangeEvent: ~
+      TaskSignal: ~
+      Text: ~
+      TextDecoder: ~
+      TextDecoderStream: ~
+      TextEncoder: ~
+      TextEncoderStream: ~
+      TextEvent: ~
+      TextMetrics: ~
+      TextTrack: ~
+      TextTrackCue: ~
+      TextTrackCueList: ~
+      TextTrackList: ~
+      TimeRanges: ~
+      ToggleEvent: ~
+      toString: ~
+      Touch: ~
+      TouchEvent: ~
+      TouchList: ~
+      TrackEvent: ~
+      TransformStream: ~
+      TransformStreamDefaultController: ~
+      TransitionEvent: ~
+      TreeWalker: ~
+      TypeError: ~
+      UIEvent: ~
+      Uint16Array: ~
+      Uint32Array: ~
+      Uint8Array: ~
+      Uint8ClampedArray: ~
+      unescape: ~
+      URIError: ~
+      URL: ~
+      URLPattern: ~
+      URLSearchParams: ~
+      UserActivation: ~
+      ValidityState: ~
+      VideoColorSpace: ~
+      VideoDecoder: ~
+      VideoEncoder: ~
+      VideoFrame: ~
+      VideoPlaybackQuality: ~
+      ViewTimeline: ~
+      ViewTransition: ~
+      ViewTransitionTypeSet: ~
+      VisualViewport: ~
+      VTTCue: ~
+      VTTRegion: ~
+      WakeLock: ~
+      WakeLockSentinel: ~
+      WaveShaperNode: ~
+      WeakMap: ~
+      WeakRef: ~
+      WeakSet: ~
+      WebGL2RenderingContext: ~
+      WebGLActiveInfo: ~
+      WebGLBuffer: ~
+      WebGLContextEvent: ~
+      WebGLFramebuffer: ~
+      WebGLProgram: ~
+      WebGLQuery: ~
+      WebGLRenderbuffer: ~
+      WebGLRenderingContext: ~
+      WebGLSampler: ~
+      WebGLShader: ~
+      WebGLShaderPrecisionFormat: ~
+      WebGLSync: ~
+      WebGLTexture: ~
+      WebGLTransformFeedback: ~
+      WebGLUniformLocation: ~
+      WebGLVertexArrayObject: ~
+      WebKitCSSMatrix: ~
+      webkitURL: ~
+      WebSocket: ~
+      WebTransport: ~
+      WebTransportBidirectionalStream: ~
+      WebTransportDatagramDuplexStream: ~
+      WebTransportError: ~
+      WGSLLanguageFeatures: ~
+      WheelEvent: ~
+      Window: ~
+      Worker: ~
+      Worklet: ~
+      WritableStream: ~
+      WritableStreamDefaultController: ~
+      WritableStreamDefaultWriter: ~
+      XMLDocument: ~
+      XMLHttpRequest: ~
+      XMLHttpRequestEventTarget: ~
+      XMLHttpRequestUpload: ~
+      XMLSerializer: ~
+      XPathEvaluator: ~
+      XPathExpression: ~
+      XPathResult: ~
+      XSLTProcessor: ~
+  js_global_members:
+    type: js.member_function
+    ancestry: [js_calls]
+    names:
+      AbortSignal.abort: ~
+      AbortSignal.any: ~
+      AbortSignal.timeout: ~
+      Array.from: ~
+      Array.fromAsync: ~
+      Array.isArray: ~
+      Array.of: ~
+      ArrayBuffer.isView: ~
+      Atomics.add: ~
+      Atomics.and: ~
+      Atomics.compareExchange: ~
+      Atomics.exchange: ~
+      Atomics.isLockFree: ~
+      Atomics.load: ~
+      Atomics.notify: ~
+      Atomics.or: ~
+      Atomics.pause: ~
+      Atomics.store: ~
+      Atomics.sub: ~
+      Atomics.wait: ~
+      Atomics.waitAsync: ~
+      Atomics.xor: ~
+      AudioDecoder.isConfigSupported: ~
+      AudioEncoder.isConfigSupported: ~
+      BigInt.asIntN: ~
+      BigInt.asUintN: ~
+      BigInt64Array.from: ~
+      BigInt64Array.of: ~
+      BigUint64Array.from: ~
+      BigUint64Array.of: ~
+      CSS.Hz: ~
+      CSS.Q: ~
+      CSS.cap: ~
+      CSS.ch: ~
+      CSS.cm: ~
+      CSS.cqb: ~
+      CSS.cqh: ~
+      CSS.cqi: ~
+      CSS.cqmax: ~
+      CSS.cqmin: ~
+      CSS.cqw: ~
+      CSS.deg: ~
+      CSS.dpcm: ~
+      CSS.dpi: ~
+      CSS.dppx: ~
+      CSS.dvb: ~
+      CSS.dvh: ~
+      CSS.dvi: ~
+      CSS.dvmax: ~
+      CSS.dvmin: ~
+      CSS.dvw: ~
+      CSS.em: ~
+      CSS.escape: ~
+      CSS.ex: ~
+      CSS.fr: ~
+      CSS.grad: ~
+      CSS.ic: ~
+      CSS.kHz: ~
+      CSS.lh: ~
+      CSS.lvb: ~
+      CSS.lvh: ~
+      CSS.lvi: ~
+      CSS.lvmax: ~
+      CSS.lvmin: ~
+      CSS.lvw: ~
+      CSS.mm: ~
+      CSS.ms: ~
+      CSS.number: ~
+      CSS.pc: ~
+      CSS.percent: ~
+      CSS.pt: ~
+      CSS.px: ~
+      CSS.rad: ~
+      CSS.rcap: ~
+      CSS.rch: ~
+      CSS.registerProperty: ~
+      CSS.rem: ~
+      CSS.rex: ~
+      CSS.ric: ~
+      CSS.rlh: ~
+      CSS.s: ~
+      CSS.supports: ~
+      CSS.svb: ~
+      CSS.svh: ~
+      CSS.svi: ~
+      CSS.svmax: ~
+      CSS.svmin: ~
+      CSS.svw: ~
+      CSS.turn: ~
+      CSS.vb: ~
+      CSS.vh: ~
+      CSS.vi: ~
+      CSS.vmax: ~
+      CSS.vmin: ~
+      CSS.vw: ~
+      CSSNumericValue.parse: ~
+      CSSStyleValue.parse: ~
+      CSSStyleValue.parseAll: ~
+      ClipboardItem.supports: ~
+      DOMMatrix.fromFloat32Array: ~
+      DOMMatrix.fromFloat64Array: ~
+      DOMMatrix.fromMatrix: ~
+      DOMMatrixReadOnly.fromFloat32Array: ~
+      DOMMatrixReadOnly.fromFloat64Array: ~
+      DOMMatrixReadOnly.fromMatrix: ~
+      DOMPoint.fromPoint: ~
+      DOMPointReadOnly.fromPoint: ~
+      DOMQuad.fromQuad: ~
+      DOMQuad.fromRect: ~
+      DOMRect.fromRect: ~
+      DOMRectReadOnly.fromRect: ~
+      Date.UTC: ~
+      Date.now: ~
+      Date.parse: ~
+      DigitalCredential.userAgentAllowsProtocol: ~
+      Document.parseHTMLUnsafe: ~
+      Error.isError: ~
+      EvalError.isError: ~
+      Float16Array.from: ~
+      Float16Array.of: ~
+      Float32Array.from: ~
+      Float32Array.of: ~
+      Float64Array.from: ~
+      Float64Array.of: ~
+      HTMLScriptElement.supports: ~
+      IDBKeyRange.bound: ~
+      IDBKeyRange.lowerBound: ~
+      IDBKeyRange.upperBound: ~
+      ImageDecoder.isTypeSupported: ~
+      Int16Array.from: ~
+      Int16Array.of: ~
+      Int32Array.from: ~
+      Int32Array.of: ~
+      Int8Array.from: ~
+      Int8Array.of: ~
+      Intl.Collator: ~
+      Intl.DateTimeFormat: ~
+      Intl.NumberFormat: ~
+      Intl.PluralRules: ~
+      Intl.getCanonicalLocales: ~
+      Intl.supportedValuesOf: ~
+      JSON.parse: ~
+      JSON.stringify: ~
+      Map.groupBy: ~
+      Math.abs: ~
+      Math.acos: ~
+      Math.acosh: ~
+      Math.asin: ~
+      Math.asinh: ~
+      Math.atan: ~
+      Math.atan2: ~
+      Math.atanh: ~
+      Math.cbrt: ~
+      Math.ceil: ~
+      Math.clz32: ~
+      Math.cos: ~
+      Math.cosh: ~
+      Math.exp: ~
+      Math.expm1: ~
+      Math.f16round: ~
+      Math.floor: ~
+      Math.fround: ~
+      Math.hypot: ~
+      Math.imul: ~
+      Math.log: ~
+      Math.log10: ~
+      Math.log1p: ~
+      Math.log2: ~
+      Math.max: ~
+      Math.min: ~
+      Math.pow: ~
+      Math.random: ~
+      Math.round: ~
+      Math.sign: ~
+      Math.sin: ~
+      Math.sinh: ~
+      Math.sqrt: ~
+      Math.tan: ~
+      Math.tanh: ~
+      Math.trunc: ~
+      MediaRecorder.isTypeSupported: ~
+      MediaSource.isTypeSupported: ~
+      Notification.requestPermission: ~
+      Number.isFinite: ~
+      Number.isInteger: ~
+      Number.isNaN: ~
+      Number.isSafeInteger: ~
+      Number.parseFloat: ~
+      Number.parseInt: ~
+      Object.assign: ~
+      Object.create: ~
+      Object.defineProperties: ~
+      Object.defineProperty: ~
+      Object.entries: ~
+      Object.freeze: ~
+      Object.fromEntries: ~
+      Object.getOwnPropertyDescriptor: ~
+      Object.getOwnPropertyDescriptors: ~
+      Object.getOwnPropertyNames: ~
+      Object.getOwnPropertySymbols: ~
+      Object.getPrototypeOf: ~
+      Object.groupBy: ~
+      Object.hasOwn: ~
+      Object.is: ~
+      Object.isExtensible: ~
+      Object.isFrozen: ~
+      Object.isSealed: ~
+      Object.keys: ~
+      Object.preventExtensions: ~
+      Object.seal: ~
+      Object.setPrototypeOf: ~
+      Object.values: ~
+      Promise.all: ~
+      Promise.allSettled: ~
+      Promise.any: ~
+      Promise.race: ~
+      Promise.reject: ~
+      Promise.resolve: ~
+      Promise.try: ~
+      Promise.withResolvers: ~
+      Proxy.revocable: ~
+      PublicKeyCredential.getClientCapabilities: ~
+      PublicKeyCredential.isConditionalMediationAvailable: ~
+      PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable: ~
+      PublicKeyCredential.parseCreationOptionsFromJSON: ~
+      PublicKeyCredential.parseRequestOptionsFromJSON: ~
+      PublicKeyCredential.signalAllAcceptedCredentials: ~
+      PublicKeyCredential.signalCurrentUserDetails: ~
+      PublicKeyCredential.signalUnknownCredential: ~
+      RTCPeerConnection.generateCertificate: ~
+      RTCRtpReceiver.getCapabilities: ~
+      RTCRtpSender.getCapabilities: ~
+      RangeError.isError: ~
+      ReferenceError.isError: ~
+      Reflect.apply: ~
+      Reflect.construct: ~
+      Reflect.defineProperty: ~
+      Reflect.deleteProperty: ~
+      Reflect.get: ~
+      Reflect.getOwnPropertyDescriptor: ~
+      Reflect.getPrototypeOf: ~
+      Reflect.has: ~
+      Reflect.isExtensible: ~
+      Reflect.ownKeys: ~
+      Reflect.preventExtensions: ~
+      Reflect.set: ~
+      Reflect.setPrototypeOf: ~
+      RegExp.escape: ~
+      Response.error: ~
+      Response.json: ~
+      Response.redirect: ~
+      SVGMatrix.fromFloat32Array: ~
+      SVGMatrix.fromFloat64Array: ~
+      SVGMatrix.fromMatrix: ~
+      SVGPoint.fromPoint: ~
+      SVGRect.fromRect: ~
+      String.fromCharCode: ~
+      String.fromCodePoint: ~
+      String.raw: ~
+      Symbol.for: ~
+      Symbol.keyFor: ~
+      SyntaxError.isError: ~
+      TaskSignal.any: ~
+      TypeError.isError: ~
+      URIError.isError: ~
+      URL.canParse: ~
+      URL.createObjectURL: ~
+      URL.parse: ~
+      URL.revokeObjectURL: ~
+      Uint16Array.from: ~
+      Uint16Array.of: ~
+      Uint32Array.from: ~
+      Uint32Array.of: ~
+      Uint8Array.from: ~
+      Uint8Array.fromBase64: ~
+      Uint8Array.fromHex: ~
+      Uint8Array.of: ~
+      Uint8ClampedArray.from: ~
+      Uint8ClampedArray.of: ~
+      VideoDecoder.isConfigSupported: ~
+      VideoEncoder.isConfigSupported: ~
+      WebAssembly.CompileError: ~
+      WebAssembly.LinkError: ~
+      WebAssembly.RuntimeError: ~
+      WebAssembly.compile: ~
+      WebAssembly.compileStreaming: ~
+      WebAssembly.instantiate: ~
+      WebAssembly.instantiateStreaming: ~
+      WebAssembly.validate: ~
+      WebKitCSSMatrix.fromFloat32Array: ~
+      WebKitCSSMatrix.fromFloat64Array: ~
+      WebKitCSSMatrix.fromMatrix: ~
+      caches.delete: ~
+      caches.has: ~
+      caches.keys: ~
+      caches.match: ~
+      caches.open: ~
+      console.assert: ~
+      console.clear: ~
+      console.count: ~
+      console.countReset: ~
+      console.debug: ~
+      console.dir: ~
+      console.dirxml: ~
+      console.error: ~
+      console.group: ~
+      console.groupCollapsed: ~
+      console.groupEnd: ~
+      console.info: ~
+      console.log: ~
+      console.table: ~
+      console.time: ~
+      console.timeEnd: ~
+      console.timeLog: ~
+      console.timeStamp: ~
+      console.trace: ~
+      console.warn: ~
+      crypto.getRandomValues: ~
+      crypto.randomUUID: ~
+      customElements.define: ~
+      customElements.get: ~
+      customElements.getName: ~
+      customElements.initialize: ~
+      customElements.upgrade: ~
+      customElements.whenDefined: ~
+      history.back: ~
+      history.forward: ~
+      history.go: ~
+      history.pushState: ~
+      history.replaceState: ~
+      indexedDB.cmp: ~
+      indexedDB.databases: ~
+      indexedDB.deleteDatabase: ~
+      indexedDB.open: ~
+      localStorage.clear: ~
+      localStorage.getItem: ~
+      localStorage.key: ~
+      localStorage.removeItem: ~
+      localStorage.setItem: ~
+      location.assign: ~
+      location.reload: ~
+      location.replace: ~
+      location.toString: ~
+      navigator.canShare: ~
+      navigator.clearAppBadge: ~
+      navigator.getGamepads: ~
+      navigator.javaEnabled: ~
+      navigator.registerProtocolHandler: ~
+      navigator.requestMIDIAccess: ~
+      navigator.requestMediaKeySystemAccess: ~
+      navigator.sendBeacon: ~
+      navigator.setAppBadge: ~
+      navigator.share: ~
+      navigator.vibrate: ~
+      performance.addEventListener: ~
+      performance.clearMarks: ~
+      performance.clearMeasures: ~
+      performance.clearResourceTimings: ~
+      performance.dispatchEvent: ~
+      performance.getEntries: ~
+      performance.getEntriesByName: ~
+      performance.getEntriesByType: ~
+      performance.mark: ~
+      performance.measure: ~
+      performance.now: ~
+      performance.removeEventListener: ~
+      performance.setResourceTimingBufferSize: ~
+      performance.toJSON: ~
+      sessionStorage.clear: ~
+      sessionStorage.getItem: ~
+      sessionStorage.key: ~
+      sessionStorage.removeItem: ~
+      sessionStorage.setItem: ~
+      speechSynthesis.addEventListener: ~
+      speechSynthesis.cancel: ~
+      speechSynthesis.dispatchEvent: ~
+      speechSynthesis.getVoices: ~
+      speechSynthesis.pause: ~
+      speechSynthesis.removeEventListener: ~
+      speechSynthesis.resume: ~
+      speechSynthesis.speak: ~

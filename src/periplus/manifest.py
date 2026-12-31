@@ -181,28 +181,28 @@ def load_manifest(directory: Traversable) -> PackManifest:
         document = load_file(lambda: manifest.open("r", encoding="utf-8"))
     except FileNotFoundError as error:
         raise ManifestUnreadable(
-            f"the pack directory has no {MANIFEST_FILENAME}: {display}",
+            f"the rutter directory has no {MANIFEST_FILENAME}: {display}",
             {"path": display, "cause": "missing", "detail": str(error)},
         ) from error
     except YAMLError as error:
         raise ManifestUnreadable(
-            f"the pack manifest could not be parsed: {display}",
+            f"the rutter manifest could not be parsed: {display}",
             {"path": display, "cause": "parser", "detail": str(error)},
         ) from error
     except UnicodeDecodeError as error:
         raise ManifestUnreadable(
-            f"the pack manifest is not valid UTF-8: {display}",
+            f"the rutter manifest is not valid UTF-8: {display}",
             {"path": display, "cause": "encoding", "detail": str(error)},
         ) from error
     except OSError as error:
         raise ManifestUnreadable(
-            f"the pack manifest could not be read: {display}",
+            f"the rutter manifest could not be read: {display}",
             {"path": display, "cause": "read", "detail": str(error)},
         ) from error
 
     if not isinstance(document, Mapping):
         raise ManifestUnreadable(
-            f"the pack manifest is not a mapping: {display}",
+            f"the rutter manifest is not a mapping: {display}",
             {"path": display, "cause": "shape", "detail": type(document).__name__},
         )
     return PackManifest(
@@ -478,7 +478,7 @@ def _unmatched(name: str, discovered: Mapping[str, tuple[_Directory, ...]]) -> P
     """
     return Problem(
         code=ExitCode.DEPENDS_UNMATCHED,
-        message=f"no pack directory on the search path is named {name!r}",
+        message=f"no rutter directory on the search path is named {name!r}",
         detail={"pack": name, "available": ", ".join(sorted(discovered))},
     )
 
@@ -487,7 +487,7 @@ def _duplicated(name: str, directories: Sequence[_Directory]) -> Problem:
     """One pack name carried by two directories. Both are named and neither is chosen."""
     return Problem(
         code=ExitCode.DEPENDS_DUPLICATED,
-        message=f"the pack name {name!r} is carried by more than one directory",
+        message=f"the rutter name {name!r} is carried by more than one directory",
         detail={
             "pack": name,
             "directories": ", ".join(entry.path for entry in directories),
@@ -506,6 +506,6 @@ def _cycle(names: Iterable[str]) -> Problem:
     written = " -> ".join((*cycle, cycle[0]))
     return Problem(
         code=ExitCode.DEPENDS_CYCLE,
-        message=f"the pack dependencies form a cycle: {written}",
+        message=f"the rutter dependencies form a cycle: {written}",
         detail={"cycle": written, "packs": ", ".join(sorted(cycle))},
     )

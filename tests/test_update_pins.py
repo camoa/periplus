@@ -38,7 +38,7 @@ def test_distinct_pins_in_two_roots_print_what_they_printed_before(
 
     assert code == 0
     assert capsys.readouterr().out == (
-        "kept alpha@1.0.0: shipped from the project's own packs\n"
+        "kept alpha@1.0.0: shipped from the project's own rutters\n"
         "kept beta@1.0.0: shipped from a pack_paths root\n"
         "checked alpha@1.0.0: loads\n"
     )
@@ -55,7 +55,7 @@ def test_one_pin_in_two_roots_exits_with_the_duplicate_code_and_names_both_roots
 
     assert code == ExitCode.PIN_DUPLICATED
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "the pack directory 'dup@1.0.0' was found under more than one root"
+    assert lines[0] == "the rutter directory 'dup@1.0.0' was found under more than one root"
     assert [line.strip() for line in lines[1:]] == [
         str(root / ".periplus" / "packs"),
         str(tmp_path / "extra"),
@@ -120,13 +120,13 @@ def test_each_project_rutter_is_checked_and_the_lowest_problem_code_is_the_exit(
     assert code == ExitCode.UNDECLARED_TYPE
     lines = capsys.readouterr().out.splitlines()
     assert lines[:2] == [
-        "kept good@1.0.0: shipped from the project's own packs",
-        "kept bad@1.0.0: shipped from the project's own packs",
+        "kept good@1.0.0: shipped from the project's own rutters",
+        "kept bad@1.0.0: shipped from the project's own rutters",
     ]
     assert lines[2] == "checked good@1.0.0: loads"
-    assert [line.split("  ")[0] for line in lines[3:]] == [
-        "checked bad@1.0.0: 23",
-        "checked bad@1.0.0: 26",
+    assert [": ".join(line.split(": ")[:2]) for line in lines[3:]] == [
+        "checked bad@1.0.0: error 23",
+        "checked bad@1.0.0: error 26",
     ]
     assert "nowhere.thing" in lines[3]
 
@@ -141,7 +141,7 @@ def test_a_schema_error_of_a_project_rutter_is_reported_with_its_code(
 
     assert code == ExitCode.SCHEMA_INVALID
     out = capsys.readouterr().out
-    assert "checked bad@1.0.0: 16  bad/rules.yaml $.rules[0].match: " in out
+    assert "checked bad@1.0.0: error 16: bad/rules.yaml $.rules[0].match: " in out
     assert "'filetype' is a required property" in out
 
 

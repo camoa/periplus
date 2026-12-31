@@ -57,7 +57,7 @@ printf 'package deep\n\nfunc Dig() {}\n' >"$site/internal/deep/d.go"
 printf 'package v1\n\nfunc F() {}\n' >"$site/api/v1/v1.go"
 printf 'pack: app\nversion: 0.0.1\ndepends: [go_basic]\n' >"$site/.periplus/packs/app@0.0.1/pack.yaml"
 printf 'units: [go.package]\n' >"$site/.periplus/packs/app@0.0.1/rules/units.yaml"
-printf 'periplus_version: 0\npacks:\n  - go_basic@0.1.1\n  - app@0.0.1\nvalues:\n  go_module: example.com/app\n' \
+printf 'periplus_version: 0\npacks:\n  - go_basic@0.1.2\n  - app@0.0.1\nvalues:\n  go_module: example.com/app\n' \
     >"$site/.periplus/settings.yml"
 
 for loc in C C.UTF-8; do

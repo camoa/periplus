@@ -1,0 +1,79 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A migration kept as configuration, migrate_plus.migration.<id>, in the site's configuration or
+# a module's config/install or config/optional, as drupal_basic's drupal.migration, named by its
+# id key as migrate_plus names it, so it meets the migrations another migration names; with its
+# label and source_module, a migration_kept_in_config edge to the config object its file holds, and
+# the edges drupal_basic's migration/migration.yaml gives a migrations file, read the same way.
+
+edge_kinds:
+- kind: migration_kept_in_config
+  cause: from
+  description: "the migration is stored as that migrate_plus.migration.<id> configuration object"
+  from: drupal.migration
+  to: drupal.config_object
+
+rules:
+- rule: migration_from_config
+  reads: file
+  in: [config, module_config]
+  match: {file: 'migrate_plus.migration.*', filetype: yaml}
+  id: {from: {key: id}}
+  emits:
+  - node: {type: drupal.migration}
+  - attribute: {name: label, from: {key: label}}
+  - attribute: {name: source_module, from: {key: source.source_module}}
+  confidence: declared
+
+- rule: migration_from_config_edges
+  reads: file
+  in: [config, module_config]
+  match: {file: 'migrate_plus.migration.*', filetype: yaml}
+  id: {from: {key: id}}
+  emits:
+  - edge: {kind: migration_kept_in_config, from: this_node, to: {from: [], template: '{file_stem}', type: drupal.config_object}}
+  - edge: {kind: migration_source, from: this_node, to: {from: {key: source.plugin}, pattern: '^(?<plugin>.+)$', template: 'MigrateSource::{plugin}', type: drupal.discovered_plugin}}
+  - edge: {kind: migration_process_plugin, from: this_node, to: {from: {key: 'process.*.plugin'}, pattern: '^(?<plugin>.+)$', template: 'MigrateProcess::{plugin}', type: drupal.discovered_plugin}}
+  - edge: {kind: migration_process_plugin, from: this_node, to: {from: {key: 'process.*.*.plugin'}, pattern: '^(?<plugin>.+)$', template: 'MigrateProcess::{plugin}', type: drupal.discovered_plugin}}
+  - edge: {kind: migration_process_plugin, from: this_node, to: {from: {key: 'process.*.process.*.plugin'}, pattern: '^(?<plugin>.+)$', template: 'MigrateProcess::{plugin}', type: drupal.discovered_plugin}}
+  - edge: {kind: migration_process_plugin, from: this_node, to: {from: {key: 'process.*.process.*.*.plugin'}, pattern: '^(?<plugin>.+)$', template: 'MigrateProcess::{plugin}', type: drupal.discovered_plugin}}
+  - edge: {kind: migration_process_plugin, from: this_node, to: {from: {key: 'process.*.*.process.*.plugin'}, pattern: '^(?<plugin>.+)$', template: 'MigrateProcess::{plugin}', type: drupal.discovered_plugin}}
+  - edge: {kind: migration_process_plugin, from: this_node, to: {from: {key: 'process.*.*.process.*.*.plugin'}, pattern: '^(?<plugin>.+)$', template: 'MigrateProcess::{plugin}', type: drupal.discovered_plugin}}
+  - edge: {kind: migration_destination, from: this_node, to: {from: {key: destination.plugin}, pattern: '^(?<plugin>.+)$', template: 'MigrateDestination::{plugin}', type: drupal.discovered_plugin}}
+  - edge: {kind: migration_destination_entity_type, from: this_node, to: {from: {key: destination.plugin}, pattern: '^entity(?:_[a-z_]+)?:(?<type>[a-z0-9_]+)$', template: '{type}', type: drupal.entity_type}}
+  - edge: {kind: migration_writes_config, from: this_node, to: {from: {key: destination.config_name}, type: drupal.config_object}}
+  - edge: {kind: migration_requires, from: this_node, to: {from: {key: migration_dependencies.required}, each: true, type: drupal.migration}}
+  - edge: {kind: migration_optionally_requires, from: this_node, to: {from: {key: migration_dependencies.optional}, each: true, type: drupal.migration}}
+  - edge: {kind: migration_tagged, from: this_node, to: {from: {key: migration_tags}, each: true, type: drupal.migration_tag}}
+  confidence: declared
+
+# The migrations a migration_lookup or migration step names, read as migration/migration.yaml of
+# drupal_basic reads them: each file is a drupal.migration_file, and drupal_basic's map rule
+# migration_looks_up gives its lookups to the migration its id key names.
+- rule: migration_file_from_config
+  reads: file
+  in: [config, module_config]
+  match: {file: 'migrate_plus.migration.*', filetype: yml}
+  id: {template: '{file_path}'}
+  emits: [{node: {type: drupal.migration_file}}]
+  confidence: declared
+- rule: migration_file_from_config_holds
+  reads: file
+  in: [config, module_config]
+  match: {file: 'migrate_plus.migration.*', filetype: yml}
+  id: {template: '{file_path}'}
+  emits: [{edge: {kind: migration_file_holds, from: this_node, to: {from: {key: id}, type: drupal.migration}}}]
+  confidence: declared
+- &lookup_step
+  rule: migration_from_config_looks_up_1
+  reads: file
+  in: [config, module_config]
+  match: {file: 'migrate_plus.migration.*', filetype: drupal_yml_text, text: '(?m)^(?<at>[ \t]*)plugin:[ \t]*['']?"?migration(?:_lookup)?['']?"?[ \t]*(?:#[^\n]*)?\n(?:(?:(?P=at)[ \t]+[^\n]*|(?P=at)(?!plugin:|migration:)[^\s-][^\n]*|(?P=at)-[^\n]*|[ \t]*)\n)*?(?P=at)migration:(?<migrations>[ \t]*\[[^\]\n]*\]|[ \t]+[^\s#\[{&*|>][^\n#]*|[ \t]*(?:\n[ \t]*-[ \t]+[''"]?[\w.-]+[''"]?[ \t]*(?=\n|\Z))+)', split: {group: migrations, on: '[\s,\[\]''"]+(?:-[ \t]+[''"]?)?'}}
+  id: {template: '{file_path}'}
+  emits: [{edge: {kind: migration_file_looks_up, from: this_node, to: {template: '{migrations}', types: [drupal.migration]}}}]
+  confidence: declared
+- {<<: *lookup_step, rule: migration_from_config_looks_up_2, match: {file: 'migrate_plus.migration.*', filetype: drupal_yml_text, text: '(?m)^(?<at>[ \t]*)migration:(?<migrations>[ \t]*\[[^\]\n]*\]|[ \t]+[^\s#\[{&*|>][^\n#]*|[ \t]*(?:\n[ \t]*-[ \t]+[''"]?[\w.-]+[''"]?[ \t]*(?=\n|\Z))+)[ \t]*(?:#[^\n]*)?\n(?:(?:(?P=at)[ \t]+[^\n]*|(?P=at)(?!plugin:|migration:)[^\s-][^\n]*|(?P=at)-[^\n]*|[ \t]*)\n)*?(?P=at)plugin:[ \t]*['']?"?migration(?:_lookup)?['']?"?[ \t]*(?:#[^\n]*)?(?=\n|\Z)', split: {group: migrations, on: '[\s,\[\]''"]+(?:-[ \t]+[''"]?)?'}}}
+- {<<: *lookup_step, rule: migration_from_config_looks_up_3, match: {file: 'migrate_plus.migration.*', filetype: drupal_yml_text, text: '(?m)^(?<at>[ \t]*)- plugin:[ \t]*['']?"?migration(?:_lookup)?['']?"?[ \t]*(?:#[^\n]*)?\n(?:(?:(?P=at)  [ \t]+[^\n]*|(?P=at)  (?!plugin:|migration:)[^\s-][^\n]*|(?P=at)  -[^\n]*|[ \t]*)\n)*?(?P=at)  migration:(?<migrations>[ \t]*\[[^\]\n]*\]|[ \t]+[^\s#\[{&*|>][^\n#]*|[ \t]*(?:\n[ \t]*-[ \t]+[''"]?[\w.-]+[''"]?[ \t]*(?=\n|\Z))+)', split: {group: migrations, on: '[\s,\[\]''"]+(?:-[ \t]+[''"]?)?'}}}
+- {<<: *lookup_step, rule: migration_from_config_looks_up_4, match: {file: 'migrate_plus.migration.*', filetype: drupal_yml_text, text: '(?m)^(?<at>[ \t]*)- migration:(?<migrations>[ \t]*\[[^\]\n]*\]|[ \t]+[^\s#\[{&*|>][^\n#]*|[ \t]*(?:\n[ \t]*-[ \t]+[''"]?[\w.-]+[''"]?[ \t]*(?=\n|\Z))+)[ \t]*(?:#[^\n]*)?\n(?:(?:(?P=at)  [ \t]+[^\n]*|(?P=at)  (?!plugin:|migration:)[^\s-][^\n]*|(?P=at)  -[^\n]*|[ \t]*)\n)*?(?P=at)  plugin:[ \t]*['']?"?migration(?:_lookup)?['']?"?[ \t]*(?:#[^\n]*)?(?=\n|\Z)', split: {group: migrations, on: '[\s,\[\]''"]+(?:-[ \t]+[''"]?)?'}}}
+- {<<: *lookup_step, rule: migration_from_config_looks_up_5, match: {file: 'migrate_plus.migration.*', filetype: drupal_yml_text, text: '(?m)^(?<at>[ \t]*)- (?!plugin:|migration:)[^\s-][^\n]*\n(?:(?:(?P=at)  [ \t]+[^\n]*|(?P=at)  (?!plugin:|migration:)[^\s-][^\n]*|(?P=at)  -[^\n]*|[ \t]*)\n)*?(?P=at)  plugin:[ \t]*['']?"?migration(?:_lookup)?['']?"?[ \t]*(?:#[^\n]*)?\n(?:(?:(?P=at)  [ \t]+[^\n]*|(?P=at)  (?!plugin:|migration:)[^\s-][^\n]*|(?P=at)  -[^\n]*|[ \t]*)\n)*?(?P=at)  migration:(?<migrations>[ \t]*\[[^\]\n]*\]|[ \t]+[^\s#\[{&*|>][^\n#]*|[ \t]*(?:\n[ \t]*-[ \t]+[''"]?[\w.-]+[''"]?[ \t]*(?=\n|\Z))+)', split: {group: migrations, on: '[\s,\[\]''"]+(?:-[ \t]+[''"]?)?'}}}
+- {<<: *lookup_step, rule: migration_from_config_looks_up_6, match: {file: 'migrate_plus.migration.*', filetype: drupal_yml_text, text: '(?m)^(?<at>[ \t]*)- (?!plugin:|migration:)[^\s-][^\n]*\n(?:(?:(?P=at)  [ \t]+[^\n]*|(?P=at)  (?!plugin:|migration:)[^\s-][^\n]*|(?P=at)  -[^\n]*|[ \t]*)\n)*?(?P=at)  migration:(?<migrations>[ \t]*\[[^\]\n]*\]|[ \t]+[^\s#\[{&*|>][^\n#]*|[ \t]*(?:\n[ \t]*-[ \t]+[''"]?[\w.-]+[''"]?[ \t]*(?=\n|\Z))+)[ \t]*(?:#[^\n]*)?\n(?:(?:(?P=at)  [ \t]+[^\n]*|(?P=at)  (?!plugin:|migration:)[^\s-][^\n]*|(?P=at)  -[^\n]*|[ \t]*)\n)*?(?P=at)  plugin:[ \t]*['']?"?migration(?:_lookup)?['']?"?[ \t]*(?:#[^\n]*)?(?=\n|\Z)', split: {group: migrations, on: '[\s,\[\]''"]+(?:-[ \t]+[''"]?)?'}}}

@@ -256,7 +256,7 @@ def test_place_with_another_value_is_refused(tmp_path: Path) -> None:
     report, _ = _map(tmp_path, match)
     assert _refused(
         report,
-        "a step inside try is not a follow step the pack schema allows: "
+        "a step inside try is not a follow step the rutter schema allows: "
         "place: 'node' is not one of ['edge']",
     ), report.problems
 

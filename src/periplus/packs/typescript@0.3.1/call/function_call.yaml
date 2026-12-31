@@ -1,0 +1,54 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A call inside a function body to a name the file binds to a function.
+
+rules:
+- rule: function_call
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?!(?<==\s)(?:React\.)?(?:useCallback|useMemo|forwardRef|memo)\b)(?<![\w$]|(?<!\.\.)\.)(?<!function )(?<!function  )(?<!new )(?<callee>[A-Za-z_$][\w$]*)(?:<(?:[^<>()\n]|<(?:[^<>()\n]|<(?:[^<>()\n]|<[^<>()\n]*>)*>)*>)*>)?\('
+  values:
+    # Nested functions join their names with ':', the id shape the declaration rules give them.
+    fn:
+      from: {enclosing: function_body, capture: name}
+      join: ':'
+  id: {template: '{module}:{fn}'}
+  line: {capture: callee}
+  emits:
+  - edge:
+      kind: function_calls_function
+      from: this_node
+      to:
+        from: {capture: callee}
+        types: [typescript.callable]
+        resolve: [bound_first_segment]
+        separator: ':'
+  confidence: inferred
+# const load = useCallback(...): what holds the const calls useCallback, not load.
+- rule: function_call_of_a_const
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?m)^[^\n]*?(?<==\s)(?<callee>(?:useCallback|useMemo|forwardRef|memo)\b)(?:<(?:[^<>()\n]|<(?:[^<>()\n]|<(?:[^<>()\n]|<[^<>()\n]*>)*>)*>)*>)?\('
+  values:
+    # Nested functions join their names with ':', the id shape the declaration rules give them.
+    fn:
+      from: {enclosing: function_body, capture: name, excluding_own: true}
+      join: ':'
+  id: {template: '{module}:{fn}'}
+  line: {capture: callee}
+  emits:
+  - edge:
+      kind: function_calls_function
+      from: this_node
+      to:
+        from: {capture: callee}
+        types: [typescript.callable]
+        resolve: [bound_first_segment]
+        separator: ':'
+  confidence: inferred

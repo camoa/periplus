@@ -1,0 +1,289 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A script hook: a literal id or data attribute a template writes on an element, which a script finds
+# by a selector. The drupal.script_hook is named as the selector names it: #cart-total for
+# id="cart-total", [data-cart] for a data-cart attribute with any value or none, and
+# [data-cart=open] too for data-cart="open". The template has a writes_script_hook edge to it, at the
+# line of the attribute. An attribute a template writes in a quoted text it hands on, as in
+# {custom_attributes: 'data-cart=open '} or attributes.setAttribute('data-cart', x), counts the same.
+# A script writes one too, with .attr('data-cart', x), .attr('id', 'cart-total') or setAttribute():
+# a script_writes_script_hook edge from the code around the call.
+#
+# A script's selects_script_hook edge starts at the function, the behavior or the script around a
+# call that names the hook in a quoted selector: querySelector(), querySelectorAll(), closest(),
+# matches(), $(), jQuery(), .find(), once('name', '[data-cart]') and .on('click', '#x', ...), and
+# getElementById('cart-total'). Up to three ids, three [data-x] and three [data-x=y] of one selector
+# are read. A hook no template or script writes, as an id
+# Drupal builds for a form element, ends unresolved.
+#
+# A selector the script builds, by joining parts with + or with ${...} in a template literal, is read
+# up to the first part known only at run time, and past each closed ${...}:
+#
+# - a hook written whole is that hook, #total in '#total ' + rest and [data-cart] in
+#   `#row-${id} [data-cart]`; so is an attribute whose value alone is built, [data-uid=${id}];
+# - an id or a value with a written start, '#row-' + id or [data-state=is-${s}], ends at the
+#   drupal.script_hook_prefix of the start, #row- or [data-state=is-;
+# - one with no written start, `#${id}` or name + '-row', and any variable given to querySelector(),
+#   querySelectorAll(), matches() or getElementById(), ends at the drupal.runtime_script_hook
+#   <script>|<the call's first line>, an unknown boundary, by a selects_runtime_script_hook edge
+#   from the script.
+#
+# A bare variable given to $(), jQuery(), .find(), .closest(), once() or .on() gives nothing: those
+# take an element or a function too, and nothing written says which it is. $('<div id="x">'), which
+# builds an element, a class, a tag, a role or an ARIA attribute give nothing. In a template a value
+# or an id with a Twig expression in it gives nothing. An id in PHP and a component's own .twig file
+# are not read. behavior/behavior_selector.yaml joins a behavior to the template through once()
+# alone.
+
+node_types:
+- name: drupal.script_hook
+  description: "an id or a data attribute a template writes for a script to find, as a selector names it: #cart-total, [data-cart] or [data-cart=open]"
+  id_namespace: drupal.script_hook
+- name: drupal.script_hook_prefix
+  description: "the written start of an id or a data attribute's value whose rest a script builds at run time, as #cart- for '#cart-' + id"
+  id_namespace: drupal.script_hook_prefix
+- name: drupal.runtime_script_hook
+  description: "a selector only known when the code runs, <script path>|<expression>"
+  parent: drupal.script_hook
+  id_namespace: drupal.runtime_script_hook
+
+edge_kinds:
+- kind: script_writes_script_hook
+  cause: to
+  description: "the script's code sets that id or data attribute on an element, with attr() or setAttribute()"
+  from: [js.function, js.file]
+  to: drupal.script_hook
+- kind: writes_script_hook
+  cause: to
+  description: "the template writes that id or data attribute on an element"
+  from: drupal.template
+  to: drupal.script_hook
+- kind: selects_script_hook
+  cause: from
+  description: "the script's code finds elements by a selector that names that id or data attribute"
+  from: [js.function, js.file]
+  to: [drupal.script_hook, drupal.script_hook_prefix]
+- kind: selects_runtime_script_hook
+  cause: from
+  description: "the script finds elements by a selector only known when the code runs"
+  from: js.file
+  to: drupal.runtime_script_hook
+
+rules:
+# In a template. The last look-ahead of an element's rules drops what an HTML comment holds: the next
+# --> comes before the next <!--.
+- &hook
+  rule: script_hook_id
+  reads: file
+  in: [module_root, theme_root]
+  match: {file: '*.html', filetype: drupal_template_text, text: '\sid=(?<q>[''"])(?<hook>[A-Za-z_][\w-]*)(?P=q)(?!(?:(?!<!--)[\s\S])*-->)'}
+  id: {template: '#{hook}'}
+  line: {capture: hook}
+  emits: [{node: {type: drupal.script_hook}}]
+  confidence: declared
+- &written
+  <<: *hook
+  rule: script_hook_id_in_template
+  emits: [{edge: {kind: writes_script_hook, from: {template: '{template_file}', type: drupal.template}, to: this_node}}]
+- <<: *hook
+  rule: script_hook_attribute
+  match: &attribute {file: '*.html', filetype: drupal_template_text, text: '\sdata-(?<hook>[\w-]+)=[''"](?!(?:(?!<!--)[\s\S])*-->)'}
+  id: &attribute_name {template: '[data-{hook}]'}
+- <<: *written
+  rule: script_hook_attribute_in_template
+  match: *attribute
+  id: *attribute_name
+- <<: *hook
+  rule: script_hook_attribute_value
+  match: &attribute_value {file: '*.html', filetype: drupal_template_text, text: '\sdata-(?<hook>[\w-]+)=(?<q>[''"])(?<value>[^''"{}<>\s\]\\$]+)(?P=q)(?!(?:(?!<!--)[\s\S])*-->)'}
+  id: &attribute_value_name {template: '[data-{hook}={value}]'}
+- <<: *written
+  rule: script_hook_attribute_value_in_template
+  match: *attribute_value
+  id: *attribute_value_name
+# data-cart with no value, read only inside a tag, up to the first > after it.
+- <<: *hook
+  rule: script_hook_bare_attribute
+  match: &bare {file: '*.html', filetype: drupal_template_text, text: '\sdata-(?<hook>[\w-]+)(?=[\s>/]|\{%[^%]*%\}[\s>/])(?!(?:(?!<!--)[\s\S])*-->)'}
+  values: &in_tag {tag: {from: {enclosing: html_tag, capture: mark}}}
+  id: &bare_name {template: '{tag}[data-{hook}]', normalize: [{replace: '^<+', with: ''}]}
+- <<: *written
+  rule: script_hook_bare_attribute_in_template
+  match: *bare
+  values: *in_tag
+  id: *bare_name
+# In a quoted text of the template: 'data-cart ' or 'data-cart=open ' handed to a component, and the
+# first argument of setAttribute().
+- <<: *hook
+  rule: script_hook_quoted_attribute
+  match: &quoted {file: '*.html', filetype: drupal_template_text, text: '(?<=[''"])data-(?<hook>[\w-]+)(?:(?:=[^\s''"{}<>]*)?\s+(?=[''"]|[\w-]+=)|=(?=[''"]))'}
+  id: *attribute_name
+- <<: *written
+  rule: script_hook_quoted_attribute_in_template
+  match: *quoted
+  id: *attribute_name
+- <<: *hook
+  rule: script_hook_set_attribute
+  match: &set_attribute {file: '*.html', filetype: drupal_template_text, text: '\bsetAttribute\(\s*[''"]data-(?<hook>[\w-]+)[''"]\s*,'}
+  id: *attribute_name
+- <<: *written
+  rule: script_hook_set_attribute_in_template
+  match: *set_attribute
+  id: *attribute_name
+
+# In a script that sets the attribute.
+- &sets
+  rule: script_hook_set_by_script
+  reads: file
+  in: [js_source]
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: javascript
+    where:
+    - &setter {name_matches: '(?s).*\.(?:attr|setAttribute)'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?<q>[''"`])data-[\w-]+(?P=q)\s*,.+'}
+  id: {from: [arguments, declared_name], template: '{arguments}|{declared_name}', normalize: [{replace: '^\(\s*[''\"`]', with: '['}, {replace: '(?s)[''"`].*$', with: ']'}]}
+  emits: [{node: {type: drupal.script_hook}}]
+  confidence: declared
+- &sets_in
+  rule: script_hook_set_by_script_in
+  reads: file
+  in: [js_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: javascript
+    where: [*setter, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<q>[''"`])data-(?<hook>[\w-]+)(?P=q)\s*,.+'}}]
+  emits: [{edge: {kind: script_writes_script_hook, from: enclosing_declaration, to: {template: '[data-{hook}]', types: [drupal.script_hook]}}}]
+  confidence: declared
+- <<: *sets
+  rule: script_hook_id_set_by_script
+  match:
+    declaration: call_expression
+    name_child: function
+    filetype: javascript
+    where:
+    - *setter
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*(?<q>[''"`])id(?P=q)\s*,\s*(?<v>[''"`])[A-Za-z_][\w-]*(?P=v)\s*\)'}
+  id: {from: [arguments, declared_name], template: '{arguments}|{declared_name}', normalize: [{replace: '^\(\s*[''\"`]id[''\"`]\s*,\s*[''\"`]', with: '#'}, {replace: '(?s)[''"`].*$', with: ''}]}
+- <<: *sets_in
+  rule: script_hook_id_set_by_script_in
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: javascript
+    where: [*setter, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<q>[''"`])id(?P=q)\s*,\s*(?<v>[''"`])(?<hook>[A-Za-z_][\w-]*)(?P=v)\s*\)'}}]
+  emits: [{edge: {kind: script_writes_script_hook, from: enclosing_declaration, to: {template: '#{hook}', types: [drupal.script_hook]}}}]
+
+# In a script. One rule for each place in the selector, as a rule reads one hook of it.
+- &by_id
+  rule: script_selects_element_id
+  reads: file
+  in: [js_source]
+  match:
+    reference: call_expression
+    name_child: function
+    filetype: javascript
+    where: [{name_matches: '(?s)(?:.*\.)?getElementById'}, {name_matches: {child: arguments, pattern: '\(\s*(?<q>[''"`])(?<hook>[A-Za-z_][\w-]*)(?P=q)\s*\)'}}]
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '#{hook}', types: [drupal.script_hook], on_miss: unresolved}}}]
+  confidence: declared
+- <<: *by_id
+  rule: script_selects_first_id
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [&selector_call {name_matches: '(?s)(?:.*\.)?(?:querySelector(?:All)?|closest|matches|find|once|on)|\$|jQuery'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?(?<!=)(?<!=[''"])#(?<hook>[A-Za-z_][\w-]*)(?![\w-]|\\|\$\{|(?P=q)\s*\+)(?:(?!(?P=q)).)*(?P=q)\s*(?:[,)+].*)?'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '#{hook}', types: [drupal.script_hook], on_miss: unresolved}}}]
+- <<: *by_id
+  rule: script_selects_second_id
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [*selector_call, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?(?<!=)(?<!=[''"])#[A-Za-z_][\w-]*){1}(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?(?<!=)(?<!=[''"])#(?<hook>[A-Za-z_][\w-]*)(?![\w-]|\\|\$\{|(?P=q)\s*\+)(?:(?!(?P=q)).)*(?P=q)\s*(?:[,)+].*)?'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '#{hook}', types: [drupal.script_hook], on_miss: unresolved}}}]
+- <<: *by_id
+  rule: script_selects_third_id
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [*selector_call, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?(?<!=)(?<!=[''"])#[A-Za-z_][\w-]*){2}(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?(?<!=)(?<!=[''"])#(?<hook>[A-Za-z_][\w-]*)(?![\w-]|\\|\$\{|(?P=q)\s*\+)(?:(?!(?P=q)).)*(?P=q)\s*(?:[,)+].*)?'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '#{hook}', types: [drupal.script_hook], on_miss: unresolved}}}]
+- <<: *by_id
+  rule: script_selects_first_attribute
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [*selector_call, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-(?<hook>[\w-]+)\s*\](?:(?!(?P=q)).)*(?P=q)\s*(?:[,)+].*)?'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '[data-{hook}]', types: [drupal.script_hook], on_miss: unresolved}}}]
+- <<: *by_id
+  rule: script_selects_second_attribute
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [*selector_call, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-){1}(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-(?<hook>[\w-]+)\s*\](?:(?!(?P=q)).)*(?P=q)\s*(?:[,)+].*)?'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '[data-{hook}]', types: [drupal.script_hook], on_miss: unresolved}}}]
+- <<: *by_id
+  rule: script_selects_third_attribute
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [*selector_call, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-){2}(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-(?<hook>[\w-]+)\s*\](?:(?!(?P=q)).)*(?P=q)\s*(?:[,)+].*)?'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '[data-{hook}]', types: [drupal.script_hook], on_miss: unresolved}}}]
+- <<: *by_id
+  rule: script_selects_first_attribute_value
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [*selector_call, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-(?<hook>[\w-]+)\s*=\s*(?<vq>[''"]?)(?<value>[^''"\]\s\\$]+)(?P=vq)\s*\](?:(?!(?P=q)).)*(?P=q)\s*(?:[,)+].*)?'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '[data-{hook}={value}]', types: [drupal.script_hook], on_miss: unresolved}}}]
+- <<: *by_id
+  rule: script_selects_second_attribute_value
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [*selector_call, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-){1}(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-(?<hook>[\w-]+)\s*=\s*(?<vq>[''"]?)(?<value>[^''"\]\s\\$]+)(?P=vq)\s*\](?:(?!(?P=q)).)*(?P=q)\s*(?:[,)+].*)?'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '[data-{hook}={value}]', types: [drupal.script_hook], on_miss: unresolved}}}]
+- <<: *by_id
+  rule: script_selects_third_attribute_value
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [*selector_call, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-){2}(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-(?<hook>[\w-]+)\s*=\s*(?<vq>[''"]?)(?<value>[^''"\]\s\\$]+)(?P=vq)\s*\](?:(?!(?P=q)).)*(?P=q)\s*(?:[,)+].*)?'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '[data-{hook}={value}]', types: [drupal.script_hook], on_miss: unresolved}}}]
+
+# A name the script finishes at run time, '#cart-' + id or `[data-state=is-${s}]`: its written start.
+- <<: *by_id
+  rule: script_selects_id_prefix
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [*selector_call, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?(?<!=)(?<!=[''"])#(?<hook>[A-Za-z_][\w-]*)(?:\$\{|(?P=q)\s*\+).*'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '#{hook}', types: [drupal.script_hook_prefix]}}}]
+- <<: *by_id
+  rule: script_selects_element_id_prefix
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [{name_matches: '(?s)(?:.*\.)?getElementById'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?<q>[''"`])(?<hook>[A-Za-z_][\w-]*)(?:\$\{|(?P=q)\s*\+).*'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '#{hook}', types: [drupal.script_hook_prefix]}}}]
+- <<: *by_id
+  rule: script_selects_attribute_value_prefix
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [*selector_call, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-(?<hook>[\w-]+)\s*=\s*[''"]?(?<value>(?:(?!(?P=q))[^\]\s\\$''"])+)(?:\$\{|(?P=q)\s*\+).*'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '[data-{hook}={value}', types: [drupal.script_hook_prefix]}}}]
+# The attribute is written whole and only its value is not: [data-uid=${id}] finds [data-uid].
+- <<: *by_id
+  rule: script_selects_attribute_of_runtime_value
+  match: {reference: call_expression, name_child: function, filetype: javascript, where: [*selector_call, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)?(?<q>[''"`])(?!\s*<)(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?\[\s*data-(?<hook>[\w-]+)\s*=\s*(?:(?!(?P=q))[''"])?(?:\$\{|(?P=q)\s*\+).*'}}]}
+  emits: [{edge: {kind: selects_script_hook, from: enclosing_declaration, to: {template: '[data-{hook}]', types: [drupal.script_hook], on_miss: unresolved}}}]
+
+# A name with no written start: an unknown boundary, <script>|<call>, from the script. The DOM's own
+# methods take a selector or an id whatever is written there. $(), jQuery(), .find(), .closest(),
+# once() and .on() also take an element or a function, so there the selector counts when the code
+# builds it.
+- &runtime
+  rule: runtime_selector_of_dom_method
+  reads: file
+  in: [js_source]
+  match: &dom
+    declaration: call_expression
+    name_child: function
+    filetype: javascript
+    where: [{name_matches: '(?s)(?:.*\.)?(?:querySelector(?:All)?|matches|getElementById)'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*[^\s''"`)].*'}}]
+  id: &runtime_id {from: [script, declared_name, arguments], template: '{script}|{declared_name}{arguments}', normalize: [{replace: '(?s)\s*\n.*$', with: ''}]}
+  emits:
+  - node: {type: drupal.runtime_script_hook}
+  - attribute: {name: resolution, template: runtime}
+  confidence: declared
+- &runtime_in
+  <<: *runtime
+  rule: runtime_selector_of_dom_method_in_script
+  emits: [{edge: {kind: selects_runtime_script_hook, from: enclosing_file, to: this_node}}]
+- <<: *runtime
+  rule: runtime_selector_built
+  match: &built
+    declaration: call_expression
+    name_child: function
+    filetype: javascript
+    where: [{name_matches: '(?s)(?:.*\.)?(?:querySelector(?:All)?|closest|matches|find|getElementById)|\$|jQuery'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:`\$\{[^{}]*\}.*|(?!(?:async|function)\b)[A-Za-z_$][\w$]*(?:\.[\w$]+|\([^()]*\)|\[[^\[\]]*\])*\s*\+.*|(?<q>[''"`])(?!\s*<)(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?(?:#|\[\s*data-[\w-]*)(?:\$\{|(?P=q)\s*\+).*)'}}]
+- <<: *runtime_in
+  rule: runtime_selector_built_in_script
+  match: *built
+# The second argument of once() and .on().
+- <<: *runtime
+  rule: runtime_second_selector_built
+  match: &built_second
+    declaration: call_expression
+    name_child: function
+    filetype: javascript
+    where: [{name_matches: '(?s)(?:.*\.)?(?:once|on)'}, {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:''[^''\n]*''|"[^"\n]*")\s*,\s*)(?:`\$\{[^{}]*\}.*|(?!(?:async|function)\b)[A-Za-z_$][\w$]*(?:\.[\w$]+|\([^()]*\)|\[[^\[\]]*\])*\s*\+.*|(?<q>[''"`])(?!\s*<)(?:(?!(?P=q)|\$\{).|\$\{[^{}]*\})*?(?:#|\[\s*data-[\w-]*)(?:\$\{|(?P=q)\s*\+).*)'}}]
+- <<: *runtime_in
+  rule: runtime_second_selector_built_in_script
+  match: *built_second

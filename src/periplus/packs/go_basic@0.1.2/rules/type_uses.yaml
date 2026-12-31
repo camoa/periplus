@@ -1,0 +1,348 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A type written where only a type may stand: T{...} and &T{...}, a parameter, a result, a variable,
+# a type assertion or a case, new(T) and make([]T, n), a conversion of a composite type, []T(x), a
+# type argument, F[T](x), and any of these inside a pointer, a slice, an array, a map, a channel, a
+# function type or an anonymous struct. Go's grammar gives each such name a node type of its own, so
+# one rule reads T and one pkg.T, wherever each stands. The edge runs from the nearest declaration
+# around it: the function or method, the interface's method, the struct, named type or alias, the
+# package-level variable or constant, and the package for var _ I = (*T)(nil).
+# A place another rule already gives an edge is left to it: the receiver, a field's, an alias's and a
+# named type's own type, and an embedded one. A predeclared type, a type parameter and a type the
+# function declares inside itself name no node and give nothing.
+# new(x) and f[x](y) are written alike for a type x and for a value x, a local, a parameter or a
+# package's variable, so such a name is an internal go.type_or_value first. A name the function
+# declares is a value; any other is the package's, and a map rule passes over its variables and
+# constants.
+node_types:
+- name: go.type_or_value
+  description: "internal: a name written where a type or a value may stand, new(x) or f[x](y), <file>:<line>|<package>.<name>"
+  id_namespace: go.type_or_value
+  internal: true
+- name: go.type_in_declaration
+  description: "internal: a type a type declaration writes as a field's type or its own, by its full name"
+  id_namespace: go.type_in_declaration
+  internal: true
+
+edge_kinds:
+- kind: go_type_or_value_in
+  cause: none
+  description: "internal step: the name is written in that function, method, variable or constant"
+  from: go.type_or_value
+  to: [go.function, go.method, go.var, go.const]
+- kind: go_type_in_declaration
+  cause: none
+  description: "internal step: a type declaration in that function, method or type writes that type as a field's type or its own"
+  from: [go.function, go.method, go.struct, go.interface, go.type, go.alias, go.var, go.const]
+  to: go.type_in_declaration
+- kind: go_type_in_nameless_struct
+  cause: none
+  description: "internal step: a struct with no name in that declaration writes that type as a field's type"
+  from: [go.function, go.method, go.struct, go.interface, go.type, go.alias, go.var, go.const]
+  to: go.type_in_declaration
+- kind: go_declares_type_inside
+  cause: none
+  description: "internal step: the function or method declares that type inside itself"
+  from: [go.function, go.method]
+  to: go.type_in_declaration
+- kind: go_uses_type
+  cause: from
+  description: "the function, method, type, variable or constant writes that type: a composite literal, a parameter, a result, a variable, a type assertion, a conversion or a type argument"
+  from: [go.function, go.method, go.interface_method, go.struct, go.interface, go.type, go.alias, go.var, go.const, go.package]
+  to: [go.struct, go.interface, go.type, go.alias]
+
+rules:
+- rule: uses_type
+  reads: file
+  in: [go_source]
+  match:
+    reference: type_identifier
+    name_child: itself
+    filetype: go
+    skip_names: [{table: go_predeclared}]
+    where:
+    - &named {name_matches: '(?<tname>\w+)'}
+    - &not_called {not_within: [{type: type_conversion_expression, field: type, with: {field: type, text: '(?s){tname}\[.*'}}]}
+    - &no_type_or_value
+      not_within:
+      - {type: type_conversion_expression, field: type, with: {field: type, text: '[\w.]+\[{tname}\]'}}
+      - {type: call_expression, field: arguments, with: {field: arguments, text: '\({tname}\)'}}
+    - &no_declared_name {not_within: [{type: qualified_type, field: name, direct: true}, {type: type_spec, field: name, direct: true}, {type: type_alias, field: name, direct: true}, {type: method_declaration, field: receiver}]}
+    # The key of map[T]struct{...}, which uses_type_map_key reads: the climb from T stops at that map.
+    - not_within: [{type: map_type, field: key, with: {field: value, text: &struct_value 'struct\s*\{(?s:.*)'}}]
+    - not_within: &read_elsewhere
+      - {type: method_declaration, field: receiver}
+      - {type: field_declaration, field: type, with: {field: type, text: &plain '(?:\*|\[[\w.]*\])*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?'}}
+      - {type: type_spec, field: type, with: {field: type, text: *plain}}
+      - {type: type_alias, field: type, with: {field: type, text: *plain}}
+    - &no_parameter
+      not_within:
+      - {type: type_spec, field: type, with: {field: type_parameters, text: &names_it '(?s).*[\[,]\s*{tname}(?!\w).*'}}
+      - {type: function_declaration, field: type_parameters, with: {field: type_parameters, text: *names_it}}
+      - {type: function_declaration, field: parameters, with: {field: type_parameters, text: *names_it}}
+      - {type: function_declaration, field: result, with: {field: type_parameters, text: *names_it}}
+      - {type: function_declaration, field: body, with: {field: type_parameters, text: *names_it}}
+      - {type: method_declaration, field: parameters, with: {field: receiver, text: *names_it}}
+      - {type: method_declaration, field: result, with: {field: receiver, text: *names_it}}
+      - {type: method_declaration, field: body, with: {field: receiver, text: *names_it}}
+    - &no_local_type
+      not_within:
+      - {type: function_declaration, field: body, with: {field: body, text: &declares_it '(?s).*(?<!\w)type\s+{tname}(?!\w).*'}}
+      - {type: method_declaration, field: body, with: {field: body, text: *declares_it}}
+  emits: &uses_type_of [{edge: {kind: go_uses_type, from: enclosing_declaration, to: {types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared
+- rule: uses_type_map_key
+  reads: file
+  in: [go_source]
+  match:
+    reference: map_type
+    name_child: key
+    filetype: go
+    skip_names: [{table: go_predeclared}]
+    where: [*named, {name_matches: {child: value, pattern: *struct_value}}, *no_parameter, *no_local_type]
+  emits: *uses_type_of
+  confidence: declared
+- rule: uses_imported_type
+  reads: file
+  in: [go_source]
+  match: {reference: qualified_type, name_child: itself, filetype: go, where: [&named_pkg {name_matches: '(?<tname>\w+\.\w+)'}, *not_called, {not_within: *read_elsewhere}]}
+  emits: *uses_type_of
+  confidence: declared
+# The type of a field of a struct with no name, struct{ model.User }, wherever the struct stands. The
+# climb from a match stops at the first node that holds a struct, so the condition names that node.
+# The field makes no node and so no edge of its own: the declaration around the struct uses it.
+- rule: type_in_nameless_struct
+  reads: file
+  in: [go_source]
+  match:
+    reference: type_identifier
+    name_child: itself
+    filetype: go
+    skip_names: [{table: go_predeclared}]
+    where:
+    - *named
+    - *not_called
+    - *no_type_or_value
+    - *no_declared_name
+    - &in_nameless_struct
+      within:
+      - {type: composite_literal, field: type, with: {field: type, text: &a_struct '(?s).*(?<!\w)struct\s*\{.*'}}
+      - {type: var_spec, field: type, with: {field: type, text: *a_struct}}
+      - {type: parameter_declaration, field: type, with: {field: type, text: *a_struct}}
+      - {type: type_conversion_expression, field: type, with: {field: type, text: *a_struct}}
+      - {type: field_declaration, field: type, with: {field: type, text: *a_struct}}
+      - {type: slice_type, field: element, with: {field: element, text: *a_struct}}
+      - {type: array_type, field: element, with: {field: element, text: *a_struct}}
+      - {type: map_type, field: value, with: {field: value, text: *a_struct}}
+      - {type: channel_type, field: value, with: {field: value, text: *a_struct}}
+    - &read_by_another {within: *read_elsewhere}
+    - *no_parameter
+    - *no_local_type
+  emits: [{edge: {kind: go_type_in_nameless_struct, from: enclosing_declaration, to: {types: [go.type_in_declaration]}}}]
+  confidence: declared
+- rule: uses_imported_type_in_nameless_struct
+  reads: file
+  in: [go_source]
+  match: {reference: qualified_type, name_child: itself, filetype: go, where: [*named_pkg, *not_called, *in_nameless_struct, {not_within: [{type: method_declaration, field: receiver}]}, *read_by_another]}
+  emits: *uses_type_of
+  confidence: declared
+# The type of a field, or of a named type, in a type declaration. A declaration outside a function has
+# go_field_type, go_embeds or go_type_of edges from the type's node; one inside a function makes no
+# node, so the function uses the type. An internal edge from whichever node is around it tells them.
+- rule: type_in_declaration
+  reads: file
+  in: [go_source]
+  match:
+    reference: type_identifier
+    name_child: itself
+    filetype: go
+    skip_names: [{table: go_predeclared}]
+    where: [*named, *not_called, *no_type_or_value, *no_declared_name, &in_type_spec {within: [type_spec]}, *read_by_another, *no_parameter, *no_local_type]
+  emits: &type_in_declaration_of [{edge: {kind: go_type_in_declaration, from: enclosing_declaration, to: {types: [go.type_in_declaration]}}}]
+  confidence: declared
+- rule: imported_type_in_declaration
+  reads: file
+  in: [go_source]
+  match: {reference: qualified_type, name_child: itself, filetype: go, where: [*named_pkg, *not_called, *in_type_spec, {not_within: [{type: method_declaration, field: receiver}]}, *read_by_another]}
+  emits: *type_in_declaration_of
+  confidence: declared
+# A type the function declares inside itself, icon in type icon struct{...}, is no type of the package.
+- rule: declares_type_inside
+  reads: file
+  in: [go_source]
+  match: {reference: type_spec, name_child: name, filetype: go, where: [{within: [function_declaration, method_declaration, func_literal]}]}
+  emits: [{edge: {kind: go_declares_type_inside, from: enclosing_declaration, to: {types: [go.type_in_declaration]}}}]
+  confidence: declared
+- rule: function_uses_type_in_declaration
+  reads: map
+  match:
+    node_type: go.function
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: go_type_in_declaration}
+    - {place: edge}
+    - {id_matches: '^go\.type_in_declaration::(?<used>.+)$'}
+    - &not_its_own {not: [{node: '{user}'}, {edge: go_declares_type_inside}, {id_matches: '^go\.type_in_declaration::{used}$'}]}
+  emits: &uses_by_name [{edge: {kind: go_uses_type, from: this_node, to: {template: '{used}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared
+- rule: method_uses_type_in_declaration
+  reads: map
+  match:
+    node_type: go.method
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: go_type_in_declaration}
+    - {place: edge}
+    - {id_matches: '^go\.type_in_declaration::(?<used>.+)$'}
+    - *not_its_own
+  emits: *uses_by_name
+  confidence: declared
+- rule: function_uses_type_in_nameless_struct
+  reads: map
+  match:
+    node_type: go.function
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: go_type_in_nameless_struct}
+    - {place: edge}
+    - {id_matches: '^go\.type_in_declaration::(?<used>.+)$'}
+    - *not_its_own
+  emits: *uses_by_name
+  confidence: declared
+- rule: method_uses_type_in_nameless_struct
+  reads: map
+  match:
+    node_type: go.method
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: go_type_in_nameless_struct}
+    - {place: edge}
+    - {id_matches: '^go\.type_in_declaration::(?<used>.+)$'}
+    - *not_its_own
+  emits: *uses_by_name
+  confidence: declared
+- rule: struct_uses_type_in_nameless_struct
+  reads: map
+  match:
+    node_type: go.struct
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: go_type_in_nameless_struct}
+    - {place: edge}
+    - {id_matches: '^go\.type_in_declaration::(?<used>.+)$'}
+  emits: *uses_by_name
+  confidence: declared
+- rule: type_uses_type_in_nameless_struct
+  reads: map
+  match:
+    node_type: go.type
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: go_type_in_nameless_struct}
+    - {place: edge}
+    - {id_matches: '^go\.type_in_declaration::(?<used>.+)$'}
+  emits: *uses_by_name
+  confidence: declared
+- rule: var_uses_type_in_nameless_struct
+  reads: map
+  match:
+    node_type: go.var
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: go_type_in_nameless_struct}
+    - {place: edge}
+    - {id_matches: '^go\.type_in_declaration::(?<used>.+)$'}
+  emits: *uses_by_name
+  confidence: declared
+# make(T) alone among the calls takes a type and nothing else in that place.
+- rule: uses_type_made
+  reads: file
+  in: [go_source]
+  match:
+    reference: type_identifier
+    name_child: itself
+    filetype: go
+    where: [*named, {within: [{type: call_expression, field: arguments, with: {field: arguments, text: '\({tname}\)'}}]}, {within: [{type: call_expression, field: arguments, with: {field: function, text: make}}]}, *no_parameter, *no_local_type]
+  emits: *uses_type_of
+  confidence: declared
+# F[int](x) and pkg.F[int](x): the grammar reads a call with type arguments as a conversion, and the
+# code writes both alike, and the call of an element, steps[i](x), too. The name is the function the
+# call runs, the generic type converted to, or the variable that holds the elements; a local or a
+# parameter is a function value, an unknown boundary as in calls.yaml.
+- rule: calls_with_type_arguments
+  reads: file
+  in: [go_source]
+  match:
+    reference: generic_type
+    name_child: type
+    filetype: go
+    where:
+    - &converted {within: [{type: type_conversion_expression, field: type, direct: true}]}
+    - &first_name {name_matches: '(?<tname>\w+)(?:\.\w+)?'}
+    - &no_value
+      not_within: &value
+      - {type: function_declaration, field: body, with: {field: body, text: &declares_value '(?s).*(?:(?<![\w.]){tname}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|,\s*{tname}\s*(?:,\s*[A-Za-z_]\w*\s*)*:=|(?<!\w)(?:var|const|type)\s+{tname}(?!\w)).*'}}
+      - {type: method_declaration, field: body, with: {field: body, text: *declares_value}}
+      - {type: function_declaration, field: body, with: {field: parameters, text: &names_value '(?s).*(?<![\w.]){tname}(?:\s*,\s*[A-Za-z_]\w*)*\s+[^,)].*'}}
+      - {type: method_declaration, field: body, with: {field: parameters, text: *names_value}}
+      - {type: method_declaration, field: body, with: {field: receiver, text: *names_value}}
+      - {type: func_literal, field: body, with: {field: parameters, text: *names_value}}
+  emits: [{edge: {kind: go_calls, from: enclosing_declaration, to: {types: [go.function, go.struct, go.interface, go.type, go.alias, go.var], on_miss: unresolved}}}]
+  confidence: declared
+- rule: local_called_with_name
+  reads: file
+  in: [go_source]
+  match: {reference: generic_type, name_child: type, filetype: go, where: [*converted, *first_name, {within: *value}]}
+  emits: [{edge: {kind: go_calls, from: enclosing_declaration, to: {template: '{enclosing_type}@{line}|{tname}', types: [go.func_value], on_miss: unknown_boundary}}}]
+  confidence: inferred
+- rule: new_name
+  reads: file
+  in: [go_source]
+  match: &new_name
+    declaration: call_expression
+    name_child: function
+    filetype: go
+    where:
+    - name_matches: new
+    - name_matches: {child: arguments, pattern: '\((?<tname>\w+)\)'}
+    - *no_value
+    - *no_parameter
+    each: {child: arguments, of: [type_identifier], pattern: &not_predeclared '(?!(?:any|bool|byte|comparable|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr)$)(?<name>\w+)'}
+  id: &type_or_value_id {from: [go_file, pkg], template: '{go_file}:{line}|{pkg}.{name}'}
+  emits: &type_or_value [{node: {type: go.type_or_value}}]
+  confidence: declared
+- rule: new_name_in
+  reads: file
+  in: [go_source]
+  match: *new_name
+  id: *type_or_value_id
+  emits: &type_or_value_in [{edge: {kind: go_type_or_value_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: called_with_name
+  reads: file
+  in: [go_source]
+  match: &called_with_name
+    declaration: type_conversion_expression
+    name_child: type
+    filetype: go
+    where: [{name_matches: {child: type, pattern: '[\w.]+\[(?<tname>\w+)\]'}}, *no_value, *no_parameter]
+    each: {child: [type, type_arguments, type_elem], of: [type_identifier], pattern: *not_predeclared}
+  id: *type_or_value_id
+  emits: *type_or_value
+  confidence: declared
+- rule: called_with_name_in
+  reads: file
+  in: [go_source]
+  match: *called_with_name
+  id: *type_or_value_id
+  emits: *type_or_value_in
+  confidence: declared
+- rule: uses_type_or_value
+  reads: map
+  match:
+    node_type: go.type_or_value
+    where: [{id_matches: '^go\.type_or_value::[^|]+\|(?<type>.+)$'}]
+    follow: [{edge: go_type_or_value_in}]
+    unless: [[{node: 'go.var::{type}'}], [{node: 'go.const::{type}'}]]
+  emits: [{edge: {kind: go_uses_type, from: matched_node, to: {template: '{type}', types: [go.struct, go.interface, go.type, go.alias], on_miss: unresolved}}}]
+  confidence: declared

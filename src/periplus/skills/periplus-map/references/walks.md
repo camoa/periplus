@@ -12,8 +12,9 @@ count the rest; `--depth all` walks to the end.
 
 ```
 $ periplus neighbors OrderController::one --depth all --kind calls
-periplus neighbors php.method::Drupal\\shop\\Controller\\OrderController::one
-sets off:     2 hops, 5 things; 0 hubs stopped
+periplus neighbors php.method::Drupal\shop\Controller\OrderController::one
+sets off:     2 hops, 5 things
+how to read a row: B with KIND, indented under A, says A KIND B; :N is line N of the file of the row above
 one  php.method  mapped  start  web/modules/custom/shop/src/Controller/OrderController.php:19
   service  php.method  unresolved  calls  :21
   InvoiceMailer::send  php.method  mapped  calls  :21
@@ -23,19 +24,35 @@ one  php.method  mapped  start  web/modules/custom/shop/src/Controller/OrderCont
 ```
 
 Without `--depth`, a reply that holds more hops starts with a line such as
-`showing 1 of 4 (hops 1-1 of 3)` and the command that shows all.
+`showing the 1 thing within 1 hop (--depth N goes further), of 4 within 3 hops` and the command
+that shows all. A row hangs under the thing it was reached from: `calls` says that thing calls this
+one, and `calls (rev)` says this one calls that thing. The line `how to read a row` repeats this.
+`+2 more name a link shown above again` counts calls the map also holds as the code writes them;
+they add no new target.
+
+A reply of `0 things` says the map holds no link that way, and not that the code holds none. A
+line `one may be missing` counts the places that write the thing's short name where no rule could
+tell what it belongs to, as `page.get_tags` in a template, with the command that lists them: read
+those before you say nothing uses it. It comes with a walk that reached things too. A line `not shown:` counts what the defaults left out, with the flag
+that shows it: say so, or run it, before you call a list complete.
+
+A line `the name appears in N files the map did not read:` names files, such as excluded tests, that
+hold the thing's name. It is no link: open them before you say what a change breaks. A row that ends
+`[its users reach the one above through it]` is the interface method, or the parent's method, the
+thing implements: callers below it may run the thing through that type.
 
 ## Only some links: `--kind`
 
 When: the question is about one kind of link, such as only calls, or only the route that
 handles a method. Repeat `--kind` for several kinds. `neighbors`, `affected` and `slice` take it.
-A kind whose cause is `none` or `touch`, such as `py_inherits` or `py_returns`, walks nothing:
+A kind whose cause is `none` or `touch`, such as `contains`, walks nothing:
 `periplus show ID` lists those links, and `--raw` follows them from one id.
 
 ```
 $ periplus affected OrderController::list --depth all --kind handled_by
-periplus affected php.method::Drupal\\shop\\Controller\\OrderController::list
-set off by:   1 hop, 1 thing; 0 hubs stopped
+periplus affected php.method::Drupal\shop\Controller\OrderController::list
+set off by:   1 hop, 1 thing
+how to read a row: B with KIND, indented under A, says A KIND B; KIND (rev) says B KIND A
 list  php.method  mapped  start  web/modules/custom/shop/src/Controller/OrderController.php:15
   shop.orders  drupal.route  mapped  handled_by (rev)  web/modules/custom/shop/shop.routing.yml:4
 ```
@@ -48,14 +65,13 @@ commands and `slice` take it.
 
 ```
 $ periplus neighbors shop.orders --touch
-showing 1 of 4 (hops 1-1 of 3); all: periplus neighbors drupal.route::shop.orders --depth all --limit 0 --touch
+showing the 1 thing within 1 hop (--depth N goes further), of 4 within 3 hops; all: periplus neighbors drupal.route::shop.orders --depth all --limit 0 --touch
 periplus neighbors drupal.route::shop.orders
-sets off:     3 hops, 4 things; 0 hubs stopped
+sets off:   1 thing within 1 hop; to the end 4 things within 3 hops
+how to read a row: B with KIND, indented under A, says A KIND B; :N is line N of the file of the row above
 shop.orders  drupal.route  mapped  start  web/modules/custom/shop/shop.routing.yml:1
   list  php.method  mapped  handled_by  :4
   view orders  drupal.permission  mapped  requires_permission  :7  [touch]
-hop 2: 2 things (drupal.service 1, php.method 1)
-hop 3: 1 thing (php.class 1)
 ```
 
 ## One direction: `--direction`
@@ -76,10 +92,11 @@ prints the full id.
 
 ```
 $ periplus neighbors OrderController::list --depth all --full
-periplus neighbors php.method::Drupal\\shop\\Controller\\OrderController::list
-sets off:     2 hops, 3 things; 0 hubs stopped
-php.method::Drupal\\shop\\Controller\\OrderController::list  php.method  mapped  start  web/modules/custom/shop/src/Controller/OrderController.php:15
-  php.method::Drupal\\shop\\Service\\OrderRepository::all  php.method  mapped  calls  web/modules/custom/shop/src/Controller/OrderController.php:16
+periplus neighbors php.method::Drupal\shop\Controller\OrderController::list
+sets off:     2 hops, 3 things
+how to read a row: B with KIND, indented under A, says A KIND B
+php.method::Drupal\shop\Controller\OrderController::list  php.method  mapped  start  web/modules/custom/shop/src/Controller/OrderController.php:15
+  php.method::Drupal\shop\Service\OrderRepository::all  php.method  mapped  calls  web/modules/custom/shop/src/Controller/OrderController.php:16
 ```
 
 Rows cut. To pass ids to another periplus command, use `--ids` instead.
@@ -92,11 +109,11 @@ by themselves. Usually `periplus show` is the better tool for one thing.
 
 ```
 $ periplus affected OrderRepository::all --raw
-periplus affected php.method::Drupal\\shop\\Service\\OrderRepository::all
+periplus affected php.method::Drupal\shop\Service\OrderRepository::all
 6 items
-  1  php.method::Drupal\\shop\\Service\\OrderRepository::load  php.method  mapped  via calls to php.method::Drupal\\shop\\Service\\OrderRepository::all  web/modules/custom/shop/src/Service/OrderRepository.php:12
+  1  php.method::Drupal\shop\Service\OrderRepository::load  php.method  mapped  via calls to php.method::Drupal\shop\Service\OrderRepository::all  web/modules/custom/shop/src/Service/OrderRepository.php:12
       | return $this->all()[$id] ?? NULL;
-  1  php.type::Drupal\\shop\\Service\\OrderRepository  php.class  mapped  via contains to php.method::Drupal\\shop\\Service\\OrderRepository::all  web/modules/custom/shop/src/Service/OrderRepository.php:7
+  1  php.type::Drupal\shop\Service\OrderRepository  php.class  mapped  via contains to php.method::Drupal\shop\Service\OrderRepository::all  web/modules/custom/shop/src/Service/OrderRepository.php:7
       | public function all() {
 ```
 
@@ -110,9 +127,10 @@ brings in all it sets off.
 
 ```
 $ periplus only OrderController::one
-periplus only php.method::Drupal\\shop\\Controller\\OrderController::one
-sets off:     2 hops, 9 things; 0 hubs stopped
+periplus only php.method::Drupal\shop\Controller\OrderController::one
+sets off:     2 hops, 9 things
 only through the starts: 6 of 9
+:N is line N of the file of the row above
   invoice_mailer  drupal.service  mapped  hop 1  web/modules/custom/shop/shop.services.yml:4
   service  php.method  unresolved  hop 1  no location
   InvoiceMailer::send  php.method  mapped  hop 1  web/modules/custom/shop/src/Service/InvoiceMailer.php:7
@@ -132,15 +150,15 @@ stacks, as `drupal_next` joins a Next.js front end to Drupal, every kind on the 
 
 ```
 $ periplus path typescript.callable::frontend/components/OrderList:OrderList OrderController::list
-periplus path typescript.callable::frontend/components/OrderList:OrderList php.method::Drupal\\shop\\Controller\\OrderController::list
-1 shortest chain
+periplus path typescript.callable::frontend/components/OrderList:OrderList php.method::Drupal\shop\Controller\OrderController::list
+1 shortest chain by which the first depends on the last: each thing calls, uses or reads the next, or (<--) is changed by it
   chain 1:
     typescript.callable::frontend/components/OrderList:OrderList --function_calls_endpoint--> drupal_next.endpoint::drupal/api/orders  frontend/components/OrderList.tsx:2
       | return drupal.fetch('/api/orders');
     drupal_next.endpoint::drupal/api/orders --endpoint_served_by [methods: any]--> drupal.route::shop.orders  web/modules/custom/shop/shop.routing.yml:2
       | path: '/api/orders'
-    drupal.route::shop.orders --handled_by--> php.method::Drupal\\shop\\Controller\\OrderController::list  web/modules/custom/shop/shop.routing.yml:4
-      | _controller: '\\Drupal\\shop\\Controller\\OrderController::list'
+    drupal.route::shop.orders --handled_by--> php.method::Drupal\shop\Controller\OrderController::list  web/modules/custom/shop/shop.routing.yml:4
+      | _controller: '\Drupal\shop\Controller\OrderController::list'
 ```
 
 The other way, `periplus affected OrderController::list --depth all` lists the front-end
@@ -149,7 +167,9 @@ says what a joining kind means.
 
 ## When `path` says no path
 
-`path` follows each edge in its own direction only. Its reply ends with a hint. An id that holds a
+`path` first looks for a chain by which the first thing depends on the last, then for one of any
+links. A reply that says `not a chain of calls` found only the second: do not report it as one
+thing calling another. With neither, the reply ends with a hint. An id that holds a
 space or a shell character is quoted, so each command pastes into a shell as it is:
 
 ```

@@ -43,7 +43,7 @@ def _write(root: Path) -> Path:
 
 def _rows(root: Path, **options: Any) -> list[str]:
     report = walk.run_cause(root, ["x::s"], "off", None, [], None, _write(root), **options)
-    return walk.render_text(report).splitlines()[2:]
+    return walk.render_text(report).splitlines()[3:]
 
 
 def test_a_row_prints_the_short_name_where_it_is_unique(tmp_path: Path) -> None:

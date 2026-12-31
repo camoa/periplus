@@ -1,0 +1,205 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A package's folder is a unit: a map split into sheets keeps each package's nodes apart.
+units: [go.package]
+
+# Words that say the value beside a name may be a secret, as password in setPassword('x'): the map
+# writes … for the value.
+withheld_words: [key, secret, token, password, pass, pwd, credential, auth, private, salt, dsn]
+
+node_types:
+- name: go.package
+  description: "a Go package, named by its import path; it sits at the package clause of each of its files"
+  id_namespace: go.package
+# What the code writes of a name no mapped file declares. pkg.Name alone does not say whether it is a
+# function, a type, a variable or a constant, so an end no rule finds is a go.name; a name written
+# where only a type may stand is a go.named_type of the same id namespace, so both are one node. A
+# method called on such a type is a go.any_method: the type may be a struct or an interface.
+- name: go.name
+  description: "a name Go code uses that no mapped file declares, so its kind, function, type, variable or constant, is not known; the parent of those types"
+  id_namespace: go.name
+- name: go.unbound_name
+  description: "a name pkg.T the code writes where no import of its package binds pkg by its path, as <package that writes it>|pkg.T: which import holds it is not written"
+  id_namespace: go.unbound_name
+- name: go.named_type
+  description: "a type Go code names that no mapped file declares, so its kind, struct, interface, other named type or alias, is not known; the parent of those types"
+  parent: go.name
+  id_namespace: go.name
+- name: go.any_method
+  description: "a method Go code calls on a type that no mapped file declares it for, so it is not known to be a struct's or an interface's; the parent of those types"
+  id_namespace: go.any_method
+- name: go.function
+  description: "a Go function declared at package level, without a receiver; a boundary when it stands in a listed package or one go.mod requires, not checked to be there"
+  parent: go.name
+  id_namespace: go.function
+- name: go.method
+  description: "a Go method, a function declared with a receiver, named by its package and receiver type; the receiver attribute says pointer or value"
+  parent: go.any_method
+  id_namespace: go.method
+- name: go.struct
+  description: "a Go struct type, declared as type T struct"
+  parent: go.named_type
+  id_namespace: go.struct
+- name: go.interface
+  description: "a Go interface type, declared as type T interface"
+  parent: go.named_type
+  id_namespace: go.interface
+- name: go.type
+  description: "a Go named type defined from a type that is not a struct or an interface, as type ID int or type HandlerFunc func()"
+  parent: go.named_type
+  id_namespace: go.type
+- name: go.alias
+  description: "a Go type alias, declared as type A = B"
+  parent: go.named_type
+  id_namespace: go.alias
+- name: go.type_parameter
+  description: "a type parameter of a generic Go type or function, named <type or function>[<parameter>]"
+  id_namespace: go.type_parameter
+- name: go.field
+  description: "a named field of a Go struct type, named <struct>.<field>"
+  id_namespace: go.field
+- name: go.interface_method
+  description: "a method an interface type lists in its method set, named <interface>.<method>"
+  parent: go.any_method
+  id_namespace: go.interface_method
+- name: go.const
+  description: "a Go constant declared at package level"
+  parent: go.name
+  id_namespace: go.const
+- name: go.var
+  description: "a Go variable declared at package level"
+  parent: go.name
+  id_namespace: go.var
+- name: go.func_literal
+  description: "a Go function literal, func() {...}, named <function, method or variable it is written in>|func#1, its count there; the calls it holds count for the function around it"
+  id_namespace: go.func_literal
+  place_in_id: {text: '^.+:\d+:\d+$', written: '{holder}|func#{ordinal}', holder: [go_literal_in]}
+
+# Internal: the steps the map rules join.
+- name: go.file_import
+  description: "internal: a name one file binds to an import path, <file>|<name>|<path>"
+  id_namespace: go.file_import
+  internal: true
+- name: go.import
+  description: "internal: one package's import of a path, <package>|<path>"
+  id_namespace: go.import
+  internal: true
+- name: go.import_alias
+  description: "internal: one package's import of a path under a written name, <package>|<path>|<name>"
+  id_namespace: go.import_alias
+  internal: true
+- name: go.field_type
+  description: "internal: a named field and the type it is declared with, <field>|<type>"
+  id_namespace: go.field_type
+  internal: true
+- name: go.field_line
+  description: "internal: the type a struct's field declaration names, by its line, <struct>|<file>:<line>|<type>"
+  id_namespace: go.field_line
+  internal: true
+- name: go.named_field_line
+  description: "internal: a struct's field declaration that names its field, by its line, <struct>|<file>:<line>"
+  id_namespace: go.named_field_line
+  internal: true
+- name: go.interface_embed
+  description: "internal: a type name written alone in an interface body, <interface>|<file>|<name>"
+  id_namespace: go.interface_embed
+  internal: true
+- name: go.type_from
+  description: "internal: a named type or an alias and the type it is declared from, <type>|<from>"
+  id_namespace: go.type_from
+  internal: true
+- name: go.call_site
+  description: "internal: a call on a method's receiver variable, <file>:<line>|<receiver>.<method>"
+  id_namespace: go.call_site
+  internal: true
+- name: go.receiver_scope
+  description: "internal: a declared type as the scope its methods' receiver calls are joined in, one per type declaration"
+  id_namespace: go.receiver_scope
+  internal: true
+
+edge_kinds:
+- kind: go_calls
+  cause: from
+  description: "the function, method, package-level variable or constant calls that function or method, a type converted by name, or a variable that holds a function; a call on a value is inferred from its type"
+  from: [go.function, go.method, go.var, go.const]
+  to: [go.function, go.struct, go.interface, go.type, go.alias, go.method, go.interface_method, go.func_literal, go.func_value, go.value_method, go.var, go.unbound_name]
+- kind: go_in_package
+  groups: true
+  description: "the declaration belongs to that package"
+  from: [go.function, go.method, go.struct, go.interface, go.type, go.alias, go.const, go.var, go.func_literal, go.build_constraint]
+  to: go.package
+- kind: go_imports
+  cause: from
+  description: "the package imports that package in one of its files, aliased, dot and blank imports too; the alias attribute holds the written name"
+  from: go.package
+  to: go.package
+- kind: go_has_method
+  cause: none
+  description: "the type has that method: a method declared with it as receiver, pointer or value, or a method in an interface's method set"
+  from: [go.struct, go.type, go.interface]
+  to: [go.method, go.interface_method]
+- kind: go_has_field
+  cause: none
+  description: "the struct declares that named field"
+  from: go.struct
+  to: go.field
+- kind: go_field_type
+  cause: from
+  description: "the field is declared with that type, as T, *T, []T or pkg.T; other composite types give no edge"
+  from: go.field
+  to: [go.struct, go.interface, go.type, go.alias, go.unbound_name]
+- kind: go_embeds
+  cause: from
+  description: "the struct or interface embeds that type, its fields and methods promoted: a struct field with no name, or a type name alone in an interface"
+  from: [go.struct, go.interface]
+  to: [go.struct, go.interface, go.type, go.alias, go.unbound_name]
+- kind: go_underlying
+  cause: from
+  description: "the named type is defined from that named type, as type Chain []Handler"
+  from: go.type
+  to: [go.struct, go.interface, go.type, go.alias, go.unbound_name]
+- kind: go_aliases
+  cause: from
+  description: "the alias names that type, type A = B"
+  from: go.alias
+  to: [go.struct, go.interface, go.type, go.alias, go.unbound_name]
+- kind: go_has_type_parameter
+  cause: none
+  description: "the generic type or function declares that type parameter"
+  from: [go.struct, go.interface, go.type, go.function]
+  to: go.type_parameter
+- kind: go_literal_in
+  groups: true
+  description: "the function literal is written inside that function or method, or in the value of that package-level variable"
+  from: go.func_literal
+  to: [go.function, go.method, go.var]
+- kind: go_receiver_type
+  cause: none
+  description: "internal step: the method's receiver type; a map rule makes it, so the receiver calls that read it run once every embedding is joined"
+  from: go.method
+  to: go.receiver_scope
+- kind: go_file_import_in
+  cause: none
+  description: "internal step: a file of that package binds the name to the import path"
+  from: go.file_import
+  to: go.package
+- kind: go_import_in
+  cause: none
+  description: "internal step: the import is written in a file of that package"
+  from: go.import
+  to: go.package
+- kind: go_field_line_in
+  cause: none
+  description: "internal step: the field declaration is written in that struct"
+  from: go.field_line
+  to: go.struct
+- kind: go_call_site_in
+  cause: none
+  description: "internal step: the call on the receiver variable is in that method"
+  from: go.call_site
+  to: go.method
+
+edge_attributes:
+- name: alias
+  on: [go_imports]
+  description: the name an import is written under, an alias, . or _

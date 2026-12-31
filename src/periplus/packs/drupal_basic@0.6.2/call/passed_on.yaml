@@ -1,0 +1,630 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A name a method takes as a parameter and gives on unchanged. private function notify(string $hook,
+# string $event) { $this->moduleHandler->invokeAll($hook); $this->dispatcher->dispatch($e, $event); }
+# invokes the hook and dispatches the event its caller names, so $this->notify('ledger_closed',
+# LedgerEvents::CLOSED) gives the edge from or to the method that calls notify(), at that name's
+# line, as the call written there in full gives it: invokes_hook, dispatched_by, uses_entity_type,
+# edits_config_object, uses_service, reads_config_object and links_to_route. The names shown are the
+# example's: a method counts by what its body writes, never by its name.
+#
+# The chain is written at each step: the call on $this, self:: or static:: gives a text, or a class
+# constant a mapped class declares as text, at one of the first six places; the method called, of the
+# same class, of one it extends or of a trait, has a parameter at that place; and its body gives that
+# parameter whole to a Drupal call on an object the code states (call/runtime_object.yaml,
+# call/typed_receivers.yaml, event/event_dispatch.yaml). One step only. The mark that the name is
+# known only at run time stays on the method that gives it on: other callers may name others.
+#
+# Nothing is read where the method assigns the parameter a value or changes it in any way
+# constant/local_text.yaml lists, joins it to a text, or gives it by a condition; where the caller
+# gives the name by a variable or as a named argument, name: 'x'; where the method called is on another object, as
+# $this->mapper->load('x'), or a function; and for get($id) on a container or a configuration
+# factory a core class or trait declares.
+
+node_types:
+- name: drupal.taken
+  description: "internal: a parameter of a method by its place from 1, <method>|<place>|<name>"
+  id_namespace: drupal.taken
+  internal: true
+- name: drupal.given_place
+  description: "internal: a place of a call on $this, <calling method>|<method called>|<place>"
+  id_namespace: drupal.given_place
+  internal: true
+- name: drupal.given_text
+  description: "internal: a text such a call gives"
+  id_namespace: drupal.given_text
+  internal: true
+
+edge_kinds:
+- kind: takes_name
+  cause: none
+  description: "internal step: the method has that parameter"
+  from: php.method
+  to: drupal.taken
+- kind: gives_text
+  cause: none
+  description: "internal step: the call gives that text at that place"
+  from: drupal.given_place
+  to: drupal.given_text
+
+rules:
+- &parameter
+  rule: parameter_place
+  reads: file
+  in: [source]
+  match:
+    declaration: method_declaration
+    name_child: name
+    filetype: php
+    where: [{not_within: [anonymous_class]}]
+    each: {child: parameters, of: [simple_parameter], pattern: '(?s)[^$]*\$(?<parameter>\w+).*'}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}::{declared_name}|{index}|{parameter}'}
+  emits: [{node: {type: drupal.taken}}]
+  confidence: declared
+- {<<: *parameter, rule: takes_parameter, emits: [{edge: {kind: takes_name, from: {declared: php.method}, to: this_node}}]}
+
+# The first six places of a call on $this, then of one on self:: or static::.
+- rule: name_given_of_this_1
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: object, pattern: '\$this'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|1'}, to: {from: {argument: 0}, types: [drupal.given_text]}}}]
+  confidence: declared
+- rule: name_given_of_this_2
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: object, pattern: '\$this'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:[^()\[\]{},''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*[)\]}])*[)\]}])*[)\]}])*[)\]}])*,\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|2'}, to: {from: {argument: 1}, types: [drupal.given_text]}}}]
+  confidence: declared
+- rule: name_given_of_this_3
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: object, pattern: '\$this'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:[^()\[\]{},''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*[)\]}])*[)\]}])*[)\]}])*[)\]}])*,){2}\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|3'}, to: {from: {argument: 2}, types: [drupal.given_text]}}}]
+  confidence: declared
+- rule: name_given_of_this_4
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: object, pattern: '\$this'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:[^()\[\]{},''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*[)\]}])*[)\]}])*[)\]}])*[)\]}])*,){3}\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|4'}, to: {from: {argument: 3}, types: [drupal.given_text]}}}]
+  confidence: declared
+- rule: name_given_of_this_5
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: object, pattern: '\$this'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:[^()\[\]{},''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*[)\]}])*[)\]}])*[)\]}])*[)\]}])*,){4}\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|5'}, to: {from: {argument: 4}, types: [drupal.given_text]}}}]
+  confidence: declared
+- rule: name_given_of_this_6
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: object, pattern: '\$this'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:[^()\[\]{},''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*[)\]}])*[)\]}])*[)\]}])*[)\]}])*,){5}\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|6'}, to: {from: {argument: 5}, types: [drupal.given_text]}}}]
+  confidence: declared
+- rule: name_given_of_self_1
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: scope, pattern: 'self|static'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|1'}, to: {from: {argument: 0}, types: [drupal.given_text]}}}]
+  confidence: declared
+- rule: name_given_of_self_2
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: scope, pattern: 'self|static'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:[^()\[\]{},''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*[)\]}])*[)\]}])*[)\]}])*[)\]}])*,\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|2'}, to: {from: {argument: 1}, types: [drupal.given_text]}}}]
+  confidence: declared
+- rule: name_given_of_self_3
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: scope, pattern: 'self|static'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:[^()\[\]{},''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*[)\]}])*[)\]}])*[)\]}])*[)\]}])*,){2}\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|3'}, to: {from: {argument: 2}, types: [drupal.given_text]}}}]
+  confidence: declared
+- rule: name_given_of_self_4
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: scope, pattern: 'self|static'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:[^()\[\]{},''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*[)\]}])*[)\]}])*[)\]}])*[)\]}])*,){3}\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|4'}, to: {from: {argument: 3}, types: [drupal.given_text]}}}]
+  confidence: declared
+- rule: name_given_of_self_5
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: scope, pattern: 'self|static'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:[^()\[\]{},''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*[)\]}])*[)\]}])*[)\]}])*[)\]}])*,){4}\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|5'}, to: {from: {argument: 4}, types: [drupal.given_text]}}}]
+  confidence: declared
+- rule: name_given_of_self_6
+  reads: file
+  in: [source]
+  match:
+    reference: scoped_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: '(?<called>\w+)'}
+    - {name_matches: {child: scope, pattern: 'self|static'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:(?:[^()\[\]{},''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|[(\[{](?:[^()\[\]{}''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*")*[)\]}])*[)\]}])*[)\]}])*[)\]}])*,){5}\s*(?:''[^''\\$]+''|"[^"\\$]+"|(?!parent::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*)\s*[,)].*'}}
+    - {within: [method_declaration]}
+  emits: [{edge: {kind: gives_text, from: {template: '{enclosing_type}::{enclosing_method}|{called}|6'}, to: {from: {argument: 5}, types: [drupal.given_text]}}}]
+  confidence: declared
+
+# --- The joins, from the call the parameter is given to -------------------------------------------
+- rule: passed_on_hook
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<class>[^:|]+)::(?<method>[^:|]+)::\$[^()]*(?:\(\))?\??->(?:invokeAll|invokeAllWith)\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {edge: runtime_name_on}
+    - &unchanged {not: [{node: 'php.local_variable::{class}::{method}::${p}'}]}
+    - &unwritten {not: [{node: 'drupal.local_rewritten::{class}::{method}::${p}'}]}
+    - &unshadowed {not: [{node: 'drupal.closure_parameter::{class}::{method}::${p}'}]}
+    - &helper {node: 'php.method::{class}::{method}'}
+    - &taken {edge: takes_name}
+    - &at {id_matches: '^drupal\.taken::[^|]+\|(?<at>\d+)\|{p}$'}
+    - &helper_again {node: 'php.method::{class}::{method}'}
+    - &callers {incoming_edge: calls}
+    - &caller {id_matches: '^php\.method::(?<cc>.+)::(?<cm>\w+)$'}
+    # The method $this-> reaches: of the caller's class, else of one it extends or a trait's.
+    - &caller_class {node: 'php.type::{cc}'}
+    - &above {ancestors: [inherits]}
+    - &mixed {ancestors: [mixes_in]}
+    - &same_class {id_matches: '^php\.type::{class}$'}
+    - &nearest {not: [{node: 'php.method::{cc}::{method}'}, {not: [{id_matches: '^php\.method::{class}::'}]}]}
+    - &given {node: 'drupal.given_place::{cc}::{cm}|{method}|{at}'}
+    - &text {edge: gives_text}
+    - &at_the_name {place: edge}
+    - &name {id_matches: '^drupal\.given_text::(?<name>.+)$'}
+    - &from_caller {node: 'php.method::{cc}::{cm}'}
+  emits: [{edge: {kind: invokes_hook, from: matched_node, to: {template: '{name}', types: [drupal.hook]}}}]
+  confidence: inferred
+- rule: passed_on_module_hook
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<class>[^:|]+)::(?<method>[^:|]+)::\$[^()]*(?:\(\))?\??->(?:invoke|invokeAllDeprecated)\((?:[^,()''"]|''(?:[^''\\]|\\.)*''|"(?:[^"\\]|\\.)*"|\([^()]*\))*,\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {edge: runtime_name_on}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: invokes_hook, from: matched_node, to: {template: '{name}', types: [drupal.hook]}}}]
+  confidence: inferred
+- rule: passed_on_alter_hook
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<class>[^:|]+)::(?<method>[^:|]+)::\$[^()]*(?:\(\))?\??->alter\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {edge: runtime_name_on}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: invokes_hook, from: matched_node, to: {template: '{name}_alter', types: [drupal.hook]}}}]
+  confidence: inferred
+- rule: passed_on_entity_type
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<class>[^:|]+)::(?<method>[^:|]+)::\$[^()]*(?:\(\))?\??->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {edge: manager_builds_name}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}]
+  confidence: inferred
+- rule: passed_on_entity_type_of_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<class>[^:|]+)::(?<method>[^:|]+)::\$[^()]*(?:\(\))?\??->(?:getStorage|getViewBuilder|getListBuilder|getFormObject|getAccessControlHandler|getHandler|getDefinition|hasDefinition)\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {edge: runtime_name_on}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}]
+  confidence: inferred
+- rule: passed_on_config_edit
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<class>[^:|]+)::(?<method>[^:|]+)::\$[^()]*(?:\(\))?\??->getEditable\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {edge: factory_builds_name}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: edits_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: passed_on_config_edit_of_core_member
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<class>[^:|]+)::(?<method>[^:|]+)::\$[^()]*(?:\(\))?\??->(?:getEditable)\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {edge: runtime_name_on}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: edits_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: passed_on_config_get
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<class>[^:|]+)::(?<method>[^:|]+)::\$[^()]*(?:\(\))?\??->get\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {edge: factory_builds_name}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: reads_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: passed_on_service_get
+  reads: map
+  match:
+    node_type: drupal.typed_call
+    where: [{id_matches: '(?s)^drupal\.typed_call::(?<class>[^:|]+)::(?<method>[^:|]+)::\$[^()]*(?:\(\))?\??->get\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {edge: container_builds_name}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: uses_service, from: matched_node, to: {template: '{name}', types: [drupal.service], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: passed_on_service
+  reads: map
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::php\.method::(?<class>[^:|]+)::(?<method>[^:|]+)\|\\?Drupal::(?:service|getContainer\(\)->get\(runtime\))\|\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {not: [{node: 'php.method::{class}::{method}'}, {edge: calls}, {id_matches: '^php\.method::(?!Drupal::)(?:[^:]+\\)?Drupal::'}]}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: uses_service, from: matched_node, to: {template: '{name}', types: [drupal.service], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: passed_on_entity_type_of_drupal
+  reads: map
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::php\.method::(?<class>[^:|]+)::(?<method>[^:|]+)\|\\?Drupal::(?:entityQuery(?:Aggregate)?|(?:entityTypeManager\(\)|(?:service|getContainer\(\)->get)\(\s*[''"]entity_type\.manager[''"]\s*\))\??->\w+\(runtime\))\|\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {not: [{node: 'php.method::{class}::{method}'}, {edge: calls}, {id_matches: '^php\.method::(?!Drupal::)(?:[^:]+\\)?Drupal::'}]}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: uses_entity_type, from: matched_node, to: {template: '{name}', types: [drupal.entity_type]}}}]
+  confidence: inferred
+- rule: passed_on_config
+  reads: map
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::php\.method::(?<class>[^:|]+)::(?<method>[^:|]+)\|\\?Drupal::config\|\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {not: [{node: 'php.method::{class}::{method}'}, {edge: calls}, {id_matches: '^php\.method::(?!Drupal::)(?:[^:]+\\)?Drupal::'}]}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: reads_config_object, from: matched_node, to: {template: '{name}', types: [drupal.config_object], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: passed_on_route
+  reads: map
+  match:
+    node_type: drupal.argument_site
+    where: [{id_matches: '(?s)^drupal\.argument_site::php\.method::(?<class>[^:|]+)::(?<method>[^:|]+)\|(?:\\?Drupal\\Core\\)?(?<called>Url::fromRoute)\|\(\s*\$(?<p>\w+)\s*[,)]'}]
+    follow:
+    - {node: 'php.method::{class}::{method}'}
+    - {edge: calls}
+    - {id_matches: '^php\.method::Drupal\\Core\\{called}$'}
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: links_to_route, from: matched_node, to: {template: '{name}', types: [drupal.route]}}}]
+  confidence: inferred
+- rule: passed_on_event
+  reads: map
+  match:
+    node_type: drupal.event_use
+    where: [{id_matches: '^drupal\.event_use::\$(?<p>\w+)\|disp_rt~[^|]*\|php\.method::(?<class>[^:|]+)::(?<method>[^:|]+)\|'}]
+    follow:
+    - *unchanged
+    - *unwritten
+    - *unshadowed
+    - *helper
+    - *taken
+    - *at
+    - *helper_again
+    - *callers
+    - *caller
+    - *caller_class
+    - *above
+    - *mixed
+    - *same_class
+    - *nearest
+    - *given
+    - *text
+    - *at_the_name
+    - *name
+    - *from_caller
+  emits: [{edge: {kind: dispatched_by, from: {template: '{name}', types: [drupal.event], on_miss: unresolved}, to: matched_node}}]
+  confidence: inferred

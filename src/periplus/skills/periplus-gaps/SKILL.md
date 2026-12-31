@@ -7,11 +7,11 @@ description: Reads a Periplus map and the code behind it, lists what the map lac
 
 ## Where the detail lives
 
-- [Navigation](https://github.com/camoa/periplus/blob/v0.16.0/docs/navigation.md) holds the signature, output rows and exit codes of each command used here.
-- [Where a rule belongs](https://github.com/camoa/periplus/blob/v0.16.0/docs/map-report-guide.md#where-a-rule-belongs) and
-  [When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.16.0/docs/map-report-guide.md#when-a-gap-is-the-engines) hold the full choice of destination.
-- [The rutter author guide](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutter-author-guide.md) and the rutter skill hold how a rule is written and a rutter started.
-- [Bundled rutters](https://github.com/camoa/periplus/blob/v0.16.0/docs/rutters.md) lists every rutter that ships with Periplus.
+- [Navigation](https://github.com/camoa/periplus/blob/v0.17.0/docs/navigation.md) holds the signature, output rows and exit codes of each command used here.
+- [Where a rule belongs](https://github.com/camoa/periplus/blob/v0.17.0/docs/map-report-guide.md#where-a-rule-belongs) and
+  [When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.17.0/docs/map-report-guide.md#when-a-gap-is-the-engines) hold the full choice of destination.
+- [The rutter author guide](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutter-author-guide.md) and the rutter skill hold how a rule is written and a rutter started.
+- [Bundled rutters](https://github.com/camoa/periplus/blob/v0.17.0/docs/rutters.md) lists every rutter that ships with Periplus.
 
 ## Find the gaps
 
@@ -20,9 +20,8 @@ The gaps are read from the map's own marks: `referenced` and `unresolved` nodes,
 is opened only at the file and line a mark points to. This skill does not survey the code for
 things the map lacks. A silent gap, code no rule looks at, leaves no mark: it shows as a wrong or
 missing answer when the map is used. Survey the code wider only when the user asks for it.
-"What is the map missing" is such a request. Before reading code for silent gaps, read the
-"Not mapped yet" block at the top of each loaded rutter's `pack.yaml`, whose folder
-`periplus status` prints, and take Files no rule read, by ending, as the stacks no rule reads.
+"What is the map missing" is such a request. Before reading code for silent gaps, read what
+`periplus legend --missing` prints, each loaded rutter's own list, and take Files no rule read, by ending, as the stacks no rule reads.
 Then check the joins across stacks, as Where a rule belongs says.
 
 Run the steps in the project root, after `periplus map`. Exit 28 from it means a grammar a
@@ -33,8 +32,8 @@ classes.
 
 1. Check the map and see what it holds. `periplus check-map` exits 0 on a valid map; fix any
    fault it names before you read further. `periplus types` counts the node types and edge kinds.
-2. List the nodes in state `referenced` (a name seen, with nothing describing it) or
-   `unresolved` (a rule looked and failed):
+2. List the nodes in state `referenced` (a file names it and no rule looked for it) or
+   `unresolved` (a rule looked, and nothing declares it or lists it):
    `periplus find --state referenced --state unresolved --limit 0 --no-edges --format json`.
    Each row holds the id, type, state and first location. Each is where a missing rule shows,
    except an id step 4 prints under Site faults. A call that left no edge and no mark is listed
@@ -48,6 +47,12 @@ classes.
    check that filter against the files. Its `read_early` rows name each map rule that read the map
    before another map rule finished it: a fact in the map the finished map would not state, or
    one missing that it would. Each is a gap in that rule's pass order, fixed in its rutter.
+   Its `outside` rows count the files in folders no rutter looks in: a folder of the project's own
+   code there is missing from `folders`. Its `excluded_by` rows count the files each pattern under
+   `exclude` took out. The names in files the map did not read are in the inputs record,
+   `.periplus/map.inputs.json`, under `skipped_names`, `skipped` and `not_read`. `periplus neighbors` and
+   `periplus affected` print them as `the name appears in N files the map did not read:`; a caller there
+   needs a rule or a rutter that reads that file.
    For any other part with rows, such as `no_file`, `withheld_walks` or a skipped row whose
    reason you do not know, read [gap-signals](references/gap-signals.md): what each row means
    and whether a rule, a rutter, the settings or the code closes it.
@@ -110,8 +115,10 @@ nodes, a `first-party <n>  outside <n>` line splits its nodes as the Resolution 
   the packs on disk.
 - An unresolved line, `unresolved  <type>  <lead>  <count>`, groups the unresolved nodes by type,
   then by the lead of the name: the module in `Drupal\<module>\...`, else the text before the
-  first `.`, `_` or `\`. The lead is a guess at the owner, as `shop` for `shop.mailer`; a lead
-  with many names and no rutter is the next rutter to write. Within a type, highest first:
+  first `.`, `_` or `\`. The lead is a question, not a fact: it asks whether `shop` owns
+  `shop.mailer`, and a search for the definer answers it. A confirmed owner with many names and
+  no rutter is the next rutter to write; the unresolved names are the signal for it, not a
+  defect. Within a type, highest first:
 
 ```
 unresolved  drupal.hook  pay  2
@@ -231,7 +238,7 @@ language rutter's rule to change one list.
 A gap is the engine's when the engine refuses the rule you wrote and no other rule can state the
 shape. Claim it only after two formulations were written, run and refused, quoting the engine's
 message for each. The test is in
-[When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.16.0/docs/map-report-guide.md#when-a-gap-is-the-engines).
+[When a gap is the engine's](https://github.com/camoa/periplus/blob/v0.17.0/docs/map-report-guide.md#when-a-gap-is-the-engines).
 These shapes are rules, not engine gaps: a fact at the line of an edge a map rule walked
 (`place: edge`), one join per table row (`in_table` with `value`, and an end typed from the
 table), a place marked as decided at run time by a map rule (`resolution: runtime`), every entry
@@ -247,7 +254,7 @@ rutters, declares one node type both sides name, and gives its kinds `cause: fro
 rutter already exists, as `drupal_next` does, an unmatched call may reach code outside the map,
 reach nothing, or reach a route written in a form no rule reads. Read the call and the back end
 before writing a rule. The periplus-rutter skill's joining reference
-and [Joining two stacks](https://github.com/camoa/periplus/blob/v0.16.0/docs/joining-two-stacks.md)
+and [Joining two stacks](https://github.com/camoa/periplus/blob/v0.17.0/docs/joining-two-stacks.md)
 say how to write one.
 
 ## Run it again

@@ -1,0 +1,505 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Model relations. A class-level name assigned a field call stays python_basic's variable: a
+# callee whose name ends in Field says nothing of its class, so no rule types it as a field.
+# A ForeignKey, OneToOneField, ManyToManyField, ForeignObject or GenericRelation names its target
+# as its first argument or its to= keyword: a class name, joined through the module's imports or
+# its own classes; 'self', the class itself; 'Model', a class of the same module; or 'app.Model',
+# the class Model of the module app.models, or the class that module's imports bind as Model, and
+# for a contrib app label such as auth, the boundary class django.contrib.auth.models.Model, and
+# for an app nested in a package, the class Model of <prefix>.app.models nearest the field. The
+# join gives django_relates_to from the field, unresolved when no class is found: a label then ends
+# at its own text, 'wagtailcore.Page', since the module that holds the class is not written.
+# A relation field inside a list or a tuple, as a migration's CreateModel(fields=[...]) writes
+# one, gives nothing.
+# Meta.model of a model form, or of any class whose first nested class sets model = X, gives
+# django_meta_model from the class to X, through an internal django.meta_ref, joined as a class
+# name is: through the module's imports, else to the module's own class.
+node_types:
+
+- name: django.model_ref
+  description: "internal: a model as a field, an admin registration or a signal names it, joined by the map rules"
+  id_namespace: django.model_ref
+  internal: true
+
+- name: django.meta_ref
+  description: "internal: the model a class's Meta names, <class>|<name as written>, joined by the map rules"
+  id_namespace: django.meta_ref
+  internal: true
+
+- name: django.user_model_ref
+  description: "internal: AUTH_USER_MODEL, one node whichever settings module assigns it"
+  id_namespace: django.user_model_ref
+  internal: true
+
+edge_kinds:
+
+- kind: django_relates_to
+  cause: from
+  description: "the relation field points at that model: ForeignKey, OneToOneField, ManyToManyField, ForeignObject or GenericRelation"
+  from: py.variable
+  to: py.name
+
+- kind: django_meta_model
+  cause: from
+  description: "the class's Meta names that model, as a ModelForm's Meta.model does"
+  from: py.class
+  to: py.name
+
+- kind: django_user_model_is
+  cause: none
+  description: "internal step: a settings module sets AUTH_USER_MODEL to that model, <module>|<app>.<Model>"
+  from: django.user_model_ref
+  to: django.model_ref
+
+- kind: django_names_related
+  cause: from
+  description: "internal step: the relation field names its target as written, <argument position>:<name>"
+  from: py.variable
+  to: django.model_ref
+
+rules:
+
+# The joins. The user's module is the one its py_defined_in edge reaches.
+- rule: relates_imported
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$(?<!\.AUTH_USER_MODEL)'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - &no_reexport {not: [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+# x.AUTH_USER_MODEL through any import but django.conf.settings, whose model the rules below give.
+- rule: relates_imported_user_model
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^(?!py::django\.conf\.settings$)py(?:\.class)?::(?<target>.+)$'}
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{target}.AUTH_USER_MODEL', types: [py.external, py.class, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+# A bare name: the module's own class, unresolved under the module when it has none; or 'self'. A dotted name
+# with one dot, written as a string, is app.Model; written as a name, it went through the imports.
+- rule: relates_local
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?!self$)(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{mod}.{head}', types: [py.class], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: relates_self
+  reads: map
+  match:
+    node_type: py.variable
+    where: [{id_matches: '^py\.variable::(?<cls>.+)\.[^.]+$'}]
+    follow:
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:self$'}
+    - {node: 'py.class::{cls}'}
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# 'app.Model' as a string: the class of app.models, else the class app.models binds by that
+# name, as a models package's __init__.py does, else a contrib app's boundary class, else
+# unresolved at app.models.Model. A written name app.Model whose app the module binds went
+# through relates_imported instead.
+- rule: relates_label
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    - {node: 'py.class::{app}.models.{model}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{app}'}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: relates_label_bound
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{app}.models:{model}'}
+    - {edge: py_binds}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{app}'}]
+    - [{node: 'py.class::{app}.models.{model}'}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: relates_label_contrib
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    - {in_table: {table: contrib_app_labels, capture: app, value: package}}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{app}'}]
+    - [{node: 'py.class::{app}.models.{model}'}]
+    - [{node: 'py.binding::{app}.models:{model}'}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{package}.models.{model}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: relates_label_unresolved
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{app}'}]
+    - [{node: 'py.class::{app}.models.{model}'}]
+    - [{node: 'py.binding::{app}.models:{model}'}]
+    - [{in_table: {table: contrib_app_labels, capture: app}}]
+    - [{prefixes: {of: '{mod}', on: '.', as: pkg, node: 'py.class::{pkg}.{app}.models.{model}'}}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{app}.{model}', types: [py.class], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+# Meta.model: the class's module is the one its py_defined_in edge reaches.
+- rule: meta_model_imported
+  reads: map
+  match:
+    node_type: django.meta_ref
+    where: [{id_matches: '^django\.meta_ref::(?<cls>[^|]+)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}]
+    follow:
+    - {not: [{node: 'py.class::{cls}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.class::{cls}'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    - {node: 'py.class::{cls}'}
+  emits: [{edge: {kind: django_meta_model, from: matched_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+- rule: meta_model_local
+  reads: map
+  match:
+    node_type: django.meta_ref
+    where: [{id_matches: '^django\.meta_ref::(?<cls>[^|]+)\|(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}]
+    follow:
+    - {not: [{node: 'py.class::{cls}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.class::{cls}'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py.class::{cls}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: django_meta_model, from: matched_node, to: {template: '{mod}.{head}{rest}', types: [py.class], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+# settings.AUTH_USER_MODEL, through an import of django.conf.settings: the model a settings module
+# of the project assigns it, as 'accounts.User', resolved as 'app.Model' is above, at the project
+# root, in a package nearest the settings module, at a contrib app, else unresolved; with no
+# settings module that assigns it, Django's default, django.contrib.auth.models.User. No edge
+# goes to the setting itself.
+- rule: user_model_setting
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &user_model '(?m)^AUTH_USER_MODEL[ \t]*=[ \t]*(?<q>["''])(?<label>[A-Za-z_]\w*\.[A-Za-z_]\w*)(?P=q)'}
+  id: {template: 'AUTH_USER_MODEL'}
+  emits: [{node: {type: django.user_model_ref}}]
+  confidence: declared
+
+- rule: user_model_setting_value
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *user_model}
+  id: {template: 'AUTH_USER_MODEL'}
+  emits: [{edge: {kind: django_user_model_is, from: this_node, to: {template: '{module}|{label}', types: [django.model_ref]}}}]
+  confidence: declared
+
+- rule: relates_user_model_default
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py::django\.conf\.settings$'}
+    unless_matched:
+    - [{node: 'django.user_model_ref::AUTH_USER_MODEL'}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: 'django.contrib.auth.models.User', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: relates_user_model_root
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.conf\.settings$'}
+    - {node: 'django.user_model_ref::AUTH_USER_MODEL'}
+    - {edge: django_user_model_is}
+    - {id_matches: '^django\.model_ref::(?<smod>[^|]+)\|(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    - {node: 'py.class::{app}.models.{model}'}
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+- rule: relates_user_model_contrib
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py::django\.conf\.settings$'}
+    - {node: 'django.user_model_ref::AUTH_USER_MODEL'}
+    - {edge: django_user_model_is}
+    - {id_matches: '^django\.model_ref::(?<smod>[^|]+)\|(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    - {in_table: {table: contrib_app_labels, capture: app, value: package}}
+    unless_matched:
+    - [{node: 'py.class::{app}.models.{model}'}]
+    - [{prefixes: {of: '{smod}', on: '.', as: pkg, node: 'py.class::{pkg}.{app}.models.{model}'}}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{package}.models.{model}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: relates_user_model_unresolved
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - *no_reexport
+    - {id_matches: '^py::django\.conf\.settings$'}
+    - {node: 'django.user_model_ref::AUTH_USER_MODEL'}
+    - {edge: django_user_model_is}
+    - {id_matches: '^django\.model_ref::(?<smod>[^|]+)\|(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    unless_matched:
+    - [{node: 'py.class::{app}.models.{model}'}]
+    - [{prefixes: {of: '{smod}', on: '.', as: pkg, node: 'py.class::{pkg}.{app}.models.{model}'}}]
+    - [{in_table: {table: contrib_app_labels, capture: app}}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: {template: '{app}.{model}', types: [py.class], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+
+# What a relation field names, when the name called is bound to one of the relation field classes
+# the table django_relations lists.
+- rule: related_name_argument
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [class_definition]}
+    - {not_within: [function_definition, list, tuple]}
+    - {name_matches: {child: function, pattern: '(?<callee>(?:[A-Za-z_]\w*\.)*(?:ForeignKey|OneToOneField|ManyToManyField|ForeignObject|GenericRelation))'}}
+    each: {child: arguments, of: [identifier, attribute], pattern: '(?<target>[A-Za-z_][\w.]*)'}
+  emits:
+  - {edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'related|{callee}|{index}:{target}', types: [django.call_ref]}}}
+  - {edge: {kind: django_mentions, from: enclosing_declaration, to: {template: '{index}:{target}', type: django.model_ref}}}
+  confidence: declared
+
+- rule: related_string_argument
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [class_definition]}
+    - {not_within: [function_definition, list, tuple]}
+    - {name_matches: {child: function, pattern: '(?<callee>(?:[A-Za-z_]\w*\.)*(?:ForeignKey|OneToOneField|ManyToManyField|ForeignObject|GenericRelation))'}}
+    each: {child: arguments, of: [string], pattern: '[rR]?["''](?<target>[A-Za-z_][\w.]*)["'']'}
+  emits:
+  - {edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'related|{callee}|{index}:{target}', types: [django.call_ref]}}}
+  - {edge: {kind: django_mentions, from: enclosing_declaration, to: {template: '{index}:{target}', type: django.model_ref}}}
+  confidence: declared
+
+# to=Model and to='app.Model', at position 1 whatever its place.
+- rule: related_to_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [class_definition]}
+    - {not_within: [function_definition, list, tuple]}
+    - {name_matches: {child: function, pattern: '(?<callee>(?:[A-Za-z_]\w*\.)*(?:ForeignKey|OneToOneField|ManyToManyField|ForeignObject|GenericRelation))'}}
+    each: {child: arguments, of: [keyword_argument], pattern: 'to\s*=\s*[rR]?["'']?(?<target>[A-Za-z_][\w.]*)["'']?'}
+  emits:
+  - {edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'related|{callee}|1:{target}', types: [django.call_ref]}}}
+  - {edge: {kind: django_mentions, from: enclosing_declaration, to: {template: '1:{target}', type: django.model_ref}}}
+  confidence: declared
+
+- rule: names_related
+  reads: map
+  match:
+    node_type: py.variable
+    follow: [{edge: django_calls}, {place: edge}, {id_matches: '^django\.call_ref::related\|[\w.]+\|(?<arg>\d+:[\w.]+)$'}]
+  emits: [{edge: {kind: django_names_related, from: this_node, to: {template: '{arg}', types: [django.model_ref]}}}]
+  confidence: declared
+
+# class Meta: model = X.
+- rule: meta_model
+  reads: file
+  in: [python_source]
+  match:
+    declaration: assignment
+    name_child: left
+    filetype: python
+    where:
+    - {within: [{type: class_definition, field: body, with: {field: name, text: Meta}}]}
+    - {not_within: [function_definition]}
+    - {name_matches: {child: left, pattern: model}}
+    - {name_matches: {child: right, pattern: '[A-Za-z_][\w.]*'}}
+  id: {from: [enclosing_type, right], template: '{enclosing_type}|{right}', normalize: [{replace: '\.Meta\|', with: '|'}]}
+  emits: [{node: {type: django.meta_ref}}]
+  confidence: declared
+
+# 'app.Model' as a string, for an app nested in a package that INSTALLED_APPS names, as
+# 'base.Person' for 'shop.base': an app's label is its package's last segment. The app is the one
+# below the nearest prefix of the field's own module.
+- rule: relates_label_nested
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    - {prefixes: {of: '{mod}', on: '.', as: pkg, node: 'py::{pkg}.{app}'}}
+    - {incoming_edge: django_installs_app}
+    - {node: 'py.class::{pkg}.{app}.models.{model}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{app}'}]
+    - [{node: 'py.class::{app}.models.{model}'}]
+    - [{node: 'py.binding::{app}.models:{model}'}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: relates_user_model_nested
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_names_related}
+    - {place: edge}
+    - {id_matches: '^django\.model_ref::1:(?<head>[A-Za-z_]\w*)\.AUTH_USER_MODEL$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.conf\.settings$'}
+    - {node: 'django.user_model_ref::AUTH_USER_MODEL'}
+    - {edge: django_user_model_is}
+    - {id_matches: '^django\.model_ref::(?<smod>[^|]+)\|(?<app>[A-Za-z_]\w*)\.(?<model>[A-Za-z_]\w*)$'}
+    - {prefixes: {of: '{smod}', on: '.', as: pkg, node: 'py::{pkg}.{app}'}}
+    - {incoming_edge: django_installs_app}
+    - {node: 'py.class::{pkg}.{app}.models.{model}'}
+    unless_matched:
+    - [{node: 'py.class::{app}.models.{model}'}]
+  emits: [{edge: {kind: django_relates_to, from: this_node, to: matched_node}}]
+  confidence: declared

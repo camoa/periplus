@@ -1,0 +1,237 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The permissions a voter decides, read from what its supports() or voteOnAttribute() writes. In a
+# class that descends from a class of symfony_voter_bases (pack.yaml), Symfony's Voter, where the
+# method's first parameter is $attribute, each text or class constant the method compares it with
+# is a permission of that voter:
+# - in_array($attribute, [self::EDIT, 'delete']), or array(...);
+# - $attribute === self::EDIT, with ==, !== and != too, on either side;
+# - a condition of match ($attribute) { self::EDIT => ... } and a case of switch ($attribute).
+# A constant stands for the text it is declared with, by the class it names or the nearest parent,
+# interface or trait of it that declares it. Each gives a symfony_decided_by edge from the permission
+# to the voter class, at the test's line.
+#
+# A constant of the voter that no test reads decides nothing. A list held in a constant or a
+# variable, a constant no mapped file declares as text, an enum case, a parameter of another name
+# and a class that implements VoterInterface itself give nothing; php_basic keeps the constants
+# the method reads.
+
+node_types:
+- name: symfony.voter_test
+  description: "internal: a value a supports() or voteOnAttribute() method compares $attribute with, <class>|<method>|<the value as written>"
+  id_namespace: symfony.voter_test
+  internal: true
+- name: symfony.constant_text
+  description: "internal: the text a class constant is declared with"
+  id_namespace: symfony.constant_text
+  internal: true
+
+edge_kinds:
+- kind: symfony_constant_text
+  cause: none
+  description: "internal step: the class constant is declared with that text"
+  from: php.class_constant
+  to: symfony.constant_text
+- kind: symfony_decided_by
+  cause: from
+  description: "the permission is decided by that voter class, whose supports() or voteOnAttribute() tests for it"
+  from: symfony.permission
+  to: php.class_like
+
+rules:
+
+- rule: constant_text
+  reads: file
+  in: [source]
+  match:
+    declaration: const_element
+    name_child: [string]
+    filetype: php
+    where: [{name_matches: {child: string, pattern: "'[^'\\\\]+'"}}]
+  id: {from: declared_name, normalize: [{replace: "^'|'$", with: ''}]}
+  emits: [{edge: {kind: symfony_constant_text, from: {declared: php.class_constant}, to: this_node}}]
+  confidence: declared
+- rule: constant_text_in_double_quotes
+  reads: file
+  in: [source]
+  match:
+    declaration: const_element
+    name_child: [encapsed_string]
+    filetype: php
+    where: [{name_matches: {child: encapsed_string, pattern: '"[^"\\$]+"'}}]
+  id: {from: declared_name, normalize: [{replace: '^"|"$', with: ''}]}
+  emits: [{edge: {kind: symfony_constant_text, from: {declared: php.class_constant}, to: this_node}}]
+  confidence: declared
+
+# The values, each at its line.
+- rule: voter_tests_list_constant
+  reads: file
+  in: [source]
+  match:
+    declaration: array_element_initializer
+    name_child: [class_constant_access_expression]
+    filetype: php
+    where:
+    - &in_voter_method {within: [{type: method_declaration, field: body, with: {field: name, text: 'supports|voteOnAttribute'}}]}
+    - &takes_attribute {within: [{type: method_declaration, field: body, with: {field: parameters, text: '(?s)\(\s*(?:\??[\w\\|]+\s+)?\$attribute\b.*'}}]}
+    - within: [{type: function_call_expression, field: arguments, with: {field: function, text: '\\?in_array'}}]
+    - within: [{type: function_call_expression, field: arguments, with: {field: arguments, text: '(?s)\(\s*\$attribute\s*,\s*(?:\[|array\s*\()(?!.*=>).*'}}]
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: '{enclosing_type}|{enclosing_method}|{declared_name}'}
+  emits: [{node: {type: symfony.voter_test}}]
+  confidence: declared
+- rule: voter_tests_list_text
+  reads: file
+  in: [source]
+  match:
+    declaration: array_element_initializer
+    name_child: [string]
+    filetype: php
+    where:
+    - *in_voter_method
+    - *takes_attribute
+    - within: [{type: function_call_expression, field: arguments, with: {field: function, text: '\\?in_array'}}]
+    - within: [{type: function_call_expression, field: arguments, with: {field: arguments, text: '(?s)\(\s*\$attribute\s*,\s*(?:\[|array\s*\()(?!.*=>).*'}}]
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: '{enclosing_type}|{enclosing_method}|{declared_name}'}
+  emits: [{node: {type: symfony.voter_test}}]
+  confidence: declared
+- rule: voter_tests_list_text_in_double_quotes
+  reads: file
+  in: [source]
+  match:
+    declaration: array_element_initializer
+    name_child: [encapsed_string]
+    filetype: php
+    where:
+    - *in_voter_method
+    - *takes_attribute
+    - within: [{type: function_call_expression, field: arguments, with: {field: function, text: '\\?in_array'}}]
+    - within: [{type: function_call_expression, field: arguments, with: {field: arguments, text: '(?s)\(\s*\$attribute\s*,\s*(?:\[|array\s*\()(?!.*=>).*'}}]
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: '{enclosing_type}|{enclosing_method}|{declared_name}'}
+  emits: [{node: {type: symfony.voter_test}}]
+  confidence: declared
+- rule: voter_compares_right
+  reads: file
+  in: [source]
+  match:
+    declaration: binary_expression
+    name_child: right
+    filetype: php
+    where:
+    - *in_voter_method
+    - *takes_attribute
+    - {name_matches: {child: left, pattern: '\$attribute'}}
+    - {name_matches: {child: right, pattern: '\\?[A-Za-z_][\w\\]*::[A-Za-z_]\w*|''[^'']+''|"[^"$]+"'}}
+    - {name_matches: {child: operator, pattern: '[=!]==?'}}
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: '{enclosing_type}|{enclosing_method}|{declared_name}'}
+  emits: [{node: {type: symfony.voter_test}}]
+  confidence: declared
+- rule: voter_compares_left
+  reads: file
+  in: [source]
+  match:
+    declaration: binary_expression
+    name_child: left
+    filetype: php
+    where:
+    - *in_voter_method
+    - *takes_attribute
+    - {name_matches: {child: right, pattern: '\$attribute'}}
+    - {name_matches: {child: left, pattern: '\\?[A-Za-z_][\w\\]*::[A-Za-z_]\w*|''[^'']+''|"[^"$]+"'}}
+    - {name_matches: {child: operator, pattern: '[=!]==?'}}
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: '{enclosing_type}|{enclosing_method}|{declared_name}'}
+  emits: [{node: {type: symfony.voter_test}}]
+  confidence: declared
+- rule: voter_matches
+  reads: file
+  in: [source]
+  match:
+    declaration: match_conditional_expression
+    name_child: conditional_expressions
+    filetype: php
+    where:
+    - *in_voter_method
+    - *takes_attribute
+    - within: [{type: match_expression, field: body, with: {field: condition, text: '\(\s*\$attribute\s*\)'}}]
+    each: {child: conditional_expressions, of: [class_constant_access_expression, string, encapsed_string], pattern: '(?<item>.+)'}
+  id: {from: [enclosing_type, enclosing_method], template: '{enclosing_type}|{enclosing_method}|{item}'}
+  emits: [{node: {type: symfony.voter_test}}]
+  confidence: declared
+- rule: voter_case
+  reads: file
+  in: [source]
+  match:
+    declaration: case_statement
+    name_child: value
+    filetype: php
+    where:
+    - *in_voter_method
+    - *takes_attribute
+    - within: [{type: switch_statement, field: body, with: {field: condition, text: '\(\s*\$attribute\s*\)'}}]
+    - {name_matches: {child: value, pattern: '\\?[A-Za-z_][\w\\]*::[A-Za-z_]\w*|''[^'']+''|"[^"$]+"'}}
+  id: {from: [enclosing_type, enclosing_method, declared_name], template: '{enclosing_type}|{enclosing_method}|{declared_name}'}
+  emits: [{node: {type: symfony.voter_test}}]
+  confidence: declared
+
+# The voter, and the text each value stands for.
+- rule: voter_decides_text
+  reads: map
+  match:
+    node_type: symfony.voter_test
+    where: [{id_matches: '^symfony\.voter_test::(?<class>[^|]+)\|\w+\|[''"](?<perm>[^''"]+)[''"]$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: symfony_voter_bases, capture: base}
+    - node: 'php.type::{class}'
+  emits: [{edge: {kind: symfony_decided_by, from: {template: '{perm}', types: [symfony.permission]}, to: matched_node}}]
+  confidence: declared
+- rule: voter_decides_own_constant
+  reads: map
+  match:
+    node_type: symfony.voter_test
+    where: [{id_matches: '^symfony\.voter_test::(?<class>[^|]+)\|\w+\|(?:self|static)::(?<const>\w+)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: symfony_voter_bases, capture: base}
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits, implements]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_constant::{owner}::{const}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.class_constant::{owner}::{const}'
+    - edge: symfony_constant_text
+    - id_matches: '^symfony\.constant_text::(?<perm>.+)$'
+    - node: 'php.type::{class}'
+  emits: [{edge: {kind: symfony_decided_by, from: {template: '{perm}', types: [symfony.permission]}, to: matched_node}}]
+  confidence: declared
+- rule: voter_decides_constant_of_class
+  reads: map
+  match:
+    node_type: symfony.voter_test
+    where: [{id_matches: '^symfony\.voter_test::(?<class>[^|]+)\|(?<meth>\w+)\|(?<read>(?!(?:self|static|parent)::)[\w\\]+::(?<const>\w+))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: symfony_voter_bases, capture: base}
+    - node: 'php.method::{class}::{meth}'
+    - edge: reads_constant_of
+    - edge_attribute: read
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits, implements]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_constant::{owner}::{const}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.class_constant::{owner}::{const}'
+    - edge: symfony_constant_text
+    - id_matches: '^symfony\.constant_text::(?<perm>.+)$'
+    - node: 'php.type::{class}'
+  emits: [{edge: {kind: symfony_decided_by, from: {template: '{perm}', types: [symfony.permission]}, to: matched_node}}]
+  confidence: declared

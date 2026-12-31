@@ -297,6 +297,12 @@ def stale(start: Path, map_path: Path | None) -> StaleReport:
     )
 
 
+_NO_FILE = (
+    "no descriptions file: .periplus/descriptions.yaml says what each thing does, and the "
+    "periplus-describe skill writes it"
+)
+
+
 def _entries(count: int) -> str:
     return f"{count} node entr{'y' if count == 1 else 'ies'}"
 
@@ -305,7 +311,7 @@ def render_stamp_text(report: StampReport) -> str:
     """How many entries were stamped and kept, then each skipped entry with why."""
     lines = ["periplus stamp"]
     if not report.found:
-        lines.append("no descriptions file")
+        lines.append(_NO_FILE)
     elif not report.problems:
         lines.append(
             f"stamped {_entries(report.stamped)}; {report.kept} kept the fingerprint they had"
@@ -335,7 +341,7 @@ def render_stale_text(report: StaleReport) -> str:
     """The count line, then the changed, gone and unreadable entries under a heading each."""
     lines = ["periplus stale"]
     if not report.found:
-        lines.append("no descriptions file")
+        lines.append(_NO_FILE)
     elif not report.problems:
         lines.append(
             f"{_entries(report.entries)}: {report.fresh} fresh, {len(report.changed)} changed, "

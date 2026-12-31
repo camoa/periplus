@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import importlib
 import re
+from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache
 from importlib.metadata import PackageNotFoundError, version
+from typing import Any
 
-from tree_sitter import Language, Node, Parser
+from tree_sitter import Language, Node, Parser, Tree
 
+from periplus.engine.flow import Flow
 from periplus.engine.pattern import reshape
 from periplus.errors import ExitCode, Problem
 from periplus.manifest import MANIFEST_FILENAME, LoadedPack
@@ -38,6 +41,9 @@ __all__ = [
     "resolve_name",
     "text_of",
 ]
+
+#: Each byte of a comment but a line break.
+_NOT_A_BREAK = re.compile(rb"[^\n]")
 
 #: A resolution step as a rutter declares it: its kind, and its argument or ``""``.
 Step = tuple[str, str]
@@ -134,9 +140,11 @@ class ImportRule:
     ``path``; ``normalize`` reshapes the name; a fact whose text is in ``unbound_aliases`` binds
     nothing; ``prefix_from_group`` joins a clause of the grouped form to the declaration's written
     prefix; ``strip_prefix`` is stripped from the path's front; and a declaration or clause where
-    the field of the fact ``skip_when`` is set binds nothing. ``table`` names the import table the
-    entry binds into, ``""`` for the default one. ``source`` names the pack and the file that
-    declare the entry, as ``pack/file``.
+    the field of the fact ``skip_when`` is set binds nothing. With ``keep_when``, a fact and a
+    pattern, a clause binds only when the whole text of the fact's field fits the pattern. A fact
+    of ``leading``, which an import without a group writes once, is read on its first clause for
+    each later one. ``table`` names the import table the entry binds into, ``""`` for the default
+    one. ``source`` names the pack and the file that declare the entry, as ``pack/file``.
     """
 
     declaration: str
@@ -147,6 +155,8 @@ class ImportRule:
     prefix_from_group: bool = False
     strip_prefix: str = ""
     skip_when: str = ""
+    keep_when: tuple[str, re.Pattern[str]] | None = None
+    leading: frozenset[str] = frozenset()
     normalize: tuple[tuple[re.Pattern[str], str], ...] = ()
     unbound_aliases: frozenset[str] = frozenset()
     table: str = ""
@@ -233,6 +243,8 @@ class Grammar:
     literal, ``call_literal_content`` those of its text, and ``call_literal_delimiters`` those of
     its children that are skipped.
 
+    ``flow`` is how the language writes a test, a branch and a binding, ``None`` when the block
+    does not say.
     ``constant_access`` is the node type of a class constant access, ``constant_scope`` the types
     its first named child, the scope, may have, and ``constant_name`` those of its last, the name.
     ``constant_enclosing`` holds the scope texts that stand for the enclosing class; any other
@@ -275,6 +287,7 @@ class Grammar:
     constant_value: frozenset[str] = frozenset()
     annotation: AnnotationSyntax | None = None
     comment_run: re.Pattern[str] | None = None
+    flow: Flow | None = None
 
     def join(self, values: Mapping[str, str]) -> str | None:
         """The full name: each part's value that is not empty, joined by the separator; ``None``
@@ -303,6 +316,39 @@ class ParsedFile:
     constants: Mapping[tuple[str, str], str] = field(default_factory=dict)
     #: Whether a tree node has a child of one of a set of types, by the node's id and the set.
     children_of: dict[tuple[int, frozenset[str]], bool] = field(default_factory=dict)
+    #: The walk up to a node's holder (``rules._holder_walk``), by the node's id and the holder
+    #: rules' identity, with the types of the nodes it passed; each entry holds those rules, so
+    #: that identity stays theirs.
+    holder_walks: dict[tuple[int, int], tuple[Any, list[Node], tuple[Any, ...], frozenset[str]]] = (
+        field(default_factory=dict)
+    )
+    #: One object for each node a walk passed, by the node's id.
+    passed: dict[int, Node] = field(default_factory=dict)
+    #: The bindings ``flow`` read in the file, once, under one key.
+    flow_bindings: dict[str, Any] = field(default_factory=dict)
+    #: The start and end bytes of each comment of the type the grammar declares, in order.
+    comments: tuple[tuple[int, int], ...] = ()
+
+    def code_of(self, node: Node) -> str:
+        """The node's source text with each byte of a comment inside it as a space, line breaks
+        kept, and none for a comment at its end: a comment states nothing. A comment itself keeps
+        its text."""
+        if not self.comments:
+            return text_of(node)
+        begin, end = node.start_byte, node.end_byte
+        at = bisect_left(self.comments, (begin, 0))
+        if at == len(self.comments) or self.comments[at][0] >= end:
+            return text_of(node)
+        text = bytearray(node.text or b"")
+        while at < len(self.comments) and self.comments[at][0] < end:
+            first, last = (place - begin for place in self.comments[at])
+            if (first, last) == (0, len(text)):
+                return text_of(node)
+            text[first:last] = _NOT_A_BREAK.sub(b" ", text[first:last])
+            at += 1
+        if last == len(text):
+            text = text.rstrip()
+        return text.decode("utf-8", "replace")
 
     def has_child_of(self, node: Node, types: frozenset[str]) -> bool:
         """Whether one of the node's children is of one of the types; found once per node."""
@@ -310,6 +356,12 @@ class ParsedFile:
         if key not in self.children_of:
             self.children_of[key] = any(child.type in types for child in node.children)
         return self.children_of[key]
+
+    def parent_of(self, node: Node) -> Node | None:
+        """The node's parent, the same object for each child: ``Node.parent`` makes a new one on
+        every call, which the walks kept would hold."""
+        parent = node.parent
+        return None if parent is None else self.passed.setdefault(parent.id, parent)
 
     def namespace_at(self, node: Node) -> str:
         """The name of the last namespace declaration that starts before the node, or ``""``."""
@@ -407,6 +459,22 @@ def column_of(node: Node) -> int:
     return node.start_point[1] + 1
 
 
+def _nodes_by_type(tree: Tree) -> dict[str, list[Node]]:
+    """Each node of the tree by its type, in the order of the source, a node before its children.
+    A cursor takes the walk: ``Node.children`` would keep a list of its children on every node."""
+    by_type: dict[str, list[Node]] = {}
+    cursor = tree.walk()
+    while True:
+        node = cursor.node
+        if node is not None:
+            by_type.setdefault(node.type, []).append(node)
+        if cursor.goto_first_child():
+            continue
+        while not cursor.goto_next_sibling():
+            if not cursor.goto_parent():
+                return by_type
+
+
 def parse_file(
     source: bytes,
     grammar: Grammar,
@@ -417,12 +485,7 @@ def parse_file(
     and value table, and the run's constants. With ``namespace_value``, the value of that name is
     one namespace over the whole file, and the file has none when the value is absent."""
     tree = _parser(grammar.name.module, grammar.name.functions).parse(source)
-    by_type: dict[str, list[Node]] = {}
-    pending = [tree.root_node]
-    while pending:
-        node = pending.pop()
-        by_type.setdefault(node.type, []).append(node)
-        pending.extend(reversed(node.children))
+    by_type = _nodes_by_type(tree)
     namespaces = tuple(
         (node.start_byte, text_of(name) if name is not None else "")
         for node in by_type.get(grammar.namespace, [])
@@ -438,6 +501,7 @@ def parse_file(
         imports={},
         values=values,
         constants=constants,
+        comments=tuple((c.start_byte, c.end_byte) for c in by_type.get(grammar.comment, [])),
     )
     tables: dict[str, dict[int, dict[str, str]]] = {"": {}}
     for rule in grammar.imports:
@@ -463,6 +527,28 @@ def _bound_name(
     return None
 
 
+def _binds(clause: Node, declaration: Node, first: Node | None, rule: ImportRule) -> bool:
+    """Whether ``skip_when`` and ``keep_when`` let the clause bind. The field of a fact is read on
+    the clause, else on the declaration, else, for a fact of ``leading``, on ``first``, the first
+    clause of an import without a group."""
+    facts = dict(rule.facts)
+
+    def read(fact: str) -> Node | None:
+        lead = first if fact in rule.leading else None
+        for node in (clause, declaration, *([lead] if lead is not None else [])):
+            found = node.child_by_field_name(facts[fact])
+            if found is not None:
+                return found
+        return None
+
+    if rule.skip_when and read(rule.skip_when) is not None:
+        return False
+    if rule.keep_when is None:
+        return True
+    kept = read(rule.keep_when[0])
+    return kept is not None and rule.keep_when[1].fullmatch(text_of(kept)) is not None
+
+
 def _clause_binding(
     clause: Node,
     declaration: Node,
@@ -471,12 +557,9 @@ def _clause_binding(
     values: Mapping[str, str],
     prefix: str | None,
 ) -> tuple[str, str] | None:
-    """The normalized name one import clause binds and its path; ``None`` when the clause is
-    skipped, writes no path or gets no name. ``prefix`` is the group's prefix, or ``None``."""
+    """The normalized name one import clause binds and its path; ``None`` when the clause writes no
+    path or gets no name. ``prefix`` is the group's prefix, or ``None``."""
     facts = dict(rule.facts)
-    skip = facts.get(rule.skip_when, "")
-    if skip and clause.child_by_field_name(skip) is not None:
-        return None
     named = {
         s: clause.child_by_field_name(facts[s]) or declaration.child_by_field_name(facts[s])
         for s in rule.names
@@ -507,10 +590,6 @@ def _bound(
     """Each name one import declaration binds, to the path it is written with, as the rule's
     ``bind`` says; a clause no name source gives a name binds nothing. ``values`` fill the
     normalize steps."""
-    facts = dict(rule.facts)
-    skip = facts.get(rule.skip_when, "")
-    if skip and declaration.child_by_field_name(skip) is not None:
-        return {}
     groups = [child for child in declaration.children if child.type == rule.group]
     prefix = next((text_of(c) for c in declaration.children if c.type in grammar.written), "")
     clauses = [
@@ -522,6 +601,8 @@ def _bound(
     group_prefix = prefix if groups and rule.prefix_from_group else None
     bound: dict[str, str] = {}
     for clause in clauses:
+        if not _binds(clause, declaration, None if groups else clauses[0], rule):
+            continue
         binding = _clause_binding(clause, declaration, rule, grammar, values, group_prefix)
         if binding is not None:
             bound[binding[0]] = binding[1]

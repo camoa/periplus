@@ -147,3 +147,27 @@ def test_an_internal_type_below_a_parent_and_an_unresolved_end_of_it_leave_the_m
     assert ("site.function::alpha", "site.function::beta") in {
         (e["from"], e["to"]) for e in written["edges"]
     }
+
+
+def test_an_end_only_an_internal_node_names_is_left_out_with_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ghost = """\
+- rule: names_ghost
+  reads: map
+  match:
+    node_type: site.callsite
+    follow:
+    - id_matches: '::(?<caller>\\w+)\\.(?<callee>\\w+)$'
+  emits:
+  - edge:
+      kind: within
+      from: this_node
+      to: {template: 'site.function::ghost', on_miss: unresolved}
+  confidence: declared
+"""
+    written = _map(tmp_path, capsys, ", internal: true", reach=ghost)
+    ids = {n["id"] for n in written["nodes"]}
+    assert "site.function::ghost" not in ids
+    assert ids == {"site.function::alpha", "site.function::beta", "site.function::gamma"}
+    assert "internal: 3 nodes and 4 edges left out" in capsys.readouterr().out

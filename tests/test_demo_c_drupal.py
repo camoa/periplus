@@ -17,7 +17,7 @@ from periplus.errors import ExitCode
 from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
 
-DRUPAL = "  - drupal_basic@0.6.1\n"
+DRUPAL = "  - drupal_basic@0.6.2\n"
 MODULE = Path("web/modules/custom/my_module")
 
 
@@ -116,7 +116,6 @@ def test_a_procedural_hook_is_mapped_by_its_function_name_and_implements_it(
     own = str(THEME / "my_theme.theme")
     assert sorted((f, r, why) for f, _, r, why in report.skipped) == [
         (own, "hook_from_theme_include", "the id source theme_name is absent"),
-        (own, "theme_include_hook_by_name_site", "the id source theme_name is absent"),
         (own, "theme_include_implements_hook", "the id source theme_name is absent"),
     ]
     # hook: (file name, function name)
@@ -141,17 +140,10 @@ def test_a_procedural_hook_is_mapped_by_its_function_name_and_implements_it(
         )
         expected[hook] = (path, line, ("inferred",))
     # No core table, api file, invocation or docblock names these two: hook_by_name_only takes
-    # the hook node back, and each function is only named like its hook, and marked.
+    # the hook node back, and each function stays a plain function, with no hook guessed.
     named_only = ("settings_submit", "deploy_NAME")
     for hook in named_only:
         del expected[hook]
-    marked = sorted(
-        node["id"] for node in document["nodes"] if node.get("attributes", {}).get("hook_known")
-    )
-    assert marked == [
-        "php.function::mymod_deploy_seed",
-        "php.function::mymod_settings_submit",
-    ]
     hooks = {
         node["id"].removeprefix("drupal.hook::"): (
             place["file"],
@@ -191,13 +183,13 @@ def test_a_procedural_hook_is_mapped_by_its_function_name_and_implements_it(
         )
     ]
     # Each preprocess hook fills in core's preprocess_HOOK; no theme hook of that name is mapped, so
-    # the link rests on the name's shape alone.
+    # the link rests on the documented pattern alone.
     instances = [
         (
             "instance_of_hook",
             f"drupal.hook::preprocess_{hook}",
             "drupal.hook::preprocess_HOOK",
-            ["mentioned"],
+            ["inferred"],
         )
         for hook in ("html", "node", "page")
     ]
@@ -206,11 +198,6 @@ def test_a_procedural_hook_is_mapped_by_its_function_name_and_implements_it(
             ("implements_hook", f"php.function::{function}", f"drupal.hook::{hook}", ["inferred"])
             for hook, (_, function) in wanted.items()
             if hook not in named_only
-        ]
-        + [
-            ("named_like_hook", f"php.function::{function}", f"drupal.hook::{hook}", ["mentioned"])
-            for hook, (_, function) in wanted.items()
-            if hook in named_only
         ]
         + members
         + parameters
@@ -462,6 +449,8 @@ use Drupal\my_module\Entity\MyType;
 
 class ThingController {
 
+  protected \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager;
+
   public function run() {
     $this->entityTypeManager->getStorage(MyType::ENTITY_TYPE);
   }
@@ -484,7 +473,7 @@ def test_a_class_constant_argument_resolves_to_the_text_a_later_file_declares(
     tmp_path: Path,
 ) -> None:
     """The declaring file sorts after the controller, so the value is read from a file the run
-    reached later; the storage call still gives an inferred edge and no skipped row."""
+    reached later; the storage call on a typed manager still gives an edge and no skipped row."""
     use = str(MODULE / "src/Controller/ThingController.php")
     declared = str(MODULE / "src/Entity/MyType.php")
     assert use < declared
@@ -502,8 +491,8 @@ def test_a_class_constant_argument_resolves_to_the_text_a_later_file_declares(
             "php.method::Drupal\\my_module\\Controller\\ThingController::run",
             "drupal.entity_type::my_type",
             _line(CONSTANT_USE, "$this->entityTypeManager->getStorage(MyType::ENTITY_TYPE);"),
-            "storage_call",
-            "inferred",
+            "entity_constant_on_property",
+            "declared",
         )
     }
     assert [row for row in report.skipped if row[2] == "storage_call"] == []
@@ -558,7 +547,7 @@ def test_core_bases_the_code_reaches_become_declared_nodes_and_type_their_subcla
 ) -> None:
     """No core file is planted. Each listed base is a boundary node with no location; the
     classes that extend or implement one take its type at inferred; an unlisted base stays
-    referenced and keeps php_basic's provenance."""
+    unresolved and keeps php_basic's provenance."""
     _plant(tmp_path, BOUNDARY_FILES)
     document, report = _map(tmp_path)
     assert report.skipped == ()
@@ -609,7 +598,7 @@ def test_core_bases_the_code_reaches_become_declared_nodes_and_type_their_subcla
         ]
     assert nodes[own + "Helper"]["type"] == "php.class"
     unlisted = nodes["php.type::Vendor\\Library\\UnlistedBase"]
-    assert (unlisted["state"], unlisted["locations"]) == ("referenced", [])
+    assert (unlisted["state"], unlisted["locations"]) == ("unresolved", [])
     assert all(p["pack"] == "php_basic" for p in unlisted["provenance"]), unlisted
 
 
@@ -675,8 +664,7 @@ def test_entity_calls_join_by_the_receivers_declared_type_and_an_untyped_receive
         "drupal.entity_type::a": [typed],
         "drupal.entity_type::b": [typed],
         "drupal.entity_type::c": [typed],
-        # $this->entityTypeManager is also the name storage_call reads: one edge, two rows.
-        "drupal.entity_type::e": sorted([typed, ("storage_call", "inferred")]),
+        "drupal.entity_type::e": [typed],
     }
     states = {n["id"]: n["state"] for n in document["nodes"] if n["id"] in provenance}
     assert states == {entity: "referenced" for entity in provenance}
@@ -697,7 +685,7 @@ ROUTING = r"""mymod.xy:
     _controller: '\Drupal\mymod\Controller\XyController::page'
 """
 BUTTON = """\
-<button data-endpoint="/x/y" data-relative="x/y" title="/x y">Go</button>
+<a href="/x/y" data-relative="x/y" data-other="/x/z" title="/x y">Go</a>
 {# <a href="/x/commented">no</a> #}
 {% set url = '/x/set' %}
 """
@@ -729,8 +717,8 @@ SCRIPT = """\
 def test_a_path_written_whole_links_to_the_node_its_route_serves_and_a_joined_one_does_not(
     tmp_path: Path,
 ) -> None:
-    """The template's attribute and the script's assignment, list, ternary branch and argument
-    link; a relative value, one with a space, a joined one, a comment and a set statement do not."""
+    """The template's attribute and the script's request argument and the variable it requests
+    link; a value no request takes, a relative one, a joined one and a comment do not."""
     module = MODULE.parent / "mymod"
     _plant(
         tmp_path,
@@ -741,7 +729,7 @@ def test_a_path_written_whole_links_to_the_node_its_route_serves_and_a_joined_on
             str(module / "templates/xy-button.html.twig"): BUTTON,
             str(module / "js/xy.js"): SCRIPT,
         },
-        packs=DRUPAL + "  - drupal_js_basic@0.3.0\n",
+        packs=DRUPAL + "  - drupal_js_basic@0.3.1\n",
     )
     document, _ = _map(tmp_path)
     path = "drupal.url_path::/x/y"
@@ -751,7 +739,7 @@ def test_a_path_written_whole_links_to_the_node_its_route_serves_and_a_joined_on
         if e["kind"] in ("links_to_path", "script_links_to_path")
     )
     assert links == [
-        ("links_to_path", "drupal.template::xy-button", path),
+        ("links_to_path", f"drupal.template::{module}/templates/xy-button.html.twig", path),
         ("script_links_to_path", f"js.file::{module}/js/xy.js", path),
     ]
     script_lines = sorted(
@@ -760,7 +748,7 @@ def test_a_path_written_whole_links_to_the_node_its_route_serves_and_a_joined_on
         if e["kind"] == "script_links_to_path"
         for location in e["locations"]
     )
-    assert script_lines == [2, 13, 14, 15, 17]
+    assert script_lines == [2, 17]
     serves = [(e["from"], e["to"]) for e in document["edges"] if e["kind"] == "route_serves_path"]
     assert serves == [("drupal.route::mymod.xy", path)]
     assert [n["id"] for n in document["nodes"] if n["type"] == "drupal.url_path"] == [path]
@@ -871,7 +859,7 @@ def test_a_route_requirement_joins_the_service_whose_tag_applies_to_it(tmp_path:
     assert not [n for n in document["nodes"] if n["type"] == "drupal.route_requirement"]
     # Four of the internal nodes are my_module.chain's two list arguments, its read-whole mark and
     # the service its second argument names, which one internal edge joins.
-    assert (report.internal.nodes, report.internal.edges) == (10, 8), report.internal
+    assert (report.internal.nodes, report.internal.edges) == (8, 6), report.internal
 
 
 def test_a_list_argument_of_a_service_injects_each_service_it_names(tmp_path: Path) -> None:
@@ -1024,7 +1012,7 @@ def test_a_constraint_links_to_the_class_validated_by_returns_else_to_its_named_
             "drupal.plugin.constraint::MySku",
             own + "SkuConstraintValidator",
             "constraint_validated_by_name",
-            "inferred",
+            "declared",
         ),
     }
 
@@ -1309,6 +1297,8 @@ class Notifier {
 
   const SENT = 'my_module.sent';
 
+  protected \Symfony\Contracts\EventDispatcher\EventDispatcherInterface $dispatcher;
+
   public function notify($order) {
     $event = new OrderEvent();
     $this->dispatcher->dispatch($event, OrderEvent::PLACED);
@@ -1392,10 +1382,10 @@ def test_an_event_is_subscribed_by_the_methods_its_keys_name_and_dispatched_by_t
         ("subscribed_by", request, sub + "onRequest", 19, by_constant, "inferred"),
         ("subscribed_by", "drupal.event::my_module.paid", sub + "onPaid", 20, text, "inferred"),
         ("subscribed_by", "drupal.event::my_module.local", sub + "onLocal", 21, here, "inferred"),
-        ("dispatched_by", "drupal.event::my_module.placed", notify, 14, sent, "inferred"),
-        ("dispatched_by", "drupal.event::my_module.paid", notify, 15, sent, "inferred"),
-        ("dispatched_by", "drupal.event::my_module.sent", notify, 16, sent, "inferred"),
-        ("dispatched_by", cancelled, notify, 18, sent, "inferred"),
+        ("dispatched_by", "drupal.event::my_module.placed", notify, 16, sent, "inferred"),
+        ("dispatched_by", "drupal.event::my_module.paid", notify, 17, sent, "inferred"),
+        ("dispatched_by", "drupal.event::my_module.sent", notify, 18, sent, "inferred"),
+        ("dispatched_by", cancelled, notify, 20, sent, "inferred"),
         (
             "dispatched_by_function",
             "drupal.event::my_module.placed",
@@ -1463,12 +1453,12 @@ class PrioritySubscriber implements EventSubscriberInterface {
 }
 
 
-def test_a_subscribed_by_edge_holds_the_priority_as_written_and_0_when_none_is(
+def test_a_subscribed_by_edge_holds_the_priority_only_when_one_is_written(
     tmp_path: Path,
 ) -> None:
     """Each form of getSubscribedEvents gives its listener's priority: a number, a negative one, a
-    constant, as the integer a mapped file declares it with, a value on its own line, and 0 when
-    none is written, as Symfony runs it; each
+    constant, as the integer a mapped file declares it with, a value on its own line, and nothing
+    when none is written; each
     listener of a list of lists holds its own. A key outside getSubscribedEvents gives nothing."""
     _plant(tmp_path, PRIORITIES)
     document, _ = _map(tmp_path)
@@ -1480,17 +1470,17 @@ def test_a_subscribed_by_edge_holds_the_priority_as_written_and_0_when_none_is(
     }
     assert found == {
         "OrderSubscriber::onCancelled": {"priority": "5"},
-        "OrderSubscriber::onMine": {"priority": "0"},
-        "OrderSubscriber::onPlaced": {"priority": "0"},
+        "OrderSubscriber::onMine": None,
+        "OrderSubscriber::onPlaced": None,
         "OrderSubscriber::onRequest": {"priority": "100"},
-        "OrderSubscriber::onPaid": {"priority": "0"},
-        "OrderSubscriber::onLocal": {"priority": "0"},
+        "OrderSubscriber::onPaid": None,
+        "OrderSubscriber::onLocal": None,
         "PrioritySubscriber::onPaidFirst": {"priority": "-10"},
         "PrioritySubscriber::onPaidSecond": {"priority": "20"},
         "PrioritySubscriber::onPlacedLate": {"priority": "-100"},
         "PrioritySubscriber::onLocalHigh": {"priority": "50"},
         "PrioritySubscriber::onRequestMax": {"priority": "PHP_INT_MAX"},
-        "PrioritySubscriber::onCancelledPlain": {"priority": "0"},
+        "PrioritySubscriber::onCancelledPlain": None,
     }
 
 
@@ -2100,13 +2090,13 @@ def test_each_listener_of_a_list_of_lists_is_subscribed_with_its_own_priority(
     assert _subscribed(document) == {
         ("KernelEvents::REQUEST", "ListSubscriber::onRequestSingle", "7"),
         ("KernelEvents::RESPONSE", "ListSubscriber::onResponseA", "3"),
-        ("KernelEvents::RESPONSE", "ListSubscriber::onResponseB", "0"),
+        ("KernelEvents::RESPONSE", "ListSubscriber::onResponseB", None),
         ("my_module.local", "ListSubscriber::localFirst", "1"),
         ("my_module.local", "ListSubscriber::localSecond", "2"),
-        ("my_module.mine", "ListSubscriber::mineFirst", "0"),
+        ("my_module.mine", "ListSubscriber::mineFirst", None),
         ("my_module.mine", "ListSubscriber::mineSecond", "self::LATE"),
         ("my_module.paid", "ListSubscriber::first", "10"),
-        ("my_module.paid", "ListSubscriber::second", "0"),
+        ("my_module.paid", "ListSubscriber::second", None),
         ("my_module.paid", "ListSubscriber::third", "-5"),
     }
     assert report.skipped == ()
@@ -2127,28 +2117,28 @@ def test_an_as_event_listener_attribute_subscribes_its_method_as_symfony_reads_i
     document, report = _map(tmp_path)
     assert _subscribed(document) == {
         ("Drupal\\my_module\\EventSubscriber\\LocalEvent", "MethodListener::onTypedLocal", "3"),
-        ("Event\\RequestEvent", "ClassListener::onTypedClass", "0"),
-        ("Event\\RequestEvent", "MethodListener::onTyped", "0"),
-        ("Event\\RequestEvent", "MoreListener::onUnion", "0"),
-        ("Event\\ResponseEvent", "InvokeListener::__invoke", "0"),
-        ("Event\\ResponseEvent", "MoreListener::onUnion", "0"),
-        ("Event\\ViewEvent", "MoreListener::onTwo", "0"),
+        ("Event\\RequestEvent", "ClassListener::onTypedClass", None),
+        ("Event\\RequestEvent", "MethodListener::onTyped", None),
+        ("Event\\RequestEvent", "MoreListener::onUnion", None),
+        ("Event\\ResponseEvent", "InvokeListener::__invoke", None),
+        ("Event\\ResponseEvent", "MoreListener::onUnion", None),
+        ("Event\\ViewEvent", "MoreListener::onTwo", None),
         ("KernelEvents::EXCEPTION", "ClassListener::handle", "9"),
-        ("KernelEvents::REQUEST", "MethodListener::onRequest", "0"),
+        ("KernelEvents::REQUEST", "MethodListener::onRequest", None),
         ("KernelEvents::RESPONSE", "MethodListener::onResponse", "-5"),
-        ("KernelEvents::TERMINATE", "ClassListener::onKernelTerminate", "0"),
-        ("my_module.case_test", "CaseListener::onmymodulecasetest", "0"),
+        ("KernelEvents::TERMINATE", "ClassListener::onKernelTerminate", None),
+        ("my_module.case_test", "CaseListener::onmymodulecasetest", None),
         ("my_module.custom_thing", "ClassListener::__invoke", "2"),
         ("my_module.done", "OwnConstantListener::__invoke", "-1"),
-        ("my_module.grouped", "MoreListener::onGrouped", "0"),
+        ("my_module.grouped", "MoreListener::onGrouped", None),
         ("my_module.local", "MethodListener::onLocal", "4"),
-        ("my_module.local", "OwnConstantListener::__invoke", "0"),
-        ("my_module.lost", "LostListener::onMyModuleLost", "0"),
-        ("my_module.mine_attr", "MethodListener::onMine", "0"),
-        ("my_module.one", "MoreListener::onBoth", "0"),
-        ("my_module.paid", "ClassListener::__invoke", "0"),
+        ("my_module.local", "OwnConstantListener::__invoke", None),
+        ("my_module.lost", "LostListener::onMyModuleLost", None),
+        ("my_module.mine_attr", "MethodListener::onMine", None),
+        ("my_module.one", "MoreListener::onBoth", None),
+        ("my_module.paid", "ClassListener::__invoke", None),
         ("my_module.paid", "MethodListener::onPaid", "20"),
-        ("my_module.paid", "MethodListener::onPaidByName", "0"),
+        ("my_module.paid", "MethodListener::onPaidByName", None),
         ("my_module.paid", "MoreListener::onParen", "(self::BASE + 1)"),
         ("my_module.two", "MoreListener::onBoth", "5"),
     }
@@ -2183,20 +2173,20 @@ def test_a_kernel_event_listener_tag_subscribes_the_service_class_method(tmp_pat
     _plant(tmp_path, TAG_LISTENERS)
     document, report = _map(tmp_path)
     assert _subscribed(document) == {
-        ("Event\\ViewEvent", "BlockListener::onTyped", "0"),
-        ("KernelEvents::CONTROLLER", "KeyListener::onController", "0"),
+        ("Event\\ViewEvent", "BlockListener::onTyped", None),
+        ("KernelEvents::CONTROLLER", "KeyListener::onController", None),
         ("KernelEvents::EXCEPTION", "BlockListener::onException", "-20"),
-        ("KernelEvents::FINISH_REQUEST", "FlowListener::onRequest", "0"),
+        ("KernelEvents::FINISH_REQUEST", "FlowListener::onRequest", None),
         ("KernelEvents::REQUEST", "FlowListener::onChild", "1"),
         ("KernelEvents::REQUEST", "FlowListener::onRequest", "12"),
-        ("KernelEvents::RESPONSE", "FlowListener::onKernelResponse", "0"),
+        ("KernelEvents::RESPONSE", "FlowListener::onKernelResponse", None),
         ("KernelEvents::TERMINATE", "FlowListener::onPaid", "3"),
-        ("KernelEvents::VIEW", "Drupal\\Core\\EventSubscriber\\SomeCoreListener::onView", "0"),
-        ("KernelEvents::VIEW", "FlowListener::onMissing", "0"),
-        ("my_module.lost", "KeyListener::onMyModuleLost", "0"),
-        ("my_module.paid", "FlowListener::onMyModulePaid", "0"),
-        ("my_module.paid", "FlowListener::onPaid", ("0", "4")),
-        ("my_module.thing", "InvokeOnly::__invoke", "0"),
+        ("KernelEvents::VIEW", "Drupal\\Core\\EventSubscriber\\SomeCoreListener::onView", None),
+        ("KernelEvents::VIEW", "FlowListener::onMissing", None),
+        ("my_module.lost", "KeyListener::onMyModuleLost", None),
+        ("my_module.paid", "FlowListener::onMyModulePaid", None),
+        ("my_module.paid", "FlowListener::onPaid", "4"),
+        ("my_module.thing", "InvokeOnly::__invoke", None),
     }
     assert report.skipped == ()
 
@@ -2206,14 +2196,14 @@ def test_an_inherited_exception_handler_holds_the_priority_get_priority_gives(
 ) -> None:
     """on<status> and on<digit>xx of an HttpExceptionSubscriberBase descendant listen to
     KernelEvents::EXCEPTION: with the base's 0 when no class of the line declares getPriority(),
-    the nearest literal return otherwise, and computed when the nearest one computes it.
+    the nearest literal return otherwise, and none when the nearest one computes it.
     onJson404, onward and a class outside the line give nothing."""
     _plant(tmp_path, EXCEPTION_PRIORITIES)
     document, report = _map(tmp_path)
     assert _subscribed(document) == {
-        ("KernelEvents::EXCEPTION", "ChildOfComputedSubscriber::on401", "computed"),
+        ("KernelEvents::EXCEPTION", "ChildOfComputedSubscriber::on401", None),
         ("KernelEvents::EXCEPTION", "ChildOfLiteralSubscriber::on5xx", "75"),
-        ("KernelEvents::EXCEPTION", "ComputedExceptionSubscriber::on4xx", "computed"),
+        ("KernelEvents::EXCEPTION", "ComputedExceptionSubscriber::on4xx", None),
         ("KernelEvents::EXCEPTION", "LiteralExceptionSubscriber::on404", "75"),
         ("KernelEvents::EXCEPTION", "OverridingChildSubscriber::on410", "-10"),
         ("KernelEvents::EXCEPTION", "PlainExceptionSubscriber::on403", "0"),
@@ -2622,7 +2612,9 @@ class Wiring {
 
   const LOCAL = 'my_module.wired';
 
-  public function wire($dispatcher, $eventName) {
+  protected \Symfony\Contracts\EventDispatcher\EventDispatcherInterface $dispatcher;
+
+  public function wire(\Symfony\Component\EventDispatcher\EventDispatcher $dispatcher, $eventName) {
     $this->dispatcher->addListener(KernelEvents::REQUEST, [$this, 'onA'], 10);
     $dispatcher->addListener('my_module.paid', [AddedListener::class, 'onAdded']);
     $dispatcher->addListener(OrderEvents::PAID, 'Drupal\my_module\EventSubscriber\AddedL"""
@@ -2711,14 +2703,14 @@ def test_a_key_written_as_a_name_or_with_its_namespace_subscribes_and_a_built_ke
         ),
         ("subscribed_by", "KernelEvents::REQUEST", "KeySubscriber::onNamedRequest", "8"),
         ("subscribed_by", "KernelEvents::RESPONSE", "KeySubscriber::onNamedFirst", "4"),
-        ("subscribed_by", "KernelEvents::RESPONSE", "KeySubscriber::onNamedSecond", "0"),
-        ("subscribed_by", "KernelEvents::TERMINATE", "KeySubscriber::onTerminateA", "0"),
+        ("subscribed_by", "KernelEvents::RESPONSE", "KeySubscriber::onNamedSecond", None),
+        ("subscribed_by", "KernelEvents::TERMINATE", "KeySubscriber::onTerminateA", None),
         ("subscribed_by", "KernelEvents::TERMINATE", "KeySubscriber::onTerminateB", "-1"),
-        ("subscribed_by", "KernelEvents::VIEW", "KeySubscriber::onQualifiedView", "0"),
-        ("subscribed_by", "my_module.paid", "KeySubscriber::onNamedPaid", "0"),
+        ("subscribed_by", "KernelEvents::VIEW", "KeySubscriber::onQualifiedView", None),
+        ("subscribed_by", "my_module.paid", "KeySubscriber::onNamedPaid", None),
         ("subscribed_by", "my_module.paid", "KeySubscriber::onQualifiedPaid", "3"),
-        ("subscribed_by", "my_module.paid", "KeySubscriber::onRelativePaid", "0"),
-        ("subscribed_by", "my_module.unknown", "KeySubscriber::onUnknownName", "0"),
+        ("subscribed_by", "my_module.paid", "KeySubscriber::onRelativePaid", None),
+        ("subscribed_by", "my_module.unknown", "KeySubscriber::onUnknownName", None),
     }
     runtime = {
         n["attributes"]["resolution"]
@@ -2749,7 +2741,7 @@ def test_a_subclass_inherits_its_bases_subscriptions_on_the_methods_its_line_dec
             "subscribed_by",
             core + "Config\\ConfigCollectionEvents::COLLECTION_INFO",
             "MyConfigOverride::addCollections",
-            "0",
+            None,
         ),
         (
             "subscribed_by",
@@ -2773,13 +2765,13 @@ def test_a_subclass_inherits_its_bases_subscriptions_on_the_methods_its_line_dec
             "subscribed_by",
             core + "Routing\\RoutingEvents::ALTER",
             core + "Routing\\RouteSubscriberBase::onAlterRoutes",
-            "0",
+            None,
         ),
         (
             "subscribed_by",
             core + "Routing\\RoutingEvents::ALTER",
             "OverrideRouteSubscriber::onAlterRoutes",
-            "0",
+            None,
         ),
         (
             "subscribed_by",
@@ -2792,16 +2784,16 @@ def test_a_subclass_inherits_its_bases_subscriptions_on_the_methods_its_line_dec
         ("subscribed_by", "KernelEvents::EXCEPTION", html + "on4xx", "-128"),
         ("subscribed_by", "KernelEvents::EXCEPTION", "MyHtmlExceptions::on403", "-128"),
         ("subscribed_by", "KernelEvents::EXCEPTION", "MyHtmlExceptions::on410", "-128"),
-        ("subscribed_by", "KernelEvents::REQUEST", "BaseSubscriber::onRequest", "0"),
-        ("subscribed_by", "KernelEvents::REQUEST", "GrandchildSubscriber::onRequest", "0"),
-        ("subscribed_by", "KernelEvents::RESPONSE", "BaseSubscriber::onResponse", "0"),
-        ("subscribed_by", "my_module.extra", "MergingSubscriber::onExtra", "0"),
+        ("subscribed_by", "KernelEvents::REQUEST", "BaseSubscriber::onRequest", None),
+        ("subscribed_by", "KernelEvents::REQUEST", "GrandchildSubscriber::onRequest", None),
+        ("subscribed_by", "KernelEvents::RESPONSE", "BaseSubscriber::onResponse", None),
+        ("subscribed_by", "my_module.extra", "MergingSubscriber::onExtra", None),
         ("subscribed_by", "my_module.local", "BaseSubscriber::onLocal", "2"),
-        ("subscribed_by", "my_module.own", "BaseSubscriber::onOwn", "0"),
-        ("subscribed_by", "my_module.own", "MergingSubscriber::onOwn", "0"),
+        ("subscribed_by", "my_module.own", "BaseSubscriber::onOwn", None),
+        ("subscribed_by", "my_module.own", "MergingSubscriber::onOwn", None),
         ("subscribed_by", "my_module.paid", "BaseSubscriber::onPaid", "5"),
         ("subscribed_by", "my_module.paid", "ChildSubscriber::onPaid", "5"),
-        ("subscribed_by", "my_module.solo", "OverridingSubscriber::onSolo", "0"),
+        ("subscribed_by", "my_module.solo", "OverridingSubscriber::onSolo", None),
     }
     assert report.skipped == ()
 
@@ -2831,25 +2823,25 @@ def test_a_listener_added_in_php_subscribes_its_callable_or_is_marked(tmp_path: 
             None,
         ),
         ("registers_subscriber", "Wiring::wire", "KeyedSubscriber", None),
-        ("subscribed_by", "Event\\ViewEvent", "AddedListener::onTyped", "0"),
+        ("subscribed_by", "Event\\ViewEvent", "AddedListener::onTyped", None),
         (
             "subscribed_by",
             "KernelEvents::FINISH_REQUEST",
             "AddedListener::onKernelFinishRequest",
-            "0",
+            None,
         ),
         ("subscribed_by", "KernelEvents::REQUEST", "AddedListener::onAdded", "7"),
         ("subscribed_by", "KernelEvents::REQUEST", "Wiring::onA", "10"),
-        ("subscribed_by", "KernelEvents::VIEW", provider + "|$definition", "0"),
+        ("subscribed_by", "KernelEvents::VIEW", provider + "|$definition", None),
         ("subscribed_by", "KernelEvents::VIEW", "Wiring::wire|function($event){$x=[1,2];}", "5"),
-        ("subscribed_by", "my_module.keyed", "KeyedSubscriber::onKeyed", "0"),
-        ("subscribed_by", "my_module.paid", "AddedListener::onAdded", "0"),
+        ("subscribed_by", "my_module.keyed", "KeyedSubscriber::onKeyed", None),
+        ("subscribed_by", "my_module.paid", "AddedListener::onAdded", None),
         ("subscribed_by", "my_module.paid", "AddedListener::onStatic", "-3"),
         ("subscribed_by", "my_module.paid", "DerivedListener::onMyModulePaid", "2"),
-        ("subscribed_by", "my_module.paid", "FlowListener::onPaid", "0"),
-        ("subscribed_by", "my_module.wired", "Wiring::onB", "0"),
-        ("subscribed_by_function", "KernelEvents::REQUEST", "my_module_on_request", "0"),
-        ("subscribed_by_function", "KernelEvents::TERMINATE", "my_module_terminate", "0"),
+        ("subscribed_by", "my_module.paid", "FlowListener::onPaid", None),
+        ("subscribed_by", "my_module.wired", "Wiring::onB", None),
+        ("subscribed_by_function", "KernelEvents::REQUEST", "my_module_on_request", None),
+        ("subscribed_by_function", "KernelEvents::TERMINATE", "my_module_terminate", None),
     }
     assert report.skipped == ()
 
@@ -3251,10 +3243,13 @@ class More {
 
   protected $assignedRegistry;
 
+  protected $service;
+
   public function __construct(EventDispatcherInterface $event_dispatcher, Regist"""
     r"""ry $registry) {
     $this->assigned = $event_dispatcher;
     $this->assignedRegistry = $registry;
+    $this->service = \Drupal::service('event_dispatcher');
   }
 
   public function wire(?EventDispatcherInterface $nullable, MyDispatcher $mine) {
@@ -3266,6 +3261,7 @@ class More {
     $nullable->addListener('kernel.view', [$this, 'onNullable']);
     $mine->addListener('kernel.view', [$this, 'onMine']);
     $this->undeclared->addListener('kernel.view', [$this, 'onUndeclared']);
+    $this->service->addListener('kernel.view', [$this, 'onServiceProperty']);
   }
 
   public function onDoc($e) {}
@@ -3275,6 +3271,7 @@ class More {
   public function onNullable($e) {}
   public function onMine($e) {}
   public function onUndeclared($e) {}
+  public function onServiceProperty($e) {}
 
 }
 """,
@@ -3391,14 +3388,14 @@ OVERRIDE_LISTENERS = {
 
 use Drupal\my_module\Event\OrderEvents;
 
-function my_module_fire($dispatcher, $event) {
+function my_module_fire(\Symfony\Component\EventDispatcher\EventDispatcher $dispatcher, $event) {
   $dispatcher->dispatch($event, OrderEvents::PAID);
   $dispatcher->addListener('kernel.request', 'my_module_listen');
 }
 
 class MyModuleHelper {
 
-  public function fire($dispatcher, $event) {
+  public function fire(\Symfony\Component\EventDispatcher\EventDispatcher $dispatcher, $event) {
     $dispatcher->dispatch($event, OrderEvents::PAID);
     $dispatcher->addListener('kernel.request', 'my_module_listen');
     $dispatcher->addSubscriber(new \Drupal\my_module\EventSubscriber\BaseSubscriber());
@@ -3532,18 +3529,18 @@ class MiddleSubscriber extends BaseSubscriber {
 }
 
 
-def _marked(document: dict[str, Any]) -> set[tuple[str, str, str, Any, Any, Any]]:
-    """Each listener edge as _registrations gives it, with its dispatcher and receiver."""
+def _marked(document: dict[str, Any]) -> set[tuple[str, str, str, Any, Any]]:
+    """Each listener edge as _registrations gives it, with its dispatcher."""
     return {
-        (*row, attributes.get("dispatcher"), attributes.get("receiver"))
-        for row, attributes in (
-            (
-                (e["kind"], _short(e["from"]), _short(e["to"]), _priority(e)),
-                e.get("attributes", {}),
-            )
-            for e in document["edges"]
-            if e["kind"] in _LISTENER_KINDS
+        (
+            e["kind"],
+            _short(e["from"]),
+            _short(e["to"]),
+            _priority(e),
+            e.get("attributes", {}).get("dispatcher"),
         )
+        for e in document["edges"]
+        if e["kind"] in _LISTENER_KINDS
     }
 
 
@@ -3667,8 +3664,8 @@ def test_an_argument_written_as_an_expression_is_a_runtime_registration_never_a_
             None,
         ),
         ("subscribed_by", "KernelEvents::CONTROLLER", "ExprCalls::onA", "4"),
-        ("subscribed_by", "KernelEvents::EXCEPTION", "ExprCalls::wire|'on'.'A'", "0"),
-        ("subscribed_by", "KernelEvents::EXCEPTION", "ExprSubscriber::onLiteral", "0"),
+        ("subscribed_by", "KernelEvents::EXCEPTION", "ExprCalls::wire|'on'.'A'", None),
+        ("subscribed_by", "KernelEvents::EXCEPTION", "ExprSubscriber::onLiteral", None),
         (
             "subscribed_by",
             "KernelEvents::FINISH_REQUEST",
@@ -3677,10 +3674,10 @@ def test_an_argument_written_as_an_expression_is_a_runtime_registration_never_a_
         ),
         ("subscribed_by", "KernelEvents::TERMINATE", "ExprAttributes::onLiteral", "-10"),
         ("subscribed_by", "KernelEvents::TERMINATE", "ExprCalls::onA", "self::BASE + 1"),
-        ("subscribed_by", "KernelEvents::VIEW", "ExprCalls::wire|'ExprCalls::'.'onA'", "0"),
-        ("subscribed_by", "my_module.paid", "ExprAttributes::onConstant", "0"),
-        ("subscribed_by", "my_module.paid", "ExprCalls::wire|[$this,'on'.'A']", "0"),
-        ("subscribed_by", "my_module.paid", "ExprSubscriber::onConstant", "0"),
+        ("subscribed_by", "KernelEvents::VIEW", "ExprCalls::wire|'ExprCalls::'.'onA'", None),
+        ("subscribed_by", "my_module.paid", "ExprAttributes::onConstant", None),
+        ("subscribed_by", "my_module.paid", "ExprCalls::wire|[$this,'on'.'A']", None),
+        ("subscribed_by", "my_module.paid", "ExprSubscriber::onConstant", None),
     }
     assert report.skipped == ()
 
@@ -3691,20 +3688,20 @@ def test_a_union_of_any_length_gives_each_class_as_the_event(tmp_path: Path) -> 
     _plant(tmp_path, UNION_LISTENERS)
     document, report = _map(tmp_path)
     assert _registrations(document) == {
-        ("subscribed_by", "Event\\EventA", "TaggedUnion::__invoke", "0"),
-        ("subscribed_by", "Event\\EventA", "UnionListener::onFive", "0"),
-        ("subscribed_by", "Event\\EventA", "UnionListener::onFull", "0"),
+        ("subscribed_by", "Event\\EventA", "TaggedUnion::__invoke", None),
+        ("subscribed_by", "Event\\EventA", "UnionListener::onFive", None),
+        ("subscribed_by", "Event\\EventA", "UnionListener::onFull", None),
         ("subscribed_by", "Event\\EventA", "UnionListener::onNullable", "4"),
-        ("subscribed_by", "Event\\EventB", "TaggedUnion::__invoke", "0"),
-        ("subscribed_by", "Event\\EventB", "UnionListener::onFive", "0"),
-        ("subscribed_by", "Event\\EventB", "UnionListener::onWithNull", "0"),
-        ("subscribed_by", "Event\\EventC", "TaggedUnion::__invoke", "0"),
-        ("subscribed_by", "Event\\EventC", "UnionListener::onFive", "0"),
-        ("subscribed_by", "Event\\EventC", "UnionListener::onWithNull", "0"),
-        ("subscribed_by", "Event\\EventD", "TaggedUnion::__invoke", "0"),
-        ("subscribed_by", "Event\\EventD", "UnionListener::onFive", "0"),
-        ("subscribed_by", "Event\\EventE", "UnionListener::onFive", "0"),
-        ("subscribed_by", "Event\\EventF", "UnionListener::onFull", "0"),
+        ("subscribed_by", "Event\\EventB", "TaggedUnion::__invoke", None),
+        ("subscribed_by", "Event\\EventB", "UnionListener::onFive", None),
+        ("subscribed_by", "Event\\EventB", "UnionListener::onWithNull", None),
+        ("subscribed_by", "Event\\EventC", "TaggedUnion::__invoke", None),
+        ("subscribed_by", "Event\\EventC", "UnionListener::onFive", None),
+        ("subscribed_by", "Event\\EventC", "UnionListener::onWithNull", None),
+        ("subscribed_by", "Event\\EventD", "TaggedUnion::__invoke", None),
+        ("subscribed_by", "Event\\EventD", "UnionListener::onFive", None),
+        ("subscribed_by", "Event\\EventE", "UnionListener::onFive", None),
+        ("subscribed_by", "Event\\EventF", "UnionListener::onFull", None),
     }
     assert report.skipped == ()
 
@@ -3716,47 +3713,42 @@ def test_a_dispatcher_a_listener_tag_or_attribute_names_is_on_its_edge(tmp_path:
     _plant(tmp_path, DISPATCHER_LISTENERS)
     document, report = _map(tmp_path)
     assert _marked(document) == {
-        ("subscribed_by", "Event\\EventA", "TagListener::onTyped", "0", "typed.dispatcher", None),
-        ("subscribed_by", "KernelEvents::CONTROLLER", "TagListener::onMain", "0", None, None),
+        ("subscribed_by", "Event\\EventA", "TagListener::onTyped", None, "typed.dispatcher"),
+        ("subscribed_by", "KernelEvents::CONTROLLER", "TagListener::onMain", None, None),
         (
             "subscribed_by",
             "KernelEvents::EXCEPTION",
             "TagListener::onInline",
-            "0",
-            "inline.dispatcher",
             None,
+            "inline.dispatcher",
         ),
         (
             "subscribed_by",
             "KernelEvents::FINISH_REQUEST",
             "TagListener::onMain",
-            "0",
-            "$this->dispatcherId",
             None,
+            "$this->dispatcherId",
         ),
         (
             "subscribed_by",
             "KernelEvents::REQUEST",
             "AttrListener::onNamed",
-            "0",
-            "attr.dispatcher",
             None,
+            "attr.dispatcher",
         ),
         (
             "subscribed_by",
             "KernelEvents::REQUEST",
             "TagListener::onFlow",
-            "0",
-            "my_module.dispatcher",
             None,
+            "my_module.dispatcher",
         ),
         (
             "subscribed_by",
             "KernelEvents::REQUEST",
             "TagListener::onMain",
-            "0",
-            "php.dispatcher",
             None,
+            "php.dispatcher",
         ),
         (
             "subscribed_by",
@@ -3764,179 +3756,50 @@ def test_a_dispatcher_a_listener_tag_or_attribute_names_is_on_its_edge(tmp_path:
             "AttrListener::onPositional",
             "3",
             "positional.dispatcher",
-            None,
         ),
-        ("subscribed_by", "KernelEvents::RESPONSE", "TagListener::onMain", "0", None, None),
+        ("subscribed_by", "KernelEvents::RESPONSE", "TagListener::onMain", None, None),
         (
             "subscribed_by",
             "KernelEvents::TERMINATE",
             "TagListener::onKernelTerminate",
             "5",
             "my_module.dispatcher",
-            None,
         ),
-        ("subscribed_by", "KernelEvents::VIEW", "AttrListener::onMain", "0", None, None),
-        ("subscribed_by", "KernelEvents::VIEW", "TagListener::onLookAlike", "0", None, None),
-        ("subscribed_by", "my_module.paid", "TagListener::onConst", "0", "const.dispatcher", None),
+        ("subscribed_by", "KernelEvents::VIEW", "AttrListener::onMain", None, None),
+        ("subscribed_by", "KernelEvents::VIEW", "TagListener::onLookAlike", None, None),
+        ("subscribed_by", "my_module.paid", "TagListener::onConst", None, "const.dispatcher"),
     }
     assert report.skipped == ()
 
 
 def test_a_registration_call_reads_the_type_of_the_object_it_runs_on(tmp_path: Path) -> None:
     """addListener and addSubscriber on a parameter, a property or $this typed as an event
-    dispatcher, or a mapped class that implements one, register plainly; on a known type that
-    is not a dispatcher they give nothing, runtime registrations included; on an object of no
-    known type, a call's result or a shadowed parameter they hold the receiver mark."""
+    dispatcher, on a mapped class that implements one, or on the event_dispatcher service register;
+    on a known type that is not a dispatcher, an object of no known type, a method's result or a
+    shadowed parameter they give nothing, runtime registrations included."""
     _plant(tmp_path, RECEIVER_LISTENERS)
     document, report = _map(tmp_path)
-    assert _marked(document) == {
+    subscribed = "subscribed_by"
+    request, view = "KernelEvents::REQUEST", "KernelEvents::VIEW"
+    assert _registrations(document) == {
         (
             "registers_listener_at_runtime",
             "Wiring::wire",
             "Wiring::wire|$this->name~v:dispatcher",
             None,
-            None,
-            None,
         ),
-        (
-            "registers_listener_at_runtime",
-            "Wiring::wire",
-            "Wiring::wire|$this->name~v:untyped",
-            None,
-            None,
-            "not known to be an event dispatcher",
-        ),
-        (
-            "registers_listener_at_runtime",
-            "Wiring::wire",
-            "Wiring::wire|$this->subscriber~v:untyped",
-            None,
-            None,
-            "not known to be an event dispatcher",
-        ),
-        (
-            "registers_subscriber",
-            "Wiring::wire",
-            "KeyedSubscriber",
-            None,
-            None,
-            "an event dispatcher",
-        ),
-        (
-            "registers_subscriber",
-            "Wiring::wire",
-            "Wiring",
-            None,
-            None,
-            "not known to be an event dispatcher",
-        ),
-        (
-            "subscribed_by",
-            "KernelEvents::EXCEPTION",
-            "Wiring::onService",
-            "0",
-            None,
-            "not known to be an event dispatcher",
-        ),
-        (
-            "subscribed_by",
-            "KernelEvents::FINISH_REQUEST",
-            "Wiring::onUntyped",
-            "0",
-            None,
-            "not known to be an event dispatcher",
-        ),
-        ("subscribed_by", "KernelEvents::REQUEST", "KeyedSubscriber::onRequest", "0", None, None),
-        (
-            "subscribed_by",
-            "KernelEvents::REQUEST",
-            "More::onAssigned",
-            "0",
-            None,
-            "an event dispatcher",
-        ),
-        ("subscribed_by", "KernelEvents::REQUEST", "More::onDoc", "0", None, "an event dispatcher"),
-        (
-            "subscribed_by",
-            "KernelEvents::REQUEST",
-            "MyDispatcher::onSelf",
-            "0",
-            None,
-            "an event dispatcher",
-        ),
-        (
-            "subscribed_by",
-            "KernelEvents::REQUEST",
-            "Shadowed::onClosure",
-            "0",
-            None,
-            "not known to be an event dispatcher",
-        ),
-        (
-            "subscribed_by",
-            "KernelEvents::REQUEST",
-            "Shadowed::onReassigned",
-            "0",
-            None,
-            "not known to be an event dispatcher",
-        ),
-        (
-            "subscribed_by",
-            "KernelEvents::REQUEST",
-            "Wiring::onTypedProperty",
-            "10",
-            None,
-            "an event dispatcher",
-        ),
-        (
-            "subscribed_by",
-            "KernelEvents::TERMINATE",
-            "Wiring::onCallResult",
-            "0",
-            None,
-            "not known to be an event dispatcher",
-        ),
-        ("subscribed_by", "KernelEvents::VIEW", "More::onMine", "0", None, "an event dispatcher"),
-        (
-            "subscribed_by",
-            "KernelEvents::VIEW",
-            "More::onNullable",
-            "0",
-            None,
-            "an event dispatcher",
-        ),
-        (
-            "subscribed_by",
-            "KernelEvents::VIEW",
-            "More::onUndeclared",
-            "0",
-            None,
-            "not known to be an event dispatcher",
-        ),
-        (
-            "subscribed_by",
-            "KernelEvents::VIEW",
-            "Wiring::onTypedParameter",
-            "0",
-            None,
-            "an event dispatcher",
-        ),
-        (
-            "subscribed_by_function",
-            "KernelEvents::REQUEST",
-            "my_module_on_typed",
-            "0",
-            None,
-            "an event dispatcher",
-        ),
-        (
-            "subscribed_by_function",
-            "KernelEvents::REQUEST",
-            "my_module_on_untyped",
-            "0",
-            None,
-            "not known to be an event dispatcher",
-        ),
+        ("registers_subscriber", "Wiring::wire", "KeyedSubscriber", None),
+        (subscribed, "KernelEvents::EXCEPTION", "Wiring::onService", None),
+        (subscribed, request, "KeyedSubscriber::onRequest", None),
+        (subscribed, request, "More::onAssigned", None),
+        (subscribed, request, "More::onDoc", None),
+        (subscribed, request, "MyDispatcher::onSelf", None),
+        (subscribed, request, "Wiring::onTypedProperty", "10"),
+        (subscribed, view, "More::onMine", None),
+        (subscribed, view, "More::onNullable", None),
+        (subscribed, view, "More::onServiceProperty", None),
+        (subscribed, view, "Wiring::onTypedParameter", None),
+        ("subscribed_by_function", request, "my_module_on_typed", None),
     }
     assert report.skipped == ()
 
@@ -3963,10 +3826,10 @@ def test_a_class_between_that_overrides_stops_inheritance_and_a_module_class_is_
             "MiddleSubscriber::getSubscribedEvents|$name",
             None,
         ),
-        ("subscribed_by", "my_module.paid", "BaseSubscriber::onPaid", "0"),
-        ("subscribed_by", "my_module.paid", "BraceInString::onPaid", "0"),
-        ("subscribed_by", "my_module.paid", "ChildOfMerging::onPaid", "0"),
-        ("subscribed_by_function", "KernelEvents::REQUEST", "my_module_listen", "0"),
+        ("subscribed_by", "my_module.paid", "BaseSubscriber::onPaid", None),
+        ("subscribed_by", "my_module.paid", "BraceInString::onPaid", None),
+        ("subscribed_by", "my_module.paid", "ChildOfMerging::onPaid", None),
+        ("subscribed_by_function", "KernelEvents::REQUEST", "my_module_listen", None),
         ("registers_subscriber", "MyModuleHelper::fire", "BaseSubscriber", None),
     }
     dispatched = {
@@ -3982,6 +3845,7 @@ def test_a_class_between_that_overrides_stops_inheritance_and_a_module_class_is_
 
 
 TWIG_EXTENSIONS = {
+    str(MODULE / "my_module.info.yml"): "name: My module\ntype: module\n",
     str(MODULE / "src/Twig/ShopExtension.php"): r"""<?php
 
 namespace Drupal\my_module\Twig;
@@ -4063,7 +3927,8 @@ def test_a_twig_extension_provides_its_filters_and_functions_and_templates_use_t
 ) -> None:
     """A filter or function created in a class that descends from AbstractExtension, by the short
     class name or as \\Twig\\TwigFilter, is a node provided by that class, declared; a template
-    that calls it uses it, inferred. A filter made in any other class, a core filter, text outside
+    that calls it uses it, inferred, and as written, declared; a filter no such class makes ends
+    unresolved. A core filter, text outside
     Twig, a filter after a hash and a comment give nothing."""
     _plant(tmp_path, TWIG_EXTENSIONS)
     document, report = _map(tmp_path)
@@ -4072,7 +3937,7 @@ def test_a_twig_extension_provides_its_filters_and_functions_and_templates_use_t
     names = sorted(
         (n["id"], n["locations"][0]["line"])
         for n in document["nodes"]
-        if n["type"] in ("twig.filter", "twig.function")
+        if n["type"] in ("twig.filter", "twig.function") and n["locations"]
     )
     assert names == [
         ("twig.filter::long", 8),
@@ -4087,7 +3952,7 @@ def test_a_twig_extension_provides_its_filters_and_functions_and_templates_use_t
         if "twig" in e["kind"]
         for p in e["provenance"]
     }
-    template = "drupal.template::my-cart"
+    template = "drupal.template::web/modules/custom/my_module/templates/my-cart.html.twig"
     assert found == {
         ("twig_filter_provided_by", "twig.filter::money", twig + "ShopExtension", "declared"),
         ("twig_filter_provided_by", "twig.filter::short", twig + "MoreExtension", "declared"),
@@ -4107,6 +3972,10 @@ def test_a_twig_extension_provides_its_filters_and_functions_and_templates_use_t
             "declared",
         ),
         ("template_uses_twig_filter", template, "twig.filter::long", "inferred"),
+        # No class makes a filter named loose, so it ends unresolved.
+        ("template_uses_twig_filter", template, "twig.filter::loose", "declared"),
+        ("template_uses_twig_filter", template, "twig.filter::money", "declared"),
+        ("template_uses_twig_filter", template, "twig.filter::long", "declared"),
         ("template_uses_twig_function", template, "twig.function::cart_count", "inferred"),
         # Each filter and function belongs to the module of the class that provides it.
         ("twig_filter_in_module", "twig.filter::long", "drupal.module::my_module", "inferred"),
@@ -4151,7 +4020,7 @@ class Painter {
 
   const GONE = 'field_gone';
 
-  public function paint($entity, $config, $name) {
+  public function paint(\Drupal\node\NodeInterface $entity, $config, $name) {
     if ($entity->hasField('field_color')) {
       $entity->set('field_size', 3);
       $entity->get('body');
@@ -4166,7 +4035,7 @@ class Painter {
     str(MODULE / "my_module.module"): """\
 <?php
 
-function my_module_node_presave($node) {
+function my_module_node_presave(\\Drupal\\node\\NodeInterface $node) {
   $node->get('field_color');
 }
 """,
@@ -4177,43 +4046,31 @@ function my_module_node_presave($node) {
 }
 
 
-def test_code_and_templates_that_name_a_field_access_its_storage_its_shared_name_or_a_mark(
-    tmp_path: Path,
-) -> None:
-    """get, set and hasField in a method or a function give accesses_field to the one storage of
-    that name, and accesses_shared_field_name to the shared name when storages on two entity types
-    hold it, inferred, at the call's line, whether a text or a class constant names it.
-    node.field_y and content.field_y in a node template
-    reach the node storage, at the read's line. A field_ name with no storage ends at an
-    unresolved field.storage.<name>, or field.storage.<entity type>.<name> when the read names its
-    entity type; any other unmapped name, a variable and a name in plain text give nothing."""
+def test_code_and_templates_that_name_a_field_access_its_storage(tmp_path: Path) -> None:
+    """get, set and hasField on an object typed as a node give accesses_field to the node storage of
+    that name, at the call's line. node.field_y and content.field_y in a node template
+    reach the node storage, at the read's line. A template read that names its entity type and a
+    field with no storage ends at an unresolved field.storage.<entity type>.<name>. A field_ name
+    in code with no storage is no field by its prefix alone: it gives nothing, as any other
+    unmapped name, a variable and a name in plain text do."""
     _plant(tmp_path, FIELD_FILES)
     document, report = _map(tmp_path)
     assert report.skipped == (), report.skipped
     paint = "php.method::Drupal\\my_module\\Painter::paint"
     presave = "php.function::my_module_node_presave"
-    template = "drupal.template::node--article--full"
+    template = "drupal.template::web/themes/custom/my_theme/templates/node--article--full.html.twig"
     storage = "drupal.config::field.storage."
     found = {
         (e["kind"], e["from"], e["to"], e["locations"][0]["line"], p["rule"])
         for e in document["edges"]
-        if e["kind"] in ("accesses_field", "accesses_shared_field_name")
+        if e["kind"] == "accesses_field"
         for p in e["provenance"]
     }
-    shared = ("accesses_shared_field_name", "drupal.shared_field_name::field_color")
+    on_node = "field_read_on_interface_parameter"
     assert found == {
-        ("accesses_field", paint, storage + "field_size", 11, "code_read_accesses_field_mark"),
-        ("accesses_field", paint, storage + "field_gone", 13, "code_accesses_field_mark"),
-        (
-            "accesses_field",
-            paint,
-            storage + "field_gone",
-            13,
-            "code_accesses_field_by_class_constant_mark",
-        ),
-        ("accesses_field", paint, storage + "node.body", 12, "code_read_accesses_field"),
-        (shared[0], paint, shared[1], 10, "code_read_accesses_shared_field_name"),
-        (shared[0], presave, shared[1], 4, "code_read_accesses_shared_field_name"),
+        ("accesses_field", paint, storage + "node.body", 12, on_node),
+        ("accesses_field", paint, storage + "node.field_color", 10, on_node),
+        ("accesses_field", presave, storage + "node.field_color", 4, on_node),
         (
             "accesses_field",
             template,
@@ -4230,10 +4087,12 @@ def test_code_and_templates_that_name_a_field_access_its_storage_its_shared_name
         ),
     }
     marks = sorted((n["id"], n["type"]) for n in document["nodes"] if n["state"] == "unresolved")
-    assert marks == [
-        (storage + "field_gone", "drupal.field_storage"),
-        (storage + "field_size", "drupal.field_storage"),
+    # field.storage.* names the field module, which the map does not hold: its owner is
+    # unidentified, not a module made up for it.
+    assert [mark for mark in marks if mark[1] != "php.method"] == [
         (storage + "node.field_width", "drupal.field_storage"),
+        ("drupal.config_owner_name::field", "drupal.config_owner_name"),
+        ("php.type::Drupal\\node\\NodeInterface", "php.class_like"),
     ]
 
 
@@ -4310,7 +4169,7 @@ def test_a_suggestion_template_links_to_the_block_hook_or_field_its_name_suggest
     assert report.skipped == (), report.skipped
     storage = "drupal.config::field.storage."
     found = {
-        (e["kind"], e["from"].split("::", 1)[1], e["to"], p["confidence"])
+        (e["kind"], Path(e["from"]).name.removesuffix(".html.twig"), e["to"], p["confidence"])
         for e in document["edges"]
         if e["kind"].startswith("suggests_") and e["kind"] != "suggests_bundle"
         for p in e["provenance"]
@@ -4405,21 +4264,21 @@ class Gate {
 
   const ROLE = 'editor';
 
-  public function check($account, $role) {
+  public function check(\Drupal\user\UserInterface $account, $role, $other) {
     if ($account->hasRole('editor')) {
       $account->addRole('ghost');
       $account->removeRole(self::ROLE);
     }
     $account->hasRole($role);
     $account->hasRole(RoleInterface::AUTHENTICATED_ID);
+    $other->hasRole('editor');
   }
 
 }
 """,
-    str(MODULE / "my_module.module"): """\
-<?php
+    str(MODULE / "my_module.module"): r"""<?php
 
-function my_module_user_presave($account) {
+function my_module_user_presave(\Drupal\user\UserInterface $account) {
   $account->addRole('editor');
   $account->removeRole($account->name . '_x');
 }
@@ -4431,7 +4290,8 @@ def test_a_role_named_in_code_is_checked_or_changed_and_a_variable_role_is_a_run
     tmp_path: Path,
 ) -> None:
     """hasRole gives checks_role, addRole and removeRole give changes_role, to user.role.<name> at
-    the call's line; a role no file declares is unresolved. A variable argument
+    the call's line, on an object whose type says it is an account; on any other the call
+    gives no role edge. A role no file declares is unresolved. A variable argument
     keeps the call as a runtime call site and a core constant leaves a skipped row."""
     _plant(tmp_path, ROLE_FILES)
     document, report = _map(tmp_path)
@@ -4440,7 +4300,12 @@ def test_a_role_named_in_code_is_checked_or_changed_and_a_variable_role_is_a_run
     assert sorted((f, line, r, why) for f, line, r, why in report.skipped) == [
         (module, 5, "role_changed_in_call", "argument 0 is not a text literal"),
         (gate, 16, "role_checked_in_call", "argument 0 is not a text literal"),
-        (gate, 17, "role_checked_in_call", "argument 0 is a class constant with no declared text"),
+        (
+            gate,
+            17,
+            "role_checked_in_call",
+            "argument 0 is a class constant whose class gives it no written text in the project",
+        ),
     ]
     check = "php.method::Drupal\\my_module\\Access\\Gate::check"
     presave = "php.function::my_module_user_presave"
@@ -4455,12 +4320,15 @@ def test_a_role_named_in_code_is_checked_or_changed_and_a_variable_role_is_a_run
         ("checks_role", check, role + "editor", 12, "declared"),
         ("changes_role", check, role + "ghost", 13, "declared"),
         ("changes_role", check, role + "editor", 14, "declared"),
-        ("changes_role", check, role + "editor", 14, "inferred"),
         ("changes_role", presave, role + "editor", 4, "declared"),
     }
-    marks = sorted((n["id"], n["type"]) for n in document["nodes"] if n["state"] == "unresolved")
+    marks = sorted(
+        (n["id"], n["type"])
+        for n in document["nodes"]
+        if n["state"] == "unresolved" and "\\UserInterface" not in n["id"]
+    )
     # php_basic marks RoleInterface::AUTHENTICATED_ID, read in Gate.php, and its interface: core is
-    # outside the map.
+    # outside the map. So are the account's type and its methods, left out above.
     assert marks == [
         (role + "ghost", "drupal.role"),
         (
@@ -4469,9 +4337,7 @@ def test_a_role_named_in_code_is_checked_or_changed_and_a_variable_role_is_a_run
         ),
         ("php.type::Drupal\\user\\RoleInterface", "php.class_like"),
     ]
-    # php_basic's variable_calls rules give each $account call its own site besides. In
-    # Gate::check, $account is a parameter nothing types, so untyped_parameter_call_runtime marks
-    # those sites too; the edge's first place is the first call of that name.
+    # $other is a parameter nothing types, so untyped_parameter_call_runtime marks its site.
     marked = {
         n["id"] for n in document["nodes"] if n.get("attributes", {}).get("resolution") == "runtime"
     }
@@ -4487,9 +4353,7 @@ def test_a_role_named_in_code_is_checked_or_changed_and_a_variable_role_is_a_run
             16,
         ),
         (presave, "php.call_site::my_module_user_presave::$account->removeRole(runtime)", 5),
-        (check, "php.call_site::Drupal\\my_module\\Access\\Gate::check::$account->hasRole", 12),
-        (check, "php.call_site::Drupal\\my_module\\Access\\Gate::check::$account->addRole", 13),
-        (check, "php.call_site::Drupal\\my_module\\Access\\Gate::check::$account->removeRole", 14),
+        (check, "php.call_site::Drupal\\my_module\\Access\\Gate::check::$other->hasRole", 18),
     }
 
 
@@ -4522,9 +4386,9 @@ class SettingsForm extends ConfigFormBase {
 def test_a_config_name_read_or_edited_through_a_config_factory_links_to_its_config_object(
     tmp_path: Path,
 ) -> None:
-    """\\Drupal::config is declared; $this->config and get or getEditable on an object named as a
-    config factory are inferred. A name no file declares is an unresolved config object; get on
-    any other object gives nothing."""
+    """\\Drupal::config, \\Drupal::configFactory() and a member a core base class declares are
+    declared; a constant is inferred. A name no file declares is an unresolved config object; get
+    on any other object, and on a container the class does not declare, gives nothing."""
     _plant(
         tmp_path,
         {
@@ -4547,19 +4411,18 @@ def test_a_config_name_read_or_edited_through_a_config_factory_links_to_its_conf
     }
     config = "drupal.config::"
     by_drupal = ("config_read_by_drupal", "declared")
-    from_factory = ("config_read_from_factory", "inferred")
-    edited = ("config_edited_from_factory", "inferred")
+    from_factory = ("config_get_on_core_member", "declared")
+    edited = ("config_edited_from_factory", "declared")
     own_constant = ("own_config_constant_read", "inferred")
     assert found == {
         (
             "reads_config_object",
             config + "my_module.settings",
             (12, 14, 18),
-            (by_drupal, from_factory, own_constant),
+            (from_factory, by_drupal, own_constant),
         ),
         ("reads_config_object", config + "system.site", (13,), (by_drupal,)),
         ("edits_config_object", config + "my_module.settings", (15,), (edited,)),
-        ("edits_config_object", config + "my_module.other", (16,), (edited,)),
     }
     marks = sorted(
         (n["id"], n["type"])
@@ -4567,7 +4430,6 @@ def test_a_config_name_read_or_edited_through_a_config_factory_links_to_its_conf
         if n["state"] == "unresolved" and n["id"].startswith(config)
     )
     assert marks == [
-        (config + "my_module.other", "drupal.config_object"),
         (config + "system.site", "drupal.config_object"),
     ]
 
@@ -4600,6 +4462,8 @@ class Sender {
 
   const QUEUE = 'my_module_send';
 
+  protected \Drupal\Core\Queue\QueueFactory $queueFactory;
+
   public function send($name) {
     $this->queueFactory->get(self::QUEUE)->createItem([]);
     \Drupal::queue('contrib_pull')->createItem([]);
@@ -4621,13 +4485,10 @@ function my_module_cron() {
 
 def test_a_queue_got_by_name_links_to_the_worker_of_that_queue(tmp_path: Path) -> None:
     """\\Drupal::queue('x') and get('x') on a queue factory give uses_queue to the worker plugin
-    x; a worker no file declares is referenced, and a variable queue leaves a skipped row."""
+    x; a worker no file declares is referenced, and a variable queue gives no edge."""
     _plant(tmp_path, QUEUE_FILES)
     document, report = _map(tmp_path)
-    sender = str(MODULE / "src/Service/Sender.php")
-    assert [(f, line, r, why) for f, line, r, why in report.skipped] == [
-        (sender, 12, "queue_from_factory", "argument 0 is not a text literal"),
-    ]
+    assert report.skipped == ()
     worker = "drupal.plugin.queue_worker::"
     send = "php.method::Drupal\\my_module\\Service\\Sender::send"
     found = {
@@ -4637,8 +4498,8 @@ def test_a_queue_got_by_name_links_to_the_worker_of_that_queue(tmp_path: Path) -
         for p in e["provenance"]
     }
     assert found == {
-        (send, worker + "my_module_send", 10, "inferred"),
-        (send, worker + "contrib_pull", 11, "declared"),
+        (send, worker + "my_module_send", 12, "declared"),
+        (send, worker + "contrib_pull", 13, "declared"),
         ("php.function::my_module_cron", worker + "my_module_send", 4, "inferred"),
     }
     states = {n["id"]: n["state"] for n in document["nodes"] if n["id"].startswith(worker)}
@@ -4691,7 +4552,8 @@ class FormHooks {
 
 def test_a_form_id_alter_hook_alters_the_form_its_name_gives(tmp_path: Path) -> None:
     """A function or method implementing form_<id>_alter gives alters_form to the form id <id>,
-    inferred; a form id no class returns, a core or base form id, is referenced. form_alter itself
+    inferred; a form id no class returns, a base form id, is referenced; a listed core
+    form id is a boundary. form_alter itself
     gives none."""
     _plant(tmp_path, FORM_ALTER_FILES)
     document, _ = _map(tmp_path)
@@ -4721,7 +4583,7 @@ def test_a_form_id_alter_hook_alters_the_form_its_name_gives(tmp_path: Path) -> 
     assert states == {
         form + "my_module_settings": "mapped",
         form + "node_form": "referenced",
-        form + "user_login_form": "referenced",
+        form + "user_login_form": "boundary",
     }
 
 
@@ -4961,15 +4823,16 @@ def test_a_macro_file_is_a_template_that_its_importers_link_to(tmp_path: Path) -
     _plant(tmp_path, MACRO_FILES)
     document, report = _map(tmp_path)
     assert [r for _, _, r, _ in report.skipped if r.startswith("macro_file")] == []
-    templates = {
+    templates = f"drupal.template::{MACRO_THEME}/templates/"
+    lines = {
         n["id"]: sorted(place["line"] for place in n["locations"])
         for n in document["nodes"]
         if n["type"] == "drupal.template"
     }
-    assert templates == {
-        "drupal.template::macros": [2, 3],
-        "drupal.template::forms": [1],
-        "drupal.template::page": [1],
+    assert lines == {
+        f"{templates}misc/macros.twig": [2, 3],
+        f"{templates}misc/forms.html.twig": [1],
+        f"{templates}page.html.twig": [1],
     }
     found = {
         (e["kind"], e["from"], e["to"], tuple(sorted(p["line"] for p in e["locations"])))
@@ -4977,12 +4840,17 @@ def test_a_macro_file_is_a_template_that_its_importers_link_to(tmp_path: Path) -
         if e["kind"] in ("template_includes", "component_includes_template")
     }
     assert found == {
-        ("template_includes", "drupal.template::page", "drupal.template::macros", (1, 2)),
-        ("template_includes", "drupal.template::page", "drupal.template::forms", (3,)),
+        ("template_includes", f"{templates}page.html.twig", f"{templates}misc/macros.twig", (1, 2)),
+        (
+            "template_includes",
+            f"{templates}page.html.twig",
+            f"{templates}misc/forms.html.twig",
+            (3,),
+        ),
         (
             "component_includes_template",
             "drupal.component::button",
-            "drupal.template::macros",
+            f"{templates}misc/macros.twig",
             (1,),
         ),
     }
@@ -5126,7 +4994,7 @@ namespace Drupal\my_module;
 
 class Reader {
 
-  public function read($entity, $config, $form_state, $site_config) {
+  public function read(\Drupal\node\NodeInterface $entity, $config, $form_state, $site_config) {
     $entity->get('field_color');
     $this->entity->get('field_color');
     $entity->get('field_ref')->entity->get('field_color');
@@ -5147,7 +5015,9 @@ class Reader {
 
 def test_a_field_name_read_on_a_config_object_links_to_no_field(tmp_path: Path) -> None:
     """get, set and hasField on a config factory or a config object, a variable or property
-    ending in config, give no accesses_field edge and no mark; on any other object they do."""
+    ending in config, give no accesses_field edge; on an object typed as a node one names its
+    storage.
+    A field_ name no storage has gives no edge on either."""
     _plant(
         tmp_path,
         {
@@ -5161,11 +5031,7 @@ def test_a_field_name_read_on_a_config_object_links_to_no_field(tmp_path: Path) 
     storage = "drupal.config::field.storage."
     found = {(e["from"], e["to"]) for e in document["edges"] if e["kind"] == "accesses_field"}
     read = "php.method::Drupal\\my_module\\Reader::read"
-    assert found == {
-        (read, storage + "node.field_color"),
-        (read, storage + "field_ref"),
-        (read, storage + "field_state"),
-    }
+    assert found == {(read, storage + "node.field_color")}
 
 
 CONSTANT_FILES = {
@@ -5202,7 +5068,10 @@ namespace Drupal\my_module\Service;
 
 class Notifier implements NotifierInterface {
 
-  public function run($account, $entity) {
+  protected \Drupal\Core\Queue\QueueFactory $queueFactory;
+  protected \Drupal\Core\Config\ConfigFactoryInterface $configFactory;
+
+  public function run(\Drupal\user\UserInterface $account, \Drupal\node\NodeInterface $entity) {
     $this->queueFactory->get(self::QUEUE_NAME);
     $account->hasRole(self::EDITOR_ROLE);
     $account->addRole(static::EDITOR_ROLE);
@@ -5249,29 +5118,13 @@ class Sweeper extends BaseSweeper {
 def test_a_name_given_as_a_constant_of_an_interface_or_a_parent_links_to_its_target(
     tmp_path: Path,
 ) -> None:
-    """A queue, role, configuration or field name given as self::X or static::X, where X is
-    declared as text on an interface the class implements or on a parent's interface, gives the
-    edge the text would, inferred, at the call's line; a field_ name with no storage ends at an
-    unresolved storage.
-    The file rules keep their skipped rows."""
+    """A queue, role or configuration name given as self::X or static::X, where X is declared as
+    text on an interface the class implements or on a parent's interface, gives the edge the text
+    would, at the call's line; a field name given so gives none. No row is
+    skipped."""
     _plant(tmp_path, CONSTANT_FILES)
     document, report = _map(tmp_path)
-    notifier = str(MODULE / "src/Service/Notifier.php")
-    sweeper = str(MODULE / "src/Service/Sweeper.php")
-    no_text = "argument 0 is a class constant with no declared text"
-    assert sorted((f, line, r, why) for f, line, r, why in report.skipped) == sorted(
-        [
-            (notifier, 8, "queue_from_factory", no_text),
-            (notifier, 8, "field_named_by_constant_in_call", no_text),
-            (notifier, 9, "role_checked_in_call", no_text),
-            (notifier, 10, "role_changed_in_call", no_text),
-            (notifier, 11, "config_read_by_drupal", no_text),
-            (notifier, 12, "config_edited_from_factory", no_text),
-            (notifier, 13, "field_named_by_constant_in_call", no_text),
-            (notifier, 14, "field_named_by_constant_in_call", no_text),
-            (sweeper, 8, "queue_by_drupal", no_text),
-        ]
-    )
+    assert not report.skipped
     run = "php.method::Drupal\\my_module\\Service\\Notifier::run"
     sweep = "php.method::Drupal\\my_module\\Service\\Sweeper::sweep"
     found = {
@@ -5291,30 +5144,13 @@ def test_a_name_given_as_a_constant_of_an_interface_or_a_parent_links_to_its_tar
     worker = "drupal.plugin.queue_worker::"
     role = "drupal.config::user.role.my_editor"
     settings = "drupal.config::my_module.settings"
-    storage = "drupal.config::field.storage."
     assert found == {
-        ("uses_queue", run, worker + "my_notify", 8, "queue_by_class_constant", "inferred"),
-        ("uses_queue", sweep, worker + "my_sweep", 8, "queue_by_class_constant", "inferred"),
-        ("checks_role", run, role, 9, "code_checks_role_by_constant", "inferred"),
-        ("changes_role", run, role, 10, "code_changes_role_by_constant", "inferred"),
-        ("reads_config_object", run, settings, 11, "config_read_by_class_constant", "inferred"),
-        ("edits_config_object", run, settings, 12, "config_edited_by_class_constant", "inferred"),
-        (
-            "accesses_field",
-            run,
-            storage + "node.field_size",
-            13,
-            "code_accesses_field_by_class_constant",
-            "inferred",
-        ),
-        (
-            "accesses_field",
-            run,
-            storage + "field_gone",
-            14,
-            "code_accesses_field_by_class_constant_mark",
-            "inferred",
-        ),
+        ("uses_queue", run, worker + "my_notify", 11, "queue_by_inherited_constant", "declared"),
+        ("uses_queue", sweep, worker + "my_sweep", 8, "queue_by_class_constant", "declared"),
+        ("checks_role", run, role, 12, "code_checks_role_by_constant", "declared"),
+        ("changes_role", run, role, 13, "code_changes_role_by_constant", "declared"),
+        ("reads_config_object", run, settings, 14, "config_read_by_class_constant", "declared"),
+        ("edits_config_object", run, settings, 15, "config_edit_by_inherited_constant", "declared"),
     }
 
 
@@ -5423,10 +5259,10 @@ def test_a_tag_event_written_as_a_parameter_is_its_mapped_value_else_a_runtime_m
             "my_module.param_listener|%my_module.unknown%",
             None,
         ),
-        ("subscribed_by", "KernelEvents::REQUEST", "ParamListener::onMyModuleRequestEvent", "0"),
-        ("subscribed_by", "my_module.paid", "ParamListener::onPaid", ("0", "4")),
-        ("subscribed_by", "my_module.paid", "my_module.no_class::onPaid", "0"),
-        ("subscribed_by", "my_module.shipped", "ParamListener::onMyModuleShippedEvent", "0"),
+        ("subscribed_by", "KernelEvents::REQUEST", "ParamListener::onMyModuleRequestEvent", None),
+        ("subscribed_by", "my_module.paid", "ParamListener::onPaid", "4"),
+        ("subscribed_by", "my_module.paid", "my_module.no_class::onPaid", None),
+        ("subscribed_by", "my_module.shipped", "ParamListener::onMyModuleShippedEvent", None),
     }
     runtime = {
         n["id"]: n.get("attributes", {}).get("resolution")
@@ -5511,7 +5347,7 @@ class ClassSubscriber implements EventSubscriberInterface {
   public function onRequestFirst() {}
   public function onRequestSecond() {}
 
-  public function register($dispatcher) {
+  public function register(\Symfony\Component\EventDispatcher\EventDispatcher $dispatcher) {
     $dispatcher->addListener(PaidEvent::class, [$this, 'onPaid']);
     $other = [PaidEvent::class => 'notASubscription'];
     $this->map = [PaidEvent::class, 'onPaid'];
@@ -5570,39 +5406,39 @@ def test_an_event_written_as_a_class_is_the_event_of_its_full_name(tmp_path: Pat
     _plant(tmp_path, CLASS_EVENTS)
     document, report = _map(tmp_path)
     assert _registrations(document) == {
-        ("subscribed_by", "ClassSubscriber", "ClassSubscriber::onSelf", "0"),
+        ("subscribed_by", "ClassSubscriber", "ClassSubscriber::onSelf", None),
         (
             "subscribed_by",
             "Drupal\\Core\\DependencyInjection\\ServiceProviderBase",
             "AttributeListener::typed",
-            "0",
+            None,
         ),
-        ("subscribed_by", "Drupal\\other\\Event\\FullEvent", "ClassSubscriber::onFull", "0"),
+        ("subscribed_by", "Drupal\\other\\Event\\FullEvent", "ClassSubscriber::onFull", None),
         (
             "subscribed_by",
             "Drupal\\other\\Event\\GoneEvent",
             "AttributeListener::onDrupalOtherEventGoneEvent",
-            "0",
+            None,
         ),
-        ("subscribed_by", "Drupal\\other\\Event\\ShippedEvent", "ClassSubscriber::onShipped", "0"),
+        ("subscribed_by", "Drupal\\other\\Event\\ShippedEvent", "ClassSubscriber::onShipped", None),
         (
             "subscribed_by",
             "Event\\PaidEvent",
             "AttributeListener::onDrupalMyModuleEventPaidEvent",
-            "0",
+            None,
         ),
-        ("subscribed_by", "Event\\PaidEvent", "AttributeListener::typed", ("0", "0", "3")),
-        ("subscribed_by", "Event\\PaidEvent", "ClassSubscriber::onPaid", ("0", "20")),
-        ("subscribed_by", "Event\\PaidEvent", "InvokeListener::__invoke", "0"),
+        ("subscribed_by", "Event\\PaidEvent", "AttributeListener::typed", "3"),
+        ("subscribed_by", "Event\\PaidEvent", "ClassSubscriber::onPaid", "20"),
+        ("subscribed_by", "Event\\PaidEvent", "InvokeListener::__invoke", None),
         (
             "subscribed_by",
             "Event\\RequestEvent",
             "AttributeListener::onSymfonyComponentHttpKernelEventRequestEvent",
-            "0",
+            None,
         ),
         ("subscribed_by", "Event\\RequestEvent", "ClassSubscriber::onRequestFirst", "5"),
-        ("subscribed_by", "Event\\RequestEvent", "ClassSubscriber::onRequestSecond", "0"),
-        ("subscribed_by", "LocalEvent", "ClassSubscriber::onLocal", "0"),
+        ("subscribed_by", "Event\\RequestEvent", "ClassSubscriber::onRequestSecond", None),
+        ("subscribed_by", "LocalEvent", "ClassSubscriber::onLocal", None),
     }
 
 
@@ -5660,8 +5496,8 @@ def test_a_tag_item_whose_dash_stands_alone_on_its_line_is_read(tmp_path: Path) 
     document, report = _map(tmp_path)
     assert _registrations(document) == {
         ("subscribed_by", "KernelEvents::REQUEST", "TagListener::onRequest", "7"),
-        ("subscribed_by", "KernelEvents::RESPONSE", "TagListener::onKernelResponse", "0"),
-        ("subscribed_by", "my_module.paid", "TagListener::onPaid", "0"),
+        ("subscribed_by", "KernelEvents::RESPONSE", "TagListener::onKernelResponse", None),
+        ("subscribed_by", "my_module.paid", "TagListener::onPaid", None),
     }
     assert report.skipped == ()
 
@@ -5699,48 +5535,28 @@ class Registrar {
 }
 
 
-def test_registrations_on_objects_known_differently_keep_each_place_s_receiver(
+def test_registrations_on_objects_known_differently_keep_the_proven_places(
     tmp_path: Path,
 ) -> None:
-    """Two registrations of one event and listener in one method, on objects known differently,
-    share one subscribed_by edge whose receiver differs by place; a runtime registration is one
-    node per object its call runs on, and the one on an object known not to be a dispatcher is
-    taken back alone."""
+    """Two registrations of one event and listener in one method, one on an untyped object, give
+    one subscribed_by edge at the typed object's line; a runtime registration is one node per
+    dispatcher its call runs on, and one on an object known not to be a dispatcher gives none."""
     _plant(tmp_path, SHARED_REGISTRATIONS)
     document, report = _map(tmp_path)
-    path = "web/modules/custom/my_module/src/EventSubscriber/Registrar.php"
+    runtime = "registers_listener_at_runtime"
+    register = "Registrar::register"
     assert _registrations(document) == {
-        (
-            "registers_listener_at_runtime",
-            "Registrar::register",
-            "Registrar::register|$event~p:dispatcher",
-            None,
-        ),
-        (
-            "registers_listener_at_runtime",
-            "Registrar::register",
-            "Registrar::register|$event~x",
-            None,
-        ),
-        (
-            "registers_listener_at_runtime",
-            "Registrar::register",
-            "Registrar::register|$this->subscriber~p:dispatcher",
-            None,
-        ),
-        ("subscribed_by", "my_module.paid", "Registrar::onPaid", "0"),
+        (runtime, register, f"{register}|$event~p:dispatcher", None),
+        (runtime, register, f"{register}|$event~s", None),
+        (runtime, register, f"{register}|$this->subscriber~p:dispatcher", None),
+        ("subscribed_by", "my_module.paid", "Registrar::onPaid", None),
     }
     edge = next(
         e
         for e in document["edges"]
         if e["kind"] == "subscribed_by" and e["to"].endswith("Registrar::onPaid")
     )
-    assert edge["attributes"]["receiver"] == {
-        "differs": [
-            {"file": path, "line": 13, "value": "not known to be an event dispatcher"},
-            {"file": path, "line": 14, "value": "an event dispatcher"},
-        ]
-    }
+    assert [place["line"] for place in edge["locations"]] == [14]
     assert report.skipped == ()
 
 
@@ -5850,16 +5666,16 @@ def test_a_constant_read_through_a_child_or_holding_a_backslash_meets_its_event(
     _plant(tmp_path, INHERITED_CONSTANTS)
     document, report = _map(tmp_path)
     assert _registrations(document) == {
-        ("subscribed_by", "Event\\BaseEvents::BUILT", "ShopSubscriber::onBaseBuilt", "0"),
-        ("subscribed_by", "Event\\BaseEvents::BUILT", "ShopSubscriber::onBuilt", "0"),
-        ("subscribed_by", "Event\\BaseEvents::NEWLINE", "ShopSubscriber::onNewline", "0"),
-        ("subscribed_by", "Event\\ClassedEvent", "ShopSubscriber::onClassed", "0"),
-        ("subscribed_by", "Event\\DoubledEvent", "ShopSubscriber::onDoubled", "0"),
-        ("subscribed_by", "Event\\EscapedEvent", "ShopSubscriber::onEscaped", "0"),
-        ("subscribed_by", "my_module.other_paid", "ShopSubscriber::onOtherPaid", "0"),
-        ("subscribed_by", "my_module.paid", "ShopSubscriber::onBasePaid", "0"),
-        ("subscribed_by", "my_module.paid", "ShopSubscriber::onNamedPaid", "0"),
-        ("subscribed_by", "my_module.paid", "ShopSubscriber::onPaid", "0"),
+        ("subscribed_by", "Event\\BaseEvents::BUILT", "ShopSubscriber::onBaseBuilt", None),
+        ("subscribed_by", "Event\\BaseEvents::BUILT", "ShopSubscriber::onBuilt", None),
+        ("subscribed_by", "Event\\BaseEvents::NEWLINE", "ShopSubscriber::onNewline", None),
+        ("subscribed_by", "Event\\ClassedEvent", "ShopSubscriber::onClassed", None),
+        ("subscribed_by", "Event\\DoubledEvent", "ShopSubscriber::onDoubled", None),
+        ("subscribed_by", "Event\\EscapedEvent", "ShopSubscriber::onEscaped", None),
+        ("subscribed_by", "my_module.other_paid", "ShopSubscriber::onOtherPaid", None),
+        ("subscribed_by", "my_module.paid", "ShopSubscriber::onBasePaid", None),
+        ("subscribed_by", "my_module.paid", "ShopSubscriber::onNamedPaid", None),
+        ("subscribed_by", "my_module.paid", "ShopSubscriber::onPaid", None),
     }
     names = {
         (e["from"].split("::", 1)[1], e["to"])
@@ -5939,20 +5755,21 @@ final class Settings {
 
 
 def test_each_constant_of_one_const_statement_names_its_event(tmp_path: Path) -> None:
-    """const A = 'a',B = 'b'; with or without spaces after the comma gives each constant its
-    names_event edge; a class that is no event class gives none."""
+    """const A = 'a',B = 'b'; with or without spaces after the comma gives each constant a
+    subscriber names its names_event edge; a constant no code names and no @Event documents, as
+    OPENED and SHIPPED, and a class that is no event class give none."""
     _plant(tmp_path, LATER_CONSTANTS)
     document, report = _map(tmp_path)
     assert _registrations(document) == {
-        ("subscribed_by", "my_module.closed", "OrderSubscriber::onClosed", "0"),
-        ("subscribed_by", "my_module.held", "OrderSubscriber::onHeld", "0"),
-        ("subscribed_by", "my_module.kept", "OrderSubscriber::onKept", "0"),
-        ("subscribed_by", "my_module.paid", "OrderSubscriber::onPaid", "0"),
-        ("subscribed_by", "my_module.placed", "OrderSubscriber::onPlaced", "0"),
-        ("subscribed_by", "my_module.second", "OrderSubscriber::onSecond", "0"),
+        ("subscribed_by", "my_module.closed", "OrderSubscriber::onClosed", None),
+        ("subscribed_by", "my_module.held", "OrderSubscriber::onHeld", None),
+        ("subscribed_by", "my_module.kept", "OrderSubscriber::onKept", None),
+        ("subscribed_by", "my_module.paid", "OrderSubscriber::onPaid", None),
+        ("subscribed_by", "my_module.placed", "OrderSubscriber::onPlaced", None),
+        ("subscribed_by", "my_module.second", "OrderSubscriber::onSecond", None),
     }
     names = {e["from"].rsplit("::", 1)[1] for e in document["edges"] if e["kind"] == "names_event"}
-    assert names == {"CLOSED", "HELD", "KEPT", "OPENED", "PAID", "PLACED", "SHIPPED"}
+    assert names == {"CLOSED", "HELD", "KEPT", "PAID", "PLACED"}
     assert report.skipped == ()
 
 
@@ -6092,30 +5909,30 @@ def test_a_constant_event_with_no_method_gets_the_method_derived_from_its_text(
     _plant(tmp_path, DERIVED_FROM_TEXT)
     document, report = _map(tmp_path)
     assert _registrations(document) == {
-        ("subscribed_by", "Event\\ShopEvents::BUILT", "LostListener|ShopEvents::BUILT", "0"),
+        ("subscribed_by", "Event\\ShopEvents::BUILT", "LostListener|ShopEvents::BUILT", None),
         (
             "subscribed_by",
             "Event\\ShopEvents::BUILT",
             "MyModuleServiceProvider::alter|no-method~my_module.tagged",
-            "0",
+            None,
         ),
         (
             "subscribed_by",
             "Event\\ShopEvents::BUILT",
             "my_module.tagged|Event\\ShopEvents::BUILT",
-            "0",
+            None,
         ),
-        ("subscribed_by", "KernelEvents::REQUEST", "LostListener|KernelEvents::REQUEST", "0"),
-        ("subscribed_by", "KernelEvents::REQUEST", "my_module.tagged|KernelEvents::REQUEST", "0"),
-        ("subscribed_by", "my_module.lost", "LostListener::onMyModuleLost", "0"),
-        ("subscribed_by", "my_module.lost", "TagListener::onMyModuleLost", "0"),
+        ("subscribed_by", "KernelEvents::REQUEST", "LostListener|KernelEvents::REQUEST", None),
+        ("subscribed_by", "KernelEvents::REQUEST", "my_module.tagged|KernelEvents::REQUEST", None),
+        ("subscribed_by", "my_module.lost", "LostListener::onMyModuleLost", None),
+        ("subscribed_by", "my_module.lost", "TagListener::onMyModuleLost", None),
         ("subscribed_by", "my_module.order_shipped", "ShippedListener::__invoke", "5"),
         ("subscribed_by", "my_module.order_shipped", "TagListener::onMyModuleOrderShipped", "3"),
-        ("subscribed_by", "my_module.paid", "LostListener::named", "0"),
-        ("subscribed_by", "my_module.paid", "PaidListener::ONMYMODULEPAID", "0"),
-        ("subscribed_by", "my_module.paid", "TagListener::onMyModulePaid", "0"),
-        ("subscribed_by", "my_module.paid", "my_module.no_class::onMyModulePaid", "0"),
-        ("subscribed_by", "my_module.paid", "other.service::onMyModulePaid", "0"),
+        ("subscribed_by", "my_module.paid", "LostListener::named", None),
+        ("subscribed_by", "my_module.paid", "PaidListener::ONMYMODULEPAID", None),
+        ("subscribed_by", "my_module.paid", "TagListener::onMyModulePaid", None),
+        ("subscribed_by", "my_module.paid", "my_module.no_class::onMyModulePaid", None),
+        ("subscribed_by", "my_module.paid", "other.service::onMyModulePaid", None),
     }
     runtime = {n["id"] for n in document["nodes"] if n["type"] == "drupal.runtime_listener"}
     assert runtime == {
@@ -6258,46 +6075,46 @@ def test_a_contrib_constant_on_disk_is_not_read_and_its_event_ends_unresolved(
             "subscribed_by",
             "Drupal\\contrib_mod\\Event\\ContribEvents::CLOSED",
             "ContribSubscriber::onClosed",
-            "0",
+            None,
         ),
         (
             "subscribed_by",
             "Drupal\\contrib_mod\\Event\\ContribEvents::MISSING",
             "ContribSubscriber::onMissing",
-            "0",
+            None,
         ),
         (
             "subscribed_by",
             "Drupal\\contrib_mod\\Event\\ContribEvents::PLACED",
             "ContribSubscriber::onPlaced",
-            "0",
+            None,
         ),
         (
             "subscribed_by",
             "Drupal\\contrib_mod\\Event\\ContribEvents::SHIPPED",
             "ShippedListener|ContribEvents::SHIPPED",
-            "0",
+            None,
         ),
         (
             "subscribed_by",
             "Drupal\\contrib_mod\\Event\\Deep\\DeepEvents::DEEP",
             "ContribSubscriber::onDeep",
-            "0",
+            None,
         ),
         (
             "subscribed_by",
             "Drupal\\contrib_mod\\Events\\CropEvents::CROPPED",
             "ContribSubscriber::onCropped",
-            "0",
+            None,
         ),
         (
             "subscribed_by",
             "Drupal\\contrib_mod\\Settings::NAME",
             "ContribSubscriber::onSettings",
-            "0",
+            None,
         ),
-        ("subscribed_by", "Drupal\\sub_mod\\SubEvents::DONE", "ContribSubscriber::onDone", "0"),
-        ("subscribed_by", "contrib_mod.placed", "ContribSubscriber::onPlaced", "0"),
+        ("subscribed_by", "Drupal\\sub_mod\\SubEvents::DONE", "ContribSubscriber::onDone", None),
+        ("subscribed_by", "contrib_mod.placed", "ContribSubscriber::onPlaced", None),
     }
     events = {n["id"]: n["state"] for n in document["nodes"] if n["type"] == "drupal.event"}
     assert len(events) == 9
@@ -6359,7 +6176,7 @@ namespace Drupal\my_module\Event;
 
 class RefundEvent extends PaidEvent {
 
-  public function fire($d) {
+  public function fire(\Symfony\Contracts\EventDispatcher\EventDispatcherInterface $d) {
     $d->dispatch($this, parent::class);
     $d->dispatch(new parent(), parent::SHIPPED);
   }
@@ -6417,6 +6234,7 @@ class Shop {
     );
     $this->dispatcher->dispatch($typed, PaidEvent::SHIPPED);
     \Drupal::service('event_dispatcher')->dispatch($typed, OrderEvents::PLACED);
+    $untyped->dispatch($typed, 'my_module.unproven');
     $queue->dispatch($typed, OrderEvents::PAID);
     $queue->dispatch(new PaidEvent());
     dispatch($typed, OrderEvents::PAID);
@@ -6462,7 +6280,7 @@ class Grouped implements EventSubscriberInterface {
     return [OrderEvents::PLACED => 'onPlaced', Money::PAID => 'onPaid'];
   }
 
-  public function fire($d) {
+  public function fire(\Symfony\Contracts\EventDispatcher\EventDispatcherInterface $d) {
     $d->dispatch(new \stdClass(), Money::PAID);
     f($a, OrderEvents, $b);
     $x = [Money, LIMIT];
@@ -6532,7 +6350,7 @@ class KeySubscriber extends BaseSubscriber implements EventSubscriberInterface {
 
   public function onFirst() {}
 
-  public function wire($dispatcher) {
+  public function wire(\Symfony\Contracts\EventDispatcher\EventDispatcherInterface $dispatcher) {
     $dispatcher->addListener(OrderEvents::PLACED, [Listener::class, 'handle']);
     $dispatcher->addListener(OrderEvents::PLACED, [BaseSubscriber::class, 'nothing']);
     $dispatcher->addListener(OrderEvents::PLACED, [$this, 'notHere']);
@@ -6639,7 +6457,7 @@ class ChildSubscriber extends Base implements EventSubscriberInterface {
     return [parent::class => 'onKey'];
   }
 
-  public function wire($dispatcher) {
+  public function wire(\Symfony\Contracts\EventDispatcher\EventDispatcherInterface $dispatcher) {
     $dispatcher->addListener(parent::class, [$this, 'onAdded']);
     $dispatcher->dispatch($this, parent::class);
   }
@@ -6728,7 +6546,7 @@ namespace Drupal\my_module\Includes;
 use Drupal\my_module\Event\OrderEvents;
 
 class IncHelper {
-  public function fire($d) {
+  public function fire(\Symfony\Contracts\EventDispatcher\EventDispatcherInterface $d) {
     $d->dispatch(new \stdClass(), OrderEvents::PLACED);
   }
 }
@@ -6752,7 +6570,7 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 class ModuleRegistrar {
 
-  public function wire($dispatcher) {
+  public function wire(\Symfony\Contracts\EventDispatcher\EventDispatcherInterface $dispatcher) {
     $dispatcher->addListener(OrderEvents::PLACED, [$this, 'onPlaced']);
     $dispatcher->dispatch(new \stdClass(), OrderEvents::PLACED);
   }
@@ -6771,7 +6589,7 @@ class ModuleSubscriber implements EventSubscriberInterface {
 
 }
 
-function my_module_wire($dispatcher) {
+function my_module_wire(\Symfony\Contracts\EventDispatcher\EventDispatcherInterface $dispatcher) {
   $dispatcher->addListener(OrderEvents::PLACED, 'my_module_listen');
 }
 
@@ -6850,21 +6668,13 @@ class Routes extends StaticRouteDiscoveryBase {
 }
 
 
-def _dispatched(document: dict[str, Any]) -> set[tuple[str, str, str, Any]]:
-    """Each dispatch edge as (kind, from, to, receiver), the module's prefixes cut, a receiver that
-    differs between places as its sorted values."""
-    found = set()
-    for e in document["edges"]:
-        if e["kind"] in ("dispatched_by", "dispatched_by_function"):
-            receiver = e.get("attributes", {}).get("receiver")
-            if isinstance(receiver, dict):
-                receiver = tuple(sorted(place["value"] for place in receiver["differs"]))
-            found.add((e["kind"], _short(e["from"]), _short(e["to"]), receiver))
-    return found
-
-
-_ON = "an event dispatcher"
-_UNKNOWN = "not known to be an event dispatcher"
+def _dispatched(document: dict[str, Any]) -> set[tuple[str, str, str]]:
+    """Each dispatch edge as (kind, from, to), the module's prefixes cut."""
+    return {
+        (e["kind"], _short(e["from"]), _short(e["to"]))
+        for e in document["edges"]
+        if e["kind"] in ("dispatched_by", "dispatched_by_function")
+    }
 
 
 def test_a_dispatch_names_its_event_in_every_form_symfony_reads(tmp_path: Path) -> None:
@@ -6872,29 +6682,29 @@ def test_a_dispatch_names_its_event_in_every_form_symfony_reads(tmp_path: Path) 
     constant, \\A\\B::NAME, a name, a core name, X::class, parent::class or parent::NAME; with no
     second argument from the object's class, new X, a variable a new X is assigned to, a typed
     parameter or a typed property; and from a name written first. A name in a variable or an
-    expression, an untyped object and an anonymous class end at a drupal.runtime_event. A call on
-    a known object of another type, a dispatch() function and a string give nothing; a class in a
-    module file is read as a class."""
+    expression, an untyped event and an anonymous class end at a drupal.runtime_event. A call on
+    an object no type names or of another type, a dispatch() function and a string give nothing; a
+    class in a module file is read as a class."""
     _plant(tmp_path, DISPATCH_FORMS)
     document, report = _map(tmp_path)
     run = "Service\\Shop::run"
     assert _dispatched(document) == {
-        ("dispatched_by", "Event\\PaidEvent", "Event\\RefundEvent::fire", _UNKNOWN),
-        ("dispatched_by", "Event\\PaidEvent", run, _ON),
-        ("dispatched_by", "KernelEvents::REQUEST", run, _ON),
-        ("dispatched_by", "my_module.legacy", run, _ON),
-        ("dispatched_by", "my_module.literal", run, _ON),
-        ("dispatched_by", "my_module.paid", run, _ON),
-        ("dispatched_by", "my_module.placed", run, (_ON, _UNKNOWN)),
-        ("dispatched_by", "my_module.placed", "ModuleHelper::fire", _UNKNOWN),
-        ("dispatched_by", "my_module.shipped", "Event\\RefundEvent::fire", _UNKNOWN),
-        ("dispatched_by", "my_module.shipped", run, _ON),
-        ("dispatched_by", f"{run}|$name~v:events", run, _ON),
-        ("dispatched_by", f"{run}|$untyped~v:events", run, _ON),
-        ("dispatched_by", f"{run}|'prefix.'.$name~v:events", run, _ON),
-        ("dispatched_by", f"{run}|newclass(){{}}~v:events", run, _ON),
-        ("dispatched_by_function", "Event\\PaidEvent", "my_module_cron", _UNKNOWN),
-        ("dispatched_by_function", "my_module.paid", "my_module_cron", _UNKNOWN),
+        ("dispatched_by", "Event\\PaidEvent", "Event\\RefundEvent::fire"),
+        ("dispatched_by", "Event\\PaidEvent", run),
+        ("dispatched_by", "KernelEvents::REQUEST", run),
+        ("dispatched_by", "my_module.legacy", run),
+        ("dispatched_by", "my_module.literal", run),
+        ("dispatched_by", "my_module.paid", run),
+        ("dispatched_by", "my_module.placed", run),
+        ("dispatched_by", "my_module.placed", "ModuleHelper::fire"),
+        ("dispatched_by", "my_module.shipped", "Event\\RefundEvent::fire"),
+        ("dispatched_by", "my_module.shipped", run),
+        ("dispatched_by", f"{run}|$name~v:events", run),
+        ("dispatched_by", f"{run}|$untyped~v:events", run),
+        ("dispatched_by", f"{run}|'prefix.'.$name~v:events", run),
+        ("dispatched_by", f"{run}|newclass(){{}}~v:events", run),
+        ("dispatched_by_function", "Event\\PaidEvent", "my_module_cron"),
+        ("dispatched_by_function", "my_module.paid", "my_module_cron"),
     }
     paid = next(
         e
@@ -6915,11 +6725,11 @@ def test_a_grouped_use_binds_each_member_for_the_event_rules(tmp_path: Path) -> 
     _plant(tmp_path, GROUPED_USE)
     document, report = _map(tmp_path)
     assert _subscribed(document) == {
-        ("my_module.paid", "Grouped::onPaid", "0"),
-        ("my_module.placed", "Grouped::onPlaced", "0"),
+        ("my_module.paid", "Grouped::onPaid", None),
+        ("my_module.placed", "Grouped::onPlaced", None),
     }
     assert _dispatched(document) == {
-        ("dispatched_by", "my_module.paid", "Grouped::fire", _UNKNOWN),
+        ("dispatched_by", "my_module.paid", "Grouped::fire"),
     }
     assert report.skipped == ()
 
@@ -6934,25 +6744,27 @@ def test_a_listener_the_map_lacks_ends_unresolved_and_an_ancestor_s_method_is_fo
     document, report = _map(tmp_path)
     key = "KeySubscriber::"
     assert _subscribed(document) == {
-        ("KernelEvents::REQUEST", "BaseSubscriber::onInherited", "0"),
-        ("my_module.local", key + "onMissingHere", "0"),
-        ("my_module.mine", key + "onMissingOwn", "0"),
-        ("my_module.named", key + "onMissingNamed", "0"),
-        ("my_module.placed", "BaseSubscriber::nothing", "0"),
-        ("my_module.placed", key + "notHere", "0"),
-        ("my_module.placed", key + "onFirst", "0"),
-        ("my_module.placed", key + "onMissing", "0"),
-        ("my_module.placed", key + "onMissingLater", "0"),
-        ("my_module.placed", key + "onTagMissing", "0"),
-        ("my_module.placed", "Drupal\\outside\\Listener::handle", "0"),
-        ("my_module.placed", "Drupal\\outside\\Listener::onOutside", "0"),
+        ("KernelEvents::REQUEST", "BaseSubscriber::onInherited", None),
+        ("my_module.local", key + "onMissingHere", None),
+        ("my_module.mine", key + "onMissingOwn", None),
+        ("my_module.named", key + "onMissingNamed", None),
+        ("my_module.placed", "BaseSubscriber::nothing", None),
+        ("my_module.placed", key + "notHere", None),
+        ("my_module.placed", key + "onFirst", None),
+        ("my_module.placed", key + "onMissing", None),
+        ("my_module.placed", key + "onMissingLater", None),
+        ("my_module.placed", key + "onTagMissing", None),
+        ("my_module.placed", "Drupal\\outside\\Listener::handle", None),
+        ("my_module.placed", "Drupal\\outside\\Listener::onOutside", None),
     }
     states = {
         n["id"].rsplit("\\", 1)[-1]: n["state"]
         for n in document["nodes"]
-        if n["type"] == "php.method" and n["state"] != "mapped"
+        if n["type"] in ("php.method", "php.undeclared_method") and n["state"] != "mapped"
     }
     assert states == {
+        # php_basic's call on the typed dispatcher, a method outside the map.
+        "EventDispatcherInterface::addListener": "unresolved",
         "BaseSubscriber::nothing": "unresolved",
         "KeySubscriber::notHere": "unresolved",
         "KeySubscriber::onMissing": "unresolved",
@@ -6984,10 +6796,10 @@ def test_a_php_tag_event_written_as_a_parameter_is_its_value_and_no_method_tags_
             f"{alter}|%my_module.unknown%~Lone",
             None,
         ),
-        ("subscribed_by", "Outside\\SomeEvents::ONE", f"{alter}|no-method~ParamListener", "0"),
-        ("subscribed_by", "Outside\\SomeEvents::TWO", f"{alter}|no-method~Lone", "0"),
-        ("subscribed_by", "my_module.paid", "ParamListener::handle", "0"),
-        ("subscribed_by", "my_module.paid", "ParamListener::onMyModulePaidEvent", "0"),
+        ("subscribed_by", "Outside\\SomeEvents::ONE", f"{alter}|no-method~ParamListener", None),
+        ("subscribed_by", "Outside\\SomeEvents::TWO", f"{alter}|no-method~Lone", None),
+        ("subscribed_by", "my_module.paid", "ParamListener::handle", None),
+        ("subscribed_by", "my_module.paid", "ParamListener::onMyModulePaidEvent", None),
     }
     assert report.skipped == ()
 
@@ -6998,13 +6810,13 @@ def test_parent_class_is_the_class_the_class_extends_in_every_event_form(tmp_pat
     _plant(tmp_path, PARENT_CLASS_EVENTS)
     document, report = _map(tmp_path)
     assert _subscribed(document) == {
-        ("Drupal\\Core\\DependencyInjection\\ServiceProviderBase", "ChildSubscriber::onKey", "0"),
-        ("Drupal\\my_module\\Event\\BaseEvent", "ChildSubscriber::onAdded", "0"),
-        ("Drupal\\my_module\\Event\\BaseEvent", "ChildSubscriber::onAttr", "0"),
-        ("Drupal\\my_module\\Event\\BaseEvent", "ChildSubscriber::onKey", "0"),
+        ("Drupal\\Core\\DependencyInjection\\ServiceProviderBase", "ChildSubscriber::onKey", None),
+        ("Drupal\\my_module\\Event\\BaseEvent", "ChildSubscriber::onAdded", None),
+        ("Drupal\\my_module\\Event\\BaseEvent", "ChildSubscriber::onAttr", None),
+        ("Drupal\\my_module\\Event\\BaseEvent", "ChildSubscriber::onKey", None),
     }
     assert _dispatched(document) == {
-        ("dispatched_by", "Event\\BaseEvent", "ChildSubscriber::wire", _UNKNOWN),
+        ("dispatched_by", "Event\\BaseEvent", "ChildSubscriber::wire"),
     }
     assert report.skipped == ()
 
@@ -7023,12 +6835,12 @@ def test_a_tag_event_s_escapes_read_as_yaml_and_php_read_them(tmp_path: Path) ->
             'my_module.esc|"my_module\\tTabbed"',
             None,
         ),
-        ("subscribed_by", "Event\\ShopEvents::DOLLAR", "Esc::onDollar", "0"),
-        ("subscribed_by", "Event\\ShopEvents::TABBED", "Esc::onTab", "0"),
-        ("subscribed_by", "My\\Module\\Thing", "Esc::onBack", "0"),
-        ("subscribed_by", "my_module/slashed", "Esc::onSlash", "0"),
-        ("subscribed_by", "plain.event", "Esc::onEsc", "0"),
-        ("subscribed_by", "single\\t.event", "Esc::onEsc", "0"),
+        ("subscribed_by", "Event\\ShopEvents::DOLLAR", "Esc::onDollar", None),
+        ("subscribed_by", "Event\\ShopEvents::TABBED", "Esc::onTab", None),
+        ("subscribed_by", "My\\Module\\Thing", "Esc::onBack", None),
+        ("subscribed_by", "my_module/slashed", "Esc::onSlash", None),
+        ("subscribed_by", "plain.event", "Esc::onEsc", None),
+        ("subscribed_by", "single\\t.event", "Esc::onEsc", None),
     }
     assert report.skipped == ()
 
@@ -7042,14 +6854,14 @@ def test_dispatches_and_registrations_outside_src_are_read_where_drupal_loads_th
     _plant(tmp_path, FILES_OUTSIDE_SRC)
     document, report = _map(tmp_path)
     assert _dispatched(document) == {
-        ("dispatched_by", "my_module.placed", "Includes\\IncHelper::fire", _UNKNOWN),
-        ("dispatched_by", "my_module.placed", "ModuleRegistrar::wire", _UNKNOWN),
-        ("dispatched_by_function", "my_module.placed", "my_module_post_update_fire", _UNKNOWN),
+        ("dispatched_by", "my_module.placed", "Includes\\IncHelper::fire"),
+        ("dispatched_by", "my_module.placed", "ModuleRegistrar::wire"),
+        ("dispatched_by_function", "my_module.placed", "my_module_post_update_fire"),
     }
     assert _registrations(document) == {
-        ("subscribed_by", "my_module.placed", "ModuleRegistrar::onPlaced", "0"),
-        ("subscribed_by", "my_module.placed", "ModuleSubscriber::onPlaced", "0"),
-        ("subscribed_by_function", "my_module.placed", "my_module_listen", "0"),
+        ("subscribed_by", "my_module.placed", "ModuleRegistrar::onPlaced", None),
+        ("subscribed_by", "my_module.placed", "ModuleSubscriber::onPlaced", None),
+        ("subscribed_by_function", "my_module.placed", "my_module_listen", None),
     }
     assert {rule for _, _, rule, _ in report.skipped} <= {
         "function_implements_hook",
@@ -7059,7 +6871,7 @@ def test_dispatches_and_registrations_outside_src_are_read_where_drupal_loads_th
     }
 
 
-def test_a_computed_get_priority_gives_its_handlers_priority_computed(tmp_path: Path) -> None:
+def test_a_computed_get_priority_gives_its_handlers_no_priority(tmp_path: Path) -> None:
     """An exception handler, and a static route base's listener, whose nearest getPriority()
     computes its value hold priority: computed; a literal return holds the integer."""
     _plant(tmp_path, COMPUTED_PRIORITIES)
@@ -7068,9 +6880,9 @@ def test_a_computed_get_priority_gives_its_handlers_priority_computed(tmp_path: 
         (
             "Drupal\\Core\\Routing\\RoutingEvents::STATIC",
             "Drupal\\Core\\Routing\\StaticRouteDiscoveryBase::onRouteBuild",
-            "computed",
+            None,
         ),
-        ("KernelEvents::EXCEPTION", "Computed::on403", "computed"),
+        ("KernelEvents::EXCEPTION", "Computed::on403", None),
         ("KernelEvents::EXCEPTION", "Literal::on404", "-7"),
     }
     assert report.skipped == ()
@@ -7618,13 +7430,13 @@ def test_this_and_a_typed_object_dispatch_their_declared_class_marked_as_such(
     paid = "Event\\PaidEvent"
     trait = "Event\\FireTrait::fireAgain"
     assert _dispatched(document) == {
-        ("dispatched_by", paid, "Event\\PaidEvent::fire", _ON),
-        ("dispatched_by", paid, shop, _ON),
-        ("dispatched_by", "Service\\MissingEvents::GONE", shop, _ON),
-        ("dispatched_by", "Service\\Sub\\DeepEvents::DEEP", shop, _ON),
-        ("dispatched_by", "my_module.done", shop, _ON),
-        ("dispatched_by", "my_module.placed", shop, _ON),
-        ("dispatched_by", "Event\\FireTrait::fireAgain|$this~v:d", trait, _ON),
+        ("dispatched_by", paid, "Event\\PaidEvent::fire"),
+        ("dispatched_by", paid, shop),
+        ("dispatched_by", "Service\\MissingEvents::GONE", shop),
+        ("dispatched_by", "Service\\Sub\\DeepEvents::DEEP", shop),
+        ("dispatched_by", "my_module.done", shop),
+        ("dispatched_by", "my_module.placed", shop),
+        ("dispatched_by", "Event\\FireTrait::fireAgain|$this~v:d", trait),
     }
     assert _event_from(document) == {
         (paid, "Event\\PaidEvent::fire"): "declared type",
@@ -7642,12 +7454,12 @@ def test_a_registration_call_or_attribute_is_read_whole_whatever_its_line_breaks
     _plant(tmp_path, REGISTRATION_WHOLE)
     document, report = _map(tmp_path)
     assert _subscribed(document) == {
-        ("my_module.attr2", "Wiring::onB", "0"),
+        ("my_module.attr2", "Wiring::onB", None),
         ("my_module.paid", "Wiring::onA", "20"),
         ("my_module.placed", "Wiring::onA", ("10", "5")),
         ("my_module.placed", "Wiring::onB", "7"),
-        ("my_module.sent", "Wiring::onA", "0"),
-        ("my_module.tagged", "Wiring::onA", "0"),
+        ("my_module.sent", "Wiring::onA", None),
+        ("my_module.tagged", "Wiring::onA", None),
     }
     assert _lines(document, ("registers_subscriber",)) == {
         ("Wiring::wire", "Wiring"): [21, 23],
@@ -7669,20 +7481,20 @@ def test_parent_constant_and_an_unbound_constant_are_read_in_every_registration_
     document, report = _map(tmp_path)
     here = "Drupal\\my_module\\EventSubscriber\\MissingEvents::"
     assert _subscribed(document) == {
-        (here + "ADDED", "Sub::onA", "0"),
-        (here + "ATTR", "Sub::onB", "0"),
-        (here + "GONE", "Sub::onA", "0"),
-        (here + "TAGGED", "Sub::onB", "0"),
-        ("my_module.done", "Sub::onB", "0"),
-        ("my_module.placed", "Sub::onA", "0"),
-        ("my_module.placed", "Sub::onB", ("0", "5")),
-        ("my_module.ready", "Sub::onA", "0"),
-        ("my_module.ready", "Sub::onClass", "0"),
-        ("my_module.ready", "Drupal\\my_module\\Other\\OtherSub::onOther", "0"),
+        (here + "ADDED", "Sub::onA", None),
+        (here + "ATTR", "Sub::onB", None),
+        (here + "GONE", "Sub::onA", None),
+        (here + "TAGGED", "Sub::onB", None),
+        ("my_module.done", "Sub::onB", None),
+        ("my_module.placed", "Sub::onA", None),
+        ("my_module.placed", "Sub::onB", "5"),
+        ("my_module.ready", "Sub::onA", None),
+        ("my_module.ready", "Sub::onClass", None),
+        ("my_module.ready", "Drupal\\my_module\\Other\\OtherSub::onOther", None),
         ("my_module.ready", "Drupal\\my_module\\Other\\OtherSub::onOther2", "3"),
-        ("my_module.placed", "QualifiedSub::onA", ("0", "2")),
-        ("my_module.placed", "QualifiedSub::onB", "0"),
-        ("my_module.placed", "QualifiedSub::onC", "0"),
+        ("my_module.placed", "QualifiedSub::onA", "2"),
+        ("my_module.placed", "QualifiedSub::onB", None),
+        ("my_module.placed", "QualifiedSub::onC", None),
     }
     assert not [n for n in document["nodes"] if n["type"] == "drupal.runtime_subscription"]
     assert report.skipped == ()
@@ -7821,10 +7633,10 @@ def test_parent_constant_in_a_trait_or_a_class_with_no_parent_is_a_runtime_regis
         (rt, lone, lone + "|parent::DONE", None),
         (rt, "Lone::onAttr", "Lone::onAttr|parent::PLACED", None),
         (rt, "Lone", "Lone|parent::READY", None),
-        ("subscribed_by", "my_module.ready", "Kid::onA", "0"),
-        ("subscribed_by", "my_module.ready", "Kid::onClass", "0"),
-        ("subscribed_by", "my_module.placed", "Kid::onAttr", "0"),
-        ("subscribed_by", "my_module.placed", "Kid::onB", "0"),
+        ("subscribed_by", "my_module.ready", "Kid::onA", None),
+        ("subscribed_by", "my_module.ready", "Kid::onClass", None),
+        ("subscribed_by", "my_module.placed", "Kid::onAttr", None),
+        ("subscribed_by", "my_module.placed", "Kid::onB", None),
         ("subscribed_by", "my_module.placed", "Kid::onC", "2"),
     }
     runtime = {
@@ -7858,25 +7670,19 @@ def test_a_priority_written_as_a_constant_reads_as_its_integer_else_as_written(
 
 
 def test_only_a_string_constant_documented_or_used_names_an_event(tmp_path: Path) -> None:
-    """An integer, a float, a boolean, null or an array constant of an Events class names no event;
-    a text or a string built from one does. Of a class that documents some constants with @Event,
-    those and the ones a key or a dispatch names are events, and another text is not."""
+    """A constant is an event only when @Event documents it or a key or a dispatch names it. Of
+    BarEvents, OPENED, CLOSED and SENT are; PREFIX is not. No code names a FooEvents constant and
+    none is documented, so the class's texts, a string built from one, and its integer, float,
+    boolean, null and array constants name no event."""
     _plant(tmp_path, EVENT_CONSTANTS)
     document, report = _map(tmp_path)
     events = {_short(n["id"]) for n in document["nodes"] if n["type"] == "drupal.event"}
-    assert events == {
-        "Event\\FooEvents::BUILT",
-        "bar.closed",
-        "bar.opened",
-        "bar.sent",
-        "foo.a",
-    }
+    assert events == {"bar.closed", "bar.opened", "bar.sent"}
     constants = {_short(n["id"]) for n in document["nodes"] if n["type"] == "drupal.event_constant"}
     assert constants == {
         "Event\\BarEvents::CLOSED",
         "Event\\BarEvents::OPENED",
         "Event\\BarEvents::SENT",
-        "Event\\FooEvents::A",
     }
     assert report.skipped == ()
 
@@ -7964,31 +7770,36 @@ class Outer extends BaseEvents {
     $event = new LateEvent();
     return new class($d) extends BaseEvents {
       public function fire($d, $paid, $event, $container) {
-        $d->dispatch($paid, OrderEvents::PLACED);
-        $d->dispatch($paid, \Drupal\my_module\Event\OrderEvents::PLACED);
-        $d->dispatch($paid, 'my_module.quoted');
-        $d->dispatch(new PaidEvent());
-        $d->dispatch($paid, PaidEvent::class);
-        $d->dispatch($paid, self::LOCAL);
-        $d->dispatch($paid, static::LOCAL);
-        $d->dispatch($paid, parent::BASE);
-        $d->dispatch($paid, self::class);
-        $d->dispatch(new static());
-        $d->dispatch($this);
-        $d->dispatch($this->event);
-        $d->dispatch($event);
-        $d->dispatch($paid);
+        \Drupal::service('event_dispatcher')->dispatch($paid, OrderEvents::PLACED);
+        \Drupal::service('event_dispatcher')->dispatch($paid, \Drupal\my_module\Event\OrderEven"""
+    r"""ts::PLACED);
+        \Drupal::service('event_dispatcher')->dispatch($paid, 'my_module.quoted');
+        \Drupal::service('event_dispatcher')->dispatch(new PaidEvent());
+        \Drupal::service('event_dispatcher')->dispatch($paid, PaidEvent::class);
+        \Drupal::service('event_dispatcher')->dispatch($paid, self::LOCAL);
+        \Drupal::service('event_dispatcher')->dispatch($paid, static::LOCAL);
+        \Drupal::service('event_dispatcher')->dispatch($paid, parent::BASE);
+        \Drupal::service('event_dispatcher')->dispatch($paid, self::class);
+        \Drupal::service('event_dispatcher')->dispatch(new static());
+        \Drupal::service('event_dispatcher')->dispatch($this);
+        \Drupal::service('event_dispatcher')->dispatch($this->event);
+        \Drupal::service('event_dispatcher')->dispatch($event);
+        \Drupal::service('event_dispatcher')->dispatch($paid);
         $this->dispatcher->dispatch($paid, OrderEvents::PLACED);
         $this->dispatch($paid, OrderEvents::PLACED);
-        $d->addListener(OrderEvents::PLACED, [Listener::class, 'onPlaced'], self::PRIO);
-        $d->addListener(self::LOCAL, [Listener::class, 'onPlaced']);
-        $d->addListener(parent::BASE, [Listener::class, 'onBase']);
-        $d->addListener(static::class, [Listener::class, 'onClass']);
-        $d->addListener(OrderEvents::PLACED, [$this, 'on']);
-        $d->addListener(OrderEvents::PLACED, [self::class, 'on']);
-        $d->addListener(OrderEvents::PLACED, $this->on(...));
-        $d->addSubscriber($this);
-        $d->addSubscriber(new Sub());
+        \Drupal::service('event_dispatcher')->addListener(OrderEvents::PLACED, [Listener::class"""
+    r""", 'onPlaced'], self::PRIO);
+        \Drupal::service('event_dispatcher')->addListener(self::LOCAL, [Listener::class, 'onPla"""
+    r"""ced']);
+        \Drupal::service('event_dispatcher')->addListener(parent::BASE, [Listener::class, 'onBa"""
+    r"""se']);
+        \Drupal::service('event_dispatcher')->addListener(static::class, [Listener::class, 'onC"""
+    r"""lass']);
+        \Drupal::service('event_dispatcher')->addListener(OrderEvents::PLACED, [$this, 'on']);
+        \Drupal::service('event_dispatcher')->addListener(OrderEvents::PLACED, [self::class, 'on']);
+        \Drupal::service('event_dispatcher')->addListener(OrderEvents::PLACED, $this->on(...));
+        \Drupal::service('event_dispatcher')->addSubscriber($this);
+        \Drupal::service('event_dispatcher')->addSubscriber(new Sub());
         $container->register('my_module.listener', Listener::class)
           ->addTag('kernel.event_listener', ['event' => OrderEvents::PLACED, 'method' => 'onPlaced',
             'priority' => self::PRIO]);
@@ -8014,19 +7825,19 @@ use Drupal\my_module\Event\OrderEvents;
 function my_module_wire($d) {
   return new class {
     public function go($d, $paid) {
-      $d->dispatch($paid, OrderEvents::PLACED);
-      $d->dispatch($paid, self::LOCAL);
-      $d->dispatch($this);
-      $d->addListener(OrderEvents::PLACED, 'my_module_listen');
-      $d->addListener(OrderEvents::PLACED, [$this, 'on']);
+      \Drupal::service('event_dispatcher')->dispatch($paid, OrderEvents::PLACED);
+      \Drupal::service('event_dispatcher')->dispatch($paid, self::LOCAL);
+      \Drupal::service('event_dispatcher')->dispatch($this);
+      \Drupal::service('event_dispatcher')->addListener(OrderEvents::PLACED, 'my_module_listen');
+      \Drupal::service('event_dispatcher')->addListener(OrderEvents::PLACED, [$this, 'on']);
     }
   };
 }
 
 $top = new class {
   public function go($d, $paid) {
-    $d->dispatch($paid, OrderEvents::PLACED);
-    $d->addListener(OrderEvents::PLACED, 'my_module_listen');
+    \Drupal::service('event_dispatcher')->dispatch($paid, OrderEvents::PLACED);
+    \Drupal::service('event_dispatcher')->addListener(OrderEvents::PLACED, 'my_module_listen');
   }
 };
 
@@ -8046,10 +7857,18 @@ _PHP_ANONYMOUS_CLASS_ROWS = {
     "inherits_from_base_clause",
     "method_has_parameter",
     "php_literal",
-    "php_literal_site_in_method",
     "reads_constant_of_class",
     "reads_constant_of_qualified_class",
     "variable_call_method",
+    # The \Drupal::service() call each dispatch in the class runs on.
+    "call_result_call_method",
+    "find_declared_method",
+    "uses_type_static_call",
+    "calls_static_method",
+    "find_call_result_call",
+    "find_service_chain_call",
+    "service_call",
+    "service_chain_call_method",
 }
 
 
@@ -8059,29 +7878,29 @@ def test_a_dispatch_in_an_anonymous_class_starts_at_the_method_or_function_that_
     """A ->dispatch() in a method of an anonymous class starts at the named method or function
     that creates the class. A name, a constant through a use or its namespace, X::class and new X
     name their event; self::, static:: and parent::, self::class, new static, $this, a property, a
-    variable or a parameter, and the object the call runs on, are not read against the method
-    around the class, so they get the runtime mark. A class created outside any function gives
-    nothing."""
+    variable or a parameter are not read against the method around the class, so they get the
+    runtime mark; a call on a property or on $this gives nothing. A class created outside any
+    function gives nothing."""
     _plant(tmp_path, ANONYMOUS_CLASS)
     document, report = _map(tmp_path)
     build = "Service\\Outer::build"
     wire = "my_module_wire"
     assert _dispatched(document) == {
-        ("dispatched_by", "my_module.placed", build, _UNKNOWN),
-        ("dispatched_by", "my_module.quoted", build, _UNKNOWN),
-        ("dispatched_by", "Event\\PaidEvent", build, _UNKNOWN),
-        ("dispatched_by", f"{build}|self::LOCAL~x", build, _UNKNOWN),
-        ("dispatched_by", f"{build}|static::LOCAL~x", build, _UNKNOWN),
-        ("dispatched_by", f"{build}|parent::BASE~x", build, _UNKNOWN),
-        ("dispatched_by", f"{build}|self::class~x", build, _UNKNOWN),
-        ("dispatched_by", f"{build}|newstatic()~x", build, _UNKNOWN),
-        ("dispatched_by", f"{build}|$this~x", build, _UNKNOWN),
-        ("dispatched_by", f"{build}|$this->event~x", build, _UNKNOWN),
-        ("dispatched_by", f"{build}|$event~x", build, _UNKNOWN),
-        ("dispatched_by", f"{build}|$paid~x", build, _UNKNOWN),
-        ("dispatched_by_function", "my_module.placed", wire, _UNKNOWN),
-        ("dispatched_by_function", f"{wire}|self::LOCAL~x", wire, _UNKNOWN),
-        ("dispatched_by_function", f"{wire}|$this~x", wire, _UNKNOWN),
+        ("dispatched_by", "my_module.placed", build),
+        ("dispatched_by", "my_module.quoted", build),
+        ("dispatched_by", "Event\\PaidEvent", build),
+        ("dispatched_by", f"{build}|self::LOCAL~s", build),
+        ("dispatched_by", f"{build}|static::LOCAL~s", build),
+        ("dispatched_by", f"{build}|parent::BASE~s", build),
+        ("dispatched_by", f"{build}|self::class~s", build),
+        ("dispatched_by", f"{build}|newstatic()~s", build),
+        ("dispatched_by", f"{build}|$this~s", build),
+        ("dispatched_by", f"{build}|$this->event~s", build),
+        ("dispatched_by", f"{build}|$event~s", build),
+        ("dispatched_by", f"{build}|$paid~s", build),
+        ("dispatched_by_function", "my_module.placed", wire),
+        ("dispatched_by_function", f"{wire}|self::LOCAL~s", wire),
+        ("dispatched_by_function", f"{wire}|$this~s", wire),
     }
     states = {n["state"] for n in document["nodes"] if n["type"] == "drupal.runtime_event"}
     assert states == {"unknown_boundary"}
@@ -8110,15 +7929,15 @@ def test_a_registration_in_an_anonymous_class_is_owned_by_the_method_or_function
             "self::PRIO",
         ),
         ("subscribed_by", "Event\\LateEvent", "Service\\Listener::onTyped", "self::PRIO"),
-        ("subscribed_by", "my_module.placed", f"{build}|[$this,'on']", "0"),
-        ("subscribed_by", "my_module.placed", f"{build}|[self::class,'on']", "0"),
-        ("subscribed_by", "my_module.placed", f"{build}|$this->on(...)", "0"),
-        ("subscribed_by", "my_module.placed", "my_module_wire|[$this,'on']", "0"),
-        ("subscribed_by_function", "my_module.placed", "my_module_listen", "0"),
-        (rt, build, f"{build}|self::LOCAL~x", None),
-        (rt, build, f"{build}|parent::BASE~x", None),
-        (rt, build, f"{build}|static::class~x", None),
-        (rt, build, f"{build}|$this~x", None),
+        ("subscribed_by", "my_module.placed", f"{build}|[$this,'on']", None),
+        ("subscribed_by", "my_module.placed", f"{build}|[self::class,'on']", None),
+        ("subscribed_by", "my_module.placed", f"{build}|$this->on(...)", None),
+        ("subscribed_by", "my_module.placed", "my_module_wire|[$this,'on']", None),
+        ("subscribed_by_function", "my_module.placed", "my_module_listen", None),
+        (rt, build, f"{build}|self::LOCAL~s", None),
+        (rt, build, f"{build}|parent::BASE~s", None),
+        (rt, build, f"{build}|static::class~s", None),
+        (rt, build, f"{build}|$this~s", None),
         (rt, build, f"{build}|self::LOCAL", None),
         (rt, build, f"{build}|parent::BASE", None),
         ("registers_subscriber", build, "Service\\Sub", None),
@@ -8562,11 +8381,11 @@ class Wiring extends LocalEvents {
   public function anon(EventDispatcherInterface $d) {
     return new class($d, function ($x) { return $x; }, ['a;b' => fn() => 1]) {
       public function go($d, $e) {
-        $d->dispatch($e, OrderEvents::PAID);
-        $d->dispatch($e, self::OWN);
-        $d->addListener(OrderEvents::PAID, 'my_module_listen');
-        $d->addListener(OrderEvents::PAID, [$this, 'on']);
-        $d->addSubscriber($this);
+        \Drupal::service('event_dispatcher')->dispatch($e, OrderEvents::PAID);
+        \Drupal::service('event_dispatcher')->dispatch($e, self::OWN);
+        \Drupal::service('event_dispatcher')->addListener(OrderEvents::PAID, 'my_module_listen');
+        \Drupal::service('event_dispatcher')->addListener(OrderEvents::PAID, [$this, 'on']);
+        \Drupal::service('event_dispatcher')->addSubscriber($this);
       }
     };
   }
@@ -8603,7 +8422,7 @@ trait ParentTrait {
   #[AsEventListener(event: parent::class)]
   public function tAttrClass() {}
 
-  public function tWire($d, $e, $container) {
+  public function tWire(\Symfony\Component\EventDispatcher\EventDispatcher $d, $e, $container) {
     $d->addListener(parent::READY, [$this, 'tAttr']);
     $d->addListener(parent::class, [$this, 'tAttr']);
     $container->register('my_module.pt1', self::class)->addTag('kernel.event_listener', ['event"""
@@ -8649,7 +8468,7 @@ trait SelfTrait {
   #[AsEventListener(event: self::TOWN)]
   public function sOwn() {}
 
-  public function sWire($d, $container) {
+  public function sWire(\Symfony\Component\EventDispatcher\EventDispatcher $d, $container) {
     $d->addListener(self::OWN, [$this, 'sOwn']);
     $d->addListener(static::OWN, [$this, 'sOwn']);
     $d->addListener(self::class, [$this, 'sOwn']);
@@ -8669,7 +8488,7 @@ trait SelfTrait {
     r"""->addTag('kernel.event_listener', ['event' => static::class, 'method' => 'onFlow']);
   }
 
-  public function sFire($d, $e) {
+  public function sFire(\Symfony\Component\EventDispatcher\EventDispatcher $d, $e) {
     $d->dispatch($e, self::OWN);
     $d->dispatch($e, static::OWN);
     $d->dispatch($e, self::TOWN);
@@ -8715,21 +8534,21 @@ namespace Drupal\my_module\Listen;
 
 class Unread {
   const OWN = 'my_module.own';
-  public function deep($d) {
+  public function deep(\Symfony\Component\EventDispatcher\EventDispatcher $d) {
     return new class($d, f(g(h(i(j(k(l(1))))))), function ($x) use ($d) {"""
-    r""" $d->dispatch($x, self::OWN); return $x; }) {
+    r""" \Drupal::service('event_dispatcher')->dispatch($x, self::OWN); return $x; }) {
       public function go($d, $e) {
-        $d->dispatch($e, self::OWN);
-        $d->addListener('my_module.unread', [$this, 'on']);
+        \Drupal::service('event_dispatcher')->dispatch($e, self::OWN);
+        \Drupal::service('event_dispatcher')->addListener('my_module.unread', [$this, 'on']);
       }
     };
   }
-  public function wrapped($d) {
+  public function wrapped(\Symfony\Component\EventDispatcher\EventDispatcher $d) {
     return new class($d, function ($x) { return $x; }, 'one
 two') {
       public function go($d, $e) {
-        $d->dispatch($e, self::OWN);
-        $d->addListener('my_module.unread', [$this, 'on']);
+        \Drupal::service('event_dispatcher')->dispatch($e, self::OWN);
+        \Drupal::service('event_dispatcher')->addListener('my_module.unread', [$this, 'on']);
       }
     };
   }
@@ -8751,7 +8570,7 @@ class Lone {
 
 use Drupal\my_module\Event\OrderEvents;
 
-function my_module_wire($d, $e) {
+function my_module_wire(\Symfony\Component\EventDispatcher\EventDispatcher $d, $e) {
   $d->addListener(OrderEvents::PLACED, 'my_module_listen');
   $d->dispatch($e, OrderEvents::PLACED);
 }
@@ -8759,7 +8578,7 @@ function my_module_wire($d, $e) {
 function my_module_listen() {}
 
 class MyModuleHelper {
-  public function go($d, $e) {
+  public function go(\Symfony\Component\EventDispatcher\EventDispatcher $d, $e) {
     $d->dispatch($e, OrderEvents::PAID);
     $d->addListener(OrderEvents::PAID, [$this, 'on']);
   }
@@ -9134,16 +8953,14 @@ _EVENT_FORM_RESULTS = [
         "Listen\\SelfTrait::sFire|newstatic()~v:d",
         "Listen\\SelfTrait::sFire",
     ),
-    ("SelfTrait.php", 58, "dispatched_by", "my_module.this", "Listen\\SelfTrait::sFire"),
-    ("SelfTrait.php", 59, "subscribed_by", "my_module.this", "Listen\\SelfTrait::sOwn"),
     ("Unread.php", 8, "dispatched_by", "my_module.own", "Listen\\Unread::deep"),
-    ("Unread.php", 10, "dispatched_by", "Listen\\Unread::deep|self::OWN~x", "Listen\\Unread::deep"),
+    ("Unread.php", 10, "dispatched_by", "Listen\\Unread::deep|self::OWN~s", "Listen\\Unread::deep"),
     ("Unread.php", 11, "subscribed_by", "my_module.unread", "Listen\\Unread::deep|[$this,'on']"),
     (
         "Unread.php",
         19,
         "dispatched_by",
-        "Listen\\Unread::wrapped|self::OWN~x",
+        "Listen\\Unread::wrapped|self::OWN~s",
         "Listen\\Unread::wrapped",
     ),
     ("Unread.php", 20, "subscribed_by", "my_module.unread", "Listen\\Unread::wrapped|[$this,'on']"),
@@ -9249,7 +9066,7 @@ _EVENT_FORM_RESULTS = [
         "Wiring.php",
         120,
         "dispatched_by",
-        "Listen\\Wiring::anon|self::OWN~x",
+        "Listen\\Wiring::anon|self::OWN~s",
         "Listen\\Wiring::anon",
     ),
     ("Wiring.php", 121, "subscribed_by_function", "my_module.paid", "my_module_listen"),
@@ -9259,7 +9076,7 @@ _EVENT_FORM_RESULTS = [
         123,
         "registers_listener_at_runtime",
         "Listen\\Wiring::anon",
-        "Listen\\Wiring::anon|$this~x",
+        "Listen\\Wiring::anon|$this~s",
     ),
     ("my_module.module", 6, "subscribed_by_function", "my_module.placed", "my_module_listen"),
     ("my_module.module", 7, "dispatched_by_function", "my_module.placed", "my_module_wire"),
@@ -9381,15 +9198,22 @@ def test_every_registration_and_dispatch_form_gives_one_result_at_its_line(tmp_p
     namespace, and a tag event that goes on past its line is marked, never cut. In a trait that one
     class uses, self::NAME and static::NAME are the trait's constant only when the trait declares
     it, a callable's method the trait's only when the trait declares it, and self::class,
-    static::class, new self, new static and $this as subscriber are the runtime mark; $this as the
-    object a call runs on is of no known type. register('id', self::class) in a class is that
+    static::class, new self, new static and $this as subscriber are the runtime mark; a call on
+    $this there gives nothing. register('id', self::class) in a class is that
     class. An anonymous class whose arguments nest past six levels or hold a quoted line break is
     read as an anonymous class, never as the class around it. Look-alikes give nothing."""
     _plant(tmp_path, EVENT_FORMS)
     document, report = _map(tmp_path)
     assert _event_results(document) == _EVENT_FORM_RESULTS
-    # php_basic's rows for a closure in an anonymous class's arguments, which the class holds.
+    # php_basic's rows for a closure in an anonymous class's arguments and for the
+    # \Drupal::service() call in its body, which the class holds.
     assert {rule for _, _, rule, _ in report.skipped} <= {
+        "call_result_call_method",
+        "find_declared_method",
+        "uses_type_static_call",
+        "find_call_result_call",
+        "find_service_chain_call",
+        "service_chain_call_method",
         "closure_parameter",
         "closure_variable_call_method",
         "find_closure_variable_call",

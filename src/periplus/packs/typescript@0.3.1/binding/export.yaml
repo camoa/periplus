@@ -1,0 +1,241 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# An imported name ends at the function that declares it. A module may export a function under
+# another name, export default load or export {load as run}, or wrapped in a call, export default
+# observer(Page), which stands for the function it wraps, or pass on what another module
+# exports, export {load} from './load' and export * from './load'. The rules here follow what the
+# exports write, up to three modules on, and give the call the function itself in place of the
+# name the import writes. A default export that names nothing, as a function without a name, an
+# object or a call of no plain name, stays the unresolved name <module>:default. An export * is followed only to a
+# function that module declares itself.
+
+node_types:
+- name: typescript.import_name
+  description: "internal: a name a module imports from a file of the project, <module>|<the name in the module>"
+  id_namespace: typescript.import_name
+  internal: true
+- name: typescript.export_name
+  description: "internal: a name a module exports, <module>|<name>"
+  id_namespace: typescript.export_name
+  internal: true
+- name: typescript.local_export
+  description: "internal: the module's own name an export gives, <module>|<name>"
+  id_namespace: typescript.local_export
+  internal: true
+- name: typescript.export_all
+  description: "internal: a module that exports all another module exports"
+  id_namespace: typescript.export_all
+  internal: true
+
+edge_kinds:
+- {kind: typescript_import_takes, cause: none, description: "internal step: the import takes that name of that module", from: [typescript.import_name, typescript.export_name], to: typescript.export_name}
+- {kind: typescript_exports_local, cause: none, description: "internal step: the export gives that name of the module itself", from: typescript.export_name, to: typescript.local_export}
+- {kind: typescript_exports_all, cause: none, description: "internal step: the module exports all of that module", from: typescript.export_all, to: typescript.on_disk}
+
+rules:
+- rule: import_name_taken
+  reads: file
+  in: [typescript_source]
+  match: &import_name_taken {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^import\s+(?:type\s+)?(?:\w+\s*,\s*)?\{(?<names>[^}]*)\}\s*from\s*[''"](?<src>\.{1,2}(?:/[^''"]*)?)[''"]', split: {group: names, on: ','}}
+  values: &import_name_taken_values
+    path:
+      template: '{dir}/{src}'
+      normalize:
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '/\.$', with: ''}
+      - {replace: '\.[mc]?[jt]sx?$', with: ''}
+      - {replace: '/index$', with: ''}
+    source: {from: {capture: names}, normalize: [{replace: '^\s*(?:type\s+)?|\s+$', with: ''}, {replace: '\s+as\s+\w+$', with: ''}]}
+    given: {from: {capture: names}, normalize: [{replace: '^\s*(?:type\s+)?|\s+$', with: ''}, {replace: '^\w+\s+as\s+', with: ''}]}
+  id: {template: '{module}|{given}'}
+  emits: [{node: {type: typescript.import_name}}]
+  confidence: declared
+- rule: import_name_taken_of
+  reads: file
+  in: [typescript_source]
+  match: *import_name_taken
+  values: *import_name_taken_values
+  id: {template: '{module}|{given}'}
+  emits: [{edge: {kind: typescript_import_takes, from: this_node, to: {template: '{path}|{source}', types: [typescript.export_name]}}}]
+  confidence: declared
+- rule: import_default_taken
+  reads: file
+  in: [typescript_source]
+  match: &import_default_taken {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^import\s+(?:type\s+)?(?!type\b)(?<given>[A-Za-z_$][\w$]*)\s*(?:,\s*(?:\{[^}]*\}|\*\s*as\s+\w+)\s*)?from\s*[''"](?<src>\.{1,2}(?:/[^''"]*)?)[''"]'}
+  values: &import_default_taken_values
+    path:
+      template: '{dir}/{src}'
+      normalize:
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '/\.$', with: ''}
+      - {replace: '\.[mc]?[jt]sx?$', with: ''}
+      - {replace: '/index$', with: ''}
+  id: {template: '{module}|{given}'}
+  emits: [{node: {type: typescript.import_name}}]
+  confidence: declared
+- rule: import_default_taken_of
+  reads: file
+  in: [typescript_source]
+  match: *import_default_taken
+  values: *import_default_taken_values
+  id: {template: '{module}|{given}'}
+  emits: [{edge: {kind: typescript_import_takes, from: this_node, to: {template: '{path}|default', types: [typescript.export_name]}}}]
+  confidence: declared
+- rule: export_name_from
+  reads: file
+  in: [typescript_source]
+  match: &export_name_from {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^export\s+(?:type\s+)?\{(?<names>[^}]*)\}\s*from\s*[''"](?<src>\.{1,2}(?:/[^''"]*)?)[''"]', split: {group: names, on: ','}}
+  values: &export_name_from_values
+    path:
+      template: '{dir}/{src}'
+      normalize:
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '/\.$', with: ''}
+      - {replace: '\.[mc]?[jt]sx?$', with: ''}
+      - {replace: '/index$', with: ''}
+    source: {from: {capture: names}, normalize: [{replace: '^\s*(?:type\s+)?|\s+$', with: ''}, {replace: '\s+as\s+\w+$', with: ''}]}
+    given: {from: {capture: names}, normalize: [{replace: '^\s*(?:type\s+)?|\s+$', with: ''}, {replace: '^\w+\s+as\s+', with: ''}]}
+  id: {template: '{module}|{given}'}
+  emits: [{node: {type: typescript.export_name}}]
+  confidence: declared
+- rule: export_name_from_of
+  reads: file
+  in: [typescript_source]
+  match: *export_name_from
+  values: *export_name_from_values
+  id: {template: '{module}|{given}'}
+  emits: [{edge: {kind: typescript_import_takes, from: this_node, to: {template: '{path}|{source}', types: [typescript.export_name]}}}]
+  confidence: declared
+- rule: export_name_local
+  reads: file
+  in: [typescript_source]
+  match: &export_name_local {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^export\s+\{(?<names>[^}]*)\}(?!\s*from\b)', split: {group: names, on: ','}}
+  values: &export_name_local_values
+    source: {from: {capture: names}, normalize: [{replace: '^\s*(?:type\s+)?|\s+$', with: ''}, {replace: '\s+as\s+\w+$', with: ''}]}
+    given: {from: {capture: names}, normalize: [{replace: '^\s*(?:type\s+)?|\s+$', with: ''}, {replace: '^\w+\s+as\s+', with: ''}]}
+  id: {template: '{module}|{given}'}
+  emits: [{node: {type: typescript.export_name}}]
+  confidence: declared
+- rule: export_name_local_of
+  reads: file
+  in: [typescript_source]
+  match: *export_name_local
+  values: *export_name_local_values
+  id: {template: '{module}|{given}'}
+  emits: [{edge: {kind: typescript_exports_local, from: this_node, to: {template: '{module}|{source}', types: [typescript.local_export]}}}]
+  confidence: declared
+- rule: export_default_local
+  reads: file
+  in: [typescript_source]
+  match: &export_default_local {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^export\s+default\s+(?:(?:async\s+)?function\s*\*?\s*(?<declared>[A-Za-z_$][\w$]*)|(?!(?:async|function|class|new|await|typeof|void|null|true|false|undefined)\b)(?<held>[A-Za-z_$][\w$]*)[ \t]*(?:;|$)|(?:abstract\s+)?class\s+(?<classed>[A-Za-z_$][\w$]*)|(?!(?:async|function|class|new|await|typeof|void)\b)(?:[A-Za-z_$][\w$.]*(?:<[^()]*?>)?(?:\([^()]*\))?\(\s*)+(?<wrapped>[A-Za-z_$][\w$]*)[\s)]*(?:;|$))'}
+  values: &export_default_local_values
+    name: {template: '{declared}{held}{classed}{wrapped}'}
+  id: {template: '{module}|default'}
+  emits: [{node: {type: typescript.export_name}}]
+  confidence: declared
+- rule: export_default_local_of
+  reads: file
+  in: [typescript_source]
+  match: *export_default_local
+  values: *export_default_local_values
+  id: {template: '{module}|default'}
+  emits: [{edge: {kind: typescript_exports_local, from: this_node, to: {template: '{module}|{name}', types: [typescript.local_export]}}}]
+  confidence: declared
+- rule: export_all_from
+  reads: file
+  in: [typescript_source]
+  match: &export_all_from {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^export\s*\*\s*from\s*[''"](?<src>\.{1,2}(?:/[^''"]*)?)[''"]'}
+  values: &export_all_from_values
+    path:
+      template: '{dir}/{src}'
+      normalize:
+      - {replace: '/(?:\./)+', with: '/'}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./', with: ''}
+      - {replace: '/\.$', with: ''}
+      - {replace: '\.[mc]?[jt]sx?$', with: ''}
+      - {replace: '/index$', with: ''}
+  id: {template: '{module}'}
+  emits: [{node: {type: typescript.export_all}}]
+  confidence: declared
+- rule: export_all_from_of
+  reads: file
+  in: [typescript_source]
+  match: *export_all_from
+  values: *export_all_from_values
+  id: {template: '{module}'}
+  emits: [{edge: {kind: typescript_exports_all, from: this_node, to: {template: '{path}', types: [typescript.on_disk]}}}]
+  confidence: declared
+# The call, at its line: the edge to the name as the import writes it goes, and one to the
+# function comes in its place.
+- rule: call_name_taken_back
+  reads: map
+  match:
+    node_type: typescript.called_name
+    where: [{id_matches: '^typescript\.called_name::(?<holder>(?<module>[^|:]+)[^|]*)\|(?<callee>.+)$'}]
+    follow:
+    - &taken {node: 'typescript.import_name::{module}|{callee}'}
+    - &takes {edge: typescript_import_takes}
+    - &written {id_matches: '^typescript\.export_name::(?<m0>[^|]+)\|(?<n0>.+)$'}
+    - &start {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}
+    - &not_there {not: [{node: 'typescript.callable::{m0}:{n0}'}, {incoming_edge: declares_callable}]}
+    - &from1 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &local1 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &again1 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &all1 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - &from2 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &local2 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &again2 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &all2 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - &from3 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &local3 {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &again3 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - &all3 {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - &found {node: 'typescript.callable::{m}:{n}'}
+    - &found_declared {incoming_edge: declares_callable}
+    - {node: 'typescript.callable::{m0}:{n0}'}
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: call_exported
+  reads: map
+  match:
+    node_type: typescript.called_name
+    where: [{id_matches: '^typescript\.called_name::(?<holder>(?<module>[^|:]+)[^|]*)\|(?<callee>.+)$'}]
+    follow:
+    - {node: 'typescript.callable::{holder}'}
+    - *taken
+    - *takes
+    - *written
+    - *start
+    - *not_there
+    - *from1
+    - *local1
+    - *again1
+    - *all1
+    - *from2
+    - *local2
+    - *again2
+    - *all2
+    - *from3
+    - *local3
+    - *again3
+    - *all3
+    - *found
+    - *found_declared
+    - {node: 'typescript.callable::{m}:{n}'}
+  emits: [{edge: {kind: function_calls_function, from: {template: '{holder}', types: [typescript.callable]}, to: matched_node}}]
+  confidence: inferred

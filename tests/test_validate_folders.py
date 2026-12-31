@@ -160,7 +160,7 @@ def test_validate_gives_map_conflict_when_two_pinned_siblings_disagree_on_a_fold
     )
     conflict = (
         FOLDER_EXIT,
-        "folder src has different values in the loaded packs: "
+        "folder src has different values in the loaded rutters: "
         "./a in t/pack.yaml; ./b in u/pack.yaml",
     )
     m_code, m_problems = run(tmp_path, capsys, monkeypatch, "map")
@@ -215,7 +215,7 @@ def test_validate_refuses_a_folder_name_no_pack_it_depends_on_declares(
     assert folder_problems(problems) == [
         (
             FOLDER_EXIT,
-            f"t/pack.yaml: {where} names the folder {folder}, which neither t nor a pack it "
+            f"t/pack.yaml: {where} names the folder {folder}, which neither t nor a rutter it "
             "depends on declares",
         )
     ]

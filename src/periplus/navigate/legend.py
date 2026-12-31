@@ -36,7 +36,8 @@ Counted = tuple[tuple[str, int], ...]
 @dataclass(frozen=True, slots=True)
 class KindRow:
     """An edge kind the map holds: its edges, the types at each end by count, its text, and the
-    end that sets off the other, ``None`` when the map lists none."""
+    end that sets off the other, ``None`` when the map lists none; with ``both``, a change to
+    either end reaches the other."""
 
     kind: str
     count: int
@@ -44,6 +45,7 @@ class KindRow:
     to_types: Counted
     description: str | None
     cause: str | None = None
+    both: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,9 +148,16 @@ def run(
             nodes = Counter(type_of.values())
             edges, ends, links = _tally(document, type_of)
             cause = causes(document)
+            both = frozenset(document.get("cause_both_kinds", ()))
             kind_rows = [
                 KindRow(
-                    k, n, _ranked(ends[k][0]), _ranked(ends[k][1]), kind_texts.get(k), cause.get(k)
+                    k,
+                    n,
+                    _ranked(ends[k][0]),
+                    _ranked(ends[k][1]),
+                    kind_texts.get(k),
+                    cause.get(k),
+                    k in both,
                 )
                 for k, n in _ranked(edges)
                 if not (kinds or types) or k in kinds
@@ -167,7 +176,7 @@ def run(
     except HarnessError as error:
         return LegendReport(problems=(error.problem(),))
     warnings = kind_warnings(kinds, set(edges)) + tuple(
-        f"the map holds no node of type {t!r}" for t in sorted(set(types) - set(nodes))
+        f"the map holds no node of type '{t}'" for t in sorted(set(types) - set(nodes))
     )
     report = LegendReport(tuple(kind_rows), tuple(type_rows), bool(kinds or types), 0, warnings)
     return _trimmed(report, kind_rows, type_rows, everything)
@@ -187,13 +196,16 @@ def _said(description: str | None) -> list[str]:
 
 
 def render_text(report: LegendReport) -> str:
-    """The report as lines a person reads. Every outside string goes through ``_escape``."""
+    """The report as lines a person reads; a map that was not read gives its problem alone. Every
+    outside string goes through ``_escape``."""
     lines = ["periplus legend"]
+    if report.problems and not report.node_types and not report.edge_kinds:
+        return "\n".join([*lines, *problem_lines(report.problems)]) + "\n"
     if report.edge_kinds or not report.full:
         lines += ["", "Edge kinds, most edges first:"]
     for k in report.edge_kinds:
         ends = f"{_short(k.from_types)} -> {_short(k.to_types)}"
-        cause = f"  cause: {k.cause}" if k.cause else ""
+        cause = f"  cause: {'both' if k.both else k.cause}" if k.cause else ""
         lines.append(f"  {_escape(k.kind)}  {k.count}  {ends}{cause}")
         lines += _said(k.description)
         if report.full:
@@ -212,6 +224,8 @@ def render_text(report: LegendReport) -> str:
             f"{report.left_out} left out, the fewest edges or nodes first; --all prints every "
             "one, --kind K or --type T prints one in full",
         ]
+    if not report.full:
+        lines += ["", "What no rutter looks for is not in the map: periplus legend --missing"]
     lines += [f"warning: {_escape(w)}" for w in report.warnings]
     lines += problem_lines(report.problems)
     return "\n".join(lines) + "\n"
@@ -229,6 +243,7 @@ def render_json(report: LegendReport) -> str:
                     "to": dict(k.to_types),
                     "description": k.description,
                     "cause": k.cause,
+                    **({"both": True} if k.both else {}),
                 }
                 for k in report.edge_kinds
             ],

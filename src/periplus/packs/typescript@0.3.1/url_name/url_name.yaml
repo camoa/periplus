@@ -1,0 +1,69 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# fetch(url): the URL a fetch takes from a name. What the name holds is decided at run time, so the
+# name is an unknown boundary at the call, named by the module, the functions around the call joined
+# by :, and the name.
+
+node_types:
+- name: typescript.url_name
+  description: "A name a fetch() call takes its URL from, <module>:<functions around the call>|<name>; what it holds is decided at run time"
+  id_namespace: typescript.url_name
+- name: typescript.own_fetch
+  description: "internal: a module that imports or declares a name fetch"
+  id_namespace: typescript.own_fetch
+  internal: true
+- name: typescript.held_url
+  description: "internal: a fetch() call whose URL is a name, <module>|<functions around the call>|<name>"
+  id_namespace: typescript.held_url
+  internal: true
+
+edge_kinds:
+- kind: typescript_held_url_in
+  cause: none
+  description: "internal step: the fetch() call is written in that module"
+  from: typescript.held_url
+  to: typescript.module
+- kind: fetches_name
+  cause: from
+  description: "the module calls fetch() with that name as the URL"
+  from: typescript.module
+  to: typescript.url_name
+
+rules:
+# A file that imports or declares a name fetch of its own calls that, not the platform's.
+- rule: own_fetch
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript, reads_sections: [string], text: '(?m)^(?:import\s+(?:(?:\w+\s*,\s*)?\{[^}]*(?<![\w$])|\*\s+as\s+)?fetch(?![\w$])(?!\s+as\b)|(?:export\s+)?(?:async\s+)?(?:function\s*\*?|const|let|var)\s+fetch(?![\w$]))'}
+  id: {template: '{module}'}
+  emits: [{node: {type: typescript.own_fetch}}]
+  confidence: declared
+- rule: held_url
+  reads: file
+  in: [typescript_source]
+  match: &held_url {file: '**', filetype: typescript, text: '(?<![\w$]|(?<!\.\.)\.)fetch\(\s*(?<var>[A-Za-z_$][\w$]*)!?\s*[,)]'}
+  values: &held_url_values
+    fn: {from: {enclosing: function_body, capture: name}, join: ':'}
+    place: {template: '{module}:{fn}', normalize: [{replace: ':$', with: ''}]}
+  id: &held_url_id {template: '{module}|{place}|{var}'}
+  line: {capture: var}
+  emits: [{node: {type: typescript.held_url}}]
+  confidence: declared
+- rule: held_url_in
+  reads: file
+  in: [typescript_source]
+  match: *held_url
+  values: *held_url_values
+  id: *held_url_id
+  line: {capture: var}
+  emits: [{edge: {kind: typescript_held_url_in, from: this_node, to: {template: '{module}', types: [typescript.module]}}}]
+  confidence: declared
+- rule: fetch_held_url
+  reads: map
+  match:
+    node_type: typescript.held_url
+    where: [{id_matches: '^typescript\.held_url::(?<module>[^|]+)\|(?<place>[^|]+)\|(?<var>.+)$'}]
+    unless: [[{node: 'typescript.own_fetch::{module}'}]]
+    follow: [{edge: typescript_held_url_in}, {place: edge}]
+  emits: [{edge: {kind: fetches_name, from: matched_node, to: {template: '{place}|{var}', types: [typescript.url_name], on_miss: unknown_boundary}}}]
+  confidence: declared

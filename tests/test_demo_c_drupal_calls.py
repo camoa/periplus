@@ -66,7 +66,13 @@ CONTROLLER = r"""<?php
 
 namespace Drupal\my_module\Controller;
 
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+
 class ThingController {
+
+  protected EntityTypeManagerInterface $entityTypeManager;
+
+  protected $untyped;
 
   public function services($name) {
     $helper = \Drupal::service('my_module.helper');
@@ -84,6 +90,7 @@ class ThingController {
     $nodes = \Drupal::entityTypeManager()->getStorage('node');
     $safe = $this->entityTypeManager?->getStorage('safe_thing');
     $bar = $this->other->getStorage('bar');
+    $loose = $this->untyped->getStorage('loose_storage');
     $any = $this->entityTypeManager->getStorage($type);
   }
 
@@ -96,6 +103,8 @@ namespace Drupal\my_module\Form;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 class ThingForm {
+
+  protected ContainerInterface $container;
 
   public static function create(ContainerInterface $container) {
     $helper = $container->get('my_module.helper');
@@ -110,7 +119,7 @@ class ThingForm {
     $global = \Drupal::getContainer()->get('my_module.helper');
   }
 
-  public function reads() {
+  public function reads(?ContainerInterface $container) {
     $a = $this->getContainer()->get('a');
     $b = static::getContainer()->get('b');
     $c = self::getContainer()->get('c');
@@ -166,7 +175,7 @@ def mapped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Ma
     root = tmp_path_factory.mktemp("drupal_calls")
     (root / ".periplus").mkdir()
     (root / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n"
     )
     for name, text in FILES.items():
         path = root / MODULE / name
@@ -190,8 +199,9 @@ def _uses(document: dict[str, Any]) -> list[dict[str, Any]]:
 def test_each_written_form_of_a_lookup_gives_one_edge_at_its_line(
     mapped: tuple[dict[str, Any], MapReport],
 ) -> None:
-    """Single and double quotes, through ->, ?->, a container written four ways and a call split
-    over two lines; other receivers, a variable argument and Other::service give nothing."""
+    """Single and double quotes, through ->, ?->, a typed container or manager, \\Drupal's own and a
+    call split over two lines; an object no type names, a method's result, a variable argument and
+    Other::service give nothing."""
     document, _ = mapped
 
     def ctl(text: str) -> int:
@@ -296,16 +306,8 @@ def test_each_written_form_of_a_lookup_gives_one_edge_at_its_line(
             "drupal.service::my_module.helper",
             form("$global = \\Drupal::getContainer()->get('my_module.helper');"),
         ),
-        ("uses_service", READS, "drupal.service::a", form("$a = $this->getContainer()->get('a');")),
-        (
-            "uses_service",
-            READS,
-            "drupal.service::b",
-            form("$b = static::getContainer()->get('b');"),
-        ),
-        ("uses_service", READS, "drupal.service::c", form("$c = self::getContainer()->get('c');")),
         ("uses_service", READS, "drupal.service::d", form("$d = $container?->get('d');")),
-        ("uses_service", READS, "drupal.service::e", form("$e = \\Drupal::getContainer()")),
+        ("uses_service", READS, "drupal.service::e", form("->get('e');")),
         (
             "uses_service",
             HELPER_LOOKUP,
@@ -321,36 +323,32 @@ def test_each_written_form_of_a_lookup_gives_one_edge_at_its_line(
     }
 
 
-def test_an_explicit_name_gives_declared_and_a_name_read_from_the_receiver_gives_inferred(
+def test_a_lookup_on_drupal_gives_declared_and_one_on_a_typed_object_gives_inferred(
     mapped: tuple[dict[str, Any], MapReport],
 ) -> None:
     document, _ = mapped
     confidence = {
         (e["to"], p["rule"], p["confidence"]) for e in _uses(document) for p in e["provenance"]
     }
+    typed_manager = "entity_call_through_typed_manager"
     assert confidence == {
         ("drupal.service::my_module.helper", "service_call", "declared"),
         ("drupal.service::path.current", "service_call", "declared"),
         ("drupal.service::dq.service", "service_call", "declared"),
-        ("drupal.entity_type::dq_query", "entity_query_call", "declared"),
-        ("drupal.entity_type::dq_storage", "storage_call", "inferred"),
-        ("drupal.service::dq.get", "container_get_call", "inferred"),
-        ("drupal.entity_type::thing", "entity_query_call", "declared"),
-        ("drupal.entity_type::thing", "storage_call", "inferred"),
-        ("drupal.entity_type::node", "storage_call", "inferred"),
-        ("drupal.entity_type::safe_thing", "storage_nullsafe_call", "inferred"),
-        ("drupal.service::my_module.helper", "container_get_call", "inferred"),
-        ("drupal.service::entity_type.manager", "container_get_call", "inferred"),
-        ("drupal.service::path.current", "container_get_call", "inferred"),
+        ("drupal.service::my_module.helper", "container_get_call", "declared"),
+        ("drupal.service::e", "container_get_call", "declared"),
         ("drupal.service::entity_type.manager", "drupal_shortcut_call", "inferred"),
-        ("drupal.service::a", "container_get_call", "inferred"),
-        ("drupal.service::b", "container_get_call", "inferred"),
-        ("drupal.service::c", "container_get_call", "inferred"),
-        ("drupal.service::d", "container_nullsafe_get_call", "inferred"),
-        ("drupal.service::e", "container_get_call", "inferred"),
+        ("drupal.entity_type::dq_query", "entity_query_call", "declared"),
+        ("drupal.entity_type::thing", "entity_query_call", "declared"),
+        ("drupal.entity_type::node", "storage_call", "declared"),
+        ("drupal.entity_type::dq_storage", typed_manager, "inferred"),
+        ("drupal.entity_type::thing", typed_manager, "inferred"),
+        ("drupal.entity_type::safe_thing", typed_manager, "inferred"),
         ("drupal.service::my_module.helper", "service_get_on_typed_parameter", "inferred"),
         ("drupal.service::entity_type.manager", "service_get_on_typed_parameter", "inferred"),
         ("drupal.service::dq.get", "service_get_on_typed_parameter", "inferred"),
+        ("drupal.service::d", "service_get_on_typed_parameter", "inferred"),
+        ("drupal.service::path.current", "service_get_on_typed_property", "inferred"),
     }
 
 

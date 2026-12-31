@@ -1,0 +1,201 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The permissions the code checks: a role such as ROLE_ADMIN, an attribute a voter decides such as
+# edit, or IS_AUTHENTICATED, each a node named as written. An IsGranted attribute on a method or a
+# class, Symfony's or the older SensioFrameworkExtraBundle one, requires its first argument;
+# $this->isGranted() and $this->denyAccessUnlessGranted() in a controller check theirs, declared, when the
+# class descends from AbstractController; so does isGranted() on a parameter or a property declared
+# with a class of symfony_permission_checkers in pack.yaml, as AuthorizationCheckerInterface. A permission written as a class constant,
+# User::ROLE_ADMIN, stands for the text the constant is declared with when a mapped file declares
+# it. An expression, new Expression('...'), gives nothing.
+# The voter that decides a permission is rules/voters.yaml's.
+
+node_types:
+- name: symfony.permission_call
+  description: "internal: a call that may check a permission, <class>::<method>::<object>-><method called>, until its object is read"
+  id_namespace: symfony.permission_call
+  internal: true
+- name: symfony.permission
+  description: "A permission the code checks by name: a role, a voter attribute or IS_AUTHENTICATED, as written"
+  id_namespace: symfony.permission
+
+edge_kinds:
+- kind: symfony_permission_call_names
+  cause: none
+  description: "internal step: the call names the permission"
+  from: symfony.permission_call
+  to: symfony.argument
+- kind: symfony_requires_permission
+  cause: from
+  description: "the method, function or class checks or requires that permission: IsGranted, isGranted() or denyAccessUnlessGranted()"
+  from: [php.method, php.function, php.class_like]
+  to: symfony.permission
+
+rules:
+
+- rule: is_granted_attribute_on_method
+  reads: file
+  in: [source]
+  match:
+    attribute: Symfony\Component\Security\Http\Attribute\IsGranted
+    filetype: php
+    where: [{applies_to: method_declaration}]
+  emits:
+  - edge: {kind: symfony_requires_permission, from: enclosing_method, to: {from: {attribute_argument: '0'}}}
+  - edge: {kind: symfony_requires_permission, from: enclosing_method, to: {from: {attribute_argument: attribute}}}
+  confidence: declared
+
+- rule: is_granted_attribute_on_class
+  reads: file
+  in: [source]
+  match:
+    attribute: Symfony\Component\Security\Http\Attribute\IsGranted
+    filetype: php
+    where: [{applies_to: class_declaration}]
+  emits:
+  - edge: {kind: symfony_requires_permission, from: enclosing_class, to: {from: {attribute_argument: '0'}}}
+  - edge: {kind: symfony_requires_permission, from: enclosing_class, to: {from: {attribute_argument: attribute}}}
+  confidence: declared
+
+# The older SensioFrameworkExtraBundle IsGranted attribute, the same shape, its first argument the
+# permission.
+- rule: sensio_is_granted_attribute_on_method
+  reads: file
+  in: [source]
+  match:
+    attribute: Sensio\Bundle\FrameworkExtraBundle\Configuration\IsGranted
+    filetype: php
+    where: [{applies_to: method_declaration}]
+  emits:
+  - edge: {kind: symfony_requires_permission, from: enclosing_method, to: {from: {attribute_argument: '0'}}}
+  confidence: declared
+
+- rule: sensio_is_granted_attribute_on_class
+  reads: file
+  in: [source]
+  match:
+    attribute: Sensio\Bundle\FrameworkExtraBundle\Configuration\IsGranted
+    filetype: php
+    where: [{applies_to: class_declaration}]
+  emits:
+  - edge: {kind: symfony_requires_permission, from: enclosing_class, to: {from: {attribute_argument: '0'}}}
+  confidence: declared
+
+# $this->isGranted('ROLE_X') in a controller, or isGranted() on a value declared an authorization
+# checker or Security: the same steps as controllers.yaml.
+- rule: permission_call
+  reads: file
+  in: [source]
+  match: &permission
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: {child: object, pattern: '\$(?:this|(?:this->)?\w+)'}
+    - name_matches: {child: name, pattern: 'isGranted|denyAccessUnlessGranted|getAccessDecision'}
+  id: &permission_id
+    from: [enclosing_type, enclosing_method, object, name]
+    template: "{enclosing_type}::{enclosing_method}::{object}->{name}"
+  emits: [{node: {type: symfony.permission_call}}]
+  confidence: declared
+- rule: permission_call_names
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>isGranted|denyAccessUnlessGranted|getAccessDecision)'
+    - name_matches: {child: object, pattern: '(?<on>\$(?:this|(?:this->)?\w+))'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: symfony_permission_call_names, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {from: {argument: 0}, types: [symfony.argument]}}}]
+  confidence: declared
+- rule: permission_on_this
+  reads: map
+  match:
+    node_type: symfony.permission_call
+    where: [{id_matches: '^symfony\.permission_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?:\w+))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::(?<base>.+)$'
+    - in_table: {table: symfony_controller_bases, capture: base}
+    - node: 'symfony.permission_call::{call}'
+    - edge: symfony_permission_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_requires_permission, from: matched_node, to: {template: '{name}', types: [symfony.permission]}}}]
+  confidence: declared
+- rule: permission_on_parameter
+  reads: map
+  match:
+    node_type: symfony.permission_call
+    where: [{id_matches: '^symfony\.permission_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$(?<var>(?!this\b)\w+)->(?:isGranted))$'}]
+    follow:
+    - node: 'php.parameter::{class}::{meth}::${var}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_permission_checkers, capture: type}
+    - node: 'symfony.permission_call::{call}'
+    - edge: symfony_permission_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless: [[{node: 'php.local_variable::{class}::{meth}::${var}'}]]
+  emits: [{edge: {kind: symfony_requires_permission, from: matched_node, to: {template: '{name}', types: [symfony.permission]}}}]
+  confidence: declared
+- rule: permission_on_property
+  reads: map
+  match:
+    node_type: symfony.permission_call
+    where: [{id_matches: '^symfony\.permission_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:isGranted))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - edge: property_typed_as
+    - id_matches: '^php\.property_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_permission_checkers, capture: type}
+    - node: 'symfony.permission_call::{call}'
+    - edge: symfony_permission_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+  emits: [{edge: {kind: symfony_requires_permission, from: matched_node, to: {template: '{name}', types: [symfony.permission]}}}]
+  confidence: declared
+- rule: permission_on_assigned_property
+  reads: map
+  match:
+    node_type: symfony.permission_call
+    where: [{id_matches: '^symfony\.permission_call::(?<call>(?<class>[^:]+)::(?<meth>[^:]+)::\$this->(?<member>\w+)->(?:isGranted))$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<owner>.+)$'
+    - not: [{node: 'php.private_property::{owner}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{owner}$'}]}]
+    - node: 'php.property::{owner}::${member}'
+    - node: 'php.member_assignment::{owner}::$this->{member}'
+    - edge: assigned_value
+    - id_matches: '^php\.member_assignment_value::[^:]+::(?<setter>[^:]+)::\$this->\w+=\$(?<parameter>\w+)$'
+    - node: 'php.parameter::{owner}::{setter}::${parameter}'
+    - edge: parameter_typed_as
+    - id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<type>[A-Za-z_][\w\\]*)$'
+    - in_table: {table: symfony_permission_checkers, capture: type}
+    - node: 'symfony.permission_call::{call}'
+    - edge: symfony_permission_call_names
+    - place: edge
+    - id_matches: '^symfony\.argument::(?<name>.+)$'
+    - node: 'php.method::{class}::{meth}'
+    unless_matched:
+    - [{node: 'php.member_assignment::{owner}::$this->{member}'}, {edge: assigned_value}, {id_matches: '^php\.member_assignment_value::[^:]+::(?:(?!{setter}::)[^:]+::\$this->\w+=|[^:]+::\$this->\w+=(?!\${parameter}$))'}]
+  emits: [{edge: {kind: symfony_requires_permission, from: matched_node, to: {template: '{name}', types: [symfony.permission]}}}]
+  confidence: declared

@@ -1,0 +1,450 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Template tag libraries. Each module of an app's templatetags folder is a django.tag_library
+# named by its file, the name {% load %} takes, with django_library_in to its module; two apps
+# with one library name give one node with both edges. A module-level function decorated
+# @register.simple_tag, inclusion_tag, tag or filter, where the module assigns register
+# Library() from Django, is a django.template_tag, and an inclusion_tag's first argument, a string,
+# gives django_renders from the function to that template. Each library a {% load a b %} tag
+# names, and the library of {% load x from lib %}, gives django_loads from the template, to Django's
+# own libraries at a boundary node and unresolved for a library no mapped templatetags folder holds.
+# register.tag('name', f) and its kin outside a decorator register f under that name.
+#
+# A template that uses a tag, {% name %}, or a filter, |name, has a django_uses_tag edge to the
+# function a library it loads registers under that name: the function's own, or the one the
+# decorator gives. A name no loaded library of the map registers is unresolved, unless it is
+# Django's own, which gives nothing: the template does not say which library it is from. A
+# library the TEMPLATES setting names under libraries or builtins is not read.
+node_types:
+
+- name: django.tag_library
+  description: "a template tag library, one module of an app's templatetags folder, named as {% load %} names it"
+  id_namespace: django.tag_library
+
+- name: django.template_tag
+  description: "a function a tag library registers as a tag or filter, @register.simple_tag, inclusion_tag, tag or filter"
+  parent: py.function
+
+- name: django.tag_use
+  description: "internal: a tag or filter name a template uses, tag|<name> or filter|<name>"
+  id_namespace: django.tag_use
+  internal: true
+
+edge_kinds:
+
+- kind: django_uses_tag
+  cause: from
+  description: "the template uses that tag, {% name %}, or filter, |name, which a library it loads registers"
+  from: django.template
+  to: py.function
+
+- kind: django_registers_tag
+  cause: from
+  description: "the tag library registers that function as a tag or filter"
+  from: django.tag_library
+  to: py.function
+
+- kind: django_names_tag
+  cause: none
+  description: "internal step: the template uses a tag or filter of that name"
+  from: django.template
+  to: django.tag_use
+
+- kind: django_library_in
+  groups: true
+  description: "the tag library is that templatetags module"
+  from: django.tag_library
+  to: py.module
+
+- kind: django_loads
+  cause: from
+  description: "the template loads that tag library, {% load name %}"
+  from: django.template
+  to: django.tag_library
+
+rules:
+
+- rule: tag_library
+  reads: file
+  in: [django_templatetags]
+  match: {file: '[!_]*', filetype: python}
+  id: {template: '{file_stem}'}
+  emits: [{node: {type: django.tag_library}}]
+  confidence: declared
+
+- rule: tag_library_module
+  reads: file
+  in: [django_templatetags]
+  match: {file: '[!_]*', filetype: python_text, reads_sections: [comment, long_string, string], text: '\A'}
+  id: {template: '{file_stem}'}
+  emits: [{edge: {kind: django_library_in, from: this_node, to: {template: '{module}', types: [py.module]}}}]
+  confidence: declared
+
+- rule: template_load
+  reads: file
+  in: [django_templates]
+  match: &load
+    file: '**'
+    filetype: django_template
+    text: '\{%-?[ \t]*load[ \t]+(?![^%]*\bfrom\b)(?<libs>[\w.]+(?:[ \t]+[\w.]+)*)[ \t]*-?%\}'
+    split: {group: libs, on: ' ', item: '[ \t]*(?<item>[\w.]+)'}
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_loads, from: this_node, to: {template: '{item}', types: [django.tag_library], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_load_html
+  reads: file
+  in: [django_templates]
+  match:
+    <<: *load
+    filetype: wp_html
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_loads, from: this_node, to: {template: '{item}', types: [django.tag_library], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_load_from
+  reads: file
+  in: [django_templates]
+  match: &load_from
+    file: '**'
+    filetype: django_template
+    text: '\{%-?[ \t]*load[ \t]+[\w. \t]+?[ \t]from[ \t]+(?<item>[\w.]+)[ \t]*-?%\}'
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_loads, from: this_node, to: {template: '{item}', types: [django.tag_library], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_load_from_html
+  reads: file
+  in: [django_templates]
+  match:
+    <<: *load_from
+    filetype: wp_html
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_loads, from: this_node, to: {template: '{item}', types: [django.tag_library], on_miss: unresolved}}}]
+  confidence: declared
+
+- rule: template_uses_tag
+  reads: file
+  in: [django_templates]
+  match: &uses_tag
+    file: '**'
+    filetype: django_template
+    text: '\{%-?\s*(?<name>[A-Za-z_]\w*)'
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_names_tag, from: this_node, to: {template: 'tag|{name}', types: [django.tag_use]}}}]
+  confidence: declared
+
+- rule: template_uses_tag_html
+  reads: file
+  in: [django_templates]
+  match:
+    <<: *uses_tag
+    filetype: wp_html
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_names_tag, from: this_node, to: {template: 'tag|{name}', types: [django.tag_use]}}}]
+  confidence: declared
+
+- rule: template_uses_filter
+  reads: file
+  in: [django_templates]
+  match: &uses_filter
+    file: '**'
+    filetype: django_template
+    text: '(?<!\|)\|\s*(?<name>[A-Za-z_]\w*)\b(?=(?:[^{}"'']|"[^"{}]*"|''[^''{}]*'')*[}%]\})'
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_names_tag, from: this_node, to: {template: 'filter|{name}', types: [django.tag_use]}}}]
+  confidence: declared
+
+- rule: template_uses_filter_html
+  reads: file
+  in: [django_templates]
+  match:
+    <<: *uses_filter
+    filetype: wp_html
+  id: {template: '{template_file}'}
+  emits: [{edge: {kind: django_names_tag, from: this_node, to: {template: 'filter|{name}', types: [django.tag_use]}}}]
+  confidence: declared
+
+- rule: tag_decorator_called
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<library>[A-Za-z_]\w*)\.(?:simple_tag|simple_block_tag|inclusion_tag|tag|filter)'}}
+  emits: [{edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'tag|{library}|', types: [django.call_ref]}}}]
+  confidence: declared
+
+- rule: tag_decorator_bare
+  reads: file
+  in: [python_source]
+  match:
+    reference: decorator
+    name_child: attribute
+    filetype: python
+    where:
+    - {name_matches: {child: attribute, pattern: '(?<library>[A-Za-z_]\w*)\.(?:simple_tag|simple_block_tag|inclusion_tag|tag|filter)'}}
+  emits: [{edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'tag|{library}|', types: [django.call_ref]}}}]
+  confidence: declared
+
+# The name a decorator gives, @register.filter('cut') or @register.simple_tag(name='cut'), and a
+# call that registers a function, register.tag('cut', do_cut).
+- rule: tag_decorator_names
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<library>[A-Za-z_]\w*)\.(?:tag|filter)'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:name\s*=\s*)?["''](?<given>\w+)["''].*'}}
+  emits: &named [{edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'tag_named|{library}|{given}', types: [django.call_ref]}}}]
+  confidence: declared
+
+- rule: tag_decorator_names_by_keyword
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<library>[A-Za-z_]\w*)\.(?:simple_tag|simple_block_tag|inclusion_tag)'}}
+    each: {child: arguments, of: [keyword_argument], pattern: 'name\s*=\s*["''](?<given>\w+)["'']'}
+  emits: *named
+  confidence: declared
+
+- rule: tag_registered_by_call
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {not_within: [decorator]}
+    - {not_within: [function_definition]}
+    - {name_matches: {child: function, pattern: '(?<library>[A-Za-z_]\w*)\.(?:tag|filter)'}}
+    - {name_matches: {child: arguments, pattern: '\(\s*(?:name\s*=\s*)?["''](?<given>\w+)["'']\s*,\s*(?:\w+\s*=\s*)?(?<fn>[A-Za-z_]\w*)\s*[,)][\s\S]*'}}
+  emits: [{edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'tag_call|{library}|{given}|{fn}', types: [django.call_ref]}}}]
+  confidence: declared
+
+- rule: inclusion_tag_template
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {name_matches: {child: function, pattern: '(?<library>[A-Za-z_]\w*)\.inclusion_tag'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:filename\s*=\s*)?[rR]?["''](?<tpl>[^"''\\]+)["''].*'}}
+  emits: [{edge: {kind: django_writes, from: enclosing_declaration, to: {template: 'tag_template|{library}|{tpl}', types: [django.call_ref]}}}]
+  confidence: declared
+
+# The decorator counts when the module assigns the name before the dot Library(), Django's.
+- rule: template_tag
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{fn}'}
+    - {edge: django_writes}
+    - {place: edge}
+    - {id_matches: '^django\.call_ref::tag\|(?<library>[A-Za-z_]\w*)\|$'}
+    - {not: [{node: 'py::{fn}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{library}'}]}
+    - {node: 'py.variable::{mod}.{library}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?:\.(?:library\.)?Library)?$'}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.template(?:\.library|\.base)?(?:\.Library)?$'}
+  id: {template: '{fn}'}
+  emits: [{node: {type: django.template_tag}}]
+  confidence: declared
+
+- rule: library_registers_tag
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{fn}'}
+    - {edge: django_writes}
+    - {place: edge}
+    - {id_matches: '^django\.call_ref::tag\|(?<library>[A-Za-z_]\w*)\|$'}
+    - {not: [{node: 'py::{fn}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{library}'}]}
+    - {node: 'py.variable::{mod}.{library}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?:\.(?:library\.)?Library)?$'}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.template(?:\.library|\.base)?(?:\.Library)?$'}
+    - {node: 'py::{mod}'}
+    - {incoming_edge: django_library_in}
+    - {id_matches: '^django\.tag_library::'}
+  emits: [{edge: {kind: django_registers_tag, from: matched_node, to: this_node}}]
+  confidence: declared
+
+- rule: tag_of_call
+  reads: map
+  match:
+    node_type: py.module
+    follow:
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {edge: django_writes}
+    - {id_matches: '^django\.call_ref::tag_call\|(?<library>[A-Za-z_]\w*)\|\w+\|(?<f>\w+)$'}
+    - {node: 'py.variable::{mod}.{library}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?:\.(?:library\.)?Library)?$'}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.template(?:\.library|\.base)?(?:\.Library)?$'}
+    - {node: 'py::{mod}.{f}'}
+  id: {template: '{mod}.{f}'}
+  emits: [{node: {type: django.template_tag}}]
+  confidence: declared
+
+- rule: library_registers_tag_of_call
+  reads: map
+  match:
+    node_type: django.tag_library
+    follow:
+    - {edge: django_library_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {edge: django_writes}
+    - {place: edge}
+    - {id_matches: '^django\.call_ref::tag_call\|(?<library>[A-Za-z_]\w*)\|\w+\|(?<f>\w+)$'}
+    - {node: 'py.variable::{mod}.{library}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?:\.(?:library\.)?Library)?$'}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::django\.template(?:\.library|\.base)?(?:\.Library)?$'}
+    - {node: 'py::{mod}.{f}'}
+  emits: [{edge: {kind: django_registers_tag, from: this_node, to: matched_node}}]
+  confidence: declared
+
+# A tag or a filter a template uses, by the name its library registers it under.
+- rule: uses_tag
+  reads: map
+  match:
+    node_type: django.template
+    follow:
+    - {id_matches: '^django\.template::(?<template>.+)$'}
+    - {edge: django_names_tag}
+    - {place: edge}
+    - {id_matches: '^django\.tag_use::\w+\|(?<name>.+)$'}
+    - {node: 'django.template::{template}'}
+    - {edge: django_loads}
+    - {edge: django_registers_tag}
+    - {id_matches: '^py::(?<mod>.+)\.{name}$'}
+    - {not: [{edge: django_writes}, {id_matches: '^django\.call_ref::tag_named\|'}]}
+    - {edge: django_writes}
+    - {id_matches: '^django\.call_ref::tag\|'}
+    - {node: 'py::{mod}.{name}'}
+  emits: [{edge: {kind: django_uses_tag, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: uses_named_tag
+  reads: map
+  match:
+    node_type: django.template
+    follow:
+    - {id_matches: '^django\.template::(?<template>.+)$'}
+    - {edge: django_names_tag}
+    - {place: edge}
+    - {id_matches: '^django\.tag_use::\w+\|(?<name>.+)$'}
+    - {node: 'django.template::{template}'}
+    - {edge: django_loads}
+    - {edge: django_registers_tag}
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: django_writes}
+    - {id_matches: '^django\.call_ref::tag_named\|\w+\|{name}$'}
+    - {node: 'py::{fn}'}
+  emits: [{edge: {kind: django_uses_tag, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: uses_tag_of_call
+  reads: map
+  match:
+    node_type: django.template
+    follow:
+    - {id_matches: '^django\.template::(?<template>.+)$'}
+    - {edge: django_names_tag}
+    - {place: edge}
+    - {id_matches: '^django\.tag_use::\w+\|(?<name>.+)$'}
+    - {node: 'django.template::{template}'}
+    - {edge: django_loads}
+    - {edge: django_registers_tag}
+    - {id_matches: '^py::(?<mod>.+)\.(?<f>[^.]+)$'}
+    - {node: 'py::{mod}'}
+    - {edge: django_writes}
+    - {id_matches: '^django\.call_ref::tag_call\|\w+\|{name}\|{f}$'}
+    - {node: 'py::{mod}.{f}'}
+  emits: [{edge: {kind: django_uses_tag, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: inclusion_tag_renders
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^py::(?<fn>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: 'py::{fn}'}
+    - {edge: django_writes}
+    - {place: edge}
+    - {id_matches: '^django\.call_ref::tag_template\|(?<library>[A-Za-z_]\w*)\|(?<tpl>.+)$'}
+    - {not: [{node: 'py::{fn}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{library}'}]}
+    - {node: 'py.variable::{mod}.{library}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?:\.(?:library\.)?Library)?$'}
+    - {node: 'py.binding::{mod}:{chead}'}
+    - {edge: py_binds}
+    - &no_reexport {not: [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]}
+    - {id_matches: '^py::django\.template(?:\.library|\.base)?(?:\.Library)?$'}
+    - try:
+      - {node: 'django.template_ref::{tpl}'}
+      - {incoming_edge: django_template_named}
+      - {id_matches: '^django\.template::(?<file>.+)$'}
+      - {not: [{node: 'django.template_ref::{tpl}'}, {incoming_edge: django_template_named}, {id_matches: '^django\.template::(?!{file}$)'}]}
+      - {id_matches: '^django\.template::(?<tpl>.+)$'}
+  emits: [{edge: {kind: django_renders, from: this_node, to: {template: '{tpl}', types: [django.template], on_miss: unresolved}}}]
+  confidence: declared
+
+# A tag or a filter that is not Django's own and that no loaded library of the map registers, another
+# package's, is unresolved under the name the template writes. A tag that starts with end closes
+# another and gives nothing.
+- rule: uses_undeclared_tag
+  reads: map
+  match:
+    node_type: django.template
+    follow:
+    - {id_matches: '^django\.template::(?<template>.+)$'}
+    - {edge: django_names_tag}
+    - {place: edge}
+    - {id_matches: '^django\.tag_use::(?<used>(?!tag\|end)\w+\|(?<name>.+))$'}
+    - {not: [{in_table: {table: django_template_names, capture: used}}]}
+    unless_matched:
+    - [{node: 'django.template::{template}'}, {edge: django_loads}, {edge: django_library_in}, {id_matches: '^py::(?<mod>.+)$'}, {node: 'py::{mod}.{name}'}, {edge: django_writes}, {id_matches: '^django\.call_ref::tag\|(?<library>\w+)\|'}, {node: 'py.variable::{mod}.{library}'}, {edge: py_names_instance}, {id_matches: '^py\.ref::(?:\w+\.)*Library$'}]
+    - [{node: 'django.template::{template}'}, {edge: django_loads}, {edge: django_library_in}, {id_matches: '^py::(?<mod>.+)$'}, {incoming_edge: py_defined_in}, {edge: django_writes}, {id_matches: '^django\.call_ref::tag_named\|(?<library>\w+)\|{name}$'}, {node: 'py.variable::{mod}.{library}'}, {edge: py_names_instance}, {id_matches: '^py\.ref::(?:\w+\.)*Library$'}]
+    - [{node: 'django.template::{template}'}, {edge: django_loads}, {edge: django_library_in}, {id_matches: '^py::(?<mod>.+)$'}, {edge: django_writes}, {id_matches: '^django\.call_ref::tag_call\|(?<library>\w+)\|{name}\|'}, {node: 'py.variable::{mod}.{library}'}, {edge: py_names_instance}, {id_matches: '^py\.ref::(?:\w+\.)*Library$'}]
+  emits: [{edge: {kind: django_uses_tag, from: this_node, to: {template: '{name}', types: [py.function], on_miss: unresolved}}}]
+  confidence: declared

@@ -127,7 +127,7 @@ def test_limit_is_a_text_budget_that_cuts_the_rows_and_says_so(tmp_path: Path) -
     report = find.run(tmp_path, find.FindOptions("cache", (), 10, path))
 
     assert (report.matches.shown, report.matches.total, report.matches.truncated) == (6, 6, False)
-    assert "showing 1 of 4 main things" in find.render_text(report)
+    assert "showing 1 of 6 things (1 of 4 main and none of the other 2)" in find.render_text(report)
     assert "showing" not in find.render_text(
         find.run(tmp_path, find.FindOptions("cache", (), 0, path))
     )

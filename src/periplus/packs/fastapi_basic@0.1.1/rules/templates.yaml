@@ -1,0 +1,582 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Templates. Each .html, .jinja, .jinja2, .j2, .vue or .js file below a templates folder is a
+# fastapi.template, named by its path from the project folder, so two files of one name are two
+# nodes. A name, its path below the first templates folder of its path as orders/list.html, reaches
+# the one file that has it, and is unresolved as written when several do. {% extends %} and {% include %}, and {% include('x') %}, that name
+# a template in quotes give fastapi_extends and fastapi_includes_template, unresolved when no
+# templates folder holds it. The Python that renders a template,
+# templates.TemplateResponse(request, 'x.html'), its older form
+# TemplateResponse('x.html', {'request': request}), name='x.html', and templates.get_template('x'),
+# gives fastapi_renders from the function, method or module around the call, when the code states
+# that the object is a Jinja2Templates: a module's variable, its own or imported, assigned
+# Jinja2Templates(...) or a class that extends it, or what a function gives whose return is
+# annotated with one, as renderer().TemplateResponse(...). The table fastapi_template_classes
+# (pack.yaml) lists the class. On any other object, a parameter, a local variable or an attribute
+# of self among them, the call gives nothing here and python_basic keeps it; so does a name that is
+# not a string literal.
+node_types:
+
+- name: fastapi.template_ref
+  description: "internal: a template's name, as a call, a tag or a loader names it"
+  id_namespace: fastapi.template_ref
+  internal: true
+
+- name: fastapi.template
+  description: "a Jinja template file below a templates folder, named by its path from the project folder"
+  id_namespace: fastapi.template
+
+- name: fastapi.template_call
+  description: "internal: a call that may render a template, <object as written, name or name()>|<template>"
+  id_namespace: fastapi.template_call
+  internal: true
+
+edge_kinds:
+
+- kind: fastapi_extends_name
+  cause: none
+  description: "internal step: the template of that name, as the tag writes it"
+  from: fastapi.template
+  to: fastapi.template_ref
+
+- kind: fastapi_includes_template_name
+  cause: none
+  description: "internal step: the template of that name, as the tag writes it"
+  from: fastapi.template
+  to: fastapi.template_ref
+
+- kind: fastapi_template_named
+  cause: none
+  description: "internal step: a loader finds the file under that name"
+  from: fastapi.template
+  to: fastapi.template_ref
+
+- kind: fastapi_calls_template
+  cause: from
+  description: "internal step: the code writes that call"
+  from: [py.module, py.class, py.function, py.method]
+  to: fastapi.template_call
+
+- kind: fastapi_is_templates
+  cause: none
+  description: "internal step: the class names that base, which the table fastapi_template_classes lists"
+  from: py.class
+  to: py.ref
+
+- kind: fastapi_gives_templates
+  cause: none
+  description: "internal step: the variable is assigned, or the function is annotated to return, that class, a Jinja2Templates"
+  from: py.name
+  to: py.ref
+
+- kind: fastapi_extends
+  cause: from
+  description: "the template extends that template, {% extends 'base.html' %}"
+  from: fastapi.template
+  to: fastapi.template
+
+- kind: fastapi_includes_template
+  cause: from
+  description: "the template includes that template, {% include 'nav.html' %}"
+  from: fastapi.template
+  to: fastapi.template
+
+- kind: fastapi_renders
+  cause: from
+  description: "the code renders that template: TemplateResponse() or get_template() on a Jinja2Templates object"
+  from: [py.module, py.class, py.function, py.method]
+  to: fastapi.template
+
+rules:
+
+- rule: template
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{node: {type: fastapi.template}}]
+  confidence: declared
+
+- rule: template_vue
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: vue}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{node: {type: fastapi.template}}]
+  confidence: declared
+
+- rule: template_js
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: js_text}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{node: {type: fastapi.template}}]
+  confidence: declared
+
+- rule: template_jinja
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: flask_template}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{node: {type: fastapi.template}}]
+  confidence: declared
+
+- rule: template_extends
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: wp_html, text: &extends '\{%-?\s*extends\s+(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{edge: {kind: fastapi_extends_name, from: this_node, to: {template: '{name}', types: [fastapi.template_ref]}}}]
+  confidence: declared
+
+- rule: template_extends_jinja
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: flask_template, text: *extends}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{edge: {kind: fastapi_extends_name, from: this_node, to: {template: '{name}', types: [fastapi.template_ref]}}}]
+  confidence: declared
+
+- rule: template_include
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: wp_html, text: &include '\{%-?\s*include(?:\s+|\s*\(\s*)(?<q>["''])(?<name>[^"''\n]+)(?P=q)'}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{edge: {kind: fastapi_includes_template_name, from: this_node, to: {template: '{name}', types: [fastapi.template_ref]}}}]
+  confidence: declared
+
+- rule: template_include_jinja
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: flask_template, text: *include}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{edge: {kind: fastapi_includes_template_name, from: this_node, to: {template: '{name}', types: [fastapi.template_ref]}}}]
+  confidence: declared
+
+# The template a name reaches: the one file of that name below any templates folder. When several
+# files have it, which one a loader finds first is not read, so the name is unresolved as written.
+- rule: template_name_html
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: wp_html}
+  id: {template: '{fastapi_template}'}
+  emits: [{node: {type: fastapi.template_ref}}]
+  confidence: declared
+- rule: template_named_html
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: wp_html, reads_sections: [jinja_comment, jinja_raw], text: '\A'}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{edge: {kind: fastapi_template_named, from: this_node, to: {template: '{fastapi_template}', types: [fastapi.template_ref]}}}]
+  confidence: declared
+- rule: template_name_jinja
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: flask_template}
+  id: {template: '{fastapi_template}'}
+  emits: [{node: {type: fastapi.template_ref}}]
+  confidence: declared
+- rule: template_named_jinja
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: flask_template, reads_sections: [jinja_comment, jinja_raw], text: '\A'}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{edge: {kind: fastapi_template_named, from: this_node, to: {template: '{fastapi_template}', types: [fastapi.template_ref]}}}]
+  confidence: declared
+- rule: template_name_js
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: js_text}
+  id: {template: '{fastapi_template}'}
+  emits: [{node: {type: fastapi.template_ref}}]
+  confidence: declared
+- rule: template_named_js
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: js_text, reads_sections: [block_comment, line_comment, string, template_string], text: '\A'}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{edge: {kind: fastapi_template_named, from: this_node, to: {template: '{fastapi_template}', types: [fastapi.template_ref]}}}]
+  confidence: declared
+- rule: template_name_vue
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: vue}
+  id: {template: '{fastapi_template}'}
+  emits: [{node: {type: fastapi.template_ref}}]
+  confidence: declared
+- rule: template_named_vue
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: vue, reads_sections: [jinja_comment, jinja_raw], text: '\A'}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{edge: {kind: fastapi_template_named, from: this_node, to: {template: '{fastapi_template}', types: [fastapi.template_ref]}}}]
+  confidence: declared
+- rule: fastapi_extends_file
+  reads: map
+  match:
+    node_type: fastapi.template
+    where: [{id_matches: '^fastapi\.template::(?<own>.+)$'}]
+    follow:
+    - {edge: fastapi_extends_name}
+    - {place: edge}
+    - {id_matches: '^fastapi\.template_ref::(?<name>.+)$'}
+    # No template extends its own file: the name it writes then stands for a file outside the map.
+    - try:
+      - {node: 'fastapi.template_ref::{name}'}
+      - {incoming_edge: fastapi_template_named}
+      - {id_matches: '^fastapi\.template::(?<file>.+)$'}
+      - {not: [{node: 'fastapi.template_ref::{name}'}, {incoming_edge: fastapi_template_named}, {id_matches: '^fastapi\.template::(?!{file}$)'}]}
+      - {id_matches: '^fastapi\.template::(?!{own}$)(?<name>.+)$'}
+  emits: [{edge: {kind: fastapi_extends, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: inferred
+- rule: fastapi_includes_template_file
+  reads: map
+  match:
+    node_type: fastapi.template
+    follow:
+    - {edge: fastapi_includes_template_name}
+    - {place: edge}
+    - {id_matches: '^fastapi\.template_ref::(?<name>.+)$'}
+    - &one_file_of_name
+      try:
+      - {node: 'fastapi.template_ref::{name}'}
+      - {incoming_edge: fastapi_template_named}
+      - {id_matches: '^fastapi\.template::(?<file>.+)$'}
+      - {not: [{node: 'fastapi.template_ref::{name}'}, {incoming_edge: fastapi_template_named}, {id_matches: '^fastapi\.template::(?!{file}$)'}]}
+      - {id_matches: '^fastapi\.template::(?<name>.+)$'}
+  emits: [{edge: {kind: fastapi_includes_template, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: inferred
+
+# The calls: the template named second, after the request, first, or by keyword.
+- rule: call_names_template
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<on>[A-Za-z_]\w*)\s*\.\s*TemplateResponse'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:request\s*=\s*)?[A-Za-z_][\w.]*(?:\([^()]*\))?\s*,\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
+  emits: [{edge: {kind: fastapi_calls_template, from: enclosing_declaration, to: {template: '{on}|{name}', types: [fastapi.template_call]}}}]
+  confidence: declared
+
+- rule: call_name_first_names_template
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<on>[A-Za-z_]\w*)\s*\.\s*(?:TemplateResponse|get_template)'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
+  emits: [{edge: {kind: fastapi_calls_template, from: enclosing_declaration, to: {template: '{on}|{name}', types: [fastapi.template_call]}}}]
+  confidence: declared
+
+- rule: call_keyword_names_template
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<on>[A-Za-z_]\w*)\s*\.\s*TemplateResponse'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(.*\bname\s*=\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
+  emits: [{edge: {kind: fastapi_calls_template, from: enclosing_declaration, to: {template: '{on}|{name}', types: [fastapi.template_call]}}}]
+  confidence: declared
+
+- rule: call_on_result_names_template
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<on>[A-Za-z_]\w*)\([^()]*\)\s*\.\s*TemplateResponse'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*(?:request\s*=\s*)?[A-Za-z_][\w.]*(?:\([^()]*\))?\s*,\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
+  emits: [{edge: {kind: fastapi_calls_template, from: enclosing_declaration, to: {template: '{on}()|{name}', types: [fastapi.template_call]}}}]
+  confidence: declared
+
+- rule: call_on_result_name_first_names_template
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<on>[A-Za-z_]\w*)\([^()]*\)\s*\.\s*(?:TemplateResponse|get_template)'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
+  emits: [{edge: {kind: fastapi_calls_template, from: enclosing_declaration, to: {template: '{on}()|{name}', types: [fastapi.template_call]}}}]
+  confidence: declared
+
+- rule: call_on_result_keyword_names_template
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {name_matches: {child: function, pattern: '(?<on>[A-Za-z_]\w*)\([^()]*\)\s*\.\s*TemplateResponse'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(.*\bname\s*=\s*[rR]?["''](?<name>[^"''\\\n]+)["''].*'}}
+  emits: [{edge: {kind: fastapi_calls_template, from: enclosing_declaration, to: {template: '{on}()|{name}', types: [fastapi.template_call]}}}]
+  confidence: declared
+
+# The classes, variables and functions that are or give a Jinja2Templates.
+- rule: templates_class
+  reads: map
+  match:
+    node_type: py.class
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_base}
+    - {id_matches: '^py\.ref::(?<cls>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<base>.+)$'}
+    - {in_table: {table: fastapi_template_classes, capture: base}}
+  emits: [{edge: {kind: fastapi_is_templates, from: this_node, to: {template: '{cls}', types: [py.ref]}}}]
+  confidence: declared
+
+- rule: templates_class_in_module
+  reads: map
+  match:
+    node_type: py.class
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_base}
+    - {id_matches: '^py\.ref::(?<cls>[A-Za-z_]\w*)\.Jinja2Templates$'}
+    - {node: 'py.binding::{mod}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<base>.+)$'}
+    - {in_table: {table: fastapi_template_modules, capture: base}}
+  emits: [{edge: {kind: fastapi_is_templates, from: this_node, to: {template: '{cls}.Jinja2Templates', types: [py.ref]}}}]
+  confidence: declared
+
+- rule: variable_gives_templates
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<cls>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<base>.+)$'}
+    - {in_table: {table: fastapi_template_classes, capture: base}}
+  emits: [{edge: {kind: fastapi_gives_templates, from: this_node, to: {template: '{cls}', types: [py.ref]}}}]
+  confidence: inferred
+
+- rule: variable_gives_templates_in_module
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<cls>[A-Za-z_]\w*)\.Jinja2Templates$'}
+    - {node: 'py.binding::{mod}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<base>.+)$'}
+    - {in_table: {table: fastapi_template_modules, capture: base}}
+  emits: [{edge: {kind: fastapi_gives_templates, from: this_node, to: {template: '{cls}.Jinja2Templates', types: [py.ref]}}}]
+  confidence: inferred
+
+- rule: variable_gives_own_templates_class
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<cls>[A-Za-z_]\w*)$'}
+    - {node: 'py.class::{mod}.{cls}'}
+    - {ancestors: [py_inherits]}
+    - {edge: fastapi_is_templates}
+  emits: [{edge: {kind: fastapi_gives_templates, from: this_node, to: {template: '{cls}', types: [py.ref]}}}]
+  confidence: inferred
+
+- rule: variable_gives_imported_templates_class
+  reads: map
+  match:
+    node_type: py.variable
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_instance}
+    - {id_matches: '^py\.ref::(?<cls>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{cls}'}
+    - {edge: py_binds}
+    - {ancestors: [py_inherits]}
+    - {edge: fastapi_is_templates}
+  emits: [{edge: {kind: fastapi_gives_templates, from: this_node, to: {template: '{cls}', types: [py.ref]}}}]
+  confidence: inferred
+
+- rule: function_gives_templates
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_return_type}
+    - {id_matches: '^py\.ref::(?<cls>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<base>.+)$'}
+    - {in_table: {table: fastapi_template_classes, capture: base}}
+  emits: [{edge: {kind: fastapi_gives_templates, from: this_node, to: {template: '{cls}', types: [py.ref]}}}]
+  confidence: inferred
+
+- rule: function_gives_templates_in_module
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_return_type}
+    - {id_matches: '^py\.ref::(?<cls>[A-Za-z_]\w*)\.Jinja2Templates$'}
+    - {node: 'py.binding::{mod}:{cls}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<base>.+)$'}
+    - {in_table: {table: fastapi_template_modules, capture: base}}
+  emits: [{edge: {kind: fastapi_gives_templates, from: this_node, to: {template: '{cls}.Jinja2Templates', types: [py.ref]}}}]
+  confidence: inferred
+
+- rule: function_gives_own_templates_class
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_return_type}
+    - {id_matches: '^py\.ref::(?<cls>[A-Za-z_]\w*)$'}
+    - {node: 'py.class::{mod}.{cls}'}
+    - {ancestors: [py_inherits]}
+    - {edge: fastapi_is_templates}
+  emits: [{edge: {kind: fastapi_gives_templates, from: this_node, to: {template: '{cls}', types: [py.ref]}}}]
+  confidence: inferred
+
+- rule: function_gives_imported_templates_class
+  reads: map
+  match:
+    node_type: py.function
+    follow:
+    - {id_matches: '^(?<me>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{me}'}
+    - {edge: py_names_return_type}
+    - {id_matches: '^py\.ref::(?<cls>[A-Za-z_]\w*)$'}
+    - {node: 'py.binding::{mod}:{cls}'}
+    - {edge: py_binds}
+    - {ancestors: [py_inherits]}
+    - {edge: fastapi_is_templates}
+  emits: [{edge: {kind: fastapi_gives_templates, from: this_node, to: {template: '{cls}', types: [py.ref]}}}]
+  confidence: inferred
+
+# The joins.
+- rule: renders_by_own_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: fastapi_calls_template}
+    - {place: edge}
+    - {id_matches: '^fastapi\.template_call::(?<on>\w+)\|(?<name>.+)$'}
+    - {node: 'py.variable::{mod}.{on}'}
+    - {edge: fastapi_gives_templates}
+    - *one_file_of_name
+  emits: [{edge: {kind: fastapi_renders, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: renders_by_own_function
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: fastapi_calls_template}
+    - {place: edge}
+    - {id_matches: '^fastapi\.template_call::(?<on>\w+)\(\)\|(?<name>.+)$'}
+    - {node: 'py::{mod}.{on}'}
+    - {edge: fastapi_gives_templates}
+    - *one_file_of_name
+  emits: [{edge: {kind: fastapi_renders, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: renders_by_imported_name
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: fastapi_calls_template}
+    - {place: edge}
+    - {id_matches: '^fastapi\.template_call::(?<on>\w+)(?:\(\))?\|(?<name>.+)$'}
+    - {not: [{node: 'py.local::{caller}|{on}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{on}'}]}
+    - {node: 'py.binding::{mod}:{on}'}
+    - {edge: py_binds}
+    - &no_reexport {not: [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]}
+    - {edge: fastapi_gives_templates}
+    - *one_file_of_name
+  emits: [{edge: {kind: fastapi_renders, from: this_node, to: {template: '{name}', types: [fastapi.template], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: template_extends_vue
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: vue, text: *extends}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{edge: {kind: fastapi_extends_name, from: this_node, to: {template: '{name}', types: [fastapi.template_ref]}}}]
+  confidence: declared
+
+- rule: template_include_vue
+  reads: file
+  in: [fastapi_templates]
+  match: {file: '**', filetype: vue, text: *include}
+  id: {template: '{fastapi_template_file}'}
+  emits: [{edge: {kind: fastapi_includes_template_name, from: this_node, to: {template: '{name}', types: [fastapi.template_ref]}}}]
+  confidence: declared

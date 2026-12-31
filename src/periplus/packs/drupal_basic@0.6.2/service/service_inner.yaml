@@ -1,0 +1,51 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A decorator takes the service it replaces as the argument @.inner or @<its id>.inner: the edge
+# goes to the service its decorates key names, at the argument's line.
+
+node_types:
+- name: drupal.inner_service
+  description: "internal: the argument .inner of a decorator"
+  id_namespace: drupal.inner_service
+  internal: true
+
+edge_kinds:
+- kind: takes_inner_service
+  cause: none
+  description: "internal step: the service has an argument .inner"
+  from: drupal.service
+  to: drupal.inner_service
+
+rules:
+- rule: service_takes_inner
+  reads: file
+  in: [module_root]
+  match:
+    file: '*.services'
+    filetype: yaml
+    each: services.*
+    where:
+    - id_matches: ^[^_]
+  id: {from: key}
+  emits:
+  - edge:
+      kind: takes_inner_service
+      from: this_node
+      to:
+        from: {key: arguments.*}
+        each: true
+        pattern: '^@\??(?:.*\.)?(?<inner>inner)$'
+        template: '{inner}'
+  confidence: declared
+- rule: service_injects_decorated
+  reads: map
+  match:
+    node_type: drupal.service
+    follow:
+    - {id_matches: '^(?<self>.+)$'}
+    - {edge: takes_inner_service}
+    - {place: edge}
+    - {node: '{self}'}
+    - {edge: decorates_service}
+  emits: [{edge: {kind: injects_service, from: this_node, to: matched_node}}]
+  confidence: declared

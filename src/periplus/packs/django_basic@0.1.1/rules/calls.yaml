@@ -1,0 +1,176 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Calls of Django's own functions and field classes, as written: a django.call_ref, <what>|<name
+# called>|<argument>. The name alone says nothing, since any code may have a render() or a
+# register(): a map rule uses the call only when the module's import binds the name written to one
+# the tables of pack.yaml list, render to django.shortcuts.render. A name an import does not
+# bind, or binds to a helper of the project, gives nothing here and keeps its call site.
+node_types:
+
+- name: django.call_ref
+  description: "internal: a call a map rule may read, <what>|<name called as written>|<argument>"
+  id_namespace: django.call_ref
+  internal: true
+
+edge_kinds:
+
+- kind: django_writes
+  cause: from
+  description: "internal step: the code writes that call"
+  from: py.name
+  to: django.call_ref
+
+- kind: django_calls
+  cause: from
+  description: "internal step: the code writes that call, and its import binds the name called to Django's"
+  from: py.name
+  to: django.call_ref
+
+- kind: django_is_model
+  cause: from
+  description: "internal step: the class names a base the table django_models lists"
+  from: py.class
+  to: py.ref
+
+- kind: django_reads_template_name
+  cause: from
+  description: "internal step: the class names a base the table django_template_classes lists"
+  from: py.class
+  to: py.ref
+
+- kind: django_mentions
+  cause: from
+  description: "internal step: the code writes that name as an argument, whatever the call"
+  from: py.name
+  to: django.model_ref
+
+rules:
+
+# render(...), after from django.shortcuts import render.
+- rule: call_of_listed
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_writes}
+    - {place: edge}
+    - {id_matches: '^django\.call_ref::(?<ref>\w+\|(?<head>[A-Za-z_]\w*)\|.*)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: django_callables, capture: target}}
+  emits: [{edge: {kind: django_calls, from: this_node, to: {template: '{ref}', types: [django.call_ref]}}}]
+  confidence: declared
+
+# models.ForeignKey(...), after from django.db import models.
+- rule: call_of_listed_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^py[a-z_.]*::(?<caller>.+)$'}
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: django_writes}
+    - {place: edge}
+    - {id_matches: '^django\.call_ref::(?<ref>\w+\|(?<head>[A-Za-z_]\w*)\.[A-Za-z_]\w*\|.*)$'}
+    - {not: [{node: 'py.local::{caller}|{head}'}]}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: django_callable_modules, capture: target}}
+  emits: [{edge: {kind: django_calls, from: this_node, to: {template: '{ref}', types: [django.call_ref]}}}]
+  confidence: declared
+
+- rule: model_base
+  reads: map
+  match:
+    node_type: py.class
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: django_models, capture: target}}
+  emits: [{edge: {kind: django_is_model, from: this_node, to: {template: '{head}', types: [py.ref]}}}]
+  confidence: declared
+
+- rule: model_base_module
+  reads: map
+  match:
+    node_type: py.class
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)\.(?<name>[A-Za-z_]\w*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: django_models_in, capture: target}}
+    - {in_table: {table: django_models_names, capture: name}}
+  emits: [{edge: {kind: django_is_model, from: this_node, to: {template: '{head}.{name}', types: [py.ref]}}}]
+  confidence: declared
+
+- rule: template_class_base
+  reads: map
+  match:
+    node_type: py.class
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: django_template_classes, capture: target}}
+  emits: [{edge: {kind: django_reads_template_name, from: this_node, to: {template: '{head}', types: [py.ref]}}}]
+  confidence: declared
+
+- rule: template_class_base_module
+  reads: map
+  match:
+    node_type: py.class
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)\.(?<name>[A-Za-z_]\w*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {in_table: {table: django_template_classes_in, capture: target}}
+    - {in_table: {table: django_template_classes_names, capture: name}}
+  emits: [{edge: {kind: django_reads_template_name, from: this_node, to: {template: '{head}.{name}', types: [py.ref]}}}]
+  confidence: declared
+

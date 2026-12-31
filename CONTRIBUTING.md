@@ -39,8 +39,8 @@ that project until the map holds what the code holds.
 A pull request for a rutter contains:
 
 - The rutter folder, with `pack.yaml` and its pack files.
-- A list of known gaps at the top of `pack.yaml`, as comments. `laravel_basic@0.1.1/pack.yaml`
-  and `go_basic@0.1.1/pack.yaml` show the form.
+- A list of known gaps at the top of `pack.yaml`, as comments. `laravel_basic@0.1.2/pack.yaml`
+  and `go_basic@0.1.2/pack.yaml` show the form.
 - In-process pytest tests of the rutter's rule shapes. Each test plants a small project and maps it
   by calling the code in the test process, not by running the `periplus` program or a script.
 - When the rutter adds a stack family, one acceptance script in `scripts/demo.d` that maps a small
@@ -55,7 +55,7 @@ rename its folder and move every pin to the new version. A change to rules alone
 version. `periplus update` moves a project's pins to the versions installed, then checks the
 project's own rutters.
 
-Run `periplus validate <pack>` before you open the pull request. A rutter that does not validate
+Run `periplus validate <rutter>` before you open the pull request. A rutter that does not validate
 stops the map.
 
 ## Run the tests and the checks
@@ -108,7 +108,7 @@ is a person's check at the end of a task: run it yourself before you open a pull
 is a limit, and the rutter states it. Until a known false result is fixed, the gap list names it
 under its own heading, as `laravel_basic` does under "False results".
 
-**A stated confidence.** Each rule declares `confidence`, as `declared` or `inferred`. Use
+**A stated confidence.** Each rule declares `confidence`, as `declared`, `inferred` or `mentioned`. Use
 `declared` when the file states the thing, such as a class declaration. Use `inferred` when the
 rule depends on a convention, such as a folder name or a naming pattern. A rule on an explicit
 declaration and a rule on a naming convention never state the same confidence.

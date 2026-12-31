@@ -1,0 +1,215 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# $node->get('field_x'), ->set('field_x', ...) and ->hasField('field_x') on a variable whose
+# entity type the code writes: accesses_field from the method or function around the call to that
+# entity type's storage of the field, at the call's line. The variable is
+# - a parameter whose declared type is an entity class or interface that a table lists,
+#   entity_classes and entity_interfaces, or an entity class of the map;
+# - a local variable assigned X::load() or X::create() of such a class;
+# - a local variable assigned an entity from a storage whose entity type is written
+#   (call/local_storage.yaml).
+# Only a field storage the map holds is joined: ->get('title') reads a base field, which has none.
+#
+# A parameter assigned in the body or named again by a closure, and a local variable with two
+# values, give nothing, and the read keeps the edge to the field's name (field/field_access.yaml).
+# So does a variable of any other origin, as a loop's, a method's result, or one typed
+# ContentEntityInterface: nothing written says which entity type it holds.
+
+node_types:
+- name: drupal.entity_field_read
+  description: "internal: a field read or written on a variable, <method or function>|$<variable>|<field>, at the call's line"
+  id_namespace: drupal.entity_field_read
+  internal: true
+
+edge_kinds:
+- kind: entity_field_read_in
+  cause: none
+  description: "internal step: the field read sits in that method or function"
+  from: drupal.entity_field_read
+  to: [php.method, php.function]
+
+rules:
+- rule: entity_field_read
+  reads: file
+  in: [source]
+  match: &method_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: class_declaration
+    where: &read_where
+    - name_matches: {child: object, pattern: '\$(?!this$)\w+'}
+    - name_matches: {child: name, pattern: 'get|set|hasField'}
+    - name_matches: {child: arguments, pattern: '(?s)\(\s*[''"]\w+[''"]\s*[,)].*'}
+  id: &method_id
+    from: [enclosing_type, enclosing_method, object, arguments]
+    template: '{enclosing_type}::{enclosing_method}|{object}|{arguments}'
+    normalize: &field_steps [{replace: '\|\(\s*[''"]', with: '|'}, {replace: '[''"]\s*[,)][\s\S]*$', with: ''}]
+  emits: [{node: {type: drupal.entity_field_read}}]
+  confidence: declared
+
+- rule: entity_field_read_in
+  reads: file
+  in: [source]
+  match: *method_match
+  id: *method_id
+  emits: [{edge: {kind: entity_field_read_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+
+- rule: entity_field_read_in_trait
+  reads: file
+  in: [source]
+  match: &trait_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: trait_declaration
+    where: *read_where
+  id: *method_id
+  emits: [{node: {type: drupal.entity_field_read}}]
+  confidence: declared
+
+- rule: entity_field_read_in_trait_in
+  reads: file
+  in: [source]
+  match: *trait_match
+  id: *method_id
+  emits: [{edge: {kind: entity_field_read_in, from: this_node, to: enclosing_method}}]
+  confidence: declared
+
+- rule: entity_field_read_in_function
+  reads: file
+  in: [source]
+  match: &function_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    holder: function_definition
+    where: *read_where
+  id: &function_id
+    from: [enclosing_type, object, arguments]
+    template: '{enclosing_type}|{object}|{arguments}'
+    normalize: *field_steps
+  emits: [{node: {type: drupal.entity_field_read}}]
+  confidence: declared
+
+- rule: entity_field_read_in_function_in
+  reads: file
+  in: [source]
+  match: *function_match
+  id: *function_id
+  emits: [{edge: {kind: entity_field_read_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+
+- rule: field_read_on_typed_parameter
+  reads: map
+  match:
+    node_type: drupal.entity_field_read
+    where: [&read {id_matches: '^drupal\.entity_field_read::(?<read>(?<holder>[^|]+)\|\$(?<var>\w+)\|(?<field>\w+))$'}]
+    follow:
+    - &parameter {node: 'php.parameter::{holder}::${var}'}
+    - &typed {edge: parameter_typed_as}
+    - &type_class {id_matches: '^php\.parameter_type::[^:]+::\$\w+::\\?(?<class>.+)$'}
+    - &listed_class {in_table: {table: entity_classes, capture: class, value: type}}
+    - &storage {node: 'drupal.config::field.storage.{type}.{field}'}
+    - &site {node: 'drupal.entity_field_read::{read}'}
+    - &reader {edge: entity_field_read_in}
+    unless: &reassigned
+    - [{node: 'php.local_variable::{holder}::${var}'}]
+    - [{node: 'drupal.closure_parameter::{holder}::${var}'}]
+  emits: &access [{edge: {kind: accesses_field, from: matched_node, to: {template: 'field.storage.{type}.{field}', type: drupal.field_storage}}}]
+  confidence: declared
+
+- rule: field_read_on_interface_parameter
+  reads: map
+  match:
+    node_type: drupal.entity_field_read
+    where: [*read]
+    follow:
+    - *parameter
+    - *typed
+    - *type_class
+    - in_table: {table: entity_interfaces, capture: class, value: type}
+    - *storage
+    - *site
+    - *reader
+    unless: *reassigned
+  emits: *access
+  confidence: declared
+
+- rule: field_read_on_mapped_class_parameter
+  reads: map
+  match:
+    node_type: drupal.entity_field_read
+    where: [*read]
+    follow:
+    - *parameter
+    - *typed
+    - *type_class
+    - node: 'php.type::{class}'
+    - edge: entity_type_of_class
+    - &type_id {id_matches: '^drupal\.entity_type::(?<type>.+)$'}
+    - *storage
+    - *site
+    - *reader
+    unless: *reassigned
+  emits: *access
+  confidence: declared
+
+# $node = Node::load($id), the class resolved through the file's imports.
+- rule: field_read_on_loaded_entity
+  reads: map
+  match:
+    node_type: drupal.entity_field_read
+    where: [*read]
+    follow:
+    - &variable {node: 'php.local_variable::{holder}::${var}'}
+    - &assigned {edge: local_assigned}
+    - &value {id_matches: '(?s)^php\.local_value::(?<value>[^=]+=[^(]*::\s*(?:load|loadUnchanged|create)\s*\(.*)$'}
+    - &static_call {edge: local_value_static_call}
+    - &static_class {id_matches: '^php\.local_static_class::[^:]+::\$\w+::\\?(?<class>.+)$'}
+    - *listed_class
+    - *storage
+    - *site
+    - *reader
+    unless: &also_parameter [[*parameter]]
+    unless_matched: &another_value [[*variable, *assigned, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: *access
+  confidence: declared
+
+- rule: field_read_on_loaded_mapped_entity
+  reads: map
+  match:
+    node_type: drupal.entity_field_read
+    where: [*read]
+    follow:
+    - *variable
+    - *assigned
+    - *value
+    - *static_call
+    - *static_class
+    - node: 'php.type::{class}'
+    - edge: entity_type_of_class
+    - *type_id
+    - *storage
+    - *site
+    - *reader
+    unless: *also_parameter
+    unless_matched: *another_value
+  emits: *access
+  confidence: declared
+
+- rule: field_read_on_storage_entity
+  reads: map
+  match:
+    node_type: drupal.entity_field_read
+    where: [*read]
+    follow:
+    - *variable
+    - edge: local_entity
+    - id_matches: '(?s)getStorage\(\s*[''"](?<type>\w+)[''"]\s*\)'
+    - *storage
+    - *site
+    - *reader
+  emits: *access
+  confidence: declared

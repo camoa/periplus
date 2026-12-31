@@ -227,7 +227,7 @@ def test_a_function_in_a_drupal_module_core_extension_does_not_list_carries_the_
 ) -> None:
     (tmp_path / ".periplus").mkdir()
     (tmp_path / ".periplus" / "settings.yml").write_text(
-        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n"
+        "periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n"
     )
     for name in ("shop", "stock"):
         module = tmp_path / "web" / "modules" / "custom" / name
@@ -250,7 +250,7 @@ def test_a_function_in_a_drupal_module_core_extension_does_not_list_carries_the_
     assert report.problems == () and report.map_path is not None, report.problems
     index = MapIndex(json.loads(Path(report.map_path).read_text(encoding="utf-8")))
 
-    # run is no hook any source names, so both helpers also carry hook_known's mark.
-    assert index.marks("php.function::stock_run") == ("hook by name only", "not installed")
-    assert index.marks("php.function::shop_run") == ("hook by name only",)
+    # run is no hook any source names: each helper is a plain function, with no hook mark.
+    assert index.marks("php.function::stock_run") == ("not installed",)
+    assert index.marks("php.function::shop_run") == ()
     assert index.marks("php.method::Drupal\\stock\\Crate::open") == ("not installed",)

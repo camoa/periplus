@@ -45,7 +45,9 @@ rule makes.
 - One node, with an `id` template, only beside the run-time mark below.
 - `withhold: matched_node` or `withhold: this_node`, alone.
 
-What a fire makes sits at each location of the node it matched. A `place: edge` step places it at
+What a fire makes sits at each location of the node it matched. A node written at five lines has
+five; when the walk took an edge from or to that node which is written at two of them, the fire
+sits at those two. A `place: edge` step places it at
 the edge that step walked.
 
 When a walk reaches two nodes and each gives an attribute a value, do not pick one. The map stores

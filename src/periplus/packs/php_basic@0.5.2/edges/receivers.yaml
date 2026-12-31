@@ -1,0 +1,608 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# What the code writes, at the line of a call, about the variable or property the call is made on.
+# Each rule gives a call site an internal edge, at the lines where that holds, so a rule that types
+# the call walks the edge first, with place: edge, and its calls edge sits at those lines alone.
+# The edges that only say how the variable stands there end at the variable's name:
+#   call_tested_as     the nearest instanceof test that holds there, and the class it names: an if or
+#                      a ternary around the call, a branch before it that leaves, the left side of
+#                      an && before it, or assert(). Two classes joined by && in that test, or an
+#                      assignment between the test and the call, give no such edge.
+#   call_untested      no instanceof test of the variable holds there.
+#   call_on_parameter  untested, and the variable still holds what the caller passed.
+#   call_on_assignment untested, and only assignments or a foreach gave the variable its value.
+#   call_on_value      untested, and the value the variable was given: its one assignment or catch
+#                      in the method, or, of several, the nearest one before the call in the same
+#                      run of statements with no other between.
+# A variable that may hold one of several values at a call has none of these edges there, so no rule
+# types the call: it keeps its call site. The manifest's grammar.flow says how PHP writes each.
+node_types:
+- name: php.receiver
+  id_namespace: php.receiver
+  internal: true
+  description: "internal: the variable or property a call is made on"
+
+edge_kinds:
+- kind: call_tested_as
+  cause: none
+  from: php.call_site
+  to: php.instanceof_test
+  description: "internal: the instanceof test that holds at that call for its variable or property"
+- kind: call_untested
+  cause: none
+  from: php.call_site
+  to: php.receiver
+  description: "internal: no instanceof test of the call's variable or property holds at that call"
+- kind: call_on_parameter
+  cause: none
+  from: php.call_site
+  to: php.receiver
+  description: "internal: the call's variable still holds what the caller passed"
+- kind: call_on_assignment
+  cause: none
+  from: php.call_site
+  to: php.receiver
+  description: "internal: every value the call's variable may hold comes from an assignment or a foreach"
+- kind: call_on_value
+  cause: none
+  from: php.call_site
+  to: php.local_value
+  description: "internal: the value the call's variable was given"
+
+rules:
+- rule: call_tested_as_property_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$this->\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {tested: {child: object, as: written}}
+  emits: [{edge: {kind: call_tested_as, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {template: '{enclosing_type}::{on} instanceof {written}', types: [php.instanceof_test]}}}]
+  confidence: declared
+- rule: call_untested_property_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$this->\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_tested: {child: object}}
+  emits: [{edge: {kind: call_untested, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_tested_as_plain_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {tested: {child: object, as: written}}
+  emits: [{edge: {kind: call_tested_as, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {template: '{enclosing_type}::{on} instanceof {written}', types: [php.instanceof_test]}}}]
+  confidence: declared
+- rule: call_untested_plain_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+  emits: [{edge: {kind: call_untested, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_parameter_plain_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [simple_parameter, variadic_parameter, property_promotion_parameter]}}
+  emits: [{edge: {kind: call_on_parameter, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_assignment_plain_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [assignment_expression, foreach_statement]}}
+  emits: [{edge: {kind: call_on_assignment, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_value_plain_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [assignment_expression], as: value}}
+  emits: [{edge: {kind: call_on_value, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {template: '{enclosing_type}::{on}={value}', types: [php.local_value]}}}]
+  confidence: declared
+- rule: call_on_catch_plain_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [catch_clause], as: caught}}
+  emits: [{edge: {kind: call_on_value, from: {template: '{enclosing_type}::{enclosing_method}::{on}->{called}'}, to: {template: '{enclosing_type}::{on}=catch ({caught})', types: [php.local_value]}}}]
+  confidence: declared
+- rule: call_tested_as_closure_in_method
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {within: [anonymous_function, arrow_function]}
+    - {tested: {child: object, as: written}}
+  emits: [{edge: {kind: call_tested_as, from: {template: '{enclosing_type}::{enclosing_method}::closure()::{on}->{called}'}, to: {template: '{enclosing_type}::{on} instanceof {written}', types: [php.instanceof_test]}}}]
+  confidence: declared
+- rule: call_tested_as_property_in_method_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$this->\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {tested: {child: object, as: written}}
+  emits: [{edge: {kind: call_tested_as, from: {template: '{enclosing_type}::{enclosing_method}::{on}?->{called}'}, to: {template: '{enclosing_type}::{on} instanceof {written}', types: [php.instanceof_test]}}}]
+  confidence: declared
+- rule: call_untested_property_in_method_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$this->\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_tested: {child: object}}
+  emits: [{edge: {kind: call_untested, from: {template: '{enclosing_type}::{enclosing_method}::{on}?->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_tested_as_plain_in_method_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {tested: {child: object, as: written}}
+  emits: [{edge: {kind: call_tested_as, from: {template: '{enclosing_type}::{enclosing_method}::{on}?->{called}'}, to: {template: '{enclosing_type}::{on} instanceof {written}', types: [php.instanceof_test]}}}]
+  confidence: declared
+- rule: call_untested_plain_in_method_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+  emits: [{edge: {kind: call_untested, from: {template: '{enclosing_type}::{enclosing_method}::{on}?->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_parameter_plain_in_method_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [simple_parameter, variadic_parameter, property_promotion_parameter]}}
+  emits: [{edge: {kind: call_on_parameter, from: {template: '{enclosing_type}::{enclosing_method}::{on}?->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_assignment_plain_in_method_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [assignment_expression, foreach_statement]}}
+  emits: [{edge: {kind: call_on_assignment, from: {template: '{enclosing_type}::{enclosing_method}::{on}?->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_value_plain_in_method_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [assignment_expression], as: value}}
+  emits: [{edge: {kind: call_on_value, from: {template: '{enclosing_type}::{enclosing_method}::{on}?->{called}'}, to: {template: '{enclosing_type}::{on}={value}', types: [php.local_value]}}}]
+  confidence: declared
+- rule: call_on_catch_plain_in_method_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [catch_clause], as: caught}}
+  emits: [{edge: {kind: call_on_value, from: {template: '{enclosing_type}::{enclosing_method}::{on}?->{called}'}, to: {template: '{enclosing_type}::{on}=catch ({caught})', types: [php.local_value]}}}]
+  confidence: declared
+- rule: call_tested_as_closure_in_method_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [method_declaration]}
+    - {within: [anonymous_function, arrow_function]}
+    - {tested: {child: object, as: written}}
+  emits: [{edge: {kind: call_tested_as, from: {template: '{enclosing_type}::{enclosing_method}::closure()::{on}?->{called}'}, to: {template: '{enclosing_type}::{on} instanceof {written}', types: [php.instanceof_test]}}}]
+  confidence: declared
+- rule: call_tested_as_plain_in_function
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {tested: {child: object, as: written}}
+  emits: [{edge: {kind: call_tested_as, from: {template: '{enclosing_type}::{on}->{called}'}, to: {template: '{enclosing_type}::{on} instanceof {written}', types: [php.instanceof_test]}}}]
+  confidence: declared
+- rule: call_untested_plain_in_function
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+  emits: [{edge: {kind: call_untested, from: {template: '{enclosing_type}::{on}->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_parameter_plain_in_function
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [simple_parameter, variadic_parameter, property_promotion_parameter]}}
+  emits: [{edge: {kind: call_on_parameter, from: {template: '{enclosing_type}::{on}->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_assignment_plain_in_function
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [assignment_expression, foreach_statement]}}
+  emits: [{edge: {kind: call_on_assignment, from: {template: '{enclosing_type}::{on}->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_value_plain_in_function
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [assignment_expression], as: value}}
+  emits: [{edge: {kind: call_on_value, from: {template: '{enclosing_type}::{on}->{called}'}, to: {template: '{enclosing_type}::{on}={value}', types: [php.local_value]}}}]
+  confidence: declared
+- rule: call_on_catch_plain_in_function
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [catch_clause], as: caught}}
+  emits: [{edge: {kind: call_on_value, from: {template: '{enclosing_type}::{on}->{called}'}, to: {template: '{enclosing_type}::{on}=catch ({caught})', types: [php.local_value]}}}]
+  confidence: declared
+- rule: call_tested_as_closure_in_function
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {within: [anonymous_function, arrow_function]}
+    - {tested: {child: object, as: written}}
+  emits: [{edge: {kind: call_tested_as, from: {template: '{enclosing_type}::closure()::{on}->{called}'}, to: {template: '{enclosing_type}::{on} instanceof {written}', types: [php.instanceof_test]}}}]
+  confidence: declared
+- rule: call_tested_as_plain_in_function_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {tested: {child: object, as: written}}
+  emits: [{edge: {kind: call_tested_as, from: {template: '{enclosing_type}::{on}?->{called}'}, to: {template: '{enclosing_type}::{on} instanceof {written}', types: [php.instanceof_test]}}}]
+  confidence: declared
+- rule: call_untested_plain_in_function_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+  emits: [{edge: {kind: call_untested, from: {template: '{enclosing_type}::{on}?->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_parameter_plain_in_function_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [simple_parameter, variadic_parameter, property_promotion_parameter]}}
+  emits: [{edge: {kind: call_on_parameter, from: {template: '{enclosing_type}::{on}?->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_assignment_plain_in_function_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [assignment_expression, foreach_statement]}}
+  emits: [{edge: {kind: call_on_assignment, from: {template: '{enclosing_type}::{on}?->{called}'}, to: {template: '{on}', types: [php.receiver]}}}]
+  confidence: declared
+- rule: call_on_value_plain_in_function_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [assignment_expression], as: value}}
+  emits: [{edge: {kind: call_on_value, from: {template: '{enclosing_type}::{on}?->{called}'}, to: {template: '{enclosing_type}::{on}={value}', types: [php.local_value]}}}]
+  confidence: declared
+- rule: call_on_catch_plain_in_function_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {not_tested: {child: object}}
+    - {bound_by: {child: object, types: [catch_clause], as: caught}}
+  emits: [{edge: {kind: call_on_value, from: {template: '{enclosing_type}::{on}?->{called}'}, to: {template: '{enclosing_type}::{on}=catch ({caught})', types: [php.local_value]}}}]
+  confidence: declared
+- rule: call_tested_as_closure_in_function_nullsafe
+  reads: file
+  in: [source]
+  match:
+    reference: nullsafe_member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {name_matches: {child: name, pattern: '(?<called>\w+)'}}
+    - {within: [function_definition]}
+    - {within: [anonymous_function, arrow_function]}
+    - {tested: {child: object, as: written}}
+  emits: [{edge: {kind: call_tested_as, from: {template: '{enclosing_type}::closure()::{on}?->{called}'}, to: {template: '{enclosing_type}::{on} instanceof {written}', types: [php.instanceof_test]}}}]
+  confidence: declared
+
+# For the rules of the rutters that read a variable's one value through local_assigned
+# (edges/local_types.yaml): a variable that is assigned, and that at some use may hold what a
+# parameter, a foreach, a global or a static gives it, has one more value than its assignments write.
+- rule: other_value_at_method_call
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: object
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {maybe_bound_by: {child: object, types: [simple_parameter, variadic_parameter, property_promotion_parameter, foreach_statement, global_declaration, static_variable_declaration, unset_statement, augmented_assignment_expression]}}
+    - {ever_bound_by: {child: object, types: [assignment_expression, catch_clause, reference_assignment_expression]}}
+  emits: [{edge: {kind: local_assigned, from: {template: '{enclosing_type}::{enclosing_method}::{on}'}, to: {template: '{enclosing_type}::{on}=given another way', types: [php.local_value]}}}]
+  confidence: declared
+- rule: other_value_at_function_call
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: object
+    filetype: php
+    where:
+    - {name_matches: {child: object, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {maybe_bound_by: {child: object, types: [simple_parameter, variadic_parameter, property_promotion_parameter, foreach_statement, global_declaration, static_variable_declaration, unset_statement, augmented_assignment_expression]}}
+    - {ever_bound_by: {child: object, types: [assignment_expression, catch_clause, reference_assignment_expression]}}
+  emits: [{edge: {kind: local_assigned, from: {template: '{enclosing_type}::{on}'}, to: {template: '{enclosing_type}::{on}=given another way', types: [php.local_value]}}}]
+  confidence: declared
+- rule: other_value_at_method_argument
+  reads: file
+  in: [source]
+  match:
+    reference: argument
+    name_child: variable_name
+    filetype: php
+    where:
+    - {name_matches: {child: variable_name, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {within: [method_declaration]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {maybe_bound_by: {child: variable_name, types: [simple_parameter, variadic_parameter, property_promotion_parameter, foreach_statement, global_declaration, static_variable_declaration, unset_statement, augmented_assignment_expression]}}
+    - {ever_bound_by: {child: variable_name, types: [assignment_expression, catch_clause, reference_assignment_expression]}}
+  emits: [{edge: {kind: local_assigned, from: {template: '{enclosing_type}::{enclosing_method}::{on}'}, to: {template: '{enclosing_type}::{on}=given another way', types: [php.local_value]}}}]
+  confidence: declared
+- rule: other_value_at_function_argument
+  reads: file
+  in: [source]
+  match:
+    reference: argument
+    name_child: variable_name
+    filetype: php
+    where:
+    - {name_matches: {child: variable_name, pattern: '(?<on>\$(?!this$)\w+)'}}
+    - {within: [function_definition]}
+    - {not_within: [anonymous_function, arrow_function]}
+    - {maybe_bound_by: {child: variable_name, types: [simple_parameter, variadic_parameter, property_promotion_parameter, foreach_statement, global_declaration, static_variable_declaration, unset_statement, augmented_assignment_expression]}}
+    - {ever_bound_by: {child: variable_name, types: [assignment_expression, catch_clause, reference_assignment_expression]}}
+  emits: [{edge: {kind: local_assigned, from: {template: '{enclosing_type}::{on}'}, to: {template: '{enclosing_type}::{on}=given another way', types: [php.local_value]}}}]
+  confidence: declared

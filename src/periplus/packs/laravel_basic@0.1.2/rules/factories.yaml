@@ -1,0 +1,115 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Model factories and seeders. Each class that descends from Eloquent's Factory is a factory, and
+# each that descends from Seeder a seeder (rules/ancestry.yaml gives the walk); a class takes no
+# role by its folder alone. A model gets an edge to its factory by
+# Laravel's name convention, read in the map from its class: App\Models\Book's factory is
+# Database\Factories\BookFactory. The edge is made only when the map holds that class, so
+# inferred. Any model gets the edge from a factory whose $model property names it. A factory a model names with #[UseFactory] or a static $factory gives no edge here.
+
+node_types:
+- name: laravel.factory_model
+  description: "internal: a class with a $model property that names a class, until the class is read as a factory"
+  id_namespace: laravel.factory_model
+  internal: true
+- name: laravel.factory
+  description: "A class that descends from Eloquent's Factory, taken as a model factory"
+  id_namespace: laravel.factory
+- name: laravel.seeder
+  description: "A class that descends from Laravel's Seeder, taken as a database seeder"
+  id_namespace: laravel.seeder
+
+edge_kinds:
+- kind: laravel_names_model
+  cause: none
+  description: "internal step: the $model property names that class"
+  from: laravel.factory_model
+  to: php.class_like
+- kind: laravel_model_factory
+  cause: none
+  description: "the model class's factory is that class, by Laravel's factory name convention"
+  from: php.class_like
+  to: php.class_like
+
+rules:
+
+- rule: factory_by_ancestry
+  reads: map
+  match: &factory
+    node_type: php.class
+    where: [&class {id_matches: '^php\.type::(?<cls>.+)$'}]
+    follow: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\Database\\Eloquent\\Factories\\Factory$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.factory}}]
+  confidence: inferred
+
+- rule: factory_by_ancestry_is_class
+  reads: map
+  match: *factory
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.factory]}, to: this_node}}]
+  confidence: inferred
+
+- rule: seeder_by_ancestry
+  reads: map
+  match: &seeder
+    node_type: php.class
+    where: [*class]
+    follow: [{ancestors: [inherits]}, {edge: inherits}, {id_matches: '^php\.type::Illuminate\\Database\\Seeder$'}]
+  id: {template: '{cls}'}
+  emits: [{node: {type: laravel.seeder}}]
+  confidence: inferred
+
+- rule: seeder_by_ancestry_is_class
+  reads: map
+  match: *seeder
+  emits: [{edge: {kind: implemented_by, from: {template: '{cls}', types: [laravel.seeder]}, to: this_node}}]
+  confidence: inferred
+
+# App\Models\Book: Database\Factories\BookFactory.
+- rule: model_factory_in_models
+  reads: map
+  match:
+    node_type: php.class
+    where: [{id_matches: '^php\.type::[^\\]+\\Models\\(?<rest>.+)$'}]
+    follow: [{node: 'php.type::Database\Factories\{rest}Factory'}]
+  emits: [{edge: {kind: laravel_model_factory, from: this_node, to: matched_node}}]
+  confidence: inferred
+
+# protected $model = Order::class in a class that descends from Factory: the factory writes the
+# model it is for, so the model gets the edge wherever either class sits.
+- rule: factory_model
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\b(?:protected|public)\s+(?:\??string\s+)?\$model\s*=\s*(?<model>\\?\w+(?:\\\w+)*)::class\s*;'}
+  values: &factory_class
+    ns: {from: {enclosing: php_namespace, capture: ns}}
+    cls: {from: {enclosing: php_class, capture: cls}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    full: {template: '{ns}\{cls}', normalize: [{replace: '^\\', with: ''}]}
+  id: {template: '{full}'}
+  line: {capture: model}
+  emits: [{node: {type: laravel.factory_model}}]
+  confidence: declared
+- rule: factory_names_model
+  reads: file
+  in: [source]
+  match: {file: '*', filetype: php_text, text: '\b(?:protected|public)\s+(?:\??string\s+)?\$model\s*=\s*(?<model>\\?\w+(?:\\\w+)*)::class\s*;'}
+  values: *factory_class
+  id: {template: '{full}'}
+  line: {capture: model}
+  emits: [{edge: {kind: laravel_names_model, from: this_node, to: {from: {capture: model}, resolve: [{full_if_prefixed: '\'}, bound_first_segment, {prefix_with: ns}, as_written], separator: '\', types: [php.class_like], on_miss: unresolved}}}]
+  confidence: declared
+- rule: model_factory_written
+  reads: map
+  match:
+    node_type: laravel.factory_model
+    where: [{id_matches: '^laravel\.factory_model::(?<factory>.+)$'}]
+    follow:
+    - node: 'php.type::{factory}'
+    - ancestors: [inherits]
+    - edge: inherits
+    - id_matches: '^php\.type::Illuminate\\Database\\Eloquent\\Factories\\Factory$'
+    - node: 'laravel.factory_model::{factory}'
+    - edge: laravel_names_model
+    - place: edge
+  emits: [{edge: {kind: laravel_model_factory, from: matched_node, to: {template: '{factory}', types: [php.class]}}}]
+  confidence: declared

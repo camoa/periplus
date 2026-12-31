@@ -78,9 +78,13 @@ def test_the_first_line_counts_the_matches_by_group_and_then_by_type(tmp_path: P
         find.run(tmp_path, find.FindOptions("login", (), 0, site(tmp_path)))
     ).splitlines()
 
-    assert lines[:4] == [
+    assert lines[:5] == [
         "periplus find: 9 things (4 main, 3 parts, 1 in supporting code, "
         "1 not mapped or with no location), 0 matching edges",
+        "what the counts say: main is a thing to read by itself; a part is a small thing inside "
+        "another, as a parameter; not mapped is a name the code uses that no rule found declared "
+        "here, or a place whose name is made at run time; "
+        "supporting code is under the paths the rutters list as such, as tests",
         "main by type: t.method 3, t.class 1",
         "not main by type: t.call 2, t.class 1, t.function 1, t.param 1",
         "",
@@ -114,7 +118,10 @@ def test_when_counts_do_not_fit_the_main_rows_are_cut_and_the_line_says_so(
     rows = [line.split("  ")[0] for line in text.splitlines()]
     assert LOGIN in rows
     assert FORM not in rows
-    assert f"showing 1 of 4 main things; all: periplus find login --limit 0 --map {path}" in text
+    assert (
+        "showing 1 of 9 things (1 of 4 main and none of the other 5); all: "
+        f"periplus find login --limit 0 --map {path}" in text
+    )
 
 
 def test_parts_lists_only_what_is_not_main_and_never_folds(tmp_path: Path) -> None:

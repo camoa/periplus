@@ -96,16 +96,16 @@ def test_linked_starts_share_a_piece_and_a_grouping_edge_joins_none(tmp_path: Pa
     lines = _lines(_piece(tmp_path, "token"))
 
     assert [line for line in lines if line.startswith("piece ")] == [
-        "piece 1 of 4: 3 things, starts: TokenCheck, TokenForm",
-        "piece 2 of 4: 7 things, starts: TokenRule",
+        "piece 1 of 4: 3 things, starts: app.TokenCheck, app.TokenForm",
+        "piece 2 of 4: 7 things, starts: app.TokenRule",
         "piece 3 of 4: 2 things, starts: look_token_alter",
-        "piece 4 of 4: 1 thing, starts: token_js",
+        "piece 4 of 4: 1 thing, starts: app.token_js",
     ]
 
 
 def test_each_piece_prints_its_own_files_under_its_header(tmp_path: Path) -> None:
     lines = _lines(_piece(tmp_path, "token"))
-    second = lines.index("piece 2 of 4: 7 things, starts: TokenRule")
+    second = lines.index("piece 2 of 4: 7 things, starts: app.TokenRule")
     third = lines.index("piece 3 of 4: 2 things, starts: look_token_alter")
 
     assert "app/src/TokenRule.php  in app" in lines[second:third]
@@ -121,9 +121,9 @@ def test_the_last_piece_ends_with_the_absence_of_a_mapped_link_and_the_path_comm
     assert (
         "no edge of the map joins these 4 pieces as printed; they may still meet through nodes"
         " not printed, or relate in ways the map does not hold; test two with"
-        " periplus path TokenCheck TokenRule"
+        " periplus path app.TokenCheck app.TokenRule"
     ) in lines
-    assert lines.index("piece 4 of 4: 1 thing, starts: token_js") < lines.index(
+    assert lines.index("piece 4 of 4: 1 thing, starts: app.token_js") < lines.index(
         "inventory: 13 nodes"
     )
 
@@ -131,9 +131,9 @@ def test_the_last_piece_ends_with_the_absence_of_a_mapped_link_and_the_path_comm
 def test_one_piece_has_no_closing_line(tmp_path: Path) -> None:
     lines = _lines(_piece(tmp_path, FORM, depth=1))
 
-    assert "piece 1 of 1: 3 things, starts: TokenForm" in lines
+    assert "piece 1 of 1: 3 things, starts: app.TokenForm" in lines
     assert not any(line.startswith("no edge of the map joins") for line in lines)
-    assert "  t.check 1: TokenCheck" in lines
+    assert "  t.check 1: app.TokenCheck" in lines
 
 
 def test_pieces_go_by_summed_word_score_then_size_then_smallest_start_id(tmp_path: Path) -> None:
@@ -161,7 +161,7 @@ def test_the_inventory_names_the_piece_of_each_node(tmp_path: Path) -> None:
     at = lines.index("inventory: 13 nodes")
 
     assert "  t.box 2: app [1], look [3]" in lines[at:]
-    assert "  t.check 1: TokenCheck [1]" in lines[at:]
+    assert "  t.check 1: app.TokenCheck [1]" in lines[at:]
 
 
 def test_every_start_walks_the_same_depth(tmp_path: Path) -> None:
@@ -204,7 +204,8 @@ def test_a_tight_budget_lowers_detail_then_cuts_the_farthest_things_and_keeps_ev
     ids = [r.id for r in report.rows.items]
     assert 0 < len(ids) < len(full.rows.items)
     assert ids == [r.id for r in full.rows.items][: len(ids)]
-    for start in ("TokenForm", "TokenCheck", "TokenRule", "token_js", "look_token_alter"):
+    starts = ("TokenForm", "TokenCheck", "TokenRule", "token_js")
+    for start in (*(f"app.{name}" for name in starts), "look_token_alter"):
         assert any(line.startswith("  :") and f"  {start}  " in line for line in tight)
     assert any(line.startswith("inventory: ") for line in tight)
     (cut,) = report.cuts

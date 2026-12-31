@@ -463,9 +463,9 @@ def _unmatched(pin: str, candidates: Sequence[PackCandidate]) -> Problem:
     """
     pack = parse_pack_name(pin)
     message = (
-        f"no version of {pack.pack!r} is installed on the pack search path"
+        f"no version of {pack.pack!r} is installed on the rutter search path"
         if pack is not None and pack.version == LATEST
-        else f"no pack directory is named {pin!r} on the pack search path"
+        else f"no rutter directory is named {pin!r} on the rutter search path"
     )
     near = [
         candidate.entry
@@ -491,7 +491,7 @@ def _duplicated(pin: str, found: Sequence[PackCandidate]) -> Problem:
     """One name under two roots. Both roots are named; both matches are returned by the caller."""
     return Problem(
         code=ExitCode.PIN_DUPLICATED,
-        message=f"the pack directory {pin!r} was found under more than one root",
+        message=f"the rutter directory {pin!r} was found under more than one root",
         detail={
             "pin": pin,
             "roots": _joined(candidate.root.display for candidate in found),

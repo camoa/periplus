@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shlex
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -25,9 +26,11 @@ from periplus.navigate.listing import (
 )
 from periplus.navigate.mapfile import (
     STAND_INS,
+    LeftOut,
     MapIndex,
     as_json,
     as_text,
+    left_out,
     load_map,
     map_flag,
     reading_fields,
@@ -39,6 +42,7 @@ from periplus.navigate.source import (
     description_line,
     located,
     places,
+    same_file_note,
     source_line,
     where,
 )
@@ -374,9 +378,12 @@ BUDGET = 20_000
 NO_CAUSES = "the map declares no cause directions; walked by raw direction, as --raw does"
 #: The most starts a first line names; past them it counts the rest.
 STARTS_NAMED = 3
+#: The most files a line of what the map left out names; past them it counts the rest.
+FILES_NAMED = 3
 #: The share of the things reached within these hops that ``summary`` prints.
 SHARES = (2, 3, 5)
 #: What a suggested command that reads its ids with ``-`` adds after it.
+_WORD = re.compile(r"\w+")
 PIPED = " (with the same ids piped in)"
 
 
@@ -397,7 +404,8 @@ class CauseRow:
     of a thing the walk listed and did not walk from. ``touch`` marks a thing a reached node only
     points at, one hop out. A start is a row at hop 0 with the kind ``start``. ``only`` marks a
     thing ``periplus only`` returns, which ``periplus reach`` tags. ``attributes`` are those of
-    the edge that reached it.
+    the edge that reached it. ``declares`` marks the declaration the thing above it is a form of,
+    as an interface method: what uses the declaration reaches that thing through it.
     """
 
     hop: int
@@ -413,6 +421,7 @@ class CauseRow:
     supporting: bool = False
     marks: tuple[str, ...] = ()
     only: bool = False
+    declares: bool = False
     attributes: Mapping[str, Any] = field(default_factory=dict)
 
 
@@ -458,6 +467,29 @@ def ways(
     return sorted([p for p in pairs if not kinds or p[0]["kind"] in kinds], key=_tie)
 
 
+def _forms(index: MapIndex, item: str, kinds: Collection[str]) -> list[tuple[dict[str, Any], str]]:
+    """The edges of a kind of cause ``both`` that arrive at ``item``, to what a change to it
+    reaches beside its users: what implements it, or writes it."""
+    return [
+        (e, "from")
+        for e in index.incoming(item)
+        if e["kind"] in index.both_ways and (not kinds or e["kind"] in kinds)
+    ]
+
+
+def _with_forms(index: MapIndex, starts: Collection[str], kinds: Collection[str]) -> set[str]:
+    """The starts, and every form of them: the things whose own forms a change reaches. What is
+    reached any other way uses a start and keeps its own declaration, so its forms do not change."""
+    held = set(starts)
+    pending = list(held)
+    while pending:
+        for edge, end in _forms(index, pending.pop(), kinds):
+            if (form := as_text(edge[end])) not in held:
+                held.add(form)
+                pending.append(form)
+    return held
+
+
 def _cause_hop(
     index: MapIndex,
     hop: int,
@@ -491,6 +523,7 @@ def _cause_hop(
                     item,
                     where(edge, node),
                     fan if stop else None,
+                    declares=end == "to" and index.declaration_at_to(edge["kind"]),
                     attributes=edge_attributes(edge),
                 )
             )
@@ -514,11 +547,13 @@ def cause_walk(
     fan and not walked from, unless ``through`` names it. A start is always walked from.
     """
     off = toward == "off"
+    changed = set() if off else _with_forms(index, starts, kinds)
     fans: dict[str, list[tuple[dict[str, Any], str]]] = {}
 
     def follow(item: str) -> list[tuple[dict[str, Any], str]]:
         if item not in fans:
-            fans[item] = ways(index, item, off, kinds)
+            more = _forms(index, item, kinds) if item in changed else []
+            fans[item] = sorted([*ways(index, item, off, kinds), *more], key=_tie)
         return fans[item]
 
     seen = set(starts)
@@ -570,10 +605,15 @@ def summary(label: str, rows: Sequence[CauseRow], shares: bool) -> str:
         for k in SHARES
         if shares and last > k
     ]
+    return "; ".join([line, *([", ".join(within)] if within else []), *_stopped(rows)])
+
+
+def _stopped(rows: Sequence[CauseRow]) -> list[str]:
+    """The hubs a walk stopped at, the first three named, as the last part of a summary line;
+    empty when it met none."""
     hubs = [_escape(r.id) for r in rows if r.hub is not None]
     named = ", ".join(hubs[:3]) + (f", +{len(hubs) - 3}" if len(hubs) > 3 else "")
-    stopped = f"{amount(len(hubs), 'hub')} stopped" + (f" ({named})" if hubs else "")
-    return "; ".join([line, *([", ".join(within)] if within else []), stopped])
+    return [f"{amount(len(hubs), 'hub')} stopped ({named})"] if hubs else []
 
 
 @dataclass(frozen=True, slots=True)
@@ -584,7 +624,11 @@ class CauseReport:
     (``None``: all), ``touching`` the touching rows of the starts and the rows within ``depth``,
     ``limit`` the text budget in characters (0: none) and ``again`` the command that shows all,
     which the text follows with ``again_note``. ``names`` holds the short name a row prints for
-    each id; ``None`` prints full ids and paths.
+    each id; ``None`` prints full ids and paths. ``zero`` is set when the walk reached nothing.
+    ``untouched`` counts the touching rows left out when they were not asked for, and
+    ``past_hubs`` the things only a walk past the hubs reaches. ``named_in`` are the project files
+    the map did not read that hold the short name of a start, for ``affected``, and ``unjoined``
+    the places of the files it read where a start's name has no edge.
     """
 
     command: str
@@ -600,11 +644,92 @@ class CauseReport:
     problems: tuple[Problem, ...] = ()
     names: Mapping[str, str] | None = None
     again_note: str = ""
+    zero: Zero | None = None
+    untouched: int = 0
+    past_hubs: int = 0
+    named_in: tuple[str, ...] = ()
+    unjoined: Zero | None = None
 
     @property
     def exit_code(self) -> ExitCode:
         """The lowest code among the problems, or ``OK`` when there were none."""
         return min((problem.code for problem in self.problems), default=ExitCode.OK)
+
+
+@dataclass(frozen=True, slots=True)
+class Zero:
+    """What the map leaves open about the starts of a walk that reached nothing: how many of their
+    links lead to a name it did not resolve or to one known only at run time, which ``show``
+    lists, and how many places in ``files`` write a start's name ``names`` where the map has no
+    edge for it, which ``again`` lists."""
+
+    unresolved: int
+    unknown_boundary: int
+    skipped: int
+    files: tuple[str, ...]
+    names: tuple[str, ...]
+    show: str
+    again: str
+
+
+def _zero(
+    index: MapIndex, starts: Sequence[str], missed: LeftOut, map_path: Path | None, off: bool
+) -> Zero:
+    """What the map leaves open about ``starts``. The links that leave a start count only for
+    what it sets ``off``: what it uses says nothing about what uses it."""
+    ends = [as_text(e["to"]) for i in starts for e in index.outgoing(i)] if off else []
+    ends += [as_text(e["from"]) for i in starts for e in index.incoming(i)]
+    states = Counter(as_text(index.nodes[end]["state"]) for end in ends)
+    names = sorted(
+        {n for i in starts if (n := missed.written_name(index.nodes[i])) in missed.names}
+    )
+    skipped: Counter[str] = Counter()
+    for name in names:
+        skipped.update(missed.names[name])
+    return Zero(
+        states["unresolved"],
+        states["unknown_boundary"],
+        sum(skipped.values()),
+        tuple(sorted(skipped)),
+        tuple(names),
+        f"periplus show {' '.join(shlex.quote(i) for i in starts)}{map_flag(map_path)}",
+        " ".join(
+            [
+                "periplus map",
+                *([f"--output {shlex.quote(str(map_path))}"] if map_path is not None else []),
+                "| grep 'has no edge$' | grep -w",
+                *(f"{'-e ' if len(names) > 1 else ''}{shlex.quote(name)}" for name in names),
+            ]
+        ),
+    )
+
+
+def _some(files: Sequence[str]) -> str:
+    """The first files, the rest counted."""
+    more = len(files) - FILES_NAMED
+    named = ", ".join(_escape(f) for f in files[:FILES_NAMED])
+    return named + (f", +{more} more" if more > 0 else "")
+
+
+def _left_open(zero: Zero) -> list[str]:
+    """What the map leaves open about the starts in a line, when anything."""
+    left = []
+    if links := zero.unresolved + zero.unknown_boundary:
+        states = [("unresolved", zero.unresolved), ("unknown_boundary", zero.unknown_boundary)]
+        counted = ", ".join(f"{state} {n}" for state, n in states if n)
+        left.append(
+            f"{amount(links, 'link')} with an end the map could not find ({counted}), listed by "
+            f"{_escape(zero.show)}"
+        )
+    if zero.skipped:
+        names = ", ".join(_escape(name) for name in zero.names)
+        said = f"the short name {names} is" if len(zero.names) == 1 else f"the names {names} are"
+        left.append(
+            f"{said} written in {amount(zero.skipped, 'place')} in {_some(zero.files)} where no "
+            f"rule could tell what it belongs to, listed when the map is built: "
+            f"{_escape(zero.again)}"
+        )
+    return ["one may be missing: " + "; ".join(left)] if left else []
 
 
 def run_cause(
@@ -680,9 +805,16 @@ def cause_report(
             walked = cause_walk(index, starts, toward, set(kinds), hub, passes)
             reached = tuple(marked(index, r) for r in walked.rows)
             heads = tuple(marked(index, head(index, s)) for s in starts)
-            touched = (
-                _touching(index, heads, reached, toward, depth, set(kinds)) if touch else ()
-            )
+            touching = _touching(index, heads, reached, toward, depth, set(kinds))
+            touched = touching if touch else ()
+            stopped = any(r.hub is not None for r in reached)
+            whole = cause_walk(index, starts, toward, set(kinds), 0).rows if stopped else reached
+            missed = left_out(start, map_path)
+            left = _zero(index, starts, missed, map_path, toward == "off")
+            zero = left if starts and not reached else None
+            by = starts if toward == "by" else ()
+            words = {missed.written_name(index.nodes[s]) for s in by}
+            naming = missed.naming(words)
             held = {edge["kind"] for edge in index.edges}
             names = None if full else Names(index)
             shorts = (
@@ -691,7 +823,7 @@ def cause_report(
                 else None
             )
             asked = [
-                f"the kind {kind!r} is listed under cause {index.cause(kind)}, which the walk by "
+                f"the kind '{kind}' is listed under cause {index.cause(kind)}, which the walk by "
                 f"cause does not follow; --raw follows it"
                 for kind in sorted(set(kinds) & held)
                 if index.cause(kind) in ("none", "touch")
@@ -719,6 +851,11 @@ def cause_report(
         (*notes, *kind_warnings(kinds, held), *asked),
         names=shorts,
         again_note=piped_note,
+        zero=zero,
+        untouched=len(touching) - len(touched),
+        past_hubs=len(whole) - len(reached),
+        named_in=naming,
+        unjoined=left if by and left.skipped else None,
     )
 
 
@@ -765,6 +902,7 @@ def _row_text(row: CauseRow, name: str, place: str) -> str:
     tail += f"  [hub: {row.hub} links not walked]" if row.hub is not None else ""
     tail += "  [touch]" if row.touch else ""
     tail += "  [only]" if row.only else ""
+    tail += "  [its users reach the one above through it]" if row.declares else ""
     return (
         f"{'  ' * row.hop}{_escape(name)}  {_escape(row.type)}  {_escape(row.state)}"
         f"  {_escape(row.kind)}{' (rev)' if row.backward else ''}{attribute_text(row.attributes)}"
@@ -774,7 +912,9 @@ def _row_text(row: CauseRow, name: str, place: str) -> str:
 
 
 def _tree(report: CauseReport, hops: int) -> list[str]:
-    """The starts, each with what it reached within ``hops`` under it, child under parent."""
+    """How to read the rows, when there are any, then the starts, each with what it reached
+    within ``hops`` under it, child under parent. A link two rows name prints once, as ``_again``
+    says, unless full ids are asked for."""
     under: dict[str, list[CauseRow]] = defaultdict(list)
     for row in report.walked:
         if row.hop <= hops:
@@ -782,23 +922,64 @@ def _tree(report: CauseReport, hops: int) -> list[str]:
     for row in report.touching:
         if row.hop <= hops + 1:
             under[row.via].append(row)
+    parents = {r.via for r in report.walked}
     rows: list[CauseRow] = []
+    # By how many rows come before it, each line that counts the rows left out under one thing.
+    counts: dict[int, list[str]] = defaultdict(list)
 
     def emit(row: CauseRow) -> None:
         rows.append(row)
-        for child in sorted(under[row.id], key=lambda r: (r.touch, r.kind, r.id)):
+        again = _again(under[row.id], parents) if report.names is not None else set()
+        for child in sorted(under[row.id], key=lambda r: (r.touch, r.supporting, r.kind, r.id)):
             if child.touch:
                 rows.append(child)
-            else:
+            elif child.id not in again:
                 emit(child)
+        if again:
+            counts[len(rows)].append(
+                f"{'  ' * (row.hop + 1)}+{len(again)} more "
+                f"{'names' if len(again) == 1 else 'name'} a link shown above again, at its line, "
+                f"as the code writes it; --full lists {'it' if len(again) == 1 else 'them'}"
+            )
 
     for start in report.starts:
         emit(start)
-    if report.names is None:
-        return [_row_text(r, r.id, located(r.location)) for r in rows]
-    shown = places([r.location for r in rows])
-    names = report.names
-    return [_row_text(r, names.get(r.id, r.id), at) for r, at in zip(rows, shown, strict=True)]
+    names = report.names or {}
+    shown = (
+        [located(r.location) for r in rows]
+        if report.names is None
+        else places([r.location for r in rows])
+    )
+    legend = []
+    if len(rows) > len(report.starts):
+        legend.append("B with KIND, indented under A, says A KIND B")
+        if any(r.backward for r in rows):
+            legend.append("KIND (rev) says B KIND A")
+    legend += same_file_note(shown)
+    lines = ["how to read a row: " + "; ".join(legend)] if legend else []
+    for number, (row, at) in enumerate(zip(rows, shown, strict=True), 1):
+        lines += [_row_text(row, names.get(row.id, row.id), at), *counts[number]]
+    return lines
+
+
+def _again(rows: Sequence[CauseRow], parents: Collection[str]) -> set[str]:
+    """The ids among ``rows``, the things one thing reached, that name again what another row does:
+    a referenced thing that is none of ``parents``, at the place of a row in another state whose
+    name ends in the same word, as a call kept as written beside what a rule says it calls."""
+    known = {(r.location, _last_word(r.id)) for r in rows if r.location and r.state != "referenced"}
+    return {
+        r.id
+        for r in rows
+        if r.state == "referenced"
+        and not r.touch
+        and r.id not in parents
+        and (r.location, _last_word(r.id)) in known
+    }
+
+
+def _last_word(node_id: str) -> str:
+    words = _WORD.findall(node_id)
+    return words[-1] if words else node_id
 
 
 def _hop_line(report: CauseReport, hop: int) -> str:
@@ -812,26 +993,63 @@ def _hop_line(report: CauseReport, hop: int) -> str:
     return line + (f"; {touched} touching" if touched else "")
 
 
+def _left_out(report: CauseReport) -> list[str]:
+    """One line on what the defaults left out, each with the flag that shows it; none when they
+    left out nothing."""
+    hubs = sum(r.hub is not None for r in report.walked)
+    point = "points" if report.untouched == 1 else "point"
+    only = "these only point at" if report.toward == "off" else f"that only {point} at these"
+    left = [f"{amount(report.untouched, 'thing')} {only} (--touch)"] if report.untouched else []
+    if report.past_hubs:
+        left.append(
+            f"{amount(report.past_hubs, 'thing')} past {amount(hubs, 'hub')} (--through ID, or "
+            "--hub 0)"
+        )
+    return [f"not shown: {'; '.join(left)}"] if left else []
+
+
 def _cause_text(report: CauseReport) -> str:
     """A walk by cause as text: the cut line first when something is not shown, then the command,
-    the summary, the tree, a count line for each hop not shown, and the notes."""
+    the summary, what the defaults left out, the tree, a count line for each hop the depth allows
+    and the budget cut, and the notes."""
     lines = [head_line(report.command, [s.id for s in report.starts])]
     notes = [f"warning: {_escape(w)}" for w in report.warnings] + problem_lines(report.problems)
     if not report.starts:
         return "\n".join(lines + notes) + "\n"
     label = "sets off:" if report.toward == "off" else "set off by:"
-    lines.append(summary(label, report.walked, False))
+    last = max((r.hop for r in report.walked), default=0)
+    asked = last if report.depth is None else min(report.depth, last)
+    if asked < last:
+        within = sum(r.hop <= asked for r in report.walked)
+        said = (
+            f"{label:<12}{amount(within, 'thing')} within {amount(asked, 'hop')}; to the end "
+            f"{amount(len(report.walked), 'thing')} within {amount(last, 'hop')}"
+        )
+        lines.append("; ".join([said, *_stopped(report.walked)]))
+    else:
+        lines.append(summary(label, report.walked, False))
+    lines += _left_out(report)
+    if report.zero is not None:
+        this = "this sets off anything" if report.toward == "off" else "anything sets this off"
+        lines += [f"0 things: the map holds no link by which {this}", *_left_open(report.zero)]
+    elif report.unjoined is not None:
+        lines += _left_open(replace(report.unjoined, unresolved=0, unknown_boundary=0))
+    if report.named_in:
+        named = "the name appears" if len(report.starts) == 1 else "a name of these appears"
+        files = amount(len(report.named_in), "file")
+        lines.append(f"{named} in {files} the map did not read: {_some(report.named_in)}")
     if report.undeclared:
         undeclared = ", ".join(_escape(k) for k in report.undeclared)
         notes.insert(0, f"undeclared kinds, walked by raw direction: {undeclared}")
-    last = max((r.hop for r in report.walked), default=0)
-    hops = last if report.depth is None else min(report.depth, last)
+    hops = asked
     while True:
-        body = _tree(report, hops) + [_hop_line(report, h) for h in range(hops + 1, last + 1)]
+        body = _tree(report, hops) + [_hop_line(report, h) for h in range(hops + 1, asked + 1)]
         shown = sum(r.hop <= hops for r in report.walked)
         cut_line = (
             [
-                f"showing {shown} of {len(report.walked)} (hops 1-{hops} of {last}); "
+                f"showing the {amount(shown, 'thing')} within {amount(hops, 'hop')}"
+                f"{' (--depth N goes further)' if hops == report.depth else ''}, of "
+                f"{len(report.walked)} within {amount(last, 'hop')}; "
                 f"all: {_escape(report.again)}{report.again_note}"
             ]
             if shown < len(report.walked)
@@ -860,6 +1078,7 @@ def _cause_json_row(row: CauseRow) -> dict[str, Any]:
         "supporting": row.supporting,
         "hub": row.hub,
         "touch": row.touch,
+        **({"declares": True} if row.declares else {}),
     }
 
 
@@ -882,11 +1101,21 @@ def _cause_json(report: CauseReport) -> dict[str, Any]:
             for hop in range(1, last + 1)
         ],
         "total": len(report.walked),
+        "zero": None
+        if report.zero is None
+        else {
+            "unresolved": report.zero.unresolved,
+            "unknown_boundary": report.zero.unknown_boundary,
+            "skipped": report.zero.skipped,
+        },
+        "named_unread": list(report.named_in),
+        "named_unjoined": report.unjoined.skipped if report.unjoined is not None else 0,
         "last_hop": last,
         "shown_hops": hops,
         "hubs": [
             {"id": r.id, "hop": r.hop, "fan": r.hub} for r in report.walked if r.hub is not None
         ],
+        "left_out": {"touch": report.untouched, "past_hubs": report.past_hubs},
         "undeclared": list(report.undeclared),
         "again": report.again,
         "warnings": list(report.warnings),

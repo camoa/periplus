@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from _own_pack import plant
+from test_demo_a_support import not_written
 
 from periplus import map as periplus_map
 from periplus.map import MapReport
@@ -79,6 +80,6 @@ def test_listed_names_that_are_not_written_names_make_no_row_and_no_fire(tmp_pat
 def test_an_unlisted_name_that_is_not_a_written_name_keeps_its_row(tmp_path):
     report, _ = _map(tmp_path, "[static]")
     assert _rows(report) == [
-        (3, "scope is not a written name"),
-        (5, "scope is not a written name"),
+        (3, not_written("scope", "self")),
+        (5, not_written("scope", "parent")),
     ]

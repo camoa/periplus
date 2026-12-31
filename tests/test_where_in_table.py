@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from test_demo_a_support import plant
+from test_demo_a_support import plant, undeclared
 
 from periplus.map import MapReport, run
 from periplus.preflight import check_runtime_dependencies
@@ -270,7 +270,7 @@ def test_a_table_no_visible_pack_declares_is_refused(tmp_path: Path) -> None:
         _project(root, extender, known=f"[{{not_in_table: {table}}}]")
         assert _refused(root, "known") == [
             f"cannot be executed: not_in_table names the table {table}, which no tables key of "
-            "the pack or a pack it depends on declares"
+            "the rutter or a rutter it depends on declares"
         ]
 
 
@@ -517,8 +517,8 @@ def test_without_the_condition_the_calls_off_the_table_list_rows(tmp_path: Path)
     )
     report = _run(tmp_path)
     assert [(line, why) for _, line, _, why in report.skipped] == [
-        (12, "no resolution step holds for scope"),
-        (13, "no resolution step holds for scope"),
+        (12, undeclared("Box")),
+        (13, undeclared("Other")),
     ]
 
 

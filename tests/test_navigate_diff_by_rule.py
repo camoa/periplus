@@ -8,7 +8,7 @@ A tiny pair of maps. Rules: ``a/z``, ``a.b/c`` and ``a/y``; sorted by pack, then
 - ``f::new`` is added, made by ``a/y`` and ``a.b/c``, so both list it.
 - ``f::moved`` was made by ``a/z`` and is now made by ``a.b/c``, otherwise equal: reassigned.
 - ``f::sure`` (``a/y``) changes only its confidence: changed, not reassigned.
-- ``f::shift`` (``a/z``) changes its locations: changed.
+- ``f::shift`` (``a/z``) changes its locations alone: moved, counted and not listed.
 - the edge ``calls f::keep -> f::new`` is added by ``a/y``.
 """
 
@@ -76,7 +76,7 @@ def test_each_rule_lists_the_things_it_made_that_changed(tmp_path: Path) -> None
 
     assert _groups(report) == {
         "a/y": {"added": ["f::new"], "changed": ["f::sure"]},
-        "a/z": {"removed": ["f::gone"], "changed": ["f::shift"], "reassigned": ["f::moved"]},
+        "a/z": {"removed": ["f::gone"], "reassigned": ["f::moved"]},
         "a.b/c": {"added": ["f::new"], "reassigned": ["f::moved"]},
     }
 
@@ -106,30 +106,35 @@ def test_text_gives_each_rule_its_counts_then_its_lists(tmp_path: Path) -> None:
     lines = diff.render_text(diff.run(tmp_path, old, new, by_rule=True)).splitlines()
 
     start = lines.index("by rule: 3 rules")
+    declared = '[{"confidence":"declared","sets":[]}]'
     assert lines[start:] == [
         "by rule: 3 rules",
-        "a/y: things 1 added, 0 removed, 1 changed, 0 reassigned;"
-        " edges 1 added, 0 removed, 0 changed, 0 reassigned",
+        "a/y: things 1 added, 0 removed, 1 changed, 0 reassigned, 0 moved;"
+        " edges 1 added, 0 removed, 0 changed, 0 reassigned, 0 moved",
         "  things added:",
-        "    f::new  t.function",
+        "    f::new  t.function  mapped",
         "  things changed:",
         "    f::sure  t.function  (provenance)",
+        f'      provenance a/y: {declared} -> [{{"confidence":"inferred","sets":[]}}]',
         "  edges added:",
         "    calls  f::keep -> f::new",
-        "a/z: things 0 added, 1 removed, 1 changed, 1 reassigned;"
-        " edges 0 added, 0 removed, 0 changed, 0 reassigned",
+        "a/z: things 0 added, 1 removed, 0 changed, 1 reassigned, 1 moved;"
+        " edges 0 added, 0 removed, 0 changed, 0 reassigned, 0 moved",
         "  things removed:",
-        "    f::gone  t.function",
-        "  things changed:",
-        "    f::shift  t.function  (locations)",
+        "    f::gone  t.function  mapped",
         "  things reassigned:",
         "    f::moved  t.function  (provenance)  rules a/z -> a.b/c",
-        "a.b/c: things 1 added, 0 removed, 0 changed, 1 reassigned;"
-        " edges 0 added, 0 removed, 0 changed, 0 reassigned",
+        f"      provenance a.b/c: added {declared}",
+        f"      provenance a/z: removed {declared}",
+        "a.b/c: things 1 added, 0 removed, 0 changed, 1 reassigned, 0 moved;"
+        " edges 0 added, 0 removed, 0 changed, 0 reassigned, 0 moved",
         "  things added:",
-        "    f::new  t.function",
+        "    f::new  t.function  mapped",
         "  things reassigned:",
         "    f::moved  t.function  (provenance)  rules a/z -> a.b/c",
+        f"      provenance a.b/c: added {declared}",
+        f"      provenance a/z: removed {declared}",
+        "--moves lists the things and edges that only moved",
     ]
     assert "things added:" not in lines[:start]
 
@@ -140,7 +145,7 @@ def test_text_without_the_option_has_no_rule_groups(tmp_path: Path) -> None:
     text = diff.render_text(diff.run(tmp_path, old, new))
 
     assert "by rule" not in text
-    assert "things added:\n  f::new  t.function\n" in text
+    assert "things added:\n  f::new  t.function  mapped\n" in text
 
 
 def test_json_carries_the_groups_and_each_records_provenance(tmp_path: Path) -> None:

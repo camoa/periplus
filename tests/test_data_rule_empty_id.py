@@ -61,8 +61,8 @@ def test_an_empty_key_in_an_id_lists_a_row_and_makes_no_node(tmp_path: Path) -> 
     )
     assert report.problems == () and report.not_executed == (), report
     assert report.skipped == (
-        ("src/list.cfg", 2, "by_key", "id: no value for key"),
-        ("src/list.cfg", 2, "by_template", "id: no value for key"),
+        ("src/list.cfg", 2, "by_key", "no id: the entry's own key is empty"),
+        ("src/list.cfg", 2, "by_template", "no id: the entry's own key is empty"),
     ), report.skipped
     document = json.loads((tmp_path / "m.json").read_text())
     assert sorted(n["id"] for n in document["nodes"]) == ["kit.item::c-one", "kit.item::one"]

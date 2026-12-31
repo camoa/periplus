@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The bundled webform_basic pack, pinned beside drupal_basic@0.6.1. A handler class in the module's
+# The bundled webform_basic pack, pinned beside drupal_basic@0.6.2. A handler class in the module's
 # src/Plugin/WebformHandler folder with a WebformHandler annotation makes the plugin named by its
 # id, joined to its class by plugin_class. An annotation whose id is not quoted text makes no
 # plugin and is listed under skipped, and the same annotation on a class outside that folder makes
@@ -65,7 +65,7 @@ namespace Drupal\mymodule\Other;
 class NotAHandler {
 }
 EOF
-printf 'periplus_version: 0\npacks:\n  - drupal_basic@0.6.1\n  - webform_basic@0.0.3\n' \
+printf 'periplus_version: 0\npacks:\n  - drupal_basic@0.6.2\n  - webform_basic@0.0.4\n' \
     >"$site/.periplus/settings.yml"
 
 (cd "$site" && "$PERIPLUS" map --output "$work/one.json" --format json >"$work/one-report.json")
@@ -103,7 +103,7 @@ assert nodes == {
     "drupal.entity_type::webform_submission": ("referenced", None),
     "drupal.form_id::webform_submission_my_type_add_form": ("mapped", None),
     "drupal.module::mymodule": ("mapped", None),
-    "drupal.module::webform": ("referenced", None),
+    "drupal.config_owner_name::webform": ("unresolved", None),
     "drupal.plugin.webform_handler::email": ("referenced", None),
     "drupal.plugin.webform_handler::my_handler": ("mapped", None),
     # The plugin's type, named by webform_basic's rows in drupal_basic's annotation tables.
@@ -116,7 +116,7 @@ assert nodes == {
     "php.type::Drupal\\mymodule\\Other\\NotAHandler": ("mapped", None),
     "php.type::Drupal\\mymodule\\Plugin\\WebformHandler\\ComputedHandler": ("mapped", None),
     "php.type::Drupal\\mymodule\\Plugin\\WebformHandler\\MyHandler": ("mapped", None),
-    "php.type::Drupal\\webform\\Plugin\\WebformHandlerBase": ("referenced", None),
+    "php.type::Drupal\\webform\\Plugin\\WebformHandlerBase": ("unresolved", None),
     "drupal.url_path::/webform/my_type": ("mapped", None),
 }, nodes
 kinds = {n["id"]: n["type"] for n in document["nodes"]}
@@ -132,8 +132,8 @@ assert edges == sorted([
      "drupal.entity_type::webform_submission", [(config, 1)]),
     ("configured_by", "drupal.bundle::webform_submission.my_type",
      "drupal.config::webform.webform.my_type", [(config, 1)]),
-    ("config_provided_by", "drupal.config::webform.webform.my_type", "drupal.module::webform",
-     [(config, 1)]),
+    ("config_owner_unidentified", "drupal.config::webform.webform.my_type",
+     "drupal.config_owner_name::webform", [(config, 1)]),
     ("webform_uses_handler", "drupal.bundle::webform_submission.my_type",
      "drupal.plugin.webform_handler::my_handler", [(config, line(config, "id: my_handler"))]),
     ("webform_uses_handler", "drupal.bundle::webform_submission.my_type",

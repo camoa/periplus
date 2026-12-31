@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_demo_a_support import map_project, mapped, nodes, pin, plant, rutter
+from test_demo_a_support import NO_HOLDER, map_project, mapped, nodes, pin, plant, rutter
 
 from periplus.errors import ExitCode
 from periplus.map import MapReport
 
-LARAVEL = ("php_basic@0.5.1", "laravel_basic@0.1.1")
+LARAVEL = ("php_basic@0.5.2", "laravel_basic@0.1.2")
 BOOKS = "app/Http/Controllers/BookController.php"
 INDEX = "App\\Http\\Controllers\\BookController::index"
 
@@ -359,20 +359,18 @@ DECLARED_KEYS = [
     ("laravel.config_key::keys.tight.b.c", "config/keys.php", 37),
     ("laravel.config_key::shapes", "config/shapes.php", 1),
     ("laravel.config_key::shapes.arrc", "config/shapes.php", 20),
+    ("laravel.config_key::shapes.arrc.ac", "config/shapes.php", 20),
     ("laravel.config_key::shapes.deep", "config/shapes.php", 13),
     ("laravel.config_key::shapes.deeper", "config/shapes.php", 14),
-    ("laravel.config_key::shapes.deeper.e1", "config/shapes.php", 14),
-    ("laravel.config_key::shapes.deeper.e1.e2", "config/shapes.php", 14),
-    ("laravel.config_key::shapes.deeper.e1.e2.e3", "config/shapes.php", 14),
-    ("laravel.config_key::shapes.deeper.e1.e2.e3.e4", "config/shapes.php", 14),
     ("laravel.config_key::shapes.driver", "config/shapes.php", 11),
     ("laravel.config_key::shapes.endc", "config/shapes.php", 16),
     ("laravel.config_key::shapes.last", "config/shapes.php", 21),
+    ("laravel.config_key::shapes.midc", "config/shapes.php", 19),
+    ("laravel.config_key::shapes.midc.mc", "config/shapes.php", 19),
     ("laravel.config_key::shapes.outer", "config/shapes.php", 12),
     ("laravel.config_key::shapes.outer.inner", "config/shapes.php", 12),
     ("laravel.config_key::shapes.outer.kept", "config/shapes.php", 12),
     ("laravel.config_key::shapes.strbr", "config/shapes.php", 15),
-    ("laravel.config_key::shapes.strbr.sa", "config/shapes.php", 15),
 ]
 
 ROW_VIEW = "<li>{{ $book->title }}</li>\n"
@@ -422,14 +420,16 @@ def test_routes_and_views_root_set_in_settings_move_the_folders_they_read(tmp_pa
     report, document = map_project(tmp_path)
     assert report.problems == () and report.not_executed == ()
     # php_basic reads every folder, so the route call at the top of the file has no holder.
-    assert report.skipped == (
-        ("routing/web.php", 6, "calls_static_method", "no enclosing declaration is mapped"),
-        ("routing/web.php", 6, "references_class_plain", "no enclosing declaration is mapped"),
+    assert tuple(row for row in report.skipped if row[0] == "routing/web.php") == (
+        ("routing/web.php", 6, "calls_static_method", NO_HOLDER),
+        ("routing/web.php", 6, "references_class_plain", NO_HOLDER),
+        ("routing/web.php", 6, "static_call_made", NO_HOLDER),
+        ("routing/web.php", 6, "uses_type_static_call", NO_HOLDER),
     )
     assert _located(document, "route_handled_by", "includes_view") == [
         ("includes_view", "laravel.view::books.index", "laravel.view::books.row",
          [("frontend/resources/views/books/index.blade.php", 5)]),
-        ("route_handled_by", "laravel.route::web:GET /books", "php.method::" + INDEX,
+        ("route_handled_by", "laravel.route::routing/web:GET /books", "php.method::" + INDEX,
          [("routing/web.php", 6)]),
     ]
 
@@ -536,9 +536,10 @@ def test_a_text_rule_that_makes_nothing_or_lacks_a_capture_leaves_a_skipped_row(
     )
     report, document = map_project(tmp_path)
     assert report.problems == () and report.not_executed == ()
+    no_edge = "no probe_second edge: the capture"
     assert _skipped(report, "probe_nothing", "probe_two") == [
-        ("routes/web.php", 27, "probe_nothing", "edge probe_second: no value for capture b"),
-        ("routes/web.php", 28, "probe_two", "edge probe_second: no value for capture c"),
+        ("routes/web.php", 27, "probe_nothing", f"{no_edge} b matched empty text"),
+        ("routes/web.php", 28, "probe_two", f"{no_edge} c matched empty text"),
     ]
     probes = [
         (e["kind"], e["from"], e["to"])
@@ -693,8 +694,7 @@ def test_each_text_key_of_the_returned_array_is_a_node_and_the_shapes_that_are_n
         and n["id"].split("::")[1].split(".")[0] in ours
     )
     # Absent on purpose: keys in comments, strings, heredocs, closures, match arms, old array(),
-    # lists, after . ? : or +, or dotted. Two false results stay: shapes.deeper.e1 and below, and
-    # shapes.strbr.sa, are made though they should not be.
+    # lists, after . ? : or +, dotted, or in an array indexed where it is written.
     assert declared == sorted(DECLARED_KEYS)
 
 
@@ -722,9 +722,9 @@ def test_reads_of_a_present_missing_or_whole_config_end_where_the_gaps_state_put
         if e["kind"] == "reads_config"
     )
     assert reads == [
-        ("laravel.view::reads", "laravel.config_key::bladefile.key", "referenced", [(READS, 3)]),
+        ("laravel.view::reads", "laravel.config_key::bladefile.key", "unresolved", [(READS, 3)]),
         ("laravel.view::reads", "laravel.config_key::keys", "mapped", [(READS, 4)]),
-        ("laravel.view::reads", "laravel.config_key::keys.bladenosuch", "referenced",
+        ("laravel.view::reads", "laravel.config_key::keys.bladenosuch", "unresolved",
          [(READS, 2)]),
         ("laravel.view::reads", "laravel.config_key::keys.one.two.three", "mapped", [(READS, 1)]),
         (READ_METHOD + "reads", "laravel.config_key::api.nested.x", "mapped", [(READER, 13)]),

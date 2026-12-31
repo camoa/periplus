@@ -1,0 +1,23 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# {{ placeholder_token|raw }} in a copy of html.html.twig: core's own template printed the token
+# that way in 8.0.0 and prints it without the filter in 8.9.20, 10.6.x, 11.5.x and 12.0-dev
+# (core/modules/system/templates/html.html.twig). rules/bad_practice/twig_raw.yaml marks the filter
+# itself; this mark says the line is an old copy of core's. Not marked: {{ placeholder_token }}, a
+# {# comment #}, and raw on another variable. Declared: the template writes both names.
+
+rules:
+- rule: raw_placeholder_token
+  reads: file
+  in: [module_root, theme_root]
+  match: &raw {file: '*.html', filetype: drupal_template_text, text: '\{\{-?\s*placeholder_token\s*\|\s*raw\b'}
+  id: {template: 'placeholder_token with the raw filter'}
+  emits: [{edge: {kind: uses_old_pattern, from: {template: '{template_file}', types: [drupal.template]}, to: this_node}}]
+  confidence: declared
+- rule: raw_placeholder_token_pattern
+  reads: file
+  in: [module_root, theme_root]
+  match: *raw
+  id: {template: 'placeholder_token with the raw filter'}
+  emits: [{node: {type: drupal_bad_code.pattern}}]
+  confidence: declared

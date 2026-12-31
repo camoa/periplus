@@ -1,0 +1,341 @@
+$schema: "https://periplus.dev/schema/0/pack-manifest.schema.json"
+
+# TypeScript, read as text, because Periplus ships no TypeScript grammar, so a rule sees what a
+# pattern sees and claims no more than that. Modules, imports, packages, functions, a module's consts
+# given what a call gives, and classes, interfaces, enums and type aliases. A call ends at the
+# function or const its name binds, or, for a name of a package, at <the import>:<name>,
+# react:useState: a boundary node when a package.json of the project lists the package or it is a
+# module of Node's own, and else unresolved; one in a class or in a module's own code is a
+# module_calls_function edge. A type written anywhere is a uses_type_name edge (type/type_use.yaml).
+# A file that is not TypeScript, such as a stylesheet, when a module imports it and it is on disk
+# (module/asset.yaml).
+#
+# Not mapped yet:
+# - An import through an alias only a bundler's config writes, unless it gives the alias a path as
+#   path.resolve(__dirname, 'a/b') or new URL('./a/b', import.meta.url) does: it ends unresolved
+#   under the name as written (import/import_source.yaml).
+# - A call on an object, item.save(), this.load() or a call's result: no edge, since text does not
+#   say what the object is. So a method or a member of a class makes no node, and handing one on, as
+#   in addEventListener('submit', this.save.bind(this)) or on('hide', stores.list.flush), no edge.
+# - A name read off a whole module imported through an alias of tsconfig.json other than @/,
+#   import * as api from '~lib/api' and then api.load().
+# - A type of TypeScript's own library or a global one, Record or HTMLElement, and any other type
+#   nothing in the file declares or imports: no edge.
+# - A call of a name nothing in the file declares or imports, Number() or expect(): in a function a
+#   skipped row, in a class or a module's own code nothing. A name imported by a relative path from
+#   a file the map leaves out: the import ends unresolved and a use of the name gives nothing.
+# - A call or a tag between two apostrophes of JSX text on one line, <p>Don't {go()} or won't</p>:
+#   the text between them reads as a string, and nothing inside a string is a call.
+# - A require() is an import of the module, and the name it is given binds nothing. An alias that
+#   gives a file the map leaves out makes each name taken from it a typescript.left_out_name.
+# - A .vue single-file component, its script block, imports, components and vue-router routes.
+#   extensions: {.vue: typescript} makes no module, since the module path value needs a .ts or
+#   .tsx ending.
+# - A request through an axios-style call, x.request({url: '/api/x', method: 'get'}) or
+#   axios.get('/api/x'), makes no URL node, so no joining rutter can link it to a back-end route.
+
+pack: typescript
+version: 0.3.1
+depends: []
+
+# Detected by the tsconfig.json at the project folder.
+detect:
+  any_of:
+    - path: tsconfig.json
+
+values:
+  typescript_alias_root: The folder the @/ import alias points at.
+
+folders:
+  # Every TypeScript file of the application.
+  typescript_source: ./**
+  # Where the project's tsconfig.json, jsconfig.json and package.json files are.
+  typescript_config: ./**
+
+files:
+  exclude:
+  - '**/node_modules/**'
+  types:
+    # A file a module may import that is not TypeScript, named by its path; read by its path only
+    # (module/asset.yaml).
+    typescript_asset:
+      endings: [scss, sass, less, svg, png, jpg, jpeg, gif, webp, json]
+      reader: text
+      path_values:
+        asset: &asset_path
+          pattern: '^(?<file>.+)$'
+          template: '{file}'
+        # The folder a config file sits in, with its last slash; empty at the project folder.
+        ts_config_dir: &ts_config_dir
+          pattern: '^(?<ts_config_dir>(?:.+/)?)[^/]+$'
+          template: '{ts_config_dir}'
+      spans:
+      # The import aliases of a tsconfig.json or jsconfig.json, the folder it names as baseUrl, and
+      # the packages of a package.json (import/import_source.yaml).
+      - name: ts_paths
+        open: '"(?<ts_at>paths)"\s*:\s*(?=\{)'
+        balance: ['{', '}']
+      - name: ts_base
+        open: '"compilerOptions"\s*:\s*(?=\{(?:[^{}]|\{[^{}]*\})*?"baseUrl"\s*:\s*"(?<ts_base>[^"]*)")'
+        balance: ['{', '}']
+      - name: npm_dependencies
+        open: '"(?<ts_deps>dependencies|devDependencies|peerDependencies|optionalDependencies)"\s*:\s*(?=\{)'
+        balance: ['{', '}']
+    # A stylesheet, as typescript_asset. Another rutter that reads .css as text names its type
+    # css_text too, since two types of different names may not claim one ending; the path values
+    # of the packs that declare it add up.
+    css_text:
+      endings: [css]
+      reader: text
+      path_values:
+        asset: *asset_path
+    # A bundler's config written in JavaScript (import/import_source.yaml), as js_basic names it.
+    js_text:
+      endings: [js, mjs]
+      reader: text
+      path_values:
+        ts_config_dir: *ts_config_dir
+      sections:
+      - name: block_comment
+        open: '/\*'
+        close: '\*/'
+        blank: true
+      - name: line_comment
+        open: '//'
+        close: '\n'
+        blank: true
+      - name: string
+        open: ''''
+        close: '(?:[^''\\\n]|\\.)*'''
+      - name: string
+        open: '"'
+        close: '(?:[^"\\\n]|\\.)*"'
+      # So a quote or a brace inside a regex literal is not read as code.
+      - name: regex
+        open: '(?:(?<=[=(,:!&|?{\[])|(?<=\breturn))\s*/(?![/*])'
+        close: '(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])*/'
+      - name: template_string
+        open: '`'
+        close: '(?:[^`\\]|\\(?s:.))*`'
+        code: {open: '(?<!\\)\$\{', balance: ['{', '}']}
+      spans:
+      # The alias object or list of a bundler's config (import/import_source.yaml).
+      - &bundler_alias_object
+        name: bundler_alias
+        open: '(?<![\w$]|(?<!\.\.)\.)(?<alias_at>alias)\s*:\s*(?=\{)'
+        balance: ['{', '}']
+      - &bundler_alias_list
+        name: bundler_alias
+        open: '(?<![\w$]|(?<!\.\.)\.)(?<alias_at>alias)\s*:\s*(?=\[)'
+        balance: ['[', ']']
+    typescript:
+      endings: [ts, tsx, mts, cts]
+      reader: text
+      path_values:
+        # A file's name as an import writes it: no ending, and no /index.
+        module:
+          pattern: '^(?<file>.+?)(?:/index)?\.[mc]?tsx?$'
+          template: '{file}'
+        dir:
+          pattern: '^(?<dir>.+)/[^/]+$'
+          template: '{dir}'
+        ts_config_dir: *ts_config_dir
+      sections:
+      - name: block_comment
+        open: '/\*'
+        close: '\*/'
+        blank: true
+      - name: line_comment
+        open: '//'
+        close: '\n'
+        blank: true
+      # Strings and regex literals, so a // or a brace inside one is not read as code. A text rule
+      # that must read inside one names `string` or `regex` under reads_sections.
+      - name: string
+        open: ''''
+        close: '(?:[^''\\\n]|\\.)*(?:''|(?=\n))'
+      - name: string
+        open: '"'
+        close: '(?:[^"\\\n]|\\.)*(?:"|(?=\n))'
+      - name: string
+        open: '`'
+        close: '(?:[^`\\]|\\(?s:.))*`'
+        code: {open: '(?<!\\)\$\{', balance: ['{', '}']}
+      - name: regex
+        open: '(?:(?<=[=(,:;!&|?{\[])|(?<=\breturn))\s*/(?![/*])'
+        close: '(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])*(?:/|(?=\n))'
+      spans:
+      - *bundler_alias_object
+      - *bundler_alias_list
+      # The braces of an import list, with the path they import from, so a name in it can bind.
+      - name: import_named_alias
+        open: '(?m)^import\s+(?:type\s+)?(?:\w+\s*,\s*)?(?=\{[^}]*\}\s*from\s*[''"]@/(?<src>[^''"]+)[''"])'
+        balance: ['{', '}']
+      - name: import_named_relative
+        open: '(?m)^import\s+(?:type\s+)?(?:\w+\s*,\s*)?(?=\{[^}]*\}\s*from\s*[''"](?<src>\.{1,2}(?:/[^''"]*)?)[''"])'
+        balance: ['{', '}']
+      # An arrow's parameter list is matched as balanced parentheses, so the open consumes exactly
+      # that list and an expression-bodied arrow does not reach the next callback's body.
+      # The function a declaration or const opens, so a call can name the function it sits in. Each
+      # open match consumes the parameter list and return type, so the span starts at the body.
+      - name: function_body
+        open: '(?m)^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s+(?<name>[\w$]+)\s*(?:<[^()]*?>\s*)?\((?s:.{0,800}?)\)(?::(?:[^{};]|\{[^{}]*\})*?)?(?<=[\w>\]\)}''"`])\s*(?=\{)'
+        balance: ['{', '}']
+      - name: function_body
+        open: '(?m)^[ \t]*(?:export\s+)?const\s+(?<name>[\w$]+)(?![\w$])(?:\s*:\s*(?:[^=;{}]|=>|\{(?:[^{}]|\{[^{}]*\})*\})+?)?\s*=\s*(?:async\s+)?(?!(?:React\.)?(?:forwardRef|memo|useCallback|useMemo)\b)(?>(?:(?:async\s+)?(?:(?:<[^()]*?>\s*)?\((?:[^()]|\([^()]*\))*\)(?::(?:[^(){};=]|=(?!>)|\((?:[^()]|\([^()]*\))*\)|\{[^{}]*\})*?)?|\w+)\s*=>\s*)+)(?=\{)'
+        balance: ['{', '}']
+      - name: function_body
+        open: '(?m)^[ \t]*(?:export\s+)?const\s+(?<name>[\w$]+)(?![\w$])(?:\s*:\s*(?:[^=;{}]|=>|\{(?:[^{}]|\{[^{}]*\})*\})+?)?\s*=\s*(?:async\s+)?(?!(?:React\.)?(?:forwardRef|memo|useCallback|useMemo)\b)(?>(?:(?:async\s+)?(?:(?:<[^()]*?>\s*)?\((?:[^()]|\([^()]*\))*\)(?::(?:[^(){};=]|=(?!>)|\((?:[^()]|\([^()]*\))*\)|\{[^{}]*\})*?)?|\w+)\s*=>\s*)+)(?=(?:new\s+)?[\w.]*\s*\()'
+        balance: ['(', ')']
+      # An arrow whose value is neither braces nor a call, (a) => a ? f(a) : g(a): to the ; or the line's
+      # end that ends the statement, brackets passed over whole; one nested deeper than five ends it there.
+      - name: function_body
+        open: '(?m)^[ \t]*(?:export\s+)?const\s+(?<name>[\w$]+)(?![\w$])(?:\s*:\s*(?:[^=;{}]|=>|\{(?:[^{}]|\{[^{}]*\})*\})+?)?\s*=\s*(?:async\s+)?(?!(?:React\.)?(?:forwardRef|memo|useCallback|useMemo)\b)(?>(?:(?:async\s+)?(?:(?:<[^()]*?>\s*)?\((?:[^()]|\([^()]*\))*\)(?::(?:[^(){};=]|=(?!>)|\((?:[^()]|\([^()]*\))*\)|\{[^{}]*\})*?)?|\w+)\s*=>\s*)+)(?=[^\s{(])(?!(?:new\s+)?[\w.]*\s*\()'
+        balance: ['(?!)x', '(?>(?:[^()\[\]{}''\"`;\n]|''(?:[^''\\\n]|\\.)*''|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\[\s\S])*`|[(\[{](?>(?:[^()\[\]{}''\"`]|''(?:[^''\\\n]|\\.)*''|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\[\s\S])*`|[(\[{](?>(?:[^()\[\]{}''\"`]|''(?:[^''\\\n]|\\.)*''|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\[\s\S])*`|[(\[{](?>(?:[^()\[\]{}''\"`]|''(?:[^''\\\n]|\\.)*''|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\[\s\S])*`|[(\[{](?>(?:[^()\[\]{}''\"`]|''(?:[^''\\\n]|\\.)*''|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\[\s\S])*`|[(\[{](?>(?:[^()\[\]{}''\"`])*)[)\]}])*)[)\]}])*)[)\]}])*)[)\]}])*)[)\]}]|(?<=[?:&|+*=,<>-])\n|\n(?=[ \t]*[?:&|+*/.,<=>-]))*)(?:;|(?=[\n)\]}])[\s\S])|[\s\S]']
+      - name: function_body
+        open: '(?m)^[ \t]*(?:export\s+)?const\s+(?<name>[\w$]+)(?![\w$])(?:\s*:\s*(?:[^=;{}]|=>|\{(?:[^{}]|\{[^{}]*\})*\})+?)?\s*=\s*(?:React\.)?(?:forwardRef|memo)\b(?:<[^()]*?>)?(?=\()'
+        balance: ['(', ')']
+      # A const whose value is a useCallback call: the call's parentheses hold the function.
+      - name: function_body
+        open: '(?m)^[ \t]*(?:export\s+)?const\s+(?<name>[\w$]+)(?![\w$])(?:\s*:\s*(?:[^=;{}]|=>|\{(?:[^{}]|\{[^{}]*\})*\})+?)?\s*=\s*(?:React\.)?useCallback\b\s*(?:<[^()]*?>)?(?=\()'
+        balance: ['(', ')']
+
+      # A module's const given what a call gives, as observer(() => ...): the call's parentheses.
+      - name: function_body
+        open: '(?m)^(?:export\s+)?const\s+(?<name>[\w$]+)(?![\w$])(?:\s*:\s*(?:[^=;{}]|=>|\{(?:[^{}]|\{[^{}]*\})*\})+?)?\s*=\s*(?!(?:async|function|await|new|typeof|void)\b|(?:React\.)?(?:forwardRef|memo|useCallback)\b)[A-Za-z_$][\w$.]*(?:<[^()]*?>)?(?=\()'
+        balance: ['(', ')']
+      # The body of a class; and of an interface or an enum, or the braces a type alias opens.
+      - name: class_body
+        open: '(?m)^[ \t]*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?class\s+(?<name>[A-Za-z_$][\w$]*)(?![\w$])(?:[^{};]|\{[^{};]*\}(?=\s*[>,]))*(?=\{)'
+        balance: ['{', '}']
+      - name: type_body
+        open: '(?m)^[ \t]*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:interface|(?:const\s+)?enum)\s+(?<name>[A-Za-z_$][\w$]*)(?![\w$])(?:[^{};]|\{[^{};]*\}(?=\s*[>,]))*(?=\{)'
+        balance: ['{', '}']
+      - name: type_body
+        open: '(?m)^[ \t]*(?:export\s+)?(?:declare\s+)?type\s+(?<name>[A-Za-z_$][\w$]*)\s*(?:<[^=]*>)?\s*=[^{};]*(?=\{)'
+        balance: ['{', '}']
+
+# The modules of Node itself, by the name an import writes with or without node: before it, from
+# module.builtinModules of Node 18.19 and, for the three that take node: only, sea, sqlite and
+# test, from Node 24's documentation (import/import_source.yaml).
+tables:
+  node_modules: {
+    assert: assert, async_hooks: async_hooks, buffer: buffer, child_process: child_process,
+    cluster: cluster, console: console, constants: constants, crypto: crypto, dgram: dgram,
+    diagnostics_channel: diagnostics_channel, dns: dns, domain: domain, events: events, fs:
+    fs, http: http, http2: http2, https: https, inspector: inspector, module: module, net:
+    net, os: os, path: path, perf_hooks: perf_hooks, process: process, punycode: punycode,
+    querystring: querystring, readline: readline, repl: repl, sea: sea, sqlite: sqlite,
+    stream: stream, string_decoder: string_decoder, sys: sys, test: test, timers: timers,
+    tls: tls, trace_events: trace_events, tty: tty, url: url, util: util, v8: v8, vm: vm,
+    wasi: wasi, worker_threads: worker_threads, zlib: zlib}
+boundary:
+  node_builtin_modules:
+    type: typescript.package
+    ancestry: [uses_package]
+    members: &inside
+    - {type: typescript.package, separator: /}
+    - {type: typescript.outside_name, separator: ':'}
+    - {type: typescript.outside_name, separator: /}
+    names:
+      'node:assert': ~
+      'node:async_hooks': ~
+      'node:buffer': ~
+      'node:child_process': ~
+      'node:cluster': ~
+      'node:console': ~
+      'node:constants': ~
+      'node:crypto': ~
+      'node:dgram': ~
+      'node:diagnostics_channel': ~
+      'node:dns': ~
+      'node:domain': ~
+      'node:events': ~
+      'node:fs': ~
+      'node:http': ~
+      'node:http2': ~
+      'node:https': ~
+      'node:inspector': ~
+      'node:module': ~
+      'node:net': ~
+      'node:os': ~
+      'node:path': ~
+      'node:perf_hooks': ~
+      'node:process': ~
+      'node:punycode': ~
+      'node:querystring': ~
+      'node:readline': ~
+      'node:repl': ~
+      'node:sea': ~
+      'node:sqlite': ~
+      'node:stream': ~
+      'node:string_decoder': ~
+      'node:sys': ~
+      'node:test': ~
+      'node:timers': ~
+      'node:tls': ~
+      'node:trace_events': ~
+      'node:tty': ~
+      'node:url': ~
+      'node:util': ~
+      'node:v8': ~
+      'node:vm': ~
+      'node:wasi': ~
+      'node:worker_threads': ~
+      'node:zlib': ~
+  # The packages a package.json of the project lists, and each name inside one: the project writes
+  # that they are outside.
+  npm_packages:
+    type: typescript.package
+    ancestry: [uses_package]
+    members: *inside
+    names: {}
+    names_from: [typescript.dependency_name]
+  # The same modules as an import writes them without node: before, import fs from 'fs'.
+  node_builtin_names:
+    type: typescript.outside_name
+    ancestry: [uses_package]
+    members: [{type: typescript.outside_name, separator: ':'}, {type: typescript.outside_name, separator: /}]
+    names:
+      assert: ~
+      async_hooks: ~
+      buffer: ~
+      child_process: ~
+      cluster: ~
+      console: ~
+      constants: ~
+      crypto: ~
+      dgram: ~
+      diagnostics_channel: ~
+      dns: ~
+      domain: ~
+      events: ~
+      fs: ~
+      http: ~
+      http2: ~
+      https: ~
+      inspector: ~
+      module: ~
+      net: ~
+      os: ~
+      path: ~
+      perf_hooks: ~
+      process: ~
+      punycode: ~
+      querystring: ~
+      readline: ~
+      repl: ~
+      stream: ~
+      string_decoder: ~
+      sys: ~
+      timers: ~
+      tls: ~
+      trace_events: ~
+      tty: ~
+      url: ~
+      util: ~
+      v8: ~
+      vm: ~
+      wasi: ~
+      worker_threads: ~
+      zlib: ~

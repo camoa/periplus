@@ -15,7 +15,7 @@ from periplus.navigate.ids import resolve_all
 from periplus.navigate.listing import first_location, marked_text, place, problem_lines
 from periplus.navigate.mapfile import MapIndex, as_json, as_text, load_map, reading_fields
 from periplus.navigate.names import Names
-from periplus.navigate.source import place_key, places
+from periplus.navigate.source import place_key, places, same_file_note
 from periplus.report import _escape, _json_problem
 
 __all__ = [
@@ -124,13 +124,14 @@ def render_text(report: MembersReport) -> str:
     """For each container: its count line by type, then one row a member: name, type, state
     and its own place."""
     lines = ["periplus members"]
-    for held in report.held:
+    shown = [places([m.location for m in held.members]) for held in report.held]
+    lines += same_file_note([at for held in shown for at in held])
+    for held, at in zip(report.held, shown, strict=True):
         counted = ", ".join(f"{_escape(t)} {n}" for t, n in held.by_type)
         total = len(held.members)
         lines.append(
             f"members of {_escape(held.name)}: {total}" + (f" ({counted})" if total else "")
         )
-        at = places([m.location for m in held.members])
         lines += [
             f"  {_escape(m.name)}  {_escape(m.type)}  {_escape(m.state)}  {_escape(where)}"
             f"{marked_text(m.marks, m.supporting)}"

@@ -1,0 +1,101 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A render array key that hands a theme hook one of its variables: ['#theme' => 'x', '#var' => ...]
+# where hook x declares the variable var (theme_variable.yaml) gives passes_theme_variable to x.var
+# from the method or function around the array, at the key's line. The '#theme' and the key must
+# stand in one array [...]: a key of an array inside it is that array's own. '#cache', '#attached'
+# and any key the hook does not declare make nothing: Drupal drops them.
+#
+# A '#theme' written after a nested array or a call in the same array, an array written array(...),
+# a hook named by a constant or a variable, a key built at run time, and $build['#x'] = ... give
+# nothing.
+
+node_types:
+- name: drupal.render_key
+  description: "internal: a key '#x' of a render array, before the map joins it to a variable of the hook the same code renders"
+  id_namespace: drupal.render_key
+  internal: true
+- name: drupal.theme_key
+  description: "internal: one key '#x' of a render array whose own '#theme' names a hook, <method or function>|<hook>.<x>, at its line"
+  id_namespace: drupal.theme_key
+  internal: true
+
+edge_kinds:
+- kind: names_render_key
+  cause: none
+  description: "internal: the method or function writes an array key '#x' with that name"
+  from: [php.method, php.function]
+  to: drupal.render_key
+- kind: passes_theme_variable
+  cause: both
+  description: "the method or function writes a render array whose '#theme' names that hook and whose key '#x' names that variable of it"
+  from: [php.method, php.function]
+  to: drupal.theme_variable
+
+rules:
+- rule: render_key_in_array
+  reads: file
+  in: [source]
+  match:
+    reference: array_element_initializer
+    name_child: string
+    filetype: php
+    where: [{name_matches: {child: string, pattern: '''#(?<key>[A-Za-z_][A-Za-z0-9_]*)'''}}]
+  emits: [{edge: {kind: names_render_key, from: enclosing_declaration, to: {template: '{key}', type: drupal.render_key}}}]
+  confidence: declared
+# The key in double quotes, "#x" =>, another kind of node on the tree.
+- rule: render_key_in_double_quotes
+  reads: file
+  in: [source]
+  match:
+    reference: array_element_initializer
+    name_child: encapsed_string
+    filetype: php
+    where: [{name_matches: {child: encapsed_string, pattern: '"#(?<key>[A-Za-z_][A-Za-z0-9_]*)"'}}]
+  emits: [{edge: {kind: names_render_key, from: enclosing_declaration, to: {template: '{key}', type: drupal.render_key}}}]
+  confidence: declared
+
+# theme_hook/theme_hook_parameter.yaml reads names_render_key.
+
+# The same key with the hook its own array names: <method or function>|<hook>.<key>.
+- rule: theme_key_in_method
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    text: &theme_key '[\[,(\s][''"]#(?<key>[A-Za-z_]\w*)[''"]\s*=>'
+  values:
+    in_class_body: {from: {enclosing: class_like_body, capture: class}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    own_class: {template: '§{in_class_body}', normalize: [{replace: '^§$', with: ''}, {replace: '^§', with: '{psr4_namespace}'}, {replace: '^§.*$', with: ''}]}
+    method: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    hook: &own_array {from: {enclosing: render_array, capture: head}, join: '⟐', normalize: [{replace: '^[\s\S]*⟐', with: ''}, {replace: '^\[$', with: ''}, {replace: '^[\s\S]*#theme[''"]\s*=>\s*[''"]', with: ''}, {replace: '[''"]$', with: ''}]}
+  id: {template: '{own_class}::{method}|{hook}.{key}'}
+  line: {capture: key}
+  emits: &theme_key_node [{node: {type: drupal.theme_key}}]
+  confidence: declared
+
+- rule: theme_key_in_function
+  reads: file
+  in: [source]
+  match:
+    file: '**'
+    filetype: php_text
+    ending: [module, install, inc, theme, profile]
+    text: *theme_key
+  values:
+    function: {from: {enclosing: named_function, capture: function}, join: '|', normalize: [{replace: '^.*\|', with: ''}]}
+    hook: *own_array
+  id: {template: '{function}|{hook}.{key}'}
+  line: {capture: key}
+  emits: *theme_key_node
+  confidence: declared
+
+- rule: code_passes_theme_variable
+  reads: map
+  match:
+    node_type: drupal.theme_key
+    where: [{id_matches: '^drupal\.theme_key::(?<owner>[^|]+)\|(?<variable>.+)$'}]
+    follow: [{node: 'drupal.theme_variable::{variable}'}]
+  emits: [{edge: {kind: passes_theme_variable, from: {template: '{owner}', types: [php.method, php.function]}, to: matched_node}}]
+  confidence: declared

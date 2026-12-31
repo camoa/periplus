@@ -61,15 +61,15 @@ rules:
   confidence: declared
 """
 
-READ_ONLY = "a map rule reads only nodes whose ids the file rules found"
+READ_ONLY = "this rule reads only what the files write, so it made nothing from it"
 
 
-def _map(root: Path) -> MapReport:
+def _map(root: Path, rules: str = RULES) -> MapReport:
     pack = root / ".periplus" / "packs" / "chain@0.0.1"
     (pack / "rules").mkdir(parents=True)
     (root / ".periplus" / "settings.yml").write_text("periplus_version: 0\npacks: [chain@0.0.1]\n")
     (pack / "pack.yaml").write_text(PACK)
-    (pack / "rules" / "chain.yaml").write_text(RULES)
+    (pack / "rules" / "chain.yaml").write_text(rules)
     (root / "yard").mkdir()
     (root / "yard" / "one.fleet").write_text("ship Alpha\n")
     return run(
@@ -90,13 +90,15 @@ def test_both_rules_that_cannot_read_a_map_made_node_are_named_with_file_and_rea
             "yard/one.fleet",
             1,
             "copy_points_back",
-            "starts from chain.copy::Alpha, which map rule chain/copy_of_ship made; " + READ_ONLY,
+            "starts from chain.copy::Alpha, which the rule chain/copy_of_ship "
+            "worked out from other rules' results; " + READ_ONLY,
         ),
         (
             "yard/one.fleet",
             1,
             "ship_reaches_copy",
-            "follows to chain.copy::Alpha, which map rule chain/copy_of_ship made; " + READ_ONLY,
+            "follows to chain.copy::Alpha, which the rule chain/copy_of_ship "
+            "worked out from other rules' results; " + READ_ONLY,
         ),
     ), report.skipped
     assert "yard/one.fleet:1 copy_points_back starts from chain.copy::Alpha" in render_text(report)
@@ -134,3 +136,24 @@ def test_a_map_made_node_whose_id_a_file_rule_found_is_read_and_gives_no_row(
     assert report.skipped == (), report.skipped
     kinds = sorted(e["kind"] for e in json.loads((root / "map.json").read_text())["edges"])
     assert kinds == ["copied_from", "noted"]
+
+
+def test_a_step_to_a_node_whose_edge_another_rule_made_is_not_skipped(tmp_path: Path) -> None:
+    """``ship_noted`` makes the edge ``ship_reaches_copy`` would have made, so nothing is lost."""
+    joined = (
+        RULES
+        + r"""- rule: ship_noted
+  reads: map
+  match:
+    node_type: chain.ship
+    where: [{id_matches: '^chain\.ship::(?<name>\w+)$'}]
+  emits: [{edge: {kind: noted, from: this_node, to: {template: '{name}', type: chain.copy}}}]
+  confidence: declared
+"""
+    )
+    report = _map(tmp_path, joined)
+
+    assert report.problems == (), report
+    edges = json.loads((tmp_path / "map.json").read_text())["edges"]
+    assert [e["to"] for e in edges if e["kind"] == "noted"] == ["chain.copy::Alpha"]
+    assert [row[2] for row in report.skipped] == ["copy_points_back"]

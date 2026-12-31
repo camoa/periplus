@@ -1,0 +1,464 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Routes from decorators. Each @x.route('rule'), @x.get, .post, .put, .delete, .patch or .query
+# decorator whose first argument is a string is a flask.route named by its view function, the
+# object the decorator is written on and the rule, <function>|<object>|<rule>, joined to the function by flask_routes_to; the function is a flask.view.
+# Two decorators of one rule and object on one function, as @bp.put and @bp.patch, are one route. A function
+# nested in another, as a route in an application factory, is named under that function.
+# The object the decorator is written on joins by flask_route_on to the application or blueprint
+# it holds: a module variable, one an import binds, as bp after from app.main import bp, a dotted
+# name through an imported module, or a Flask(...) the enclosing function assigns. Its methods
+# attribute is the methods= list, or the shortcut's method; route() without methods= writes none, so it has no such attribute.
+node_types:
+
+- name: flask.route
+  description: "a URL rule a view answers: a route decorator, <function>|<object>|<rule>, or an add_url_rule() call, <module>:<object>|<rule>"
+  id_namespace: flask.route
+
+- name: flask.view
+  description: "a view function: a function a route decorator or @x.endpoint() registers"
+  parent: py.function
+
+- name: flask.route_ref
+  description: "internal: a route decorator as written, <object>|<rule>, joined by the map rules below"
+  id_namespace: flask.route_ref
+  internal: true
+
+- name: flask.route_method
+  description: "internal: the shortcut of a route decorator, <object>|<rule>|<shortcut>"
+  id_namespace: flask.route_method
+  internal: true
+
+- name: flask.route_methods
+  description: "internal: the methods= list of a route decorator, <object>|<rule>|<methods>"
+  id_namespace: flask.route_methods
+  internal: true
+
+edge_kinds:
+
+- kind: flask_routes_to
+  cause: from
+  description: "the URL rule dispatches to that view function, or to the class whose as_view() it names"
+  from: flask.route
+  to: py.name
+
+- kind: flask_route_on
+  cause: both
+  description: "the URL rule is registered on that application or blueprint"
+  from: flask.route
+  to: flask.scaffold
+
+- kind: flask_names_route
+  cause: from
+  description: "internal step: the view's route decorator is written on that object"
+  from: py.name
+  to: flask.route_ref
+
+- kind: flask_names_route_method
+  cause: from
+  description: "internal step: the view's route decorator is that shortcut"
+  from: py.name
+  to: flask.route_method
+
+- kind: flask_names_route_methods
+  cause: from
+  description: "internal step: the view's route decorator lists those methods"
+  from: py.name
+  to: flask.route_methods
+
+attributes:
+- {name: flask_rule, on: [flask.route], description: "the URL rule as written"}
+- {name: flask_methods, on: [flask.route], description: "the HTTP methods the rule answers: those methods= lists, or the shortcut's; none for a decorator that lists none"}
+
+rules:
+
+- rule: route
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: &top [{has_child: function_definition}, {not_within: [class_definition, function_definition]}]
+    each: {child: [decorator], of: [decorator], pattern: &route '(?s)@(?<decorated>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.(?:route|get|post|put|delete|patch|query)\(\s*[rR]?["''][^"''\\\n]+)["''].*'}
+  id: {from: [namespace, declared_name], template: '{namespace}.{declared_name}|{decorated}', normalize: &object_and_rule [{replace: '\.(?:route|get|post|put|delete|patch|query)\(\s*[rR]?["'']', with: '|'}]}
+  emits: [{node: {type: flask.route}}]
+  confidence: declared
+
+- rule: route_view
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *top
+    each: {child: [decorator], of: [decorator], pattern: *route}
+  id: {from: [namespace, declared_name], template: '{namespace}.{declared_name}|{decorated}', normalize: *object_and_rule}
+  emits: [{edge: {kind: flask_routes_to, from: this_node, to: {declared: py.function}}}]
+  confidence: declared
+
+# A module-level function with several route decorators: the tree rules above read the first
+# decorator only, as each step on a child with no field reaches its first member. These read
+# every one, from the text, to the def the decorators stand on.
+- rule: route_stacked
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &stacked '(?m)^@(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(?:route|get|post|put|delete|patch|query)\(\s*[rR]?["''](?<rule>[^"''\\\n]*)["''](?=(?:(?!^(?:async[ \t]+)?def\b|^class\b)[^\n]*\n)*?(?:async[ \t]+)?def[ \t]+(?<fn>[A-Za-z_]\w*))'}
+  id: {template: '{module}.{fn}|{owner}|{rule}'}
+  emits: [{node: {type: flask.route}}]
+  confidence: declared
+
+- rule: route_stacked_view
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *stacked}
+  id: {template: '{module}.{fn}|{owner}|{rule}'}
+  emits: [{edge: {kind: flask_routes_to, from: this_node, to: {template: '{module}.{fn}', types: [py.function]}}}]
+  confidence: declared
+
+- rule: route_nested
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: &nested [{has_child: function_definition}, {within: [function_definition]}, {not_within: [class_definition]}]
+    each: {child: itself, through: [decorated_definition], of: [decorator], pattern: *route}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}|{decorated}', normalize: *object_and_rule}
+  emits: [{node: {type: flask.route}}]
+  confidence: declared
+
+- rule: route_nested_view
+  reads: file
+  in: [python_source]
+  match:
+    declaration: decorated_definition
+    name_child: [definition, name]
+    filetype: python
+    where: *nested
+    each: {child: itself, through: [decorated_definition], of: [decorator], pattern: *route}
+  id: {from: [enclosing_type, declared_name], template: '{enclosing_type}.{declared_name}|{decorated}', normalize: *object_and_rule}
+  emits: [{edge: {kind: flask_routes_to, from: this_node, to: {declared: py.function}}}]
+  confidence: declared
+
+# The rule as written, from the id.
+- rule: route_rule
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::[\w.]+[|:][^|]+\|(?<rule>.+)$'}]
+  emits: [{attribute: {name: flask_rule, template: '{rule}'}}]
+  confidence: declared
+
+# The decorator as written, from the view it decorates.
+- rule: route_ref
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(?:route|get|post|put|delete|patch|query)'}}
+    - &rule_argument {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<rule>[^"''\\\n]*)["''].*'}}
+  emits: [{edge: {kind: flask_names_route, from: enclosing_declaration, to: {template: '{owner}|{rule}', types: [flask.route_ref]}}}]
+  confidence: declared
+
+- rule: route_shortcut
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(?<verb>route|get|post|put|delete|patch|query)'}}
+    - *rule_argument
+  emits: [{edge: {kind: flask_names_route_method, from: enclosing_declaration, to: {template: '{owner}|{rule}|{verb}', types: [flask.route_method]}}}]
+  confidence: declared
+
+- rule: route_methods_list
+  reads: file
+  in: [python_source]
+  match:
+    reference: call
+    name_child: function
+    filetype: python
+    where:
+    - {within: [decorator]}
+    - {not_within: [argument_list]}
+    - {name_matches: {child: function, pattern: '(?<owner>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.route'}}
+    - {name_matches: {child: arguments, pattern: '(?s)\(\s*[rR]?["''](?<rule>[^"''\\\n]*)["''].*\bmethods\s*=\s*[\[({](?<methods>[^\])}]*)[\])}].*'}}
+  emits: [{edge: {kind: flask_names_route_methods, from: enclosing_declaration, to: {template: '{owner}|{rule}|{methods}', types: [flask.route_methods]}}}]
+  confidence: declared
+
+# The object a decorator is written on. The view's module is the one its py_defined_in edge
+# reaches; outer is the function the view is nested in, or its module.
+- rule: route_on_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - &view {id_matches: '^py::(?<fn>(?<outer>.+)\.[A-Za-z_]\w*)$'}
+    - &defined_in {edge: py_defined_in}
+    - &module {id_matches: '^py::(?<mod>.+)$'}
+    - &back {node: 'py::{fn}'}
+    - {edge: flask_names_route}
+    - {place: edge}
+    - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>.*)$'}
+    - {not: [{node: 'py.local::{outer}|{head}'}]}
+    - {not: [{node: 'py::{outer}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+    - {edge: flask_holds}
+    unless_matched:
+    - [{node: 'flask.app::{outer}.{head}'}]
+    - [{node: 'py::{outer}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{head}\|'}]
+  emits: [{edge: {kind: flask_route_on, from: {template: '{fn}|{head}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: route_on_imported_module
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *view
+    - *defined_in
+    - *module
+    - *back
+    - {edge: flask_names_route}
+    - {place: edge}
+    - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)+)\|(?<rule>.*)$'}
+    - {not: [{node: 'py.local::{outer}|{head}'}]}
+    - {not: [{node: 'py::{outer}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py::(?<target>.+)$'}
+    - {node: 'py.variable::{target}{rest}'}
+    - {edge: flask_holds}
+  emits: [{edge: {kind: flask_route_on, from: {template: '{fn}|{head}{rest}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: route_on_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *view
+    - *defined_in
+    - *module
+    - *back
+    - {edge: flask_names_route}
+    - {place: edge}
+    - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>.*)$'}
+    - {not: [{node: 'py.local::{outer}|{head}'}]}
+    - {not: [{node: 'py::{outer}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.variable::{mod}.{head}'}
+    - {edge: flask_holds}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'flask.app::{outer}.{head}'}]
+    - [{node: 'py::{outer}'}, {edge: flask_assigns_blueprint}, {id_matches: '^flask\.local_holder::{head}\|'}]
+  emits: [{edge: {kind: flask_route_on, from: {template: '{fn}|{head}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: route_on_function_app
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *view
+    - {edge: flask_names_route}
+    - {place: edge}
+    - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>.*)$'}
+    - {node: 'flask.app::{outer}.{head}'}
+  emits: [{edge: {kind: flask_route_on, from: {template: '{fn}|{head}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+- rule: route_on_function_blueprint
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - *view
+    - {edge: flask_names_route}
+    - {place: edge}
+    - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)\|(?<rule>.*)$'}
+    - {node: 'py::{outer}'}
+    - {edge: flask_assigns_blueprint}
+    - {id_matches: '^flask\.local_holder::{head}\|(?<bp>.+)$'}
+    - {node: 'flask.blueprint::{bp}'}
+  emits: [{edge: {kind: flask_route_on, from: {template: '{fn}|{head}|{rule}', types: [flask.route]}, to: matched_node}}]
+  confidence: inferred
+
+# The methods each route answers, read from the decorators of its view, each at the line of
+# the decorator that gives it.
+- rule: route_methods_shortcut
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>[\w.]+)\|(?<obj>[^|]+)\|(?<rule>.*)$'}]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: flask_names_route_method}
+    - {place: edge}
+    - {id_matches: '^flask\.route_method::{obj}\|{rule}\|(?<verb>[a-z]+)$'}
+    - {in_table: {table: flask_verb_methods, capture: verb, value: method}}
+  emits: [{attribute: {name: flask_methods, template: '{method}'}}]
+  confidence: declared
+
+- rule: route_methods_listed
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>[\w.]+)\|(?<obj>[^|]+)\|(?<rule>.*)$'}]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: flask_names_route_methods}
+    - {place: edge}
+    - {id_matches: '^flask\.route_methods::{obj}\|{rule}\|\s*[rR]?["''](?<a>[A-Za-z]+)["'']\s*,?\s*$'}
+  emits: [{attribute: {name: flask_methods, template: '{a}'}}]
+  confidence: declared
+
+- rule: route_methods_listed_two
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>[\w.]+)\|(?<obj>[^|]+)\|(?<rule>.*)$'}]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: flask_names_route_methods}
+    - {place: edge}
+    - {id_matches: '^flask\.route_methods::{obj}\|{rule}\|\s*[rR]?["''](?<a>[A-Za-z]+)["'']\s*,\s*[rR]?["''](?<b>[A-Za-z]+)["'']\s*,?\s*$'}
+  emits: [{attribute: {name: flask_methods, template: '{a}, {b}'}}]
+  confidence: declared
+
+- rule: route_methods_listed_three
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>[\w.]+)\|(?<obj>[^|]+)\|(?<rule>.*)$'}]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: flask_names_route_methods}
+    - {place: edge}
+    - {id_matches: '^flask\.route_methods::{obj}\|{rule}\|\s*[rR]?["''](?<a>[A-Za-z]+)["'']\s*,\s*[rR]?["''](?<b>[A-Za-z]+)["'']\s*,\s*[rR]?["''](?<c>[A-Za-z]+)["'']\s*,?\s*$'}
+  emits: [{attribute: {name: flask_methods, template: '{a}, {b}, {c}'}}]
+  confidence: declared
+
+# A longer list, or one built of names, as written.
+- rule: route_methods_listed_other
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>[\w.]+)\|(?<obj>[^|]+)\|(?<rule>.*)$'}]
+    follow:
+    - {node: 'py::{fn}'}
+    - {edge: flask_names_route_methods}
+    - {place: edge}
+    - {id_matches: '^flask\.route_methods::{obj}\|{rule}\|(?!\s*[rR]?["''][A-Za-z]+["'']\s*(?:,\s*[rR]?["''][A-Za-z]+["'']\s*){0,2},?\s*$)(?<methods>.+)$'}
+  emits: [{attribute: {name: flask_methods, template: '{methods}'}}]
+  confidence: declared
+
+# Before the other map rules: a decorator with a route decorator's name on an object the code does
+# not state to be an application or a blueprint, as @client.get('/x'), is no route.
+- rule: route_on_no_object
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>(?<outer>[\w.]+)\.[A-Za-z_]\w*)\|(?<obj>[^|]+)\|(?<rule>.*)$'}]
+    unless:
+    - - {node: 'py::{fn}'}
+      - {edge: flask_names_route}
+      - {id_matches: '^flask\.route_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {node: 'flask.app::{outer}.{head}'}
+      - &made_by_flask
+        not:
+        - not:
+          - {id_matches: '^flask\.app::'}
+          - {id_matches: '^[\w.]+::(?<hscope>.+)\.[A-Za-z_]\w*$'}
+          - {node: 'py::{hscope}'}
+          - {try: [{edge: py_defined_in}]}
+          - {id_matches: '^py::(?<hmod>.+)$'}
+          - {not: [{not: [{node: 'py.binding::{hmod}:Flask'}, {edge: py_binds}, {id_matches: '^py::flask(?:\.app)?\.Flask$'}]}, {not: [{not: [{node: 'py.binding::{hmod}:Flask'}]}, {not: [{node: 'py.class::{hmod}.Flask'}]}, {node: 'py.binding::{hmod}:flask'}, {edge: py_binds}, {id_matches: '^py::flask$'}]}, {not: [{node: 'py.binding::{hmod}:app'}, {edge: py_binds}, {id_matches: '^py::flask\.app$'}]}]}
+        - not:
+          - {edge: flask_blueprint_in}
+          - {id_matches: '^py::(?<hmod>.+)$'}
+          - {not: [{not: [{node: 'py.binding::{hmod}:Blueprint'}, {edge: py_binds}, {id_matches: '^py::flask(?:\.blueprints)?\.Blueprint$'}]}, {not: [{not: [{node: 'py.binding::{hmod}:Blueprint'}]}, {not: [{node: 'py.class::{hmod}.Blueprint'}]}, {node: 'py.binding::{hmod}:flask'}, {edge: py_binds}, {id_matches: '^py::flask$'}]}, {not: [{node: 'py.binding::{hmod}:blueprints'}, {edge: py_binds}, {id_matches: '^py::flask\.blueprints$'}]}]}
+    - - {node: 'py::{fn}'}
+      - {edge: flask_names_route}
+      - {id_matches: '^flask\.route_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {node: 'py::{outer}'}
+      - {edge: flask_assigns_blueprint}
+      - {id_matches: '^flask\.local_holder::{head}\|(?<bname>.+)$'}
+      - {node: 'flask.blueprint::{bname}'}
+      - *made_by_flask
+    - - {node: 'py::{fn}'}
+      - {edge: flask_names_route}
+      - {id_matches: '^flask\.route_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {node: 'py::{outer}'}
+      - {edge: py_defined_in}
+      - {id_matches: '^py::(?<mod>.+)$'}
+      - {node: 'py::{outer}'}
+      - {edge: py_names_parameter_type}
+      - {edge_attribute: parameter}
+      - {id_matches: '^py\.ref::(?<chead>[A-Za-z_]\w*)(?<crest>(?:\.[A-Za-z_]\w*)*)$'}
+      - {node: 'py.binding::{mod}:{chead}'}
+      - {edge: py_binds}
+      - {id_matches: '^py::(?<target>flask.*)$'}
+      - {node: 'py::{target}{crest}'}
+      - {id_matches: '^py::flask(?:\.(?:app|blueprints))?\.(?:Flask|Blueprint)$'}
+      - {node: 'py::{fn}'}
+      - {edge: flask_names_route}
+      - {id_matches: '^flask\.route_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.route_ref::{parameter}\|{rule}$'}
+    - - {node: 'py::{fn}'}
+      - {try: [{edge: py_defined_in}]}
+      - {id_matches: '^py::(?<mod>.+)$'}
+      - {node: 'py::{fn}'}
+      - {edge: flask_names_route}
+      - {id_matches: '^flask\.route_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)\|{rule}$'}
+      - {not: [{node: 'py.local::{outer}|{head}'}, {not: [{node: 'py.scoped_import::{outer}|{head}'}]}]}
+      - {node: 'py.variable::{mod}.{head}'}
+      - {edge: flask_holds}
+      - *made_by_flask
+    - - {node: 'py::{fn}'}
+      - {try: [{edge: py_defined_in}]}
+      - {id_matches: '^py::(?<mod>.+)$'}
+      - {node: 'py::{fn}'}
+      - {edge: flask_names_route}
+      - {id_matches: '^flask\.route_ref::{obj}\|{rule}$'}
+      - {id_matches: '^flask\.route_ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)\|{rule}$'}
+      - {not: [{node: 'py.local::{outer}|{head}'}, {not: [{node: 'py.scoped_import::{outer}|{head}'}]}]}
+      - {node: 'py.binding::{mod}:{head}'}
+      - {edge: py_binds}
+      - {id_matches: '^py(?:\.variable)?::(?<target>.+)$'}
+      - {node: 'py.variable::{target}{rest}'}
+      - {edge: flask_holds}
+      - *made_by_flask
+  emits: [{withhold: this_node}]
+  confidence: declared
+
+# The view's type, from the route that runs it.
+- rule: view
+  reads: map
+  match:
+    node_type: flask.route
+    where: [{id_matches: '^flask\.route::(?<fn>[\w.]+)\|(?<obj>[^|]+)\|(?<rule>.*)$'}]
+    follow:
+    - {edge: flask_routes_to}
+    - {id_matches: '^py::{fn}$'}
+  id: {template: '{fn}'}
+  emits: [{node: {type: flask.view}}]
+  confidence: declared

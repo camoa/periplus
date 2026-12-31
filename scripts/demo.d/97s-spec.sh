@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `periplus spec` prints the pack contract: every document it names is shipped, and the JSON form
+# `periplus spec` prints the rutter contract: every document it names is shipped, and the JSON form
 # carries each one's text.
 set -euo pipefail
 work="$(mktemp -d)"

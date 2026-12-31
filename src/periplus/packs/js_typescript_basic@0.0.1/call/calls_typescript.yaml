@@ -1,0 +1,249 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A call in a script of a name it imports from a TypeScript module, joined to what the module's
+# own exports say the name is. The calls and the imports are js_basic's (import/import_name.yaml),
+# the exports typescript's (binding/export.yaml).
+edge_kinds:
+- kind: js_calls_typescript
+  cause: from
+  description: "the script or its function calls that function of a TypeScript module, by a name it imports"
+  from: [js.file, js.function, js.member_function]
+  to: typescript.callable
+- kind: script_imports_module
+  cause: from
+  description: "the script imports, requires or passes on that TypeScript module, by its path"
+  from: js.file
+  to: typescript.module
+- kind: imports_script
+  cause: from
+  description: "the TypeScript module imports or passes on that JavaScript file, which it names with or without its .js"
+  from: typescript.module
+  to: js.file
+
+- {kind: js_typescript_import_of, cause: none, description: "internal step: the module writes an import of that path", from: typescript.module, to: typescript.script_path}
+- {kind: js_typescript_script_at, cause: none, description: "internal step: an import names the script by that path", from: js.file, to: typescript.script_path}
+
+node_types:
+- name: typescript.script_import
+  description: "internal: an import of a path at its line, <module>@<line>|<path>"
+  id_namespace: typescript.script_import
+  internal: true
+- name: typescript.script_path
+  description: "internal: a path a TypeScript module imports, which may be a JavaScript file's"
+  id_namespace: typescript.script_path
+  internal: true
+
+rules:
+# js_basic gives no end of its own to a call into a file this names.
+- rule: typescript_file
+  reads: file
+  in: [typescript_source]
+  match: {file: '**', filetype: typescript}
+  id: {template: '{module}'}
+  emits: [{node: {type: js.file_elsewhere}}]
+  confidence: declared
+- rule: calls_typescript
+  reads: map
+  match:
+    node_type: js.call_name
+    where: [{id_matches: '^js\.call_name::(?<script>[^:]+):(?<callee>[^.]+)$'}]
+    follow:
+    - {node: 'js.import_name::{script}|{callee}'}
+    - {not: [{node: 'js.function::{script}:{callee}'}, {incoming_edge: script_declares_function}]}
+    - {not: [{node: 'js.local_value::{script}|{callee}'}]}
+    - {edge: js_import_takes}
+    - {id_matches: '^js\.export_name::(?<path>[^|]+)\|(?<n>.+)$'}
+    - {try: [{node: 'js.export_name::{path}|{n}'}, {edge: js_import_takes}, {id_matches: '^js\.export_name::(?<path>[^|]+)\|(?<n>.+)$'}]}
+    - {node: 'js.export_name::{path}|{n}'}
+    - {id_matches: '^js\.export_name::(?<m>[^|]+?)(?:/index)?(?:\.[mc]?[jt]sx?)?\|'}
+    - {not: [{node: 'js.file::{path}'}]}
+    - {node: 'typescript.on_disk::{m}'}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - {node: 'js.call_name::{script}:{callee}'}
+    - {incoming_edge: js_calls_name}
+    - {place: edge}
+  emits: [{edge: {kind: js_calls_typescript, from: matched_node, to: {template: '{m}:{n}', types: [typescript.callable], on_miss: unresolved}}}]
+  confidence: declared
+- rule: calls_member_of_typescript
+  reads: map
+  match:
+    node_type: js.call_name
+    where: [{id_matches: '^js\.call_name::(?<script>[^:]+):(?<callee>[^.]+)\.(?<member>(?<n>[^.]+))$'}]
+    follow:
+    - {node: 'js.import_all::{script}|{callee}'}
+    - {not: [{node: 'js.function::{script}:{callee}'}, {incoming_edge: script_declares_function}]}
+    - {not: [{node: 'js.local_value::{script}|{callee}'}]}
+    - {edge: js_import_takes_all}
+    - {id_matches: '^js\.import_path::(?<path>.+)$'}
+    - {id_matches: '^js\.import_path::(?<m>[^|]+?)(?:/index)?(?:\.[mc]?[jt]sx?)?$'}
+    - {not: [{node: 'js.file::{path}'}]}
+    - {node: 'typescript.on_disk::{m}'}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{node: 'typescript.export_name::{m}|{n}'}, {edge: typescript_exports_local}, {id_matches: '^typescript\.local_export::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.import_name::{m}|{n}'}, {edge: typescript_import_takes}, {id_matches: '^typescript\.export_name::(?<m>[^|]+)\|(?<n>.+)$'}]}
+    - {try: [{not: [{node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}, {node: 'typescript.export_all::{m}'}, {edge: typescript_exports_all}, {id_matches: '^typescript\.on_disk::(?<m>.+)$'}, {node: 'typescript.callable::{m}:{n}'}, {incoming_edge: declares_callable}]}
+    - {node: 'js.member_call::{callee}.{member}'}
+    - {incoming_edge: calls_member}
+    - {place: edge}
+    - {id_matches: '^js\.[a-z_]+::{script}(?::.*)?$'}
+  emits: [{edge: {kind: js_calls_typescript, from: matched_node, to: {template: '{m}:{n}', types: [typescript.callable], on_miss: unresolved}}}]
+  confidence: declared
+# import {pick} from './dom' in a module, where the project holds dom.js or dom/index.js and no
+# TypeScript file of that name.
+- rule: imports_script_by_path
+  reads: map
+  match:
+    node_type: js.file
+    where: [&script {id_matches: '^js\.file::(?<path>.+?)(?:/index)?\.[cm]?js$'}]
+    follow:
+    - &no_module {not: [{node: 'typescript.on_disk::{path}'}]}
+    - {node: 'typescript.script_path::{path}'}
+    - {incoming_edge: js_typescript_import_of}
+    - {place: edge}
+  emits: [{edge: {kind: imports_script, from: matched_node, to: this_node}}]
+  confidence: declared
+# The edge typescript draws to a module of that path goes: the file is the script's js.file alone.
+- rule: script_is_no_module
+  reads: map
+  match:
+    node_type: typescript.script_import
+    where: [{id_matches: '^typescript\.script_import::.+@\d+\|(?<path>.+)$'}]
+    follow:
+    - *no_module
+    - {node: 'typescript.script_path::{path}'}
+    - {incoming_edge: js_typescript_script_at}
+    - {node: 'typescript.module::{path}'}
+  emits: [{withhold: matched_node}]
+  confidence: declared
+- rule: script_at
+  reads: file
+  in: [js_source]
+  match: {file: '**', filetype: js_text, reads_sections: [block_comment, line_comment, string, template_string], text: '\A'}
+  values:
+    named: {template: '{script}', normalize: [{replace: '(?:/index)?\.[cm]?js$', with: ''}]}
+  id: {template: '{script}'}
+  emits: [{edge: {kind: js_typescript_script_at, from: this_node, to: {template: '{named}', types: [typescript.script_path]}}}]
+  confidence: declared
+# The same import, read again from the text for the edge above.
+- rule: script_import
+  reads: file
+  in:
+  - typescript_source
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: (?:\bfrom\s+|\bimport\s+|\bimport\(\s*|(?<![\w$]|(?<!\.\.)\.)require\(\s*)['"](?<path>\.\.?(?:/[^'"]*)?)['"]
+  values:
+    target:
+      template: '{dir}/{path}'
+      normalize:
+      - replace: /\./
+        with: /
+      - replace: /\.$
+        with: ''
+      - replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./'
+        with: ''
+      - replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./'
+        with: ''
+      - replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./'
+        with: ''
+      - replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./'
+        with: ''
+      - replace: /[^/]+/\.\.$
+        with: ''
+      # The ending may be written: TypeScript's own rule is that './a.js' names a.ts, and tsconfig's
+      # allowImportingTsExtensions lets './a.ts' stand.
+      - replace: '\.[mc]?[jt]sx?$'
+        with: ''
+      - replace: /index$
+        with: ''
+  id:
+    template: '{module}'
+  line:
+    capture: path
+  emits:
+  - edge:
+      kind: js_typescript_import_of
+      from: this_node
+      to:
+        template: '{target}'
+        types: [typescript.script_path]
+  confidence: declared
+- rule: script_import_at
+  reads: file
+  in:
+  - typescript_source
+  match:
+    file: '**'
+    filetype: typescript
+    reads_sections: [string]
+    text: (?:\bfrom\s+|\bimport\s+|\bimport\(\s*|(?<![\w$]|(?<!\.\.)\.)require\(\s*)['"](?<path>\.\.?(?:/[^'"]*)?)['"]
+  values:
+    target:
+      template: '{dir}/{path}'
+      normalize:
+      - replace: /\./
+        with: /
+      - replace: /\.$
+        with: ''
+      - replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./'
+        with: ''
+      - replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./'
+        with: ''
+      - replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./'
+        with: ''
+      - replace: '(?<![^/])(?!\.\.?/)[^/]+/\.\./'
+        with: ''
+      - replace: /[^/]+/\.\.$
+        with: ''
+      # The ending may be written: TypeScript's own rule is that './a.js' names a.ts, and tsconfig's
+      # allowImportingTsExtensions lets './a.ts' stand.
+      - replace: '\.[mc]?[jt]sx?$'
+        with: ''
+      - replace: /index$
+        with: ''
+  id: {template: '{module}@{line}|{target}'}
+  line: {capture: path}
+  emits: [{node: {type: typescript.script_import}}]
+  confidence: declared
+# An import through an alias, which only the map says: typescript's edge stays beside this one.
+- rule: imports_script
+  reads: map
+  match:
+    node_type: js.file
+    where: [{id_matches: '^js\.file::(?<path>.+?)(?:/index)?\.[cm]?js$'}]
+    follow:
+    - {not: [{node: 'typescript.on_disk::{path}'}]}
+    - {node: 'typescript.module::{path}'}
+    - {incoming_edge: imports}
+    - {place: edge}
+  emits: [{edge: {kind: imports_script, from: matched_node, to: this_node}}]
+  confidence: declared
+# import {pick} from './dom' in a script, where the project holds dom.ts and no script of that path.
+- rule: script_imports_module
+  reads: map
+  match:
+    node_type: js.import_path
+    where: [{id_matches: '^js\.import_path::(?<written>(?<m>.+?)(?:/index)?(?:\.[mc]?[jt]sx?)?)$'}]
+    follow:
+    - {not: [{node: 'js.file::{written}'}]}
+    - {not: [{node: 'js.file::{m}.js'}]}
+    - {not: [{node: 'js.file::{m}/index.js'}]}
+    - {node: 'typescript.on_disk::{m}'}
+    - {node: 'js.import_path::{written}'}
+    - {incoming_edge: js_import_writes}
+    - {place: edge}
+  emits: [{edge: {kind: script_imports_module, from: matched_node, to: {template: '{m}', types: [typescript.module]}}}]
+  confidence: declared

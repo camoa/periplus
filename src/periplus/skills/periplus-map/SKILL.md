@@ -31,24 +31,24 @@ references/find-a-feature.md: what the work holds, a worked example, and how to 
 - A **slice** is a map file that `periplus slice --out FILE`, `periplus extract`,
   `periplus join`, `periplus common` or `periplus minus` writes. Commands read it with `--map`.
 - The **rim** of a set is what lies one hop from it, either way, and is not in it.
-- Row states: `mapped`, here with a location; `boundary`, outside, a rule says what it is;
-  `referenced`, named by a link, defined elsewhere; `unresolved`, no target by that name, but the
-  link and line are real; `unknown_boundary`, picked at run time or outside with no rule: read
-  the code. `[marks]`, such as `[not installed]`, are facts about a thing. `#` starts its
+- Row states: `mapped`, found in a project file; `boundary`, outside, and a rutter or a
+  dependency file says what it is; `unresolved`, a rule looked and nothing declares or lists the
+  name, but the link and line are real; `unknown_boundary`, the code does not say which thing:
+  read it; `referenced`, a file names it and no rule looked for it. `[marks]`, such as `[not installed]`, are facts about a thing. `#` starts its
   description.
 
 ## The tools
 
 `periplus --help` prints this list; `periplus find --help` prints one command's options. Every
-option, output and exit code is in [Navigation](https://github.com/camoa/periplus/blob/v0.16.0/docs/navigation.md).
+option, output and exit code is in [Navigation](https://github.com/camoa/periplus/blob/v0.17.0/docs/navigation.md).
 
 <!-- periplus-help -->
 ```text
 set up and build:
   init         create this project's .periplus directory and a stub settings file
-  status       report the settings, the pack search path and the directories on it
-  spec         print the pack contract: the schemas, the rule format, the engine, and what is open
-  validate     check one pack against the shipped schemas, then report what map refuses it for
+  status       report the settings, the rutter search path and the directories on it
+  spec         print the rutter contract: the schemas, the rule format, the engine, what is open
+  validate     check one rutter against the shipped schemas, then report what map refuses it for
   update       move this project's pins to the rutter versions that are installed
   map          extract the map of this project and write it
   check-map    check the written map against the map schema
@@ -173,8 +173,8 @@ Defaults that bound a result:
   several meanings. Rows a term names end `[term NAME]`. Pick the meaning by the term text before
   you go on; an old name leads to the thing its term names.
 - Run from the folder that holds `.periplus/`, and run `periplus map` only when asked. A short
-  name that fits several things exits 31 and lists their ids, unless all but one are parts, such
-  as parameters; paste one as printed. Never build an id by hand: its prefix depends on the node
+  name that fits several things exits 31 and lists their ids, the likeliest first, unless all but
+  one are parts, such as parameters; paste one as printed. Never build an id by hand: its prefix depends on the node
   type, not the type column. A PHP class is `php.type::`; in Python a class is `py.class::`, a
   function or method `py::`, a field `py.variable::`. Pass a short name or paste a printed id.
 - When the map and the code disagree, say so. It is a map gap; the periplus-gaps skill records it.
@@ -183,17 +183,21 @@ Defaults that bound a result:
 
 ## Ways that tend to work
 
+- Before you say a thing has no link of some kind, run `periplus legend --missing <rutter>`: it
+  prints what that rutter does not read.
 - On a map you do not know, run `periplus legend` first: each edge kind, its cause and what it
   means. A kind it lists is a fact the map holds.
 - A lookup: `periplus find` on the words, then `periplus reach` or `periplus show`.
 - Across stacks: an edge kind's declared cause lets a walk cross from a front end to the back end.
   `periplus path` runs from a front-end call to the route and its controller in one chain.
-  A plain relative `fetch` call goes to the Next.js server, not to Drupal; [Which call shapes `drupal_next` joins](https://github.com/camoa/periplus/blob/v0.16.0/docs/joining-two-stacks.md#which-call-shapes-drupal_next-joins).
-- What a change did to how things connect: `periplus diff OLD NEW` on two maps.
+  A plain relative `fetch` call goes to the Next.js server, not to Drupal; [Which call shapes `drupal_next` joins](https://github.com/camoa/periplus/blob/v0.17.0/docs/joining-two-stacks.md#which-call-shapes-drupal_next-joins).
+- What a change did to how things connect: `periplus diff OLD NEW` on two maps. It counts the
+  things that only moved to other lines, and lists each real change with its old and new values.
 - The steps from A to B: `periplus path A B`, one step a line, each with its file and line. A
   chain holds only the steps that lead to B. For what a method does after that step, run
   `periplus show` on the method: it lists every call the method makes, each with its line. A path
-  is one spine. For everything that runs on the way, such as every write a request makes, walk off
+  is one spine. A reply that says `not a chain of calls` joins the two without one setting off the
+  other: do not report it as calls. For everything that runs on the way, such as every write a request makes, walk off
   the entrance with `periplus neighbors ROUTE --depth 3`, at the depth `depth` gave, and read
   each step's calls there, not in the code.
 - What breaks if a field changes: `periplus show FIELD` lists its readers, a reads-attribute kind

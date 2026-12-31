@@ -1,0 +1,30 @@
+$schema: https://periplus.dev/schema/0/pack-file.schema.json
+
+# A JSX tag inside a function body, joined to the function the file binds the tag's name to. A
+# capitalised tag names a component by JSX itself.
+
+rules:
+- rule: component_render
+  reads: file
+  in: [typescript_source]
+  match:
+    file: '**'
+    filetype: typescript
+    text: '(?<![\w.)\]])<(?<callee>[A-Z]\w*)(?=[\s/>])'
+  values:
+    # Nested functions join their names; the innermost one is the caller.
+    fn:
+      from: {enclosing: function_body, capture: name}
+      join: ':'
+  id: {template: '{module}:{fn}'}
+  line: {capture: callee}
+  emits:
+  - edge:
+      kind: renders_component
+      from: this_node
+      to:
+        from: {capture: callee}
+        types: [typescript.callable]
+        resolve: [bound_first_segment]
+        separator: ':'
+  confidence: inferred

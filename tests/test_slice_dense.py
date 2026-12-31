@@ -151,7 +151,8 @@ def test_every_short_name_resolves_back_to_its_node(tmp_path: Path) -> None:
     site = _site(tmp_path)
     names = Names(MapIndex(json.loads((site / ".periplus/map.json").read_text())))
 
-    assert [names.short(i) for i in (ADD, RUN_A, RUN_B, BOX)] == ["add", "A::run", "B::run", "shop"]
+    shorts = [names.short(i) for i in (ADD, RUN_A, RUN_B, BOX)]
+    assert shorts == ["add", "shop.A::run", "shop.B::run", "shop"]
     for node_id in (ADD, RUN_A, RUN_B, BOX, CART, QZ, ALIAS):
         assert resolve(names.index, names.short(node_id))[0] == node_id
 
@@ -174,14 +175,14 @@ def test_a_start_is_one_compact_line(tmp_path: Path) -> None:
 def test_links_fold_outside_ends_and_members_of_one_owner(tmp_path: Path) -> None:
     lines = _text(_piece(tmp_path, ADD))
 
-    assert "      calls -> Mailer (3), total (+2 outside the project: dump, write)" in lines
+    assert "      calls -> shop.Mailer (3), total (+2 outside the project: dump, write)" in lines
 
 
 def test_an_edge_inside_one_file_prints_once_at_its_from_end(tmp_path: Path) -> None:
     lines = _text(_piece(tmp_path, ADD))
     cart = lines[lines.index("Cart.php  in shop") : lines.index("Mailer.php  in shop")]
 
-    assert "      calls -> Mailer (3), total (+2 outside the project: dump, write)" in cart
+    assert "      calls -> shop.Mailer (3), total (+2 outside the project: dump, write)" in cart
     assert "      calls <- add" not in cart
     assert "      calls <- add" in lines
 
@@ -198,7 +199,7 @@ def test_the_inventory_names_every_node_by_type_rarest_first(tmp_path: Path) -> 
 
     assert lines[at + 1 : at + 4] == [
         "  t.zone 1: shop",
-        "  t.class 1: Mailer",
+        "  t.class 1: shop.Mailer",
         "  t.method 9: add, bye, deep, deeper, dump, hello, send, total, write",
     ]
 

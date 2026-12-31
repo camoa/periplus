@@ -1,0 +1,96 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# The lifetime code sets, in seconds: 'max-age' in a '#cache' array, setCacheMaxAge() and
+# mergeCacheMaxAge(), as cache_metadata_site.yaml keeps them. A sets_cache_max_age edge goes from the
+# method or function to the drupal.cache_max_age of the value: a whole number as written, or
+# permanent for -1 and for core's Cache::PERMANENT, which is -1. So periplus diff shows a changed
+# lifetime as one edge removed, to the old value, and one added, to the new. Two lifetimes in one
+# method are two edges. The constant is core's when the method or function reads
+# a constant of Drupal\Core\Cache\Cache, by the file's imports, and of no other class named Cache. Any other value, as $age or
+# self::TTL, ends at the drupal.runtime_cache_max_age <method or function>|<expression>, an unknown
+# boundary. Not read: what a getCacheMaxAge() method returns, and the expire time given to set() of
+# a cache backend.
+
+node_types:
+- name: drupal.cache_max_age
+  id_namespace: drupal.cache_max_age
+  description: "a cache lifetime in seconds as the code writes it, as 3600 or 0; permanent for -1 and Cache::PERMANENT"
+- name: drupal.runtime_cache_max_age
+  parent: drupal.cache_max_age
+  id_namespace: drupal.runtime_cache_max_age
+  description: "a cache lifetime only known when the code runs, <method or function>|<expression>"
+
+edge_kinds:
+- kind: sets_cache_max_age
+  cause: none
+  from: [php.method, php.function]
+  to: drupal.cache_max_age
+  description: "the method or function gives what it builds that cache lifetime"
+
+rules:
+- &age
+  rule: code_sets_cache_max_age
+  reads: map
+  match: &number
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\w*\|(?<owner>[^|]+)\|[^|]*\|max-age (?<age>\d+)$'}]
+    follow: &owner [{node: '{owner}'}]
+    unless: &unchecked [[{id_matches: '^drupal\.cache_tag_site::\w+_typed\|'}, {not: [{edge: cache_tag_receiver_known}]}]]
+  emits: [{edge: {kind: sets_cache_max_age, from: matched_node, to: {template: '{age}', types: [drupal.cache_max_age]}}}]
+  confidence: declared
+- rule: cache_max_age
+  reads: map
+  match: *number
+  id: {template: '{age}'}
+  emits: [{node: {type: drupal.cache_max_age}}]
+  confidence: declared
+- &permanent
+  <<: *age
+  rule: code_sets_permanent_cache
+  match: &minus_one
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\w*\|(?<owner>[^|]+)\|[^|]*\|max-age - ?1$'}]
+    follow: *owner
+    unless: *unchecked
+  emits: [{edge: {kind: sets_cache_max_age, from: matched_node, to: {template: 'permanent', types: [drupal.cache_max_age]}}}]
+- &permanent_node
+  rule: permanent_cache_max_age
+  reads: map
+  match: *minus_one
+  id: {template: 'permanent'}
+  emits: [{node: {type: drupal.cache_max_age}}]
+  confidence: declared
+- <<: *permanent
+  rule: code_sets_permanent_cache_by_constant
+  match: &constant
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\w*\|(?<owner>[^|]+)\|[^|]*\|max-age \\?(?:Drupal\\Core\\Cache\\)?Cache::PERMANENT$'}]
+    follow:
+    - &reader {node: '{owner}'}
+    - &reads {edge: reads_constant_of}
+    - {id_matches: '^php\.type::Drupal\\Core\\Cache\\Cache$'}
+    - *reader
+    unless:
+    - [{id_matches: '^drupal\.cache_tag_site::\w+_typed\|'}, {not: [{edge: cache_tag_receiver_known}]}]
+    - &other_cache [*reader, *reads, {id_matches: '^php\.type::(?!Drupal\\Core\\Cache\\Cache$)(?:.*\\)?Cache$'}]
+- <<: *permanent_node
+  rule: permanent_cache_max_age_by_constant
+  match: *constant
+
+- &runtime
+  <<: *age
+  rule: code_sets_runtime_cache_max_age
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\w*\|(?<owner>php\.\w+::(?<holder>[^|]+))\|[^|]*\|max-age (?!\d+$|- ?1$|\\?(?:Drupal\\Core\\Cache\\)?Cache::PERMANENT$)(?<expression>.+)$'}]
+    follow: *owner
+    unless: *unchecked
+  emits: [{edge: {kind: sets_cache_max_age, from: matched_node, to: {template: '{holder}|{expression}', types: [drupal.runtime_cache_max_age], on_miss: unknown_boundary}}}]
+# Cache::PERMANENT of another class named Cache.
+- <<: *runtime
+  rule: code_sets_cache_max_age_of_other_cache
+  match:
+    node_type: drupal.cache_tag_site
+    where: [{id_matches: '^drupal\.cache_tag_site::use\w*\|(?<owner>php\.\w+::(?<holder>[^|]+))\|[^|]*\|max-age (?<expression>\\?(?:Drupal\\Core\\Cache\\)?Cache::PERMANENT)$'}]
+    follow: *other_cache
+    unless: *unchecked

@@ -1,0 +1,335 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# A class's bases and metaclass, as written in its class statement: one py_names_base edge per
+# name or dotted name in the parentheses, with its position there, and a py_names_metaclass edge for
+# metaclass=.
+# The map rules join each use, through its internal py.ref node, to what the name means in the
+# module that writes it, the module found through the user's py_defined_in edge (a module is its
+# own). A name whose first segment an import binds joins the bound target with the rest of the
+# name, x.C.m for C.m after from x import C, unresolved when no file defines it; a bound variable
+# joins when the name is bare. Else the name joins the module's own class, function, method or
+# variable of that dotted name. A bare name that is neither, nor a builtin, is unresolved under the
+# module, <module>.<name>. A dotted name whose first segment is neither, such as a parameter's
+# attribute, makes nothing. Inferred: the join reads names, not run-time values.
+rules:
+# One fire per base of the class statement, with its number among them, over several lines too: a
+# name or a dotted name, and the same before the brackets of a subscript, Base in Base[T], which
+# Python asks for the base's methods.
+- rule: base
+  reads: file
+  in: [python_source]
+  match:
+    reference: argument_list
+    name_child: itself
+    filetype: python
+    where: &of_class [{within: [{type: class_definition, field: superclasses, direct: true}]}]
+    each: {child: itself, of: [identifier, attribute, subscript], pattern: '(?s)(?<base>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?:\s*\[.*\])?'}
+  emits: [{edge: {kind: py_names_base, from: enclosing_declaration, to: {template: '{base}', type: py.ref}, attributes: {position: {template: '{index}'}}}}]
+  confidence: declared
+# A base written as anything else, a call as namedtuple('P', 'x') or *bases, is a class only the run
+# knows: an internal step that the climb to a method stops at.
+- rule: base_expression
+  reads: file
+  in: [python_source]
+  match:
+    reference: argument_list
+    name_child: itself
+    filetype: python
+    where: *of_class
+    each: {child: itself, of: [call, list_splat, conditional_expression, parenthesized_expression, boolean_operator, named_expression, await, subscript], pattern: '(?s)(?![A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*\[)(?<base>.+)'}
+  emits: [{edge: {kind: py_base_unread, from: enclosing_declaration, to: {template: '{base}', type: py.ref}, attributes: {position: {template: '{index}'}}}}]
+  confidence: declared
+# A base whose name joins nothing a map rule can walk to, as a builtin, x.Base or a name nothing
+# declares: the climb to a method stops at its written name.
+- rule: base_not_walked
+  reads: map
+  match:
+    node_type: py.class
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {edge: py_defined_in}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {edge_attribute: position}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}, {edge: py_binds}, {id_matches: '^py[a-z_.]*::(?<target>.+)$'}, {node: 'py.class::{target}{rest}'}]
+    - [{node: 'py.binding::{mod}:{head}'}, {edge: py_binds}, {id_matches: '^py[a-z_.]*::(?<target>.+)$'}, {node: 'py::{target}{rest}'}]
+    - [{node: 'py.binding::{mod}:{head}'}, {edge: py_binds}, {id_matches: '^py[a-z_.]*::(?<target>.+)$'}, {node: 'py.variable::{target}{rest}'}]
+    - [{not: [{node: 'py.binding::{mod}:{head}'}]}, {node: 'py.class::{mod}.{head}{rest}'}]
+    - [{not: [{node: 'py.binding::{mod}:{head}'}]}, {node: 'py::{mod}.{head}{rest}'}]
+    - [{not: [{node: 'py.binding::{mod}:{head}'}]}, {node: 'py.variable::{mod}.{head}{rest}'}]
+  emits: [{edge: {kind: py_base_unread, from: this_node, to: matched_node, attributes: {position: {template: '{position}'}}}}]
+  confidence: declared
+- rule: metaclass
+  reads: file
+  in: [python_source]
+  match:
+    reference: keyword_argument
+    name_child: value
+    filetype: python
+    where: [{within: [{type: class_definition, field: superclasses}]}, {name_matches: {child: name, pattern: metaclass}}]
+  emits: [{edge: {kind: py_names_metaclass, from: enclosing_declaration, to: {types: [py.ref]}}}]
+  confidence: declared
+- rule: inherits_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {edge_attribute: position}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
+  emits: [{edge: {kind: py_inherits, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved, on_miss_type: py.external}, attributes: {position: {template: '{position}'}}}}]
+  confidence: inferred
+- rule: inherits_imported_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {edge_attribute: position}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+  emits: [{edge: {kind: py_inherits, from: this_node, to: matched_node, attributes: {position: {template: '{position}'}}}}]
+  confidence: inferred
+- rule: inherits_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {edge_attribute: position}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_inherits, from: this_node, to: matched_node, attributes: {position: {template: '{position}'}}}}]
+  confidence: inferred
+- rule: inherits_local_class
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {edge_attribute: position}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_inherits, from: this_node, to: matched_node, attributes: {position: {template: '{position}'}}}}]
+  confidence: inferred
+- rule: inherits_local_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {edge_attribute: position}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.variable::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_inherits, from: this_node, to: matched_node, attributes: {position: {template: '{position}'}}}}]
+  confidence: inferred
+- rule: inherits_unresolved
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {edge_attribute: position}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    unless:
+    - [{incoming_edge: py_contains}, {id_matches: '^py::'}]
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py::{mod}.{head}'}]
+    - [{node: 'py.class::{mod}.{head}'}]
+    - [{node: 'py.variable::{mod}.{head}'}]
+    - [{in_table: {table: builtins, capture: head}}]
+  emits: [{edge: {kind: py_inherits, from: this_node, to: {template: '{mod}.{head}', types: [py.external], on_miss: unresolved}, attributes: {position: {template: '{position}'}}}}]
+  confidence: inferred
+# A builtin base, class Config(dict), that the module does not bind or define again ends at its
+# builtins name, referenced.
+- rule: inherits_builtin
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_base}
+    - {place: edge}
+    - {edge_attribute: position}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {in_table: {table: builtins, capture: head}}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py::{mod}.{head}'}]
+    - [{node: 'py.class::{mod}.{head}'}]
+    - [{node: 'py.variable::{mod}.{head}'}]
+  emits: [{edge: {kind: py_inherits, from: this_node, to: {template: 'builtins.{head}', types: [py.external]}, attributes: {position: {template: '{position}'}}}}]
+  confidence: inferred
+- rule: metaclass_imported
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_metaclass}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py(?:\.class)?::(?<target>.+)$'}
+    unless_matched:
+    - [{id_matches: '^py::(?<rpkg>.+)\.(?<rname>[A-Za-z_]\w*)$'}, {node: 'py.binding::{rpkg}:{rname}'}, {edge: py_binds}, {id_matches: '^(?!py::{rpkg}\.{rname}$)'}]
+  emits: [{edge: {kind: py_metaclass, from: this_node, to: {template: '{target}{rest}', types: [py.external, py.class, py.function, py.method, py.module, py.variable], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: inferred
+- rule: metaclass_imported_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_metaclass}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.binding::{mod}:{head}'}
+    - {edge: py_binds}
+    - {id_matches: '^py\.variable::'}
+  emits: [{edge: {kind: py_metaclass, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: metaclass_local
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_metaclass}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_metaclass, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: metaclass_local_class
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_metaclass}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.class::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_metaclass, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: metaclass_local_variable
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_metaclass}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)(?<rest>(?:\.[A-Za-z_]\w*)*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    - {node: 'py.variable::{mod}.{head}{rest}'}
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+  emits: [{edge: {kind: py_metaclass, from: this_node, to: matched_node}}]
+  confidence: inferred
+- rule: metaclass_unresolved
+  reads: map
+  match:
+    node_type: py.name
+    follow:
+    - {id_matches: '^(?<user>.+)$'}
+    - {try: [{edge: py_defined_in}]}
+    - {id_matches: '^py::(?<mod>.+)$'}
+    - {node: '{user}'}
+    - {edge: py_names_metaclass}
+    - {place: edge}
+    - {id_matches: '^py\.ref::(?<head>[A-Za-z_]\w*)$'}
+    - {not: [{node: '{user}'}, {edge: py_has_scope}, {edge: py_scope_in}, {ancestors: [py_has_scope, py_scope_in]}, {id_matches: '^py::(?<holder>.+)$'}, {node: 'py.local::{holder}|{head}'}]}
+    unless:
+    - [{incoming_edge: py_contains}, {id_matches: '^py::'}]
+    unless_matched:
+    - [{node: 'py.binding::{mod}:{head}'}]
+    - [{node: 'py::{mod}.{head}'}]
+    - [{node: 'py.class::{mod}.{head}'}]
+    - [{node: 'py.variable::{mod}.{head}'}]
+    - [{in_table: {table: builtins, capture: head}}]
+  emits: [{edge: {kind: py_metaclass, from: this_node, to: {template: '{mod}.{head}', types: [py.external], on_miss: unresolved}}}]
+  confidence: inferred

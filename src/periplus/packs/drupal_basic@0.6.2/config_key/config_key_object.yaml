@@ -1,0 +1,311 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Which configuration object a call of config_key_site.yaml runs on, by what the code writes.
+#
+# The expression. key_site_on joins the call to the expression that gives its object, an internal
+# drupal.config_expression: the one the call is written on; the one value of the local variable it
+# is written on; or the one value the class gives the property it is written on.
+#
+# The proof. config_proved marks an expression that gives a configuration object, by the rules
+# that already prove the object of reads_config_object and edits_config_object:
+#
+# - \Drupal::config(), and get() or getEditable() on \Drupal::configFactory() or the service
+#   config.factory, where php_basic resolves Drupal to core's class;
+# - get() or getEditable() on an object declared as core's config factory, a listed core member, or
+#   the factory got from a container (call/typed_receivers.yaml, call/core_member_receivers.yaml,
+#   call/manager_from_container.yaml, call/inherited_constant.yaml, config/config_by_constant.yaml);
+# - $this->config() in a class below a listed core base (config/config_form_edit.yaml).
+#
+# config_editable marks one whose object can be written: getEditable(), and $this->config() of a
+# name getEditableConfigNames() lists or in a listed test base.
+#
+# The name. names_config leads to the text that names the object: the expression itself, or the
+# text a class constant is declared with, self::X or Other::X, or the one text a local variable
+# holds (constant/local_text.yaml).
+#
+# A parameter typed Config or ImmutableConfig is config_key_code.yaml's, an unknown boundary. A
+# variable or property with two values, a variable that is also a parameter, a property typed
+# ImmutableConfig whose name the code does not write there, an object a method returns, and
+# $this->config() of another class's constant give nothing. A value a loop, list(), static or global
+# gives the same variable is not told apart, as in php_basic's edges/local_types.yaml.
+
+node_types:
+- name: drupal.config_expression
+  id_namespace: drupal.config_expression
+  internal: true
+  description: "internal: a config(), get() or getEditable() call with one text, constant or variable, <method or function>|<object><-> or ::><name><arguments>"
+
+edge_kinds:
+- kind: config_factory_call
+  cause: none
+  description: "internal step: the call is written on an object the code proves to be core's config factory"
+  from: [drupal.typed_call, drupal.constant_config_call]
+  to: [php.method, php.function]
+- kind: own_config_given
+  cause: none
+  description: "internal step: the $this->config() call is core's, by a listed base class"
+  from: drupal.own_config_call
+  to: php.method
+- kind: own_config_editable
+  cause: none
+  description: "internal step: the $this->config() call gives an editable object"
+  from: drupal.own_config_call
+  to: php.method
+- kind: key_site_on
+  cause: none
+  description: "internal step: the call with a key runs on what that expression gives"
+  from: drupal.config_key_site
+  to: drupal.config_expression
+- kind: config_proved
+  cause: none
+  description: "internal step: the expression gives a configuration object"
+  from: drupal.config_expression
+  to: drupal.config_expression
+- kind: config_editable
+  cause: none
+  description: "internal step: the configuration object the expression gives can be written"
+  from: drupal.config_expression
+  to: drupal.config_expression
+- kind: names_config
+  cause: none
+  description: "internal step: the text that names the configuration object"
+  from: drupal.config_expression
+  to: [drupal.config_expression, drupal.constant_text, drupal.local_text]
+- kind: names_config_text
+  cause: none
+  description: "internal step: the constant of another class in the expression holds that text"
+  from: drupal.config_expression
+  to: drupal.config_name
+
+rules:
+# --- The expressions ---------------------------------------------------------------------------
+- &member_expression
+  rule: config_expression
+  reads: file
+  in: [source]
+  match: &member_match
+    declaration: member_call_expression
+    name_child: name
+    filetype: php
+    ending: [php, engine, module, install, theme, inc, profile, post_update.php, deploy.php]
+    where:
+    - name_matches: {child: name, pattern: 'config|get|getEditable'}
+    - &one_name {name_matches: {child: arguments, pattern: '\(\s*(?:[''"][\w.-]+[''"]|\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*|\$(?!this\b)\w+)\s*\)'}}
+  id:
+    from: [enclosing_type, enclosing_method, object, name, arguments]
+    template: 'php.method::{enclosing_type}::{enclosing_method}|{object}->{name}{arguments}'
+  emits: [{node: {type: drupal.config_expression}}]
+  confidence: declared
+- <<: *member_expression
+  rule: config_expression_in_function
+  match: {<<: *member_match, holder: function_definition}
+  id:
+    from: [enclosing_type, object, name, arguments]
+    template: 'php.function::{enclosing_type}|{object}->{name}{arguments}'
+- <<: *member_expression
+  rule: config_expression_of_drupal
+  match: &scoped_match
+    declaration: scoped_call_expression
+    name_child: scope
+    filetype: php
+    ending: [php, engine, module, install, theme, inc, profile, post_update.php, deploy.php]
+    where:
+    - name_matches: {child: scope, pattern: '\\?Drupal'}
+    - name_matches: {child: name, pattern: config}
+    - *one_name
+  id:
+    from: [enclosing_type, enclosing_method, declared_name, name, arguments]
+    template: 'php.method::{enclosing_type}::{enclosing_method}|{declared_name}::{name}{arguments}'
+- <<: *member_expression
+  rule: config_expression_of_drupal_in_function
+  match: {<<: *scoped_match, holder: function_definition}
+  id:
+    from: [enclosing_type, declared_name, name, arguments]
+    template: 'php.function::{enclosing_type}|{declared_name}::{name}{arguments}'
+
+# --- The expression a call runs on --------------------------------------------------------------
+- rule: key_site_on_call
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>[^|]+)\|\w+\|(?<value>[^|]+\))\|'}]
+    follow: [{node: 'drupal.config_expression::{owner}|{value}'}]
+  emits: &on_expression [{edge: {kind: key_site_on, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: key_site_on_local
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::(?<owner>php\.\w+::(?<holder>[^|]+))\|\w+\|\$(?<var>(?!this\b)\w+)\|'}]
+    follow:
+    - &variable {node: 'php.local_variable::{holder}::${var}'}
+    - &assigned {edge: local_assigned}
+    - id_matches: '(?s)^php\.local_value::(?<value>.+)$'
+    - &written {id_matches: '(?s)^[^$]+\$(?:this->)?\w+=(?<object>.+?)\s*(?<arrow>->|::)\s*(?<name>config|get|getEditable)(?<arguments>\([^()]*\))$'}
+    - node: 'drupal.config_expression::{owner}|{object}{arrow}{name}{arguments}'
+    unless:
+    - [{node: 'php.parameter::{holder}::${var}'}]
+    - [{node: 'drupal.closure_parameter::{holder}::${var}'}]
+    unless_matched: [[*variable, *assigned, {id_matches: '(?s)^php\.local_value::(?!{value}$)'}]]
+  emits: *on_expression
+  confidence: declared
+
+- rule: key_site_on_property
+  reads: map
+  match:
+    node_type: drupal.config_key_site
+    where: [{id_matches: '^drupal\.config_key_site::php\.method::(?<class>[^:|]+)::[^|]+\|\w+\|\$this->(?<member>\w+)\|'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<holder>.+)$'
+    - not: [{node: 'php.private_property::{holder}::${member}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{holder}$'}]}]
+    - node: 'php.property::{holder}::${member}'
+    - &member {node: 'php.member_assignment::{holder}::$this->{member}'}
+    - &member_value {edge: assigned_value}
+    - id_matches: '(?s)^php\.member_assignment_value::[^:]+::(?<setter>\w+)::\$this->\w+=(?<value>.+)$'
+    - *written
+    - node: 'drupal.config_expression::php.method::{holder}::{setter}|{object}{arrow}{name}{arguments}'
+    unless_matched: [[*member, *member_value, {id_matches: '(?s)^php\.member_assignment_value::[^:]+::\w+::\$this->\w+=(?!{value}$)'}]]
+  emits: *on_expression
+  confidence: declared
+
+# --- The proof ----------------------------------------------------------------------------------
+- &by_drupal
+  rule: config_proved_by_drupal
+  reads: map
+  match:
+    node_type: drupal.config_expression
+    where: [{id_matches: '^(?<expression>drupal\.config_expression::(?<owner>[^|]+)\|\\?Drupal::(?<call>config(?:Factory(?=\(\s*\)\s*->get))?|service(?=\(\s*[''"]config\.factory[''"]\s*\)->get)|getContainer(?=\(\s*\)\s*->\s*get\(\s*[''"]config\.factory[''"]\s*\)->get))\(.*)$'}]
+    follow:
+    - &owner {node: '{owner}'}
+    - &calls {edge: calls}
+    - id_matches: '^php\.method::Drupal::{call}$'
+    - &back {node: '{expression}'}
+    unless: [[*owner, *calls, {id_matches: '^php\.method::[^:]+\\Drupal::{call}$'}]]
+  emits: &proved [{edge: {kind: config_proved, from: this_node, to: matched_node}}]
+  confidence: declared
+- <<: *by_drupal
+  rule: config_proved_by_factory
+  match:
+    node_type: drupal.config_expression
+    where: [{id_matches: '^(?<expression>drupal\.config_expression::php\.\w+::(?<holder>[^|]+)\|(?<call>\$.*->(?:get|getEditable)\(\s*[''"$].*))$'}]
+    follow: [{node: 'drupal.typed_call::{holder}::{call}'}, {edge: config_factory_call}, *back]
+- <<: *by_drupal
+  rule: config_proved_by_factory_and_own_constant
+  match:
+    node_type: drupal.config_expression
+    where: [{id_matches: '^(?<expression>drupal\.config_expression::php\.method::(?<holder>[^|]+)\|(?<call>\$.*->get)(?<arguments>\(\s*(?:self|static)::.*))$'}]
+    follow: [&inherited_call {node: 'drupal.inherited_constant_call::{holder}::{call}|{arguments}'}, {edge: inherited_config_read_constant}, *back]
+- <<: *by_drupal
+  rule: config_proved_by_editing_factory_and_own_constant
+  match:
+    node_type: drupal.config_expression
+    where: [{id_matches: '^(?<expression>drupal\.config_expression::php\.method::(?<holder>[^|]+)\|(?<call>\$.*->getEditable)(?<arguments>\(\s*(?:self|static)::.*))$'}]
+    follow: [*inherited_call, {edge: inherited_config_edit_constant}, *back]
+- <<: *by_drupal
+  rule: config_proved_by_factory_and_constant
+  match:
+    node_type: drupal.config_expression
+    where: [{id_matches: '^(?<expression>drupal\.config_expression::php\.method::(?<holder>[^|]+)\|(?<call>\$.*->(?:get|getEditable))\(\s*(?!(?:self|static|parent)::)\\?[A-Za-z_].*)$'}]
+    follow: [{node: 'drupal.constant_config_call::{holder}::{call}'}, {edge: config_factory_call}, *back]
+- <<: *by_drupal
+  rule: config_proved_by_own_config
+  match: &own_literal
+    node_type: drupal.config_expression
+    where: [{id_matches: '^(?<expression>drupal\.config_expression::php\.method::(?<holder>[^|]+)\|\$this->config\(\s*[''"](?<config>[\w.-]+)[''"]\s*\))$'}]
+    follow: [&own_call {node: 'drupal.own_config_call::{holder}|{config}'}, {edge: own_config_given}, *back]
+- <<: *by_drupal
+  rule: config_proved_by_own_config_constant
+  match: &own_constant
+    node_type: drupal.config_expression
+    where: [{id_matches: '^(?<expression>drupal\.config_expression::php\.method::(?<holder>[^|]+)\|\$this->config\(\s*(?:self|static)(?<config>::\w+)\s*\))$'}]
+    follow: [*own_call, {edge: own_config_given}, *back]
+
+- rule: config_editable_by_factory
+  reads: map
+  match:
+    node_type: drupal.config_expression
+    where: [{id_matches: '->getEditable\([^()]*\)$'}]
+  emits: [{edge: {kind: config_editable, from: this_node, to: this_node}}]
+  confidence: declared
+- &own_editable
+  rule: config_editable_by_own_config
+  reads: map
+  match: {<<: *own_literal, follow: [*own_call, {edge: own_config_editable}, *back]}
+  emits: [{edge: {kind: config_editable, from: this_node, to: matched_node}}]
+  confidence: declared
+- <<: *own_editable
+  rule: config_editable_by_own_config_constant
+  match: {<<: *own_constant, follow: [*own_call, {edge: own_config_editable}, *back]}
+
+- <<: *by_drupal
+  rule: config_proved_by_own_config_local
+  match: &own_local
+    node_type: drupal.config_expression
+    where: [{id_matches: '^(?<expression>drupal\.config_expression::php\.method::(?<holder>[^|]+)\|\$this->config\(\s*(?<config>\$\w+)\s*\))$'}]
+    follow: [*own_call, {edge: own_config_given}, *back]
+- <<: *own_editable
+  rule: config_editable_by_own_config_local
+  match: {<<: *own_local, follow: [*own_call, {edge: own_config_editable}, *back]}
+
+# --- The name -----------------------------------------------------------------------------------
+- rule: config_named_by_text
+  reads: map
+  match:
+    node_type: drupal.config_expression
+    where: [{id_matches: '\(\s*[''"][\w.-]+[''"]\s*\)$'}]
+  emits: [{edge: {kind: names_config, from: this_node, to: this_node}}]
+  confidence: declared
+
+# A variable whose one value is a text (constant/local_text.yaml).
+- rule: config_named_by_local
+  reads: map
+  match:
+    node_type: drupal.config_expression
+    where: [{id_matches: '^drupal\.config_expression::php\.\w+::(?<holder>[^|]+)\|.*\(\s*(?<given>\$\w+)\s*\)$'}]
+    follow: [{node: 'drupal.local_written::{holder}::{given}'}, {edge: written_text}]
+  emits: [{edge: {kind: names_config, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: config_named_by_own_constant
+  reads: map
+  match:
+    node_type: drupal.config_expression
+    where: [{id_matches: '^drupal\.config_expression::php\.method::(?<class>[^:|]+)::[^|]+\|.*\(\s*(?:self|static)::(?<constant>\w+)\s*\)$'}]
+    follow:
+    - node: 'php.type::{class}'
+    - id_matches: '^(?<from_node>.+)$'
+    - ancestors: [inherits, implements]
+    - ancestors: [mixes_in]
+    - id_matches: '^php\.type::(?<holder>.+)$'
+    - not: [{node: 'php.private_constant::{holder}::{constant}'}, {not: [{node: '{from_node}'}, {ancestors: [mixes_in]}, {id_matches: '^php\.type::{holder}$'}]}]
+    - node: 'drupal.class_constant::{holder}::{constant}'
+    - edge: has_constant_text
+  emits: [{edge: {kind: names_config, from: this_node, to: matched_node}}]
+  confidence: declared
+
+- rule: config_constant_of_other_class
+  reads: file
+  in: [source]
+  match:
+    reference: member_call_expression
+    name_child: name
+    filetype: php
+    where:
+    - name_matches: '(?<called>get|getEditable)'
+    - name_matches: {child: object, pattern: '(?<on>\$this->\w+|\$(?!this\b)\w+)'}
+    - name_matches: {child: arguments, pattern: '(?<arguments>\(\s*(?!(?:self|static|parent)::)\\?[A-Za-z_][\w\\]*::(?!class\b)[A-Za-z_]\w*\s*\))'}
+    - within: [method_declaration]
+  emits: [{edge: {kind: names_config_text, from: {template: 'php.method::{enclosing_type}::{enclosing_method}|{on}->{called}{arguments}'}, to: {from: {argument: 0}, types: [drupal.config_name]}}}]
+  confidence: declared
+- rule: config_named_by_constant
+  reads: map
+  match:
+    node_type: drupal.config_expression
+    follow: [{edge: names_config_text}, {id_matches: '^drupal\.config_name::(?<config>.+)$'}, {node: 'drupal.constant_text::{config}'}]
+  emits: [{edge: {kind: names_config, from: this_node, to: matched_node}}]
+  confidence: declared

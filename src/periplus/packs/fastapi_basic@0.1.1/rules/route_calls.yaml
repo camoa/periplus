@@ -1,0 +1,92 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Path operations from calls. x.add_api_route('path', endpoint, ...) and x.add_route('path',
+# endpoint, ...) are a fastapi.route named by the module, the object before the dot and the path,
+# <module>:<object>|<path>, and x.add_api_websocket_route('path', endpoint) and
+# x.add_websocket_route('path', endpoint) a fastapi.websocket_route. The endpoint joins by
+# fastapi_operation_to to the module's own function of that name, unresolved under the module when
+# it defines none; the object before the dot, a module variable that holds an application or
+# router, joins by fastapi_route_on, unresolved at <module>.<name> when the module assigns no such
+# object, as one it imports: the rule does not pick the object an import may name. methods= is read
+# when written on the call's first line, as a list of strings.
+rules:
+
+- rule: route_call
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &route_call '(?<![\w.])(?<owner>[A-Za-z_]\w*)\.(?:add_api_route|add_route)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["'']\s*,\s*(?:endpoint\s*=\s*)?(?<endpoint>[A-Za-z_]\w*)\b'}
+  id: {template: '{module}:{owner}|{path}'}
+  emits: [{node: {type: fastapi.route}}]
+  confidence: declared
+
+- rule: route_call_endpoint
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *route_call}
+  id: {template: '{module}:{owner}|{path}'}
+  emits: [{edge: {kind: fastapi_operation_to, from: this_node, to: {template: '{module}.{endpoint}', types: [py.function], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: declared
+
+- rule: route_call_on
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *route_call }
+  id: {template: '{module}:{owner}|{path}'}
+  emits: [{edge: {kind: fastapi_route_on, from: this_node, to: {template: '{module}.{owner}', types: [fastapi.scaffold], on_miss: unresolved}}}]
+  confidence: inferred
+
+- rule: route_call_methods
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: '(?<![\w.])(?<owner>[A-Za-z_]\w*)\.(?:add_api_route|add_route)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["''][^\n]*\bmethods\s*=\s*\[(?<methods>[^\]\n]*)\]'}
+  values:
+    listed: {template: '{methods}', normalize: [{replace: '["'' ]', with: ''}, {replace: ',', with: ', '}]}
+  id: {template: '{module}:{owner}|{path}'}
+  emits: [{node: {type: fastapi.route}}, {attribute: {name: fastapi_methods, template: '{listed}'}}]
+  confidence: declared
+
+- rule: websocket_call
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: &websocket_call '(?<![\w.])(?<owner>[A-Za-z_]\w*)\.(?:add_api_websocket_route|add_websocket_route)\(\s*(?:path\s*=\s*)?[rR]?["''](?<path>[^"''\\\n]*)["'']\s*,\s*(?:endpoint\s*=\s*)?(?<endpoint>[A-Za-z_]\w*)\b'}
+  id: {template: '{module}:{owner}|{path}'}
+  emits: [{node: {type: fastapi.websocket_route}}]
+  confidence: declared
+
+- rule: websocket_call_endpoint
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *websocket_call}
+  id: {template: '{module}:{owner}|{path}'}
+  emits: [{edge: {kind: fastapi_operation_to, from: this_node, to: {template: '{module}.{endpoint}', types: [py.function], on_miss: unresolved, on_miss_type: py.external}}}]
+  confidence: declared
+
+- rule: websocket_call_on
+  reads: file
+  in: [python_source]
+  match: {file: '**', filetype: python_text, text: *websocket_call }
+  id: {template: '{module}:{owner}|{path}'}
+  emits: [{edge: {kind: fastapi_route_on, from: this_node, to: {template: '{module}.{owner}', types: [fastapi.scaffold], on_miss: unresolved}}}]
+  confidence: inferred
+
+# Before the other map rules: the same call on a name to which the module assigns no application
+# or router is no path operation; the call keeps its call site.
+- rule: route_call_on_no_router
+  reads: map
+  match:
+    node_type: fastapi.route
+    where: [{id_matches: '^fastapi\.route::[\w.]+:'}]
+    unless:
+    - - {edge: fastapi_route_on}
+      - not:
+        - not:
+          - {id_matches: '^[\w.]+::(?<hscope>.+)\.[A-Za-z_]\w*$'}
+          - {node: 'py::{hscope}'}
+          - {try: [{edge: py_defined_in}]}
+          - {id_matches: '^py::(?<hmod>.+)$'}
+          - {not: [{node: 'py.binding::{hmod}:FastAPI'}, {edge: py_binds}, {not: [{id_matches: '^py::fastapi\.'}]}]}
+          - {not: [{node: 'py.binding::{hmod}:APIRouter'}, {edge: py_binds}, {not: [{id_matches: '^py::fastapi\.'}]}]}
+          - {not: [{not: [{node: 'py.binding::{hmod}:FastAPI'}, {edge: py_binds}, {id_matches: '^py::fastapi(?:\.applications)?\.FastAPI$'}]}, {not: [{not: [{node: 'py.binding::{hmod}:FastAPI'}]}, {not: [{node: 'py.class::{hmod}.FastAPI'}]}, {node: 'py.binding::{hmod}:fastapi'}, {edge: py_binds}, {id_matches: '^py::fastapi$'}]}, {not: [{node: 'py.binding::{hmod}:applications'}, {edge: py_binds}, {id_matches: '^py::fastapi\.applications$'}]}, {not: [{node: 'py.binding::{hmod}:APIRouter'}, {edge: py_binds}, {id_matches: '^py::fastapi(?:\.routing)?\.APIRouter$'}]}, {not: [{not: [{node: 'py.binding::{hmod}:APIRouter'}]}, {not: [{node: 'py.class::{hmod}.APIRouter'}]}, {node: 'py.binding::{hmod}:fastapi'}, {edge: py_binds}, {id_matches: '^py::fastapi$'}]}, {not: [{node: 'py.binding::{hmod}:routing'}, {edge: py_binds}, {id_matches: '^py::fastapi\.routing$'}]}]}
+      - {edge: fastapi_created_in}
+  emits: [{withhold: this_node}]
+  confidence: declared

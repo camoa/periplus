@@ -1,0 +1,130 @@
+$schema: "https://periplus.dev/schema/0/pack-file.schema.json"
+
+# Every name a function or method binds, whatever its type: a parameter, a named result, a
+# receiver, a parameter of a function literal in it, a name declared with var or :=, and a name a
+# range or a select case assigns. Each is an internal go.held_name, <file>:<line>|<name>, with an
+# edge to the function. A bare name written in the function that is one of these is that variable,
+# not the function of the package with that name (value_refs.yaml, and the web rutters'
+# handlers). As in calls.yaml, the whole function counts, whatever block binds the name.
+node_types:
+- name: go.held_name
+  description: "internal: a name a function binds, as a parameter or a local, <file>:<line>|<name>"
+  id_namespace: go.held_name
+  internal: true
+
+edge_kinds:
+- kind: go_held_name_in
+  cause: none
+  description: "internal step: the name is bound in that function or method, or in a literal of that package-level variable's value"
+  from: go.held_name
+  to: [go.function, go.method, go.var]
+
+rules:
+- rule: held_parameter
+  reads: file
+  in: [go_source]
+  match: &parameter
+    declaration: parameter_declaration
+    filetype: go
+    where: [{within: [function_declaration, method_declaration, func_literal]}, {not_within: [function_type, method_elem]}]
+    each: {child: name, of: [identifier], pattern: '(?!_$)(?<held>\w+)'}
+  id: &held_id {from: go_file, template: '{go_file}:{line}|{held}'}
+  emits: [{node: {type: go.held_name}}]
+  confidence: declared
+- rule: held_parameter_in
+  reads: file
+  in: [go_source]
+  match: *parameter
+  id: *held_id
+  emits: [{edge: {kind: go_held_name_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: held_variadic_parameter
+  reads: file
+  in: [go_source]
+  match: &variadic_parameter
+    declaration: variadic_parameter_declaration
+    filetype: go
+    where: [{within: [function_declaration, method_declaration, func_literal]}, {not_within: [function_type, method_elem]}]
+    each: {child: name, of: [identifier], pattern: '(?!_$)(?<held>\w+)'}
+  id: *held_id
+  emits: [{node: {type: go.held_name}}]
+  confidence: declared
+- rule: held_variadic_parameter_in
+  reads: file
+  in: [go_source]
+  match: *variadic_parameter
+  id: *held_id
+  emits: [{edge: {kind: go_held_name_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: held_var
+  reads: file
+  in: [go_source]
+  match: &var
+    declaration: var_spec
+    filetype: go
+    where: [{within: [function_declaration, method_declaration, func_literal]}]
+    each: {child: name, of: [identifier], pattern: '(?!_$)(?<held>\w+)'}
+  id: *held_id
+  emits: [{node: {type: go.held_name}}]
+  confidence: declared
+- rule: held_var_in
+  reads: file
+  in: [go_source]
+  match: *var
+  id: *held_id
+  emits: [{edge: {kind: go_held_name_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: held_short_var
+  reads: file
+  in: [go_source]
+  match: &short_var
+    declaration: short_var_declaration
+    filetype: go
+    where: [{within: [function_declaration, method_declaration, func_literal]}]
+    each: {child: left, of: [identifier], pattern: '(?!_$)(?<held>\w+)'}
+  id: *held_id
+  emits: [{node: {type: go.held_name}}]
+  confidence: declared
+- rule: held_short_var_in
+  reads: file
+  in: [go_source]
+  match: *short_var
+  id: *held_id
+  emits: [{edge: {kind: go_held_name_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: held_range
+  reads: file
+  in: [go_source]
+  match: &range
+    declaration: range_clause
+    filetype: go
+    where: [{within: [function_declaration, method_declaration, func_literal]}]
+    each: {child: left, of: [identifier], pattern: '(?!_$)(?<held>\w+)'}
+  id: *held_id
+  emits: [{node: {type: go.held_name}}]
+  confidence: declared
+- rule: held_range_in
+  reads: file
+  in: [go_source]
+  match: *range
+  id: *held_id
+  emits: [{edge: {kind: go_held_name_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
+- rule: held_receive
+  reads: file
+  in: [go_source]
+  match: &receive
+    declaration: receive_statement
+    filetype: go
+    where: [{within: [function_declaration, method_declaration, func_literal]}]
+    each: {child: left, of: [identifier], pattern: '(?!_$)(?<held>\w+)'}
+  id: *held_id
+  emits: [{node: {type: go.held_name}}]
+  confidence: declared
+- rule: held_receive_in
+  reads: file
+  in: [go_source]
+  match: *receive
+  id: *held_id
+  emits: [{edge: {kind: go_held_name_in, from: this_node, to: enclosing_class}}]
+  confidence: declared
